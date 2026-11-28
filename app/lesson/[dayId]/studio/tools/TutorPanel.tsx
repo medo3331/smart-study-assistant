@@ -14,7 +14,7 @@ import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوة التاب وسلوة الـ Panel. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode } = useLessonStudio();
+  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection } = useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inTab = activeTab === "tutor";
@@ -53,6 +53,9 @@ export function TutorChatHost() {
             studioContext: tc.extraContext,
           }}
           lesson={tc.lesson}
+          /* 📌 «اسأل عن ده» / الصوت — البرومبت الخارجي بيتابع من الـ provider وبيتبعت مرة. */
+          externalPrompt={tutorAsk}
+          onExternalPromptConsumed={clearTutorSelection}
         />
       </div>
     </div>

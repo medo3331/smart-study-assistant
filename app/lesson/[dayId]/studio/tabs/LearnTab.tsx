@@ -31,6 +31,7 @@ import { splitMarkdownSections } from "@/lib/lesson/outline";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
 import CheckpointCard from "../practice/CheckpointCard";
+import AskSelection from "../tools/AskSelection";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
 import { useLessonStudio } from "../LessonStudioProvider";
 
@@ -1044,6 +1045,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
             <div className="mb-2.5">
               <span className="tag tag-quiet">المصدر: {sourceLabel}</span>
             </div>
+            <AskSelection>
             {loading ? (
               <div className="py-8 text-center flex flex-col items-center gap-2.5">
                 <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
@@ -1158,6 +1160,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                 </div>
               </>
             )}
+            </AskSelection>
           </motion.div>
         )}
       </AnimatePresence>
@@ -1230,7 +1233,9 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         {summaries?.[activeSummaryKind] && (
           <div className="rounded-[var(--r-sm)] border border-rule bg-paper-2 p-3.5">
             <span className="tag tag-quiet mb-2 inline-block">الملخص المخزّن — متولّد مرة وخزّن</span>
-            <div className="text-[12.5px] text-ink leading-relaxed">{renderMarkdownLite(summaries[activeSummaryKind] as string)}</div>
+            <AskSelection>
+              <div className="text-[12.5px] text-ink leading-relaxed">{renderMarkdownLite(summaries[activeSummaryKind] as string)}</div>
+            </AskSelection>
             <div className="mt-3">
               <AddToNotebookMenu
                 dayId={dayId}
