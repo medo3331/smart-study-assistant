@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
+import VoiceTutorBar from "./VoiceTutorBar";
 
 /* ==========================================================================
    TutorPanel (§4.1) — UnifiedChat واحد بحجمين: Panel مصغّر (docked على xl+)
@@ -85,6 +86,8 @@ export default function TutorPanel() {
         <span className="text-[12.5px] font-bold text-ink">✨ مساعد Magic — واعي بالدرس</span>
         {chatInTab && <span className="tag tag-quiet text-[9px]">مفتوح في تاب الدرس</span>}
       </div>
+      {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) */}
+      <VoiceTutorBar />
       {/* سلوة الـ panel — الـ holder بيجي هنا لما التاب النشط مش tutor */}
       <div id="studio-tutor-panel-slot" className="flex-1 min-h-0">
         {chatInTab && (
