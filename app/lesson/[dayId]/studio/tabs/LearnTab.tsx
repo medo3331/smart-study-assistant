@@ -34,6 +34,7 @@ import CheckpointCard from "../practice/CheckpointCard";
 import AskSelection from "../tools/AskSelection";
 import CompareCard from "../tools/CompareCard";
 import LessonPrintExport from "@/components/lesson/LessonPrintExport";
+import MindMapView from "../tools/MindMap";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
 import { useLessonStudio } from "../LessonStudioProvider";
 
@@ -1175,6 +1176,11 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* 🗺️ خريطة المفاهيم (Mind Map) — من الشرح المعروض، بدون AI */}
+      <div className="sheet-card p-5 sm:p-6">
+        <MindMapView topic={topic} markdown={displayText} />
+      </div>
 
       {/* ✅ أسئلة الأقسام (Checkpoints) — سؤال تحقق اختياري بعد كل قسم (مش بوابة) */}
       <div className="sheet-card p-5 sm:p-6 space-y-3">
