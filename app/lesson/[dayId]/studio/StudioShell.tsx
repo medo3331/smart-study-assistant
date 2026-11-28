@@ -16,6 +16,7 @@ import TutorTab from "./tabs/TutorTab";
 import TutorPanel, { TutorChatHost } from "./tools/TutorPanel";
 import NotebookPanel from "./tools/NotebookPanel";
 import MiniVideoPlayer from "./video/MiniVideoPlayer";
+import StudyWithMe from "./tools/StudyWithMe";
 
 /* ==========================================================================
    StudioShell (P1-3) — تخطيط الـ Studio:
@@ -191,6 +192,7 @@ export default function StudioShell(props: StudioShellProps) {
       {/* ─── الطبقات العائمة: النوتة + الميني بلاير + الشات الواحد ─── */}
       <NotebookPanel />
       <MiniVideoPlayer />
+      <StudyWithMe />
       <TutorChatHost />
       <StudioBottomBar />
     </div>
