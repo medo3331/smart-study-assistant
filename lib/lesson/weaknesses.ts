@@ -41,3 +41,52 @@ export function extractWeakQuestions(attempts: QuizAttemptLite[], max: number = 
   }
   return out;
 }
+
+/** شكل مبسّط لسؤال checkpoint — الحقول اللي الحساب محتاجها بس. */
+export type CheckpointLite = {
+  question: string;
+  answer: number | null;
+  correctIndex: number;
+};
+
+/**
+ * extractWeakFromCheckpoints — أسئلة الأقسام اللي الطالب إجابها غلط
+ * (الإجابة متسجلة وغلط) — نفس عقود extractWeakQuestions.
+ */
+export function extractWeakFromCheckpoints(
+  checkpoints: CheckpointLite[],
+  max: number = MAX_WEAK_POINTS
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const cp of checkpoints) {
+    if (out.length >= max) break;
+    if (!cp || typeof cp.question !== "string" || !cp.question.trim()) continue;
+    if (typeof cp.answer !== "number" || cp.answer === cp.correctIndex) continue;
+    const key = normalizeForMatch(cp.question);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cp.question.trim());
+  }
+  return out;
+}
+
+/**
+ * mergeWeakPoints — دمج قوائم نقاط التحسين (اختبار + checkpoints)
+ * من غير تكرار وبحد أقصى.
+ */
+export function mergeWeakPoints(lists: string[][], max: number = MAX_WEAK_POINTS): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const point of list) {
+      if (out.length >= max) return out;
+      if (!point || !point.trim()) continue;
+      const key = normalizeForMatch(point);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(point.trim());
+    }
+  }
+  return out;
+}

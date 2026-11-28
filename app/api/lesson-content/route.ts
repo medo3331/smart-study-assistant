@@ -41,6 +41,25 @@ import { extractOutline } from "@/lib/lesson/outline";
 import { alignHeadingsToTranscript } from "@/lib/lesson/video-align";
 import type { SavedLessonVideo } from "@/lib/lesson/video-server";
 import {
+  attachUnitLabels,
+  buildMaterialMessages,
+  buildSourceMaterial,
+  materialToSegments,
+  readSourceMaterial,
+} from "@/lib/lesson/source-material";
+import {
+  parseCheckpoints,
+  readCheckpoints,
+  type StoredCheckpoint,
+} from "@/lib/lesson/checkpoints";
+import {
+  cardKey,
+  readSrsState,
+  reviewCard,
+} from "@/lib/lesson/srs";
+import { extractDocument, ExtractError } from "@/lib/extract-text";
+import { readFileUrl } from "@/lib/files/storage";
+import {
   isExplanationMode,
   withExplanationVersion,
   readExplanationVersions,
@@ -510,6 +529,15 @@ type LessonContentBody = {
   sessionId?: unknown;
   stepIndex?: unknown;
   attempt?: unknown;
+  /* مادة الدرس المرفوعة (Content Pipeline) */
+  fileId?: unknown;
+  fileName?: unknown;
+  /* Checkpoints */
+  checkpointId?: unknown;
+  chosenIndex?: unknown;
+  /* SRS */
+  key?: unknown;
+  known?: unknown;
 };
 
 function badRequest(message: string, code: string) {
@@ -538,7 +566,7 @@ export async function GET(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id")
+      .select("explanation, cited_explanation, summary, source_lecture_id, source_material, checkpoints, srs, generated_at")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -586,6 +614,13 @@ export async function GET(req: Request) {
       notes: storedNote,
       flashcards: storedFlashcards,
       lab: storedLab,
+      // مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
+      sourceMaterial: readSourceMaterial(row?.source_material),
+      // أسئلة الأقسام الاختيارية (checkpoints) + حالة المراجعة المتباعدة (SRS).
+      checkpoints: readCheckpoints(row?.checkpoints),
+      srs: readSrsState(row?.srs),
+      // توقيت آخر توليد — الكلاينت بيكتشف «الشرح قديم» لما المادة تتغير بعده.
+      generatedAt: typeof row?.generated_at === "string" ? row.generated_at : null,
       // إصدارات الأوضاع الثلاثة (شرح عام/تلخيصي/تفصيلي) — لعرض الإصدارات السابقة.
       explanationVersions: collectExplanationVersions(storedContent.rawExplanation),
       // إصدارات الأوضاع الم citied — بتترجع كنص للمعاينة.
@@ -750,7 +785,7 @@ export async function POST(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, checkpoints, srs")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -760,6 +795,309 @@ export async function POST(req: Request) {
       typeof row?.source_lecture_id === "string" && row.source_lecture_id ? row.source_lecture_id : null;
 
     const usage = resolveUsageRequestContext(req, user.id);
+
+    /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
+    if (body.action === "set_source_material") {
+      const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
+      if (limited) return limited;
+
+      const uploadedAt = new Date().toISOString();
+      let material: ReturnType<typeof buildSourceMaterial> = null;
+
+      const pastedText = typeof body.text === "string" ? body.text.trim() : "";
+      if (pastedText) {
+        // نص ملصوق — الفقرات هي الوحدات.
+        const paragraphs = pastedText
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        material = buildSourceMaterial({
+          fileName: typeof body.fileName === "string" && body.fileName.trim() ? body.fileName : "نص ملصوق",
+          kind: "text",
+          units: paragraphs.map((p, i) => ({ number: i + 1, text: p })),
+          uploadedAt,
+        });
+      } else if (typeof body.fileId === "string" && body.fileId.trim()) {
+        // ملف من مكتبة الطالب (مرفوع للتو أو موجود) — نفس مسار /api/files.
+        const fileId = clampText(body.fileId, 64).trim();
+        const { data: fileRow } = await supabase
+          .from("files")
+          .select("id, storage_path, original_name, file_type, stage")
+          .eq("id", fileId)
+          .eq("profile_id", user.id)
+          .maybeSingle();
+        if (!fileRow || fileRow.stage !== "ready") {
+          return NextResponse.json(
+            { error: { message: "الملف غير موجود أو لسه بيرفع.", code: "NOT_FOUND" } },
+            { status: 404 }
+          );
+        }
+
+        // المرحلة دي: استخراج نصي فقط — الصور الممسوحة ضوئيًا (OCR) مش مدعومة هنا.
+        const originalName = typeof fileRow.original_name === "string" ? fileRow.original_name : "ملف";
+        if (typeof fileRow.file_type === "string" && fileRow.file_type === "image") {
+          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
+        }
+
+        let fileBuffer: ArrayBuffer;
+        try {
+          const url = await readFileUrl(String(fileRow.storage_path ?? ""));
+          const fileResponse = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+          if (!fileResponse.ok) throw new Error(`storage ${fileResponse.status}`);
+          fileBuffer = await fileResponse.arrayBuffer();
+        } catch (fetchError) {
+          console.error("lesson-content: material download failed:", fetchError);
+          return NextResponse.json(
+            { error: { message: "مقدرنش أقرا الملف من التخزين. جرّب تاني.", code: "DOWNLOAD_FAILED" } },
+            { status: 502 }
+          );
+        }
+
+        let doc;
+        try {
+          doc = await extractDocument(new File([fileBuffer], originalName), {
+            maxFileBytes: 30 * 1024 * 1024,
+            maxImageBytes: 1024 * 1024,
+            maxTextChars: 200_000,
+          });
+        } catch (extractError) {
+          if (extractError instanceof ExtractError) {
+            return NextResponse.json(
+              { error: { message: extractError.message, code: extractError.code } },
+              { status: extractError.status }
+            );
+          }
+          throw extractError;
+        }
+        if (doc.kind === "image") {
+          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
+        }
+
+        material = buildSourceMaterial({
+          fileName: originalName,
+          kind: doc.kind,
+          units: doc.pages
+            .filter((page) => page.text.trim())
+            .map((page) => ({ number: page.number, text: page.text })),
+          unread: doc.unread,
+          uploadedAt,
+        });
+      } else {
+        return badRequest("ارفع ملف PDF نصي أو الصق نص المادة.", "NO_SOURCE");
+      }
+
+      if (!material) {
+        return NextResponse.json(
+          {
+            error: {
+              message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا PDF ممسوح ضوئيًا (صور). ارفع نسخة نصية أو الصق النص.",
+              code: "MATERIAL_NO_TEXT",
+            },
+          },
+          { status: 422 }
+        );
+      }
+
+      // ⚠️ المحتوى القديم بيفضل موجود (stale) — الكلاينت بيكتشف إن الشرح أقدم من
+      //    المادة (generatedAt < uploadedAt) ويعرض تنبيه بإعادة التوليد.
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, source_material: material, updated_at: uploadedAt }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ المادة فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ المادة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, sourceMaterial: material });
+    }
+
+    /* ── إزالة مادة الدرس — الشرح المبني عليها يتنفض (يتولّد من المصدر التاني) ── */
+    if (body.action === "remove_source_material") {
+      const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
+      if (limited) return limited;
+
+      // الشرح المبني على المادة (cited + الأوضاع فوقها) بيتولّد من مصدر تاني — نمسحه.
+      const explanationCleanup: Record<string, unknown> = { ...(row?.explanation as Record<string, unknown> | null ?? {}) };
+      delete explanationCleanup[citedModeKey("general")];
+      delete explanationCleanup[citedModeKey("detailed")];
+      delete explanationCleanup[citedVersionsKey("general")];
+      delete explanationCleanup[citedVersionsKey("detailed")];
+
+      const { error: updateError } = await supabase
+        .from("lesson_content")
+        .update({
+          source_material: null,
+          cited_explanation: null,
+          summary: null,
+          explanation: explanationCleanup,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", user.id)
+        .eq("day_id", dayId);
+      if (updateError) {
+        console.warn("lesson-content: إزالة المادة فشلت:", updateError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نشيل المادة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    /* ── Checkpoints — أسئلة الأقسام (اختيارية مش بوابة): نداء AI واحد مجمّع ── */
+    if (body.action === "checkpoints") {
+      const limited = await checkRateLimit(`lesson-content-checkpoints:${user.id}`, 15, 60_000, "message");
+      if (limited) return limited;
+
+      const forceCheckpoints = body.force === true;
+      const existingCheckpoints = readCheckpoints(row?.checkpoints);
+      if (existingCheckpoints.length > 0 && !forceCheckpoints) {
+        return NextResponse.json({ ok: true, cached: true, checkpoints: existingCheckpoints });
+      }
+
+      const outlineSections = extractOutline({ cited: stored.cited, modes: stored.modes });
+      if (outlineSections.length === 0) {
+        return badRequest("مفيش أقسام للدرس — ولّد الشرح الأول.", "NO_OUTLINE");
+      }
+
+      // سياق كل قسم — من الشرح الم citied (نص جمل القسم) أو من markdown.
+      const sectionContexts = outlineSections.map((section) => {
+        const citedSection = stored.cited?.sections.find((s) => s.heading === section.heading);
+        const contextText = citedSection
+          ? citedSection.claims.map((claim) => claim.text).join(" ")
+          : typeof stored.modes["simple"] === "string"
+            ? (stored.modes["simple"] as string)
+            : "";
+        return { id: section.id, heading: section.heading, context: contextText.slice(0, 1_500) };
+      });
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            {
+              role: "user",
+              content:
+                `درس «${topic}» (مادة ${subjectName}) مقسّم لأقسام. اعمل **سؤال تحقق واحد** لكل قسم (اختياري مش امتحان). ` +
+                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح:\n` +
+                `[{ "sectionId": "معرّف القسم زي ما هو", "question": "سؤال قصير يتحقق من فهم القسم", "options": ["خيار", "خيار", "خيار"], "correctIndex": 0, "hint": "تلميح للتلميذ مش الحل" }]\n` +
+                `— ٣ خيارات لكل سؤال، الإجابة الصحيحة من سياق القسم نفسه، بالعربي والمصطلحات التقنية بالإنجليزية.\n\nالأقسام:\n` +
+                sectionContexts
+                  .map((s) => `### ${s.id} — ${s.heading}\n${s.context}`)
+                  .join("\n\n"),
+            },
+          ],
+          temperature: 0.4,
+          maxTokens: 2500,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const items = parseCheckpoints(completion.content ?? "", outlineSections.map((s) => ({ id: s.id, heading: s.heading })));
+      if (!items) {
+        return NextResponse.json(
+          { error: { message: "الرد جه بدون أسئلة صالحة. جرّب تاني.", code: "CHECKPOINTS_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      const now = new Date().toISOString();
+      let saved = false;
+      try {
+        const { error: upsertError } = await supabase
+          .from("lesson_content")
+          .upsert({ user_id: user.id, day_id: dayId, checkpoints: { items, generatedAt: now }, updated_at: now }, { onConflict: "user_id,day_id" });
+        if (upsertError) {
+          console.warn("lesson-content: حفظ الـ checkpoints فشل (migration ناقصة؟):", upsertError.message);
+        } else {
+          saved = true;
+        }
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ الـ checkpoints فشل:", saveError);
+      }
+      return NextResponse.json({ ok: true, cached: false, saved, checkpoints: items });
+    }
+
+    /* ── تسجيل إجابة سؤال قسم (يغذّي نقاط التحسين) ── */
+    if (body.action === "checkpoint_answer") {
+      const limited = await checkRateLimit(`lesson-content-cp-answer:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const checkpointId = typeof body.checkpointId === "string" ? clampText(body.checkpointId, 64).trim() : "";
+      const chosenIndex = typeof body.chosenIndex === "number" && Number.isInteger(body.chosenIndex) ? body.chosenIndex : -1;
+      if (!checkpointId || chosenIndex < 0) return badRequest("بيانات الإجابة ناقصة.", "BAD_ANSWER");
+
+      const storedCheckpoints = readCheckpoints(row?.checkpoints);
+      const item = storedCheckpoints.find((cp) => cp.id === checkpointId);
+      if (!item) return badRequest("السؤال مش موجود — ولّد الأسئلة الأول.", "NOT_FOUND");
+
+      const now = new Date().toISOString();
+      const items: StoredCheckpoint[] = storedCheckpoints.map((cp) =>
+        cp.id === checkpointId ? { ...cp, answer: chosenIndex, answeredAt: now } : cp
+      );
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, checkpoints: { items, generatedAt: now }, updated_at: now }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ إجابة الـ checkpoint فشل:", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ إجابتك. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, checkpoints: items });
+    }
+
+    /* ── المراجعة المتباعدة (SRS — Leitner): تقييم كارت يحرّك الصندوق ── */
+    if (body.action === "srs_review") {
+      const limited = await checkRateLimit(`lesson-content-srs:${user.id}`, 120, 60_000, "message");
+      if (limited) return limited;
+
+      const key = typeof body.key === "string" ? clampText(body.key, 300).trim() : "";
+      const known = body.known === true;
+      if (!key) return badRequest("مفيش معرّف كارت.", "BAD_KEY");
+
+      // المفتاح لازم يطابق كارت من الكروت المخزّنة — مش بنقبل مفاتيح مختلقة.
+      const cards = readFlashcards(row?.questions);
+      if (!cards.some((card) => cardKey(card.front) === key)) {
+        return badRequest("الكارت مش موجود في كروت الدرس المخزّنة.", "CARD_NOT_FOUND");
+      }
+
+      const state = readSrsState(row?.srs);
+      const next = reviewCard(state, key, known, new Date().toISOString());
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, srs: next, updated_at: new Date().toISOString() }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ حالة SRS فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ تقدم المراجعة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, srs: next });
+    }
+
 
     /* ── الملخصات بأشكالها الأربعة (P4 — نداء AI واحد مجمّع، تخزين مرة) ── */
     if (body.action === "summaries") {
@@ -1212,21 +1550,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, session: updatedSession });
     }
 
-    /* ── المسار المربوط: شرح + ملخص مبنيّين على التفريغ ── */
-    if (linkedLectureId) {
-      let segments: TimedSegment[] = row?.transcript ? extractSegments(row.transcript) : [];
+    /* ── مسار المصدر الأساسي: مادة الطالب المرفوعة (الأولوية) أو التفريغ المرتبط ── */
+    const sourceMaterial = readSourceMaterial(row?.source_material);
+    if (linkedLectureId || sourceMaterial) {
+      let segments: TimedSegment[] = [];
       let transcriptFromLecture = false;
 
-      // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
-      if (segments.length === 0) {
-        const { data: lecture } = await supabase
-          .from("lectures")
-          .select("transcript_data")
-          .eq("id", linkedLectureId)
-          .eq("user_id", user.id)
-          .maybeSingle();
-        segments = extractSegments(lecture?.transcript_data);
-        transcriptFromLecture = segments.length > 0;
+      if (sourceMaterial) {
+        // مادة الطالب المرفوعة — أولوية على التفريغ (قرار المستخدم: الشرح يلتزم بمادتها).
+        segments = materialToSegments(sourceMaterial);
+      } else {
+        segments = row?.transcript ? extractSegments(row.transcript) : [];
+
+        // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
+        if (segments.length === 0) {
+          const { data: lecture } = await supabase
+            .from("lectures")
+            .select("transcript_data")
+            .eq("id", linkedLectureId!)
+            .eq("user_id", user.id)
+            .maybeSingle();
+          segments = extractSegments(lecture?.transcript_data);
+          transcriptFromLecture = segments.length > 0;
+        }
       }
 
       if (segments.length > 0) {
@@ -1299,7 +1645,9 @@ export async function POST(req: Request) {
           let completion;
           try {
             completion = await aiRouter.completeChat("chat", {
-              messages: buildCitedMessages({ topic, subject: subjectName, description, segments }),
+              messages: sourceMaterial
+                ? buildMaterialMessages({ topic, subject: subjectName, material: sourceMaterial, description })
+                : buildCitedMessages({ topic, subject: subjectName, description, segments }),
               temperature: 0.3,
               maxTokens: 4096,
               usage,
@@ -1316,6 +1664,8 @@ export async function POST(req: Request) {
             parsedReason = parsed.reason;
             return { ok: false, response: citedInvalid() };
           }
+          // مادة الطالب: المرجع بيتعرض «صفحة/شريحة/فقرة» بدل التوقيت.
+          const finalCited = sourceMaterial ? attachUnitLabels(parsed.cited, sourceMaterial) : parsed.cited;
 
           void recordAiOperation(supabase, {
             userId: user.id,
@@ -1328,14 +1678,14 @@ export async function POST(req: Request) {
           });
 
           const saved = await saveLessonContent({
-            cited_explanation: parsed.cited,
+            cited_explanation: finalCited,
             summary: parsed.summary,
             ...(transcriptFromLecture ? { transcript: { segments } } : {}),
             model: completion.model ?? null,
             generated_at: new Date().toISOString(),
           });
 
-          return { ok: true, cited: parsed.cited, summary: parsed.summary, cached: false, saved };
+          return { ok: true, cited: finalCited, summary: parsed.summary, cached: false, saved };
         };
 
         /* ── الأوضاع الثلاثة فوق التفريغ (P2): التفريغ هو المصدر الأساسي ── */
@@ -1368,7 +1718,7 @@ export async function POST(req: Request) {
             return NextResponse.json({
               ok: true,
               linked: true,
-              source: "transcript",
+              source: sourceMaterial ? "material" : "transcript",
               mode,
               explanationMode: mode,
               modeLabel: EXPLANATION_MODE_LABELS.summary,
@@ -1387,7 +1737,7 @@ export async function POST(req: Request) {
             return NextResponse.json({
               ok: true,
               linked: true,
-              source: "transcript",
+              source: sourceMaterial ? "material" : "transcript",
               mode,
               explanationMode: mode,
               modeLabel: EXPLANATION_MODE_LABELS[mode],
@@ -1406,13 +1756,21 @@ export async function POST(req: Request) {
           let completion;
           try {
             completion = await aiRouter.completeChat("chat", {
-              messages: buildCitedMessages({
-                topic,
-                subject: subjectName,
-                description,
-                segments,
-                modeHint: CITED_MODE_HINTS[mode],
-              }),
+              messages: sourceMaterial
+                ? buildMaterialMessages({
+                    topic,
+                    subject: subjectName,
+                    material: sourceMaterial,
+                    description,
+                    modeHint: CITED_MODE_HINTS[mode],
+                  })
+                : buildCitedMessages({
+                    topic,
+                    subject: subjectName,
+                    description,
+                    segments,
+                    modeHint: CITED_MODE_HINTS[mode],
+                  }),
               temperature: 0.3,
               maxTokens: 4096,
               usage,
@@ -1428,6 +1786,7 @@ export async function POST(req: Request) {
             parsedReason = parsed.reason;
             return citedInvalid();
           }
+          const overlayCited = sourceMaterial ? attachUnitLabels(parsed.cited, sourceMaterial) : parsed.cited;
 
           void recordAiOperation(supabase, {
             userId: user.id,
@@ -1450,7 +1809,7 @@ export async function POST(req: Request) {
           const saved = await saveLessonContent({
             explanation: {
               ...stored.rawExplanation,
-              [citedModeKey(mode)]: parsed.cited,
+              [citedModeKey(mode)]: overlayCited,
               [citedVersionsKey(mode)]: versionsList,
             },
             model: completion.model ?? null,
@@ -1460,11 +1819,11 @@ export async function POST(req: Request) {
           return NextResponse.json({
             ok: true,
             linked: true,
-            source: "transcript",
+            source: sourceMaterial ? "material" : "transcript",
             mode,
             explanationMode: mode,
             modeLabel: EXPLANATION_MODE_LABELS[mode],
-            cited: parsed.cited,
+            cited: overlayCited,
             cached: false,
             saved,
             version: versionsList.length + 1,
@@ -1482,7 +1841,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           linked: true,
-          source: "transcript",
+          source: sourceMaterial ? "material" : "transcript",
           cached: base.cached,
           saved: base.saved,
           cited: base.cited,

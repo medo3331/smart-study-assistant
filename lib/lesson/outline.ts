@@ -46,6 +46,33 @@ export function extractMarkdownHeadings(markdown: string | null | undefined): st
 }
 
 /**
+ * تقسيم markdown لأجزاء بالعناوين `##` — كل جزء بيبدأ بعنوانه (المقدمة
+ * اللي قبل أول عنوان = جزء بـ heading: null). عشان الـ checkpoints
+ * تتحقن **بعد كل قسم** في تاب Learn.
+ */
+export function splitMarkdownSections(
+  markdown: string | null | undefined
+): { heading: string | null; text: string }[] {
+  if (!markdown || typeof markdown !== "string") return [];
+  const parts: { heading: string | null; text: string }[] = [];
+  let current: { heading: string | null; lines: string[] } = { heading: null, lines: [] };
+
+  for (const rawLine of markdown.split("\n")) {
+    const match = rawLine.match(/^##\s+(.+?)\s*$/);
+    if (match) {
+      const text = current.lines.join("\n").trim();
+      if (text) parts.push({ heading: current.heading, text });
+      current = { heading: match[1], lines: [rawLine] };
+    } else {
+      current.lines.push(rawLine);
+    }
+  }
+  const text = current.lines.join("\n").trim();
+  if (text) parts.push({ heading: current.heading, text });
+  return parts;
+}
+
+/**
  * extractOutline — يبني أقسام الدرس من الشرح المخزّن.
  * الأولوية: الشرح المبني على التفريغ (cited) ⇒ لو مفيش، عناوين `##` من الأوضاع.
  * بيرجّع [] لو مفيش أي مصدر (الدرس لسه متولّدش) — الـ Navigator بيعرض حالة فراغ.
