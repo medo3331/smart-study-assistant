@@ -11,7 +11,7 @@ import {
 import { AI_LEVELS, AI_PERSONALITIES, chooseAiMove, type Difficulty, type Personality } from "@/lib/games/chess/ai";
 import {
   BOARD_THEMES, PIECE_SETS, boardThemeById, glyphFor, pieceStyleFor,
-  loadSettings, saveSettings, DEFAULT_SETTINGS, CHESS_SHOP,
+  loadSettings, saveSettings, DEFAULT_SETTINGS, CHESS_SHOP, CHESS_CHARACTERS, characterById,
   type ChessSettings, type ChessShopItem, type PieceSet,
 } from "@/lib/games/chess/boards";
 import { playSound } from "@/lib/games/chess/sounds";
@@ -375,6 +375,21 @@ export default function ChessPage() {
         ))}
       </div>
 
+      {/* شخصيات Magicly — حضورك جوه عالم الشطرنج */}
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
+        <span className="text-xs font-bold text-ink-soft">شخصيتك:</span>
+        {CHESS_CHARACTERS.map((c) => (
+          <button
+            key={c.id}
+            title={c.name}
+            className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${settings.character === c.id ? "bg-marker/20 text-marker ring-1 ring-marker" : "bg-black/5 text-ink-soft hover:bg-black/10"}`}
+            onClick={() => updateSettings({ character: c.id })}
+          >
+            {c.emoji} {c.name}
+          </button>
+        ))}
+      </div>
+
       {/* نتيجة المباراة */}
       {result && (
         <section className="sheet-card space-y-2 p-5">
@@ -539,7 +554,7 @@ export default function ChessPage() {
 
       <PlayerCard
         name="أنت"
-        emoji="🧑‍🎓"
+        emoji={characterById(settings.character).emoji}
         sub="الأبيض — دوس على قطعة وابدأ"
         captured={captured.byPlayer.map((t) => (
           <span key={t} style={pieceStyleFor(settings.pieceSet, "b")}>{glyphFor(settings.pieceSet, { t, c: "b" })}</span>

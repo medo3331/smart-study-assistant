@@ -104,12 +104,33 @@ export const CHESS_SHOP: readonly ChessShopItem[] = [
 ];
 
 /* ------------------------------------------------------------------ */
+/* شخصيات Magicly — حضورك جوه عالم الشطرنج (Phase 6)                    */
+/* ------------------------------------------------------------------ */
+
+export type ChessCharacter = { id: string; name: string; emoji: string };
+
+/** شخصيات Magicly Universe — بتظهر في كارت اللاعب والأركيد */
+export const CHESS_CHARACTERS: readonly ChessCharacter[] = [
+  { id: "magic", name: "ماجِك", emoji: "🧙" },
+  { id: "mido", name: "ميدو", emoji: "🧑‍🎓" },
+  { id: "ziko", name: "زيزو", emoji: "😜" },
+  { id: "nova", name: "نوفا", emoji: "🚀" },
+  { id: "byte", name: "بايت", emoji: "🤖" },
+  { id: "shadow", name: "شادو", emoji: "🌑" },
+];
+
+export function characterById(id: string): ChessCharacter {
+  return CHESS_CHARACTERS.find((c) => c.id === id) ?? CHESS_CHARACTERS[0];
+}
+
+/* ------------------------------------------------------------------ */
 /* إعدادات اللاعب — بتتحفظ في localStorage                             */
 /* ------------------------------------------------------------------ */
 
 export type ChessSettings = {
   theme: string;
   pieceSet: PieceSet;
+  character: string; // شخصية Magicly — CHESS_CHARACTERS
   sound: boolean;
   showLegal: boolean;
   coords: boolean;
@@ -119,6 +140,7 @@ export type ChessSettings = {
 export const DEFAULT_SETTINGS: ChessSettings = {
   theme: "wooden",
   pieceSet: "classic",
+  character: "magic",
   sound: true,
   showLegal: true,
   coords: true,

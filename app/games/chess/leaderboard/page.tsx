@@ -35,11 +35,19 @@ type WeeklyRow = {
   code: string | null; points: number; wins: number; games: number;
 };
 
+type SeasonWinnersRow = {
+  season_year: number; season_month: number; category: ChessCategory;
+  rank: number; display_name: string | null; handle: string | null;
+  code: string | null; coins: number;
+};
+
 export default function ChessLeaderboardPage() {
   const { supabase, session } = useAuthUser();
   const [category, setCategory] = useState<ChessCategory>("blitz");
   const [top, setTop] = useState<TopRow[] | null>(null);
   const [weekly, setWeekly] = useState<WeeklyRow[] | null>(null);
+  const [season, setSeason] = useState<WeeklyRow[] | null>(null);
+  const [seasonWinners, setSeasonWinners] = useState<SeasonWinnersRow[]>([]);
   const [live, setLive] = useState<LiveRow[] | null>(null);
   const [spectating, setSpectating] = useState<ChessGameRow | null>(null);
   const [spectateNames, setSpectateNames] = useState<{ white: string; black: string } | null>(null);
@@ -66,6 +74,21 @@ export default function ChessLeaderboardPage() {
   }, [supabase]);
 
   useEffect(() => { void loadWeekly(category); }, [category, loadWeekly]);
+
+  /** 🗓️ موسم الشهر — Top 10 live + جوائز آخر موسم مقفول (الإغلاق lazy من السيرفر) */
+  const loadSeason = useCallback(async (c: ChessCategory) => {
+    const { data, error } = await supabase.rpc("chess_season_current", { p_category: c });
+    if (error) { setNote(error.message); return; }
+    setSeason((data ?? []) as WeeklyRow[]);
+  }, [supabase]);
+
+  const loadSeasonWinners = useCallback(async () => {
+    const { data } = await supabase.rpc("chess_season_last_winners");
+    setSeasonWinners(((data ?? []) as unknown) as SeasonWinnersRow[]);
+  }, [supabase]);
+
+  useEffect(() => { void loadSeason(category); }, [category, loadSeason]);
+  useEffect(() => { void loadSeasonWinners(); }, [loadSeasonWinners]);
   useEffect(() => {
     void loadLive();
     const id = window.setInterval(() => void loadLive(), 5000);
@@ -92,6 +115,7 @@ export default function ChessLeaderboardPage() {
       lede="أقوى ٢٠ لاعب في كل فئة وقت + المباريات الشغالة دلوقتي للمشاهدة."
       action={
         <>
+          <Link className="btn btn-quiet text-sm" href="/games/chess/clubs">👥 النوادي</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess/tournaments">⚔️ بطولات</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess/online">🌍 العب أونلاين</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess">♟️ رجوع</Link>
@@ -233,6 +257,46 @@ export default function ChessLeaderboardPage() {
           </ol>
         )}
       </section>
+      {/* 🗓️ موسم الشهر — جوائز Top 3 بتتحول Coins أول ما الشهر يخلص */}
+      <section className="sheet-card space-y-3 p-5">
+        <h2 className="h3">🗓️ موسم الشهر — {CATEGORY_NAMES[category]}</h2>
+        <p className="text-xs text-ink-soft">نقاط الموسم من أول يوم في الشهر: فوز 3 · تعادل 1 — أول ما الشهر يخلص، الـ Top 3 بيكمّلوا جوائز تلقائيًا: 🥇 200 🪙 · 🥈 150 🪙 · 🥉 100 🪙</p>
+        {season === null ? (
+          <p className="text-sm text-ink-soft">جاري التحميل…</p>
+        ) : season.length === 0 ? (
+          <p className="text-sm text-ink-soft">مفيش مباريات مرتبة في الموسم ده لسه في {CATEGORY_NAMES[category]} — إنت اللي هتفتحها؟ ♟️</p>
+        ) : (
+          <ol className="divide-y">
+            {season.map((w) => (
+              <li key={w.user_id} className="flex items-center gap-3 py-2.5">
+                <span className={`mono w-7 text-center text-sm font-bold ${w.rank === 1 ? "text-yellow-500" : w.rank === 2 ? "text-zinc-400" : w.rank === 3 ? "text-amber-600" : "text-ink-soft"}`}>{w.rank}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{w.display_name ?? "لاعب"}</p>
+                  <p className="text-xs text-ink-soft">{w.games} مباراة</p>
+                </div>
+                <span className="mono text-sm font-bold text-marker">{w.points} نقطة</span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      {/* 🏅 جوائز آخر موسم */}
+      {seasonWinners.length > 0 && (
+        <section className="sheet-card space-y-2 p-5">
+          <h2 className="h3">
+            🏅 جوائز موسم {String(seasonWinners[0].season_month).padStart(2, "0")}/{seasonWinners[0].season_year} — اتمنحت بالكامل 🎉
+          </h2>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            {seasonWinners.map((w, i) => (
+              <p key={`${w.category}-${w.rank}-${w.season_month}`} className="text-sm">
+                <span className="font-bold">{w.rank === 1 ? "🥇" : w.rank === 2 ? "🥈" : "🥉"} {CATEGORY_NAMES[w.category]}</span>
+                {" "}{w.display_name ?? "لاعب"} <span className="text-xs text-ink-soft">· +{w.coins} 🪙</span>
+              </p>
+            ))}
+          </div>
+        </section>
+      )}
     </PageShell>
   );
 }
