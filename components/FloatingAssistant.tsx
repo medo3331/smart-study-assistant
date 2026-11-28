@@ -28,6 +28,39 @@ interface QuickStats {
   nudge: string | null;
 }
 
+/* 🔔 رسايل Magic الاستباقية (المرحلة 4) — بتتجاب مرة واحدة عند التحميل
+   من /api/magic/proactive (بدون AI): امتحان قريب، مهمة عدّى ميعادها،
+   إنقاذ سلسلة، رجوع بعد غياب. السيرفر نفسه بيطبّق cooldowns والسقف. */
+interface ProactiveNudge {
+  kind: string;
+  title: string;
+  body: string;
+  href: string;
+}
+
+function useProactiveNudges(enabled: boolean): ProactiveNudge[] {
+  const [nudges, setNudges] = useState<ProactiveNudge[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/magic/proactive");
+        const data = await res.json();
+        if (alive && Array.isArray(data?.nudges)) {
+          setNudges(data.nudges.slice(0, 2) as ProactiveNudge[]);
+        }
+      } catch {
+        // بدون رسايل — الفقاعة تشتغل عادي
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return nudges;
+}
+
 function useQuickStats(enabled: boolean): QuickStats | null {
   const [stats, setStats] = useState<QuickStats | null>(null);
   useEffect(() => {
@@ -85,6 +118,10 @@ export function FloatingAssistant() {
   const [messages, setMessages] = useState<QuickMsg[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
   const quickStats = useQuickStats(open);
+  const proactiveNudges = useProactiveNudges(true);
+  const [dismissedNudges, setDismissedNudges] = useState<Set<string>>(new Set());
+  const activeNudges = proactiveNudges.filter((n) => !dismissedNudges.has(n.kind));
+  const dismissNudge = (kind: string) => setDismissedNudges((s) => new Set(s).add(kind));
 
   if (pathname === "/chat") return null;
 
@@ -169,6 +206,29 @@ export function FloatingAssistant() {
 
           {/* الرسايل */}
           <div ref={listRef} className="max-h-[280px] min-h-[90px] space-y-2 overflow-y-auto px-3 py-3">
+            {activeNudges.length > 0 && (
+              <div className="space-y-1.5">
+                {activeNudges.map((n) => (
+                  <div key={n.kind} className="rounded-xl border border-[#7C3AED]/30 bg-[#F5F3FF] p-2">
+                    <p className="text-[11px] font-black text-ink">{n.title}</p>
+                    <p className="mt-0.5 text-[10px] leading-relaxed text-ink-soft">{n.body}</p>
+                    <div className="mt-1 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => router.push(n.href)}
+                        className="rounded-full px-2 py-0.5 text-[9px] font-black text-white"
+                        style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                      >
+                        يلا بينا
+                      </button>
+                      <button type="button" onClick={() => dismissNudge(n.kind)} className="text-[9px] text-ink-soft underline">
+                        بعدين
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {messages.length === 0 && (
               <p className="text-xs leading-relaxed text-ink-soft">
                 {quickStats?.nudge
@@ -235,6 +295,36 @@ export function FloatingAssistant() {
         </section>
       )}
 
+      {/* 🔔 بطاقة الرسالة الاستباقية — تظهر فوق الفقاعة وهي مقفولة */}
+      {!open && activeNudges.length > 0 && (
+        <div className="mb-3 w-[min(92vw,300px)] rounded-2xl border border-rule bg-paper p-3 shadow-lg">
+          <div className="flex items-start gap-2">
+            <MagicAvatar state="speaking" size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-black text-ink">{activeNudges[0].title}</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">{activeNudges[0].body}</p>
+              <div className="mt-1.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push(activeNudges[0].href)}
+                  className="rounded-full px-2.5 py-1 text-[10px] font-black text-white"
+                  style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                >
+                  يلا بينا
+                </button>
+                <button
+                  type="button"
+                  onClick={() => dismissNudge(activeNudges[0].kind)}
+                  className="text-[10px] text-ink-soft underline"
+                >
+                  بعدين
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* الزر العائم — شخصية Magic نفسها */}
       <button
         type="button"
@@ -246,6 +336,11 @@ export function FloatingAssistant() {
         <MagicAvatar state={open ? "speaking" : "idle"} size="md" />
         {!open && (
           <span className="absolute -end-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-paper bg-emerald-500" aria-hidden />
+        )}
+        {!open && activeNudges.length > 0 && (
+          <span className="absolute -start-0.5 -bottom-0.5 grid h-5 w-5 place-items-center rounded-full border-2 border-paper bg-rose-500 text-[9px] font-black text-white tnum">
+            {activeNudges.length.toLocaleString("ar-EG")}
+          </span>
         )}
       </button>
     </div>
