@@ -14,6 +14,7 @@ import {
   loadSettings, saveSettings, DEFAULT_SETTINGS, type ChessSettings,
 } from "@/lib/games/chess/boards";
 import { playSound } from "@/lib/games/chess/sounds";
+import BoardView, { type BoardLastMove } from "@/app/games/chess/BoardView";
 
 /**
  * Magicly Chess ♟️ — بنمط chess.com: لوحة ثابتة كبيرة، إبراز واضح للمربعات،
@@ -79,7 +80,7 @@ export default function ChessPage() {
   const [note, setNote] = useState("");
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [finished, setFinished] = useState(false);
-  const [lastMove, setLastMove] = useState<{ from: number; to: number } | null>(null);
+  const [lastMove, setLastMove] = useState<BoardLastMove>(null);
   const [captured, setCaptured] = useState<{ byPlayer: PieceType[]; byAi: PieceType[] }>({ byPlayer: [], byAi: [] });
   const [sanList, setSanList] = useState<string[]>([]);
   const [past, setPast] = useState<GameState[]>([]); // للتراجع
@@ -165,7 +166,7 @@ export default function ChessPage() {
 
       const victim = current.board[move.to];
       setPast((p) => [...p, current]);
-      setLastMove({ from: move.from, to: move.to });
+      setLastMove({ from: move.from, to: move.to, capture: Boolean(victim) });
       if (victim) {
         setCaptured((cap) => ({ ...cap, byAi: [...cap.byAi, victim.t] }));
         if (PIECE_VALUES[victim.t] >= 300) {
@@ -194,7 +195,7 @@ export default function ChessPage() {
         const next = makeMove(game, promo);
 
         setPast((p) => [...p, game]);
-        setLastMove({ from: move.from, to: move.to });
+        setLastMove({ from: move.from, to: move.to, capture: Boolean(victim) });
         if (victim) {
           setCaptured((cap) => ({ ...cap, byPlayer: [...cap.byPlayer, victim.t] }));
           say(PIECE_VALUES[victim.t] >= 500 ? "أكلت قطعة كبيرة! 🔥 كويس جدًا" : "أكلت قطعة! 👏 كمّل تقدّمك", "happy");
@@ -348,56 +349,23 @@ export default function ChessPage() {
       )}
 
       <div className="mx-auto grid w-fit max-w-full gap-3 lg:grid-cols-[auto_240px]">
-        {/* اللوحة — مربعات ثابتة (مش بتصغر وتكبر) مع تمرير أفقي لو الشاشة ضيقة */}
+        {/* اللوحة — BoardView المشترك: زحلقة + أكل + أسهم */}
         <div className="overflow-x-auto pb-1" dir="ltr">
-          <div className="w-[456px] sm:w-[512px]">
-            <div className="overflow-hidden rounded-xl border-4 shadow-lg" style={{ borderColor: theme.frame }}>
-              <div className="grid grid-cols-8 select-none">
-                {Array.from({ length: 64 }, (_, i) => {
-                  const sq = settings.flipped ? 63 - i : i; // قلب الرقعة — منظور اللاعب
-                  const piece = game.board[sq];
-                  const r = Math.floor(sq / 8), f = sq % 8;
-                  const dRow = Math.floor(i / 8), dCol = i % 8;
-                  const dark = (r + f) % 2 === 1;
-                  const isTarget = settings.showLegal && targetSet.has(sq);
-                  const capture = isTarget && piece !== null;
-                  const isSel = selected === sq;
-                  const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq);
-                  const isCheck = checkedKing === sq;
-                  const mine = piece && piece.c === "w" && !finished && game.turn === "w";
-                  return (
-                    <button
-                      key={i}
-                      onClick={() => onSquare(sq)}
-                      className={`relative flex h-[57px] w-[57px] items-center justify-center transition-[background-color,box-shadow] duration-100 sm:h-16 sm:w-16 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
-                        isTarget ? "!bg-[#a3c98a] ring-1 ring-inset ring-[#6f9e55]" : ""
-                      } ${capture ? "!bg-[#d98d7c] ring-2 ring-inset ring-[#a04b38]" : ""} ${
-                        mine ? "cursor-pointer hover:brightness-110" : "cursor-default"
-                      }`}
-                      style={{ backgroundColor: dark ? theme.dark : theme.light }}
-                      aria-label={`${sqName(sq)}${piece ? ` ${piece.c === "w" ? "أبيض" : "أسود"}` : ""}`}
-                    >
-                      {piece && (
-                        <span
-                          className={`pointer-events-none text-[40px] leading-none transition-transform duration-100 sm:text-[44px] ${isSel ? "scale-110" : ""}`}
-                          style={pieceStyleFor(settings.pieceSet, piece.c)}
-                        >
-                          {glyphFor(settings.pieceSet, piece)}
-                        </span>
-                      )}
-                      {isCheck && (
-                        <span className="pointer-events-none absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-inset ring-red-600/80" />
-                      )}
-                      {settings.coords && dCol === 0 && <span className="pointer-events-none absolute left-0.5 top-0 text-[10px] font-bold text-ink/45">{8 - r}</span>}
-                      {settings.coords && dRow === lastRow && <span className="pointer-events-none absolute bottom-0 right-1 text-[10px] font-bold text-ink/45">{"abcdefgh"[f]}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <BoardView
+            state={game}
+            theme={theme}
+            pieceSet={settings.pieceSet}
+            showLegal={settings.showLegal}
+            coords={settings.coords}
+            flipped={settings.flipped}
+            selected={selected}
+            targetSet={targetSet}
+            lastMove={lastMove}
+            checkedKing={checkedKing}
+            onSquare={onSquare}
+            myColor={!finished && game.turn === "w" ? "w" : null}
+          />
         </div>
-
         {/* الجانب — الأسرى والميزان + سجل النقلات + الإعدادات */}
         <aside className="w-[240px] max-w-full space-y-3">
           <section className="sheet-card space-y-2 p-4">

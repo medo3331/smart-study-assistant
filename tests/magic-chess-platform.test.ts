@@ -18,6 +18,7 @@ const ai = readFileSync(join(root, "lib", "games", "chess", "ai.ts"), "utf8").re
 const boards = readFileSync(join(root, "lib", "games", "chess", "boards.ts"), "utf8").replace(/\r\n/g, "\n");
 const sounds = readFileSync(join(root, "lib", "games", "chess", "sounds.ts"), "utf8").replace(/\r\n/g, "\n");
 const chessPage = readFileSync(join(root, "app", "games", "chess", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
+const boardView = readFileSync(join(root, "app", "games", "chess", "BoardView.tsx"), "utf8").replace(/\r\n/g, "\n");
 const historyPage = readFileSync(join(root, "app", "games", "chess", "history", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
 
 describe("Magic Chess AI — ٨ مستويات و٥ شخصيات", () => {
@@ -110,13 +111,24 @@ describe("صفحة الشطرنج — تكامل Phase 1", () => {
   it("عقد اللعب القديم لسه ثابت — إرسال النتيجة واللوحة الثابتة والالوان", () => {
     expect(chessPage).toContain('supabase.rpc("arcade_submit_score"');
     expect(chessPage).toContain('p_game: "chess"');
-    expect(chessPage).toContain("h-[57px] w-[57px]");
-    expect(chessPage).toContain("sm:h-16 sm:w-16");
-    expect(chessPage).toContain("!bg-[#a3c98a]");
-    expect(chessPage).toContain("!bg-[#d98d7c]");
-    expect(chessPage).toContain("!bg-[#f2e394]");
+    // اللوحة بقت في BoardView المشترك (Phase 3) — والصفحة بتستخدمه
+    expect(chessPage).toContain("BoardView");
+    expect(boardView).toContain("h-[57px] w-[57px]");
+    expect(boardView).toContain("sm:h-16 sm:w-16");
+    expect(boardView).toContain("!bg-[#a3c98a]");
+    expect(boardView).toContain("!bg-[#d98d7c]");
+    expect(boardView).toContain("!bg-[#f2e394]");
     expect(chessPage).toContain("↩️ تراجع");
     expect(chessPage).toContain("ماجِك — مدربك");
+  });
+
+  it("BoardView — سلاسة الحركة: زحلقة بالـ WAAPI + أكل pop + أسهم SVG", () => {
+    expect(boardView).toContain("el.animate(");
+    expect(boardView).toContain("transform: `translate(${slide.dx * 100}%, ${slide.dy * 100}%)`");
+    expect(boardView).toContain('transform: "scale(1.35)"');
+    expect(boardView).toContain("arrowHead");
+    expect(boardView).toContain("<polygon");
+    expect(boardView).toContain("viewBox=\"0 0 8 8\"");
   });
 });
 

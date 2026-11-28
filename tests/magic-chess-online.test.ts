@@ -113,11 +113,12 @@ describe("صفحة أونلاين", () => {
     expect(onlinePage).toContain('fetch("/api/chess/move"');
   });
 
-  it("الرقعة بنفس عقد اللوحة الثابتة والألوان", () => {
-    expect(onlinePage).toContain("h-[57px] w-[57px]");
-    expect(onlinePage).toContain("!bg-[#a3c98a]");
-    expect(onlinePage).toContain("!bg-[#d98d7c]");
+  it("الرقعة بنفس عقد اللوحة — عبر BoardView المشترك", () => {
+    expect(onlinePage).toContain("BoardView");
     expect(onlinePage).toContain("boardThemeById");
+    // أصوات حركة الخصم + التطبيق المتفائل
+    expect(onlinePage).toContain("playSound");
+    expect(onlinePage).toContain("optimistic");
   });
 
   it("صفحة الشطرنج فيها مدخل أونلاين", () => {

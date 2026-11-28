@@ -132,6 +132,8 @@ describe("Gaming Hub", () => {
 
 describe("الشطرنج UX — نمط chess.com", () => {
   const chess = readFileSync(join(root, "app", "games", "chess", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
+  // اللوحة بقت في BoardView المشترك (Phase 3) — العقد نفسه بس في الملف الجديد
+  const board = readFileSync(join(root, "app", "games", "chess", "BoardView.tsx"), "utf8").replace(/\r\n/g, "\n");
 
   it("باج الكش: الكمبيوتر بيلعب حتى وهو في كش (مش بيقف)", () => {
     // الإنهاء بيتحقق بـ checkmate/stalemate — الـ check مش بيمنع نقلة الـ AI
@@ -140,15 +142,15 @@ describe("الشطرنج UX — نمط chess.com", () => {
   });
 
   it("مربعات ثابتة (مش بتصغر وتكبر) ولوحة أكبر", () => {
-    expect(chess).toContain("h-[57px] w-[57px]");
-    expect(chess).toContain("sm:h-16 sm:w-16");
-    expect(chess).toContain("overflow-x-auto");
+    expect(board).toContain("h-[57px] w-[57px]");
+    expect(board).toContain("sm:h-16 sm:w-16");
+    expect(chess).toContain("overflow-x-auto"); // التمرير على الصفحة الغلاف
   });
 
   it("تلوين مربعات الحركة (أخضر) والأكل (أحمر) بنمط chess.com", () => {
-    expect(chess).toContain('!bg-[#a3c98a]');
-    expect(chess).toContain('!bg-[#d98d7c]');
-    expect(chess).toContain("!bg-[#f2e394]"); // آخر نقلة
+    expect(board).toContain('!bg-[#a3c98a]');
+    expect(board).toContain('!bg-[#d98d7c]');
+    expect(board).toContain("!bg-[#f2e394]"); // آخر نقلة
   });
 
   it("المدرب ماجِك 🧙 بيعلّم أثناء اللعب", () => {

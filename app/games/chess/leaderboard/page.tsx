@@ -1,0 +1,215 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { PageShell } from "@/app/dashboard/components/PageShell";
+import { useAuthUser } from "@/app/dashboard/components/use-page-data";
+import { status, findKing, type GameState } from "@/lib/games/chess/engine";
+import {
+  TIME_CONTROLS, CATEGORY_NAMES, formatClock, remainingMs,
+  type ChessCategory, type ChessGameRow,
+} from "@/lib/games/chess/online";
+import { BOARD_THEMES, boardThemeById, loadSettings } from "@/lib/games/chess/boards";
+import BoardView from "@/app/games/chess/BoardView";
+
+/**
+ * 🏆 المتصدرون + المباريات المباشرة — Phase 3 (Master Spec).
+ *
+ * - chess_top_players: Top 20 Rating لكل فئة وقت.
+ * - chess_live_games: مباريات شغالة قابلة للمشاهدة (spectate) —
+ *   القراءة عبر سياسة spectate في db/126.
+ */
+
+type TopRow = {
+  rank: number; user_id: string; display_name: string | null; handle: string | null;
+  code: string | null; rating: number; wins: number; losses: number; draws: number;
+};
+
+type LiveRow = {
+  game_id: string; category: ChessCategory; initial_seconds: number; increment_seconds: number;
+  rated: boolean; white_name: string | null; black_name: string | null; started_at: string;
+};
+
+export default function ChessLeaderboardPage() {
+  const { supabase, session } = useAuthUser();
+  const [category, setCategory] = useState<ChessCategory>("blitz");
+  const [top, setTop] = useState<TopRow[] | null>(null);
+  const [live, setLive] = useState<LiveRow[] | null>(null);
+  const [spectating, setSpectating] = useState<ChessGameRow | null>(null);
+  const [spectateNames, setSpectateNames] = useState<{ white: string; black: string } | null>(null);
+  const [note, setNote] = useState("");
+
+  const loadTop = useCallback(async (c: ChessCategory) => {
+    const { data, error } = await supabase.rpc("chess_top_players", { p_category: c });
+    if (error) { setNote(error.message); return; }
+    setTop((data ?? []) as TopRow[]);
+  }, [supabase]);
+
+  const loadLive = useCallback(async () => {
+    const { data, error } = await supabase.rpc("chess_live_games");
+    if (error) { setNote(error.message); return; }
+    setLive((data ?? []) as LiveRow[]);
+  }, [supabase]);
+
+  useEffect(() => { void loadTop(category); }, [category, loadTop]);
+  useEffect(() => {
+    void loadLive();
+    const id = window.setInterval(() => void loadLive(), 5000);
+    return () => window.clearInterval(id);
+  }, [loadLive]);
+
+  // مشاهدة مباراة — poll كل 2 ثانية
+  useEffect(() => {
+    if (!spectating) return;
+    const id = window.setInterval(async () => {
+      const { data } = await supabase.from("chess_games").select("*").eq("id", spectating.id).maybeSingle();
+      if (data) setSpectating(data as ChessGameRow);
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [spectating, supabase]);
+
+  const settings = useMemo(() => (typeof window === "undefined" ? null : loadSettings()), []);
+  const theme = settings ? boardThemeById(settings.theme) : BOARD_THEMES[0];
+
+  return (
+    <PageShell
+      eyebrow="Magicly Chess"
+      title="🏆 متصدرون الشطرنج"
+      lede="أقوى ٢٠ لاعب في كل فئة وقت + المباريات الشغالة دلوقتي للمشاهدة."
+      action={
+        <>
+          <Link className="btn btn-quiet text-sm" href="/games/chess/online">🌍 العب أونلاين</Link>
+          <Link className="btn btn-quiet text-sm" href="/games/chess">♟️ رجوع</Link>
+        </>
+      }
+    >
+      {note && <p className="text-sm text-red-500">{note}</p>}
+
+      {/* مشاهدة مباشرة */}
+      {spectating && (
+        <section className="sheet-card space-y-3 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="h3">
+              👀 مشاهدة: {spectateNames?.white ?? "أبيض"} ضد {spectateNames?.black ?? "أسود"}
+            </h2>
+            <button className="btn btn-quiet text-sm" onClick={() => { setSpectating(null); setSpectateNames(null); }}>✕ قفل المشاهدة</button>
+          </div>
+          <p className="text-xs text-ink-soft">
+            {CATEGORY_NAMES[spectating.category]} · {Math.round(spectating.initial_seconds / 60)}+{spectating.increment_seconds}
+            {spectating.status === "finished" && " · انتهت المباراة"}
+          </p>
+          <div className="overflow-x-auto pb-1" dir="ltr">
+            <BoardView
+              state={spectating.state as unknown as GameState}
+              theme={theme}
+              pieceSet={settings?.pieceSet ?? "classic"}
+              showLegal={false}
+              coords={settings?.coords ?? true}
+              flipped={false}
+              checkedKing={
+                status(spectating.state as unknown as GameState) === "check" || status(spectating.state as unknown as GameState) === "checkmate"
+                  ? findKing((spectating.state as unknown as GameState).board, spectating.state.turn)
+                  : -1
+              }
+            />
+          </div>
+          <SpectatorClocks game={spectating} />
+        </section>
+      )}
+
+      {/* المباريات المباشرة */}
+      <section className="sheet-card space-y-2 p-5">
+        <h2 className="h3">🔴 مباريات مباشرة دلوقتي</h2>
+        {live === null ? (
+          <p className="text-sm text-ink-soft">جاري التحميل…</p>
+        ) : live.length === 0 ? (
+          <p className="text-sm text-ink-soft">مفيش مباريات شغالة دلوقتي — افتح أنت واحدة! 🌍</p>
+        ) : (
+          <div className="divide-y">
+            {live.map((g) => (
+              <button
+                key={g.game_id}
+                className="flex w-full items-center gap-3 px-1 py-2.5 text-right transition hover:bg-black/5"
+                onClick={() => {
+                  void (async () => {
+                    const { data } = await supabase.from("chess_games").select("*").eq("id", g.game_id).maybeSingle();
+                    if (data) {
+                      setSpectating(data as ChessGameRow);
+                      setSpectateNames({ white: g.white_name ?? "—", black: g.black_name ?? "—" });
+                    }
+                  })();
+                }}
+              >
+                <span className="text-xl">♟️</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{g.white_name ?? "—"} ضد {g.black_name ?? "—"}</p>
+                  <p className="text-xs text-ink-soft">{CATEGORY_NAMES[g.category]} · {Math.round(g.initial_seconds / 60)}+{g.increment_seconds} · {g.rated ? "مرتبة" : "ودية"}</p>
+                </div>
+                <span className="text-xs font-bold text-marker">شاهد 👀</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* المتصدرون */}
+      <section className="sheet-card space-y-3 p-5">
+        <h2 className="h3">🏆 Top 20 — Rating</h2>
+        <div className="flex flex-wrap gap-2">
+          {TIME_CONTROLS.map((t) => (
+            <button
+              key={t.category}
+              className={`btn text-sm ${category === t.category ? "btn-marker" : "btn-quiet"}`}
+              onClick={() => setCategory(t.category)}
+            >
+              {CATEGORY_NAMES[t.category]}
+            </button>
+          ))}
+        </div>
+        {top === null ? (
+          <p className="text-sm text-ink-soft">جاري التحميل…</p>
+        ) : top.length === 0 ? (
+          <p className="text-sm text-ink-soft">لسه مفيش لاعبين مصنفين في {CATEGORY_NAMES[category]} — كن أول واحد! ♟️</p>
+        ) : (
+          <ol className="divide-y">
+            {top.map((r) => (
+              <li key={r.user_id} className="flex items-center gap-3 py-2.5">
+                <span className={`mono w-8 text-center text-sm font-bold ${r.rank === 1 ? "text-yellow-500" : r.rank === 2 ? "text-zinc-400" : r.rank === 3 ? "text-amber-600" : "text-ink-soft"}`}>
+                  {r.rank}
+                </span>
+                <span className="text-xl">{r.rank === 1 ? "👑" : r.rank <= 3 ? "🏅" : "♟️"}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{r.display_name ?? "لاعب"}</p>
+                  {r.handle && <p className="truncate text-xs text-ink-soft">@{r.handle}</p>}
+                </div>
+                <span className="mono text-sm font-bold text-marker">{r.rating}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        <p className="text-xs text-ink-soft">الترتيب بـ Rating لكل فئة وقت — {session.status === "ready" ? "إلعب مباريات مرتبة عشان تدخل القايمة" : "سجّل الدخول وابدأ تنافس"}.</p>
+      </section>
+    </PageShell>
+  );
+}
+
+/** ساعات المشاهدة — قراءة بس */
+function SpectatorClocks({ game }: { game: ChessGameRow }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, []);
+  if (game.status !== "active") return null;
+  const rem = remainingMs(game, now);
+  return (
+    <div className="flex gap-2 text-sm">
+      <span className={`mono rounded-lg px-3 py-1 font-bold ${game.state.turn === "w" ? "bg-ink/5" : "opacity-60"}`} dir="ltr">
+        ⬜ {formatClock(rem.white)}
+      </span>
+      <span className={`mono rounded-lg px-3 py-1 font-bold ${game.state.turn === "b" ? "bg-ink/5" : "opacity-60"}`} dir="ltr">
+        ⬛ {formatClock(rem.black)}
+      </span>
+    </div>
+  );
+}
