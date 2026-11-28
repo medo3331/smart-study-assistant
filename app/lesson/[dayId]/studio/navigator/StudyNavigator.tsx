@@ -3,7 +3,16 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { LessonProgressPanel } from "../../components/LessonProgressPanel";
-import { extractWeakQuestions, MAX_WEAK_POINTS, type QuizAttemptLite } from "@/lib/lesson/weaknesses";
+import {
+  extractWeakFromCheckpoints,
+  extractWeakQuestions,
+  mergeWeakPoints,
+  MAX_WEAK_POINTS,
+  type CheckpointLite,
+  type QuizAttemptLite,
+} from "@/lib/lesson/weaknesses";
+import { dueCount, readSrsState, cardKey } from "@/lib/lesson/srs";
+import { readFlashcards } from "@/lib/lesson/flashcards";
 import { useLessonStudio, type StudioTab } from "../LessonStudioProvider";
 
 /* ==========================================================================
@@ -64,22 +73,50 @@ export default function StudyNavigator({
 
   const hasResume = Boolean(progress.updatedAt && (progress.lastTab || progress.lastSectionId));
 
-  // ── 📉 نقاط التحسين (P5): آخر محاولات اختبار الدرس — الأسئلة الغلط بترجع نقاط ──
+  // ── 📉 نقاط التحسين (P5 + Checkpoints): أسئلة غلطت في آخر محاولات الاختبار
+  //    + أسئلة الأقسام اللي إجابتها غلط — مدموجين من غير تكرار.
   const [weakPoints, setWeakPoints] = useState<string[]>([]);
+  // 🔁 عداد المراجعة المتباعدة (SRS): كروت مستحقة النهاردة.
+  const [srsDue, setSrsDue] = useState(0);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
         const supabase = createClient();
-        const { data } = await supabase
-          .from("lesson_quiz_attempts")
-          .select("questions, answers")
-          .eq("day_id", lesson.dayId)
-          .not("answers", "is", null)
-          .order("created_at", { ascending: false })
-          .limit(5);
-        if (cancelled || !data) return;
-        setWeakPoints(extractWeakQuestions(data as unknown as QuizAttemptLite[], MAX_WEAK_POINTS));
+        const [attemptsResult, contentResult] = await Promise.all([
+          supabase
+            .from("lesson_quiz_attempts")
+            .select("questions, answers")
+            .eq("day_id", lesson.dayId)
+            .not("answers", "is", null)
+            .order("created_at", { ascending: false })
+            .limit(5),
+          // checkpoints (أسئلة الأقسام وإجاباتها) + srs (حالة المراجعة) + الكروت — صف واحد.
+          supabase
+            .from("lesson_content")
+            .select("checkpoints, srs, questions")
+            .eq("user_id", (await supabase.auth.getUser()).data.user?.id ?? "")
+            .eq("day_id", lesson.dayId)
+            .maybeSingle(),
+        ]);
+        if (cancelled) return;
+
+        const quizWeak = extractWeakQuestions((attemptsResult.data ?? []) as unknown as QuizAttemptLite[], MAX_WEAK_POINTS);
+        const contentRow = contentResult.data;
+        const cpItems = Array.isArray((contentRow?.checkpoints as { items?: unknown })?.items)
+          ? ((contentRow!.checkpoints as { items: CheckpointLite[] }).items ?? [])
+          : [];
+        const checkpointWeak = extractWeakFromCheckpoints(cpItems, MAX_WEAK_POINTS);
+        setWeakPoints(mergeWeakPoints([quizWeak, checkpointWeak], MAX_WEAK_POINTS));
+
+        // 🔁 عداد المستحقات — من الكروت المخزّنة + حالة SRS (حساب نقّي على الكلاينت).
+        const cards = readFlashcards(contentRow?.questions);
+        if (cards.length > 0) {
+          const srsState = readSrsState(contentRow?.srs);
+          setSrsDue(dueCount(cards.map((card) => cardKey(card.front)), srsState, new Date()));
+        } else {
+          setSrsDue(0);
+        }
       } catch {
         // التحليل ميزة إضافية — فشله صامت.
       }
@@ -122,10 +159,10 @@ export default function StudyNavigator({
         ]}
       />
 
-      {/* ── 📉 نقاط التحسين (P5) — أسئلة غلطت في آخر المحاولات ── */}
+      {/* ── 📉 نقاط التحسين (P5 + Checkpoints) — أسئلة غلطت في الاختبار أو أسئلة الأقسام ── */}
       {weakPoints.length > 0 && (
         <div className="rounded-2xl border border-[color-mix(in_srgb,var(--redpen)_35%,transparent)] bg-[color-mix(in_srgb,var(--redpen)_6%,transparent)] p-3.5 space-y-2">
-          <p className="eyebrow eyebrow-flush mb-0">نقاط تحسين من اختباراتك</p>
+          <p className="eyebrow eyebrow-flush mb-0">نقاط تحسين — من اختباراتك وأسئلة الأقسام</p>
           <ul className="space-y-1.5">
             {weakPoints.map((point, i) => (
               <li key={i} className="text-[11.5px] text-ink leading-relaxed flex gap-1.5">
@@ -139,6 +176,19 @@ export default function StudyNavigator({
             className="btn btn-quiet text-[11px] px-2.5 py-1.5 w-full"
           >
             راجعها في تاب التطبيق
+          </button>
+        </div>
+      )}
+
+      {/* ── 🔁 المراجعة المتباعدة (SRS) — عداد الكروت المستحقة النهاردة ── */}
+      {srsDue > 0 && (
+        <div className="rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3.5 space-y-2">
+          <p className="eyebrow eyebrow-flush mb-0">مراجعة متباعدة</p>
+          <p className="text-[12px] text-ink leading-relaxed">
+            عندك <span className="font-bold">{srsDue}</span> كارت مستحقين النهاردة.
+          </p>
+          <button onClick={() => setActiveTab("practice")} className="btn btn-marker text-xs px-3.5 py-2 w-full">
+            ابدأ المراجعة
           </button>
         </div>
       )}
