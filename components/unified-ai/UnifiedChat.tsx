@@ -119,6 +119,8 @@ export function UnifiedChat({
   ]);
   const [input, setInput] = useState(initialDraft ?? "");
   const [loading, setLoading] = useState(false);
+  // ⚡ البث الحقيقي — نص الرد وهو واصل لحظة بلحظة (delta) قبل رسالة نهائية.
+  const [streamText, setStreamText] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   useEffect(() => {
@@ -446,10 +448,108 @@ export function UnifiedChat({
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
 
+      // ⚡ البث الحقيقي — بدون مرفقات فقط (مسار السيرفر stream للشات النصي).
+      const wantsStreamHere = !attachment;
+      if (wantsStreamHere) formData.append("stream", "1");
+
+      type SuccessPayload = {
+        ok?: boolean;
+        error?: string;
+        answer?: string;
+        hasMore?: boolean;
+        creditsUsed?: number;
+        conversationId?: string;
+        artifacts?: AgentArtifact[];
+        actions?: { label: string; href: string; external?: boolean }[];
+        sourceTitle?: string;
+        metadata?: { balance?: number; persona?: string };
+      };
+
+      // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
+      const applySuccess = async (data: SuccessPayload) => {
+        if (typeof data?.conversationId === "string" && data.conversationId) {
+          setConversationId(data.conversationId);
+          loadConversations();
+        }
+        const assistantText = data?.answer || "Unified AI.";
+        // تحديث رصيد الكريدت من السيرفر (بعد التسوية) — وبثّ الحدث للعروض الأخرى
+        if (typeof data?.metadata?.balance === "number") {
+          setCreditBalance(data.metadata.balance);
+          notifyCreditsChanged(data.metadata.balance);
+        }
+        // ⚡ إجراءات من السيرفر (مثال: طلب امتحان مكتمل ⇒ رابط المولّد).
+        const replyActions = Array.isArray(data?.actions)
+          ? (data.actions as { label: string; href: string; external?: boolean }[])
+          : undefined;
+        // 🛠️ نتائج أدوات Magic Agent من السيرفر.
+        const replyArtifacts = Array.isArray(data?.artifacts)
+          ? (data.artifacts as AgentArtifact[])
+          : undefined;
+        setMessages((m) => [
+          ...m,
+          {
+            role: "assistant",
+            content: assistantText,
+            ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
+            ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
+            ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
+            ...(replyActions ? { actions: replyActions } : {}),
+            ...(replyArtifacts ? { artifacts: replyArtifacts } : {}),
+          },
+        ]);
+        removeAttachment();
+        void loadCreditUsage();
+        // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
+        if (data?.hasMore && typeof data.answer === "string" && data.answer) {
+          await runContinuation(formData, data.answer);
+        }
+      };
+
       const res = await fetch("/api/unified-ai", {
         method: "POST",
         body: formData,  // Use FormData instead of JSON
       });
+
+      // ⚡ NDJSON streaming — السيرفر رجّع بث بدل JSON (delta/reset/done).
+      const resContentType = res.headers.get("content-type") || "";
+      if (wantsStreamHere && resContentType.includes("ndjson")) {
+        setLoading(false);
+        const reader = res.body?.getReader();
+        let doneData: SuccessPayload | null = null;
+        if (reader) {
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done: rdDone } = await reader.read();
+            if (rdDone) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() ?? "";
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              let ev: (SuccessPayload & { type?: string; text?: string }) | null = null;
+              try { ev = JSON.parse(line); } catch { continue; }
+              if (ev?.type === "delta" && typeof ev.text === "string" && ev.text) {
+                setStreamText((prev) => (prev ?? "") + ev.text);
+              } else if (ev?.type === "reset") {
+                setStreamText("");
+              } else if (ev?.type === "done") {
+                doneData = ev;
+              }
+            }
+          }
+        }
+        setStreamText(null);
+        if (!doneData || !doneData.ok) {
+          setMessages((m) => [...m, {
+            role: "assistant",
+            content: (doneData?.error as string) || "حدث خطأ غير متوقع. جرّب تاني.",
+          }]);
+          return;
+        }
+        await applySuccess(doneData);
+        return;
+      }
 
       const data = await res.json().catch(() => ({}));
       setLoading(false);
@@ -547,44 +647,7 @@ export function UnifiedChat({
       }
 
       //                                         
-      if (typeof data?.conversationId === "string" && data.conversationId) {
-        setConversationId(data.conversationId);
-        loadConversations();
-      }
-
-       // Show assistant response
-       const assistantText = data?.answer || "Unified AI.";
-      // تحديث رصيد الكريدت من السيرفر (بعد التسوية) — وبثّ الحدث للعروض الأخرى
-      if (typeof data?.metadata?.balance === "number") {
-        setCreditBalance(data.metadata.balance);
-        notifyCreditsChanged(data.metadata.balance);
-      }
-      // ⚡ إجراءات من السيرفر (مثال: طلب امتحان مكتمل ⇒ رابط المولّد).
-      const replyActions = Array.isArray(data?.actions)
-        ? (data.actions as { label: string; href: string; external?: boolean }[])
-        : undefined;
-      // 🛠️ نتائج أدوات Magic Agent من السيرفر.
-      const replyArtifacts = Array.isArray(data?.artifacts)
-        ? (data.artifacts as AgentArtifact[])
-        : undefined;
-      setMessages((m) => [
-        ...m,
-        {
-          role: "assistant",
-          content: assistantText,
-          ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
-          ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
-          ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
-          ...(replyActions ? { actions: replyActions } : {}),
-          ...(replyArtifacts ? { artifacts: replyArtifacts } : {}),
-        },
-      ]);
-      removeAttachment();
-      void loadCreditUsage();
-      // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
-      if (data?.hasMore && typeof data.answer === "string" && data.answer) {
-        await runContinuation(formData, data.answer);
-      }
+      await applySuccess(data);
     } catch {
       setLoading(false);
       const supportPhone = getSupportPhone();
@@ -862,6 +925,13 @@ export function UnifiedChat({
           <div className="flex justify-end">
             <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-[var(--accent)] text-[var(--on-marker)] text-sm flex items-center gap-2">
               <LoaderCircle className="w-4 h-4 animate-spin" /> جارٍ التفكير…
+            </div>
+          </div>
+        )}
+        {streamText !== null && (
+          <div className="flex justify-start">
+            <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-[var(--card)] border border-rule text-sm leading-relaxed whitespace-pre-wrap break-words">
+              {streamText || <span className="inline-flex items-center gap-2 text-ink-soft"><LoaderCircle className="w-4 h-4 animate-spin" /> Magic بيكتب…</span>}
             </div>
           </div>
         )}

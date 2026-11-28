@@ -90,7 +90,8 @@ async function callGroqWithModel(
   system?: string,
   usage?: AiUsageContext,
   history?: UnifiedChatTurn[],
-  timeoutMs: number = 25000
+  timeoutMs: number = 25000,
+  onDelta?: (delta: string) => void
 ): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string; rateLimited?: boolean }> {
   const key = process.env.GROQ_API_KEY || "";
   if (!key) return { ok: false, error: "AI provider temporarily unavailable." };
@@ -183,6 +184,9 @@ async function callGroqWithModel(
     const messages = buildMessages(history);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        // ⚡ البث الحقيقي — لما onDelta موجود بنطلب stream من المزوّد ونوزّع
+        //    الدلتا لحظة وصولها. الـ fallback chain بيفضل non-streamed.
+        const streaming = typeof onDelta === "function";
         const res = await fetch(GROQ_URL, {
           method: "POST",
           headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -192,6 +196,7 @@ async function callGroqWithModel(
             temperature: 0.7,
             // 2048 بدل 1200 — المخططات (Mermaid) والردود الطويلة محتاجة مساحة
             max_tokens: 2048,
+            ...(streaming ? { stream: true, stream_options: { include_usage: true } } : {}),
           }),
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -217,6 +222,61 @@ async function callGroqWithModel(
               : "AI provider temporarily unavailable. Please try again.",
             rateLimited: res.status === 429,
           };
+        }
+        if (streaming) {
+          // ⚡ SSE parsing — الأسطر بصيغة «data: {...}» وتقفيل «[DONE]».
+          //    الدلتا بتتبعت للـ callback، والنص الكامل بيتجمّع للرد النهائي،
+          //    والـ usage بيجي في آخر chunk (include_usage).
+          const reader = res.body?.getReader();
+          if (!reader) {
+            await recordAttempt("failed_no_response", undefined, "groq", groqModel);
+            return { ok: false, error: "AI request failed. Please try again." };
+          }
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let content = "";
+          let finishReason = "";
+          let tokens: { prompt?: number; completion?: number } | undefined;
+          let done = false;
+          while (!done) {
+            const { value, done: rdDone } = await reader.read();
+            if (rdDone) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+              const payload = trimmed.slice(5).trim();
+              if (payload === "[DONE]") { done = true; break; }
+              let chunk: {
+                choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[];
+                usage?: { prompt_tokens?: number; completion_tokens?: number };
+              } | null = null;
+              try {
+                chunk = JSON.parse(payload);
+              } catch {
+                continue; // chunk ناقص/مش UTF-8 كامل — بنستنى الجزء الجاي
+              }
+              const deltaText = chunk?.choices?.[0]?.delta?.content;
+              if (typeof deltaText === "string" && deltaText.length > 0) {
+                content += deltaText;
+                try { onDelta(deltaText); } catch { /* callback العميل مافيهوش تأثير على المزوّد */ }
+              }
+              const fr = chunk?.choices?.[0]?.finish_reason;
+              if (typeof fr === "string" && fr) finishReason = fr;
+              if (chunk?.usage) {
+                tokens = { prompt: chunk.usage.prompt_tokens, completion: chunk.usage.completion_tokens };
+              }
+            }
+          }
+          await reader.cancel().catch(() => {});
+          if (!content.trim()) {
+            await recordAttempt("failed_after_response", undefined, "groq", groqModel);
+            return { ok: false, error: "AI returned an empty response. Please try again." };
+          }
+          await recordAttempt("completed", tokens, "groq", groqModel);
+          return { ok: true, content, model: groqModel, finishReason: finishReason || undefined };
         }
         const data = await res.json().catch(() => null);
         const content = data?.choices?.[0]?.message?.content;
@@ -523,7 +583,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     let providerResult: Extract<ProviderAttempt, { ok: true }> | null = null;
     let lastFailure = "";
     {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history);
+      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta);
       if (primary.ok) providerResult = primary;
       else lastFailure = primary.error;
     }
