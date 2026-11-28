@@ -33,6 +33,7 @@ import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
 import CheckpointCard from "../practice/CheckpointCard";
 import AskSelection from "../tools/AskSelection";
 import CompareCard from "../tools/CompareCard";
+import LessonPrintExport from "@/components/lesson/LessonPrintExport";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
 import { useLessonStudio } from "../LessonStudioProvider";
 
@@ -917,7 +918,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
 
   return (
     <div dir="rtl">
-      <div className="flex justify-end mb-1 gap-1.5">
+      <div className="flex justify-end mb-1 gap-1.5 flex-wrap items-center">
+        <LessonPrintExport
+          title={topic}
+          subject={subject}
+          sourceLabel={sourceLabel}
+          explanation={displayText}
+          explanationCited={displayCited}
+          summary={summaries?.[activeSummaryKind] ?? null}
+          summaryLabel={summaries?.[activeSummaryKind] ? SUMMARY_KIND_LABELS[activeSummaryKind] : null}
+        />
         <NotesSplitToggle
           className="btn btn-quiet text-xs px-2.5 py-1.5"
           label="🖥️ نوت جانبية — تقسيم الشاشة"
