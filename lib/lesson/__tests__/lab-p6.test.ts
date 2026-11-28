@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLabKind,
   isLabVerdict,
   parseLabPlan,
   parseLabVerdict,
@@ -65,6 +66,7 @@ describe("parseLabVerdict", () => {
 
 const session = (id: string): LabSession => ({
   id,
+  kind: "problem",
   problem: "أثبت أن f متصلة عند x=2",
   understanding: "u",
   steps: [
@@ -97,6 +99,53 @@ describe("readLabs / upsertLabSession", () => {
 });
 
 /* ═════════════════ isQuantitativeSubject ═════════════════ */
+
+describe("LabKind — المسائل التحليلية", () => {
+  it("isLabKind يقبل النوعين فقط", () => {
+    expect(isLabKind("problem")).toBe(true);
+    expect(isLabKind("analytical")).toBe(true);
+    expect(isLabKind("quiz")).toBe(false);
+    expect(isLabKind(null)).toBe(false);
+    expect(isLabKind(undefined)).toBe(false);
+  });
+
+  it("جلسة kind=analytical بتتقرا زي ما هي", () => {
+    const raw = [
+      {
+        id: "lab-a",
+        kind: "analytical",
+        problem: "حلّل حالة شركة زيادة المبيعات",
+        steps: [{ title: "تحديد المشكلة", guidance: "حدد جوهر المشكلة من الحالة" }],
+      },
+    ];
+    const labs = readLabs(raw);
+    expect(labs).toHaveLength(1);
+    expect(labs[0].kind).toBe("analytical");
+  });
+
+  it("الجلسات القديمة بدون kind تتفسر problem (توافق خلفي)", () => {
+    const raw = [
+      {
+        id: "lab-old",
+        problem: "احسب ناتج المعادلة",
+        steps: [{ title: "طرف", guidance: "رحّب الحدود" }],
+      },
+    ];
+    expect(readLabs(raw)[0].kind).toBe("problem");
+  });
+
+  it("kind غير صالح في المخزّن ⇒ problem", () => {
+    const raw = [
+      {
+        id: "lab-bad",
+        kind: "weird",
+        problem: "س",
+        steps: [{ title: "ط", guidance: "ت" }],
+      },
+    ];
+    expect(readLabs(raw)[0].kind).toBe("problem");
+  });
+});
 
 describe("isQuantitativeSubject", () => {
   it("بيعرف المواد الحسابية عربي وإنجليزي", () => {

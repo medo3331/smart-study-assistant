@@ -34,6 +34,8 @@ import {
   readLabs,
   readLatestLab,
   upsertLabSession,
+  isLabKind,
+  type LabKind,
   type LabSession,
 } from "@/lib/lesson/lab";
 import { subjectMatches } from "@/lib/academics/subject-match";
@@ -1539,27 +1541,33 @@ export async function POST(req: Request) {
         .maybeSingle();
       const storedLabs = labRow?.labs ?? null;
 
-      /* خطة جديدة: تقسيم المسألة لخطوات (توجيه من غير إجابات نهائية). */
+      /* خطة جديدة: تقسيم المسألة لخطوات (توجيه من غير إجابات نهائية).
+         النوع: problem = حسابية/برمجية (خطوات حل) · analytical = تحليلية/مقالية (خطوات تحليل وتقييم). */
       if (labMode === "plan") {
         const limited = await checkRateLimit(`lesson-content-lab:${user.id}`, 15, 60_000, "message");
         if (limited) return limited;
 
         const problem = typeof body.problem === "string" ? clampText(body.problem, MAX_LAB_PROBLEM_CHARS).trim() : "";
         if (!problem) return badRequest("اكتب المسألة الأول.", "NO_PROBLEM");
+        const labKind: LabKind = isLabKind(body.kind) ? body.kind : "problem";
+
+        const planPrompt =
+          labKind === "analytical"
+            ? `المسألة التحليلية دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
+              `المطلوب: **خطوات تحليل** لحالة/سؤال مقالي — مش الإجابة النهائية. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              `{ "understanding": "فهم الحالة/السؤال في سطرين — إيه المعطيات والمطلوب تحليله", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يحلل إيه في الخطوة دي (أدلة، أطر، أبعاد، وجهة نظر) — من غير ما تحلله له" }] } ` +
+              `— من ٣ لـ ٦ خطوات (مثل: تحديد المشكلة، جمع الأدلة من الحالة، تطبيق الأطر النظرية، تحليل الأبعاد، تقييم البدائل، صياغة التوصية)، بالعربي والمصطلحات بالإنجليزية.`
+            : `المسألة دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
+              `المطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              `{ "understanding": "فهم المسألة في سطرين — إيه المعطيات والمطلوب", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يعمل إيه في الخطوة دي — من غير ما تحلها له" }] } ` +
+              `— من ٣ لـ ٦ خطوات مرتّبة، بالعربي والمصطلحات والمعادلات بالإنجليزية.`;
 
         let completion;
         try {
           completion = await aiRouter.completeChat("chat", {
             messages: [
               { role: "system", content: SYSTEM_PROMPT },
-              {
-                role: "user",
-                content:
-                  `المسألة دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
-                  `المطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
-                  `{ "understanding": "فهم المسألة في سطرين — إيه المعطيات والمطلوب", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يعمل إيه في الخطوة دي — من غير ما تحلها له" }] } ` +
-                  `— من ٣ لـ ٦ خطوات مرتّبة، بالعربي والمصطلحات والمعادلات بالإنجليزية.`,
-              },
+              { role: "user", content: planPrompt },
             ],
             temperature: 0.3,
             maxTokens: 1800,
@@ -1595,6 +1603,7 @@ export async function POST(req: Request) {
         const now = new Date().toISOString();
         const session: LabSession = {
           id: `lab-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+          kind: labKind,
           problem,
           understanding: plan.understanding,
           steps: plan.steps,
@@ -1641,7 +1650,9 @@ export async function POST(req: Request) {
                 `المسألة: ${session.problem}\nفهم المسألة: ${session.understanding}\n\n` +
                 `الخطوة (${stepIndex + 1} من ${session.steps.length}): ${step.title}\nتوجيه الخطوة: ${step.guidance}\n\n` +
                 `محاولة الطالب:\n${attempt}\n\n` +
-                `قيّم المحاولة **توجيهيًا** (مش بحلها له). ارجع JSON فقط بالشكل ده:\n` +
+                (session.kind === "analytical"
+                  ? `قيّم المحاولة **توجيهيًا** لتحليل مقالي (مش بحلّه له): عمق التحليل، قوة الأدلة من الحالة، سلامة تطبيق الأطر النظرية، ووضوح الحجة. ارجع JSON فقط بالشكل ده:\n`
+                  : `قيّم المحاولة **توجيهيًا** (مش بحلها له). ارجع JSON فقط بالشكل ده:\n`) +
                 `{ "verdict": "correct" | "partial" | "wrong", "feedback": "فيدباك محدد: إيه الصح، وإيه الناقص، وإيه الخطوة الجاية — بالعربي والمصطلحات بالإنجليزية" }`,
             },
           ],

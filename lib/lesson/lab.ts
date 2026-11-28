@@ -23,6 +23,20 @@ export const MAX_STORED_LABS = 3;
 
 export type LabVerdict = "correct" | "partial" | "wrong";
 
+/** نوع المسألة: problem = حسابية/برمجية (خطوات حل) · analytical = تحليلية/مقالية (خطوات تقييم). */
+export type LabKind = "problem" | "analytical";
+
+export const LAB_KINDS: LabKind[] = ["problem", "analytical"];
+
+export const LAB_KIND_LABELS: Record<LabKind, string> = {
+  problem: "مسألة حسابية/برمجية",
+  analytical: "مسألة تحليلية",
+};
+
+export function isLabKind(value: unknown): value is LabKind {
+  return value === "problem" || value === "analytical";
+}
+
 export type LabStep = { title: string; guidance: string };
 
 export type LabAttempt = {
@@ -35,6 +49,8 @@ export type LabAttempt = {
 
 export type LabSession = {
   id: string;
+  /** نوع المسألة — الجلسات القديمة (قبل النوع) بتتفسر problem. */
+  kind: LabKind;
   problem: string;
   understanding: string;
   steps: LabStep[];
@@ -128,6 +144,7 @@ function validSession(item: unknown): LabSession | null {
   }
   return {
     id: typeof record.id === "string" && record.id ? record.id.slice(0, 64) : "",
+    kind: isLabKind(record.kind) ? record.kind : "problem",
     problem: problem.slice(0, MAX_LAB_PROBLEM_CHARS),
     understanding: typeof record.understanding === "string" ? record.understanding.slice(0, MAX_LAB_UNDERSTANDING_CHARS) : "",
     steps,
