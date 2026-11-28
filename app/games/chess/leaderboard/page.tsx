@@ -6,7 +6,7 @@ import { PageShell } from "@/app/dashboard/components/PageShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import { status, findKing, type GameState } from "@/lib/games/chess/engine";
 import {
-  TIME_CONTROLS, CATEGORY_NAMES, formatClock, remainingMs,
+  TIME_CONTROLS, CATEGORY_NAMES, formatClock, remainingMs, rankFor,
   type ChessCategory, type ChessGameRow,
 } from "@/lib/games/chess/online";
 import { BOARD_THEMES, boardThemeById, loadSettings } from "@/lib/games/chess/boards";
@@ -30,10 +30,16 @@ type LiveRow = {
   rated: boolean; white_name: string | null; black_name: string | null; started_at: string;
 };
 
+type WeeklyRow = {
+  rank: number; user_id: string; display_name: string | null; handle: string | null;
+  code: string | null; points: number; wins: number; games: number;
+};
+
 export default function ChessLeaderboardPage() {
   const { supabase, session } = useAuthUser();
   const [category, setCategory] = useState<ChessCategory>("blitz");
   const [top, setTop] = useState<TopRow[] | null>(null);
+  const [weekly, setWeekly] = useState<WeeklyRow[] | null>(null);
   const [live, setLive] = useState<LiveRow[] | null>(null);
   const [spectating, setSpectating] = useState<ChessGameRow | null>(null);
   const [spectateNames, setSpectateNames] = useState<{ white: string; black: string } | null>(null);
@@ -52,6 +58,14 @@ export default function ChessLeaderboardPage() {
   }, [supabase]);
 
   useEffect(() => { void loadTop(category); }, [category, loadTop]);
+
+  const loadWeekly = useCallback(async (c: ChessCategory) => {
+    const { data, error } = await supabase.rpc("chess_top_weekly", { p_category: c });
+    if (error) { setNote(error.message); return; }
+    setWeekly((data ?? []) as WeeklyRow[]);
+  }, [supabase]);
+
+  useEffect(() => { void loadWeekly(category); }, [category, loadWeekly]);
   useEffect(() => {
     void loadLive();
     const id = window.setInterval(() => void loadLive(), 5000);
@@ -78,6 +92,7 @@ export default function ChessLeaderboardPage() {
       lede="أقوى ٢٠ لاعب في كل فئة وقت + المباريات الشغالة دلوقتي للمشاهدة."
       action={
         <>
+          <Link className="btn btn-quiet text-sm" href="/games/chess/tournaments">⚔️ بطولات</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess/online">🌍 العب أونلاين</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess">♟️ رجوع</Link>
         </>
@@ -179,7 +194,12 @@ export default function ChessLeaderboardPage() {
                 </span>
                 <span className="text-xl">{r.rank === 1 ? "👑" : r.rank <= 3 ? "🏅" : "♟️"}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold">{r.display_name ?? "لاعب"}</p>
+                  <p className="truncate text-sm font-bold">
+                    {r.display_name ?? "لاعب"}
+                    <span className="ml-2 text-xs" style={{ color: rankFor(r.rating).color }}>
+                      {rankFor(r.rating).emoji} {rankFor(r.rating).name}
+                    </span>
+                  </p>
                   {r.handle && <p className="truncate text-xs text-ink-soft">@{r.handle}</p>}
                 </div>
                 <span className="mono text-sm font-bold text-marker">{r.rating}</span>
@@ -188,6 +208,30 @@ export default function ChessLeaderboardPage() {
           </ol>
         )}
         <p className="text-xs text-ink-soft">الترتيب بـ Rating لكل فئة وقت — {session.status === "ready" ? "إلعب مباريات مرتبة عشان تدخل القايمة" : "سجّل الدخول وابدأ تنافس"}.</p>
+      </section>
+
+      {/* أسبوعي — نقاط آخر ٧ أيام */}
+      <section className="sheet-card space-y-3 p-5">
+        <h2 className="h3">🔥 متصدرون الأسبوع (٧ أيام)</h2>
+        <p className="text-xs text-ink-soft">نقاط: فوز 3 · تعادل 1 — في {CATEGORY_NAMES[category]}</p>
+        {weekly === null ? (
+          <p className="text-sm text-ink-soft">جاري التحميل…</p>
+        ) : weekly.length === 0 ? (
+          <p className="text-sm text-ink-soft">لسه مفيش مباريات مرتبة الأسبوع ده في {CATEGORY_NAMES[category]}.</p>
+        ) : (
+          <ol className="divide-y">
+            {weekly.map((w) => (
+              <li key={w.user_id} className="flex items-center gap-3 py-2.5">
+                <span className={`mono w-7 text-center text-sm font-bold ${w.rank === 1 ? "text-yellow-500" : w.rank === 2 ? "text-zinc-400" : w.rank === 3 ? "text-amber-600" : "text-ink-soft"}`}>{w.rank}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold">{w.display_name ?? "لاعب"}</p>
+                  <p className="text-xs text-ink-soft">{w.games} مباراة</p>
+                </div>
+                <span className="mono text-sm font-bold text-marker">{w.points} نقطة</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </section>
     </PageShell>
   );

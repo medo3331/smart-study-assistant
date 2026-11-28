@@ -9,7 +9,7 @@ import {
   type GameState, type Piece,
 } from "@/lib/games/chess/engine";
 import {
-  TIME_CONTROLS, CATEGORY_NAMES, formatClock, remainingMs,
+  TIME_CONTROLS, CATEGORY_NAMES, formatClock, remainingMs, rankFor,
   type ChessCategory, type ChessGameRow, type ChessRatingsRow, type TimeControl,
 } from "@/lib/games/chess/online";
 import {
@@ -454,7 +454,13 @@ export default function ChessOnlinePage() {
                 🏆 مباراة مرتبة — بتأثر على الـ Rating
               </label>
               <p className="text-xs text-ink-soft">
-                Rating الحالي: {ratingFor(tc.category) ?? "—"} · فوز {myRatings?.wins ?? 0} · خسارة {myRatings?.losses ?? 0} · تعادل {myRatings?.draws ?? 0}
+                Rating الحالي: {ratingFor(tc.category) ?? "—"}
+                {ratingFor(tc.category) !== null && (
+                  <span className="ml-1 font-bold" style={{ color: rankFor(ratingFor(tc.category)!).color }}>
+                    · {rankFor(ratingFor(tc.category)!).emoji} {rankFor(ratingFor(tc.category)!).name}
+                  </span>
+                )}
+                {" "}· فوز {myRatings?.wins ?? 0} · خسارة {myRatings?.losses ?? 0} · تعادل {myRatings?.draws ?? 0}
               </p>
               {tab === "quick" ? (
                 <button

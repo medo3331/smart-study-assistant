@@ -87,3 +87,33 @@ export function remainingMs(game: ChessGameRow, now: number): { white: number; b
     black: Math.max(0, (mover === "b" ? game.black_ms - elapsed : game.black_ms)),
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* الألقاب — Bronze → Magic Legend (Phase 4)                           */
+/* ------------------------------------------------------------------ */
+
+export type ChessRank = {
+  id: string;
+  name: string;
+  emoji: string;
+  min: number;
+  max: number;
+  color: string;
+};
+
+/** ألقاب الـ Rating — كل فئة وقت بتاخد لقبها من نفس العتبات (نفس روح chess.com) */
+export const CHESS_RANKS: readonly ChessRank[] = [
+  { id: "bronze", name: "برونز", emoji: "🥉", min: 100, max: 1149, color: "#b45309" },
+  { id: "silver", name: "فضي", emoji: "🥈", min: 1150, max: 1349, color: "#64748b" },
+  { id: "gold", name: "ذهبي", emoji: "🥇", min: 1350, max: 1549, color: "#d97706" },
+  { id: "platinum", name: "بلاتيني", emoji: "💠", min: 1550, max: 1749, color: "#0891b2" },
+  { id: "diamond", name: "ماسي", emoji: "💎", min: 1750, max: 1949, color: "#2563eb" },
+  { id: "master", name: "ماستر", emoji: "🎖️", min: 1950, max: 2199, color: "#7c3aed" },
+  { id: "grandmaster", name: "جراندماستر", emoji: "♟️", min: 2200, max: 2399, color: "#dc2626" },
+  { id: "legend", name: "ماجيك ليجند", emoji: "👑", min: 2400, max: 99999, color: "#eab308" },
+];
+
+/** لقب الـ Rating — أقل من 100 بيرجع برونز */
+export function rankFor(rating: number): ChessRank {
+  return CHESS_RANKS.find((r) => rating >= r.min && rating <= r.max) ?? CHESS_RANKS[0];
+}
