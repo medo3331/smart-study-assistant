@@ -11,7 +11,8 @@ import {
 import { AI_LEVELS, AI_PERSONALITIES, chooseAiMove, type Difficulty, type Personality } from "@/lib/games/chess/ai";
 import {
   BOARD_THEMES, PIECE_SETS, boardThemeById, glyphFor, pieceStyleFor,
-  loadSettings, saveSettings, DEFAULT_SETTINGS, type ChessSettings,
+  loadSettings, saveSettings, DEFAULT_SETTINGS, CHESS_SHOP,
+  type ChessSettings, type ChessShopItem, type PieceSet,
 } from "@/lib/games/chess/boards";
 import { playSound } from "@/lib/games/chess/sounds";
 import BoardView, { type BoardLastMove } from "@/app/games/chess/BoardView";
@@ -75,6 +76,7 @@ export default function ChessPage() {
   }, []);
   const theme = boardThemeById(settings.theme);
   const personalityInfo = AI_PERSONALITIES.find((p) => p.id === personality) ?? AI_PERSONALITIES[0];
+  const userId = session.status === "ready" ? session.user.id : null;
 
   const [thinking, setThinking] = useState(false);
   const [note, setNote] = useState("");
@@ -114,6 +116,34 @@ export default function ChessPage() {
 
   /** رسالة المدرب — بتتحدث مع الأحداث المهمة */
   const say = useCallback((text: string, mood: CoachMood = "normal") => setCoach({ text, mood }), []);
+
+  // 🛍️ متجر الشطرنج — عناصر premium بالـ Coins (نفس اقتصاد المتجر الموحد)
+  const [ownedCosmetics, setOwnedCosmetics] = useState<ReadonlySet<string>>(new Set());
+  const [shopBusy, setShopBusy] = useState<string | null>(null);
+  const [coinBalance, setCoinBalance] = useState<number | null>(null);
+  const refreshCosmetics = useCallback(async () => {
+    if (!supabase || !userId) return;
+    const ids = CHESS_SHOP.map((i) => i.productId);
+    const [invRes, balRes] = await Promise.all([
+      supabase.from("coin_inventory").select("item_id").eq("user_id", userId).in("item_id", ids),
+      supabase.rpc("coin_balance"),
+    ]);
+    setOwnedCosmetics(new Set(((invRes.data ?? []) as { item_id: string }[]).map((r) => r.item_id)));
+    if (!balRes.error) setCoinBalance(typeof balRes.data === "number" ? balRes.data : Number(balRes.data) || null);
+  }, [supabase, userId]);
+  useEffect(() => { void refreshCosmetics(); }, [refreshCosmetics]);
+
+  const buyCosmetic = useCallback(async (item: ChessShopItem) => {
+    if (!supabase || !userId || shopBusy) return;
+    setShopBusy(item.productId);
+    const { error } = await supabase.rpc("purchase_item", { p_item_id: item.productId });
+    setShopBusy(null);
+    if (error) { setNote(error.message); return; }
+    await refreshCosmetics();
+    if (item.kind === "board") updateSettings({ theme: item.targetId });
+    else updateSettings({ pieceSet: item.targetId as PieceSet });
+    say(`${item.name} بقت معاك! 🎉 اتفضل استخدمها`, "happy");
+  }, [supabase, userId, shopBusy, refreshCosmetics, updateSettings, say]);
 
   // تسجيل النتيجة مرة واحدة عند النهاية — السيرفر بيحسب المكافآت + حفظ المباراة في «مبارياتي»
   const finish = useCallback(async (finalState: GameState, playerWon: boolean) => {
@@ -415,9 +445,16 @@ export default function ChessPage() {
                 <select
                   className="input mt-1 w-full text-xs"
                   value={settings.theme}
-                  onChange={(e) => updateSettings({ theme: e.target.value })}
+                  onChange={(e) => {
+                    const t = boardThemeById(e.target.value);
+                    if (t.premium && !ownedCosmetics.has(`chess.board.${t.id}`)) {
+                      setNote(`الرقعة دي من متجر الشطرنج — اشتريها بالـ Coins الأول 🛍️ (${CHESS_SHOP.find((i) => i.targetId === t.id)?.price ?? "—"} 🪙)`);
+                      return;
+                    }
+                    updateSettings({ theme: t.id });
+                  }}
                 >
-                  {BOARD_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  {BOARD_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}{t.premium && !ownedCosmetics.has(`chess.board.${t.id}`) ? " 🔒" : ""}</option>)}
                 </select>
               </label>
               <label className="block">
@@ -425,9 +462,16 @@ export default function ChessPage() {
                 <select
                   className="input mt-1 w-full text-xs"
                   value={settings.pieceSet}
-                  onChange={(e) => updateSettings({ pieceSet: e.target.value as ChessSettings["pieceSet"] })}
+                  onChange={(e) => {
+                    const s = PIECE_SETS.find((x) => x.id === e.target.value);
+                    if (s?.premium && !ownedCosmetics.has(`chess.set.${s.id}`)) {
+                      setNote(`الطقم ده من متجر الشطرنج — اشتريه بالـ Coins الأول 🛍️ (${CHESS_SHOP.find((i) => i.targetId === s.id)?.price ?? "—"} 🪙)`);
+                      return;
+                    }
+                    updateSettings({ pieceSet: e.target.value as ChessSettings["pieceSet"] });
+                  }}
                 >
-                  {PIECE_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  {PIECE_SETS.map((s) => <option key={s.id} value={s.id}>{s.name}{s.premium && !ownedCosmetics.has(`chess.set.${s.id}`) ? " 🔒" : ""}</option>)}
                 </select>
               </label>
               <div className="space-y-1.5">
@@ -447,6 +491,47 @@ export default function ChessPage() {
               <button className="btn btn-quiet w-full text-xs" onClick={() => updateSettings({ flipped: !settings.flipped })}>
                 🔄 قلب الرقعة
               </button>
+            </div>
+          </details>
+
+          {/* 🛍️ متجر الشطرنج — عناصر premium بالـ Magic Coins */}
+          <details className="sheet-card p-4">
+            <summary className="cursor-pointer list-none text-sm font-bold text-ink-soft">
+              🛍️ متجر الشطرنج {coinBalance !== null && <span className="mono text-xs text-marker">· {coinBalance} 🪙</span>}
+            </summary>
+            <p className="mt-2 text-xs text-ink-soft">شرا واحد = ملكية دائمة — بتتظبط من نفس رصيد Magic Coins بتاعك.</p>
+            <div className="mt-3 space-y-2">
+              {CHESS_SHOP.map((item) => {
+                const isOwned = ownedCosmetics.has(item.productId);
+                return (
+                  <div key={item.productId} className="flex items-center justify-between gap-2 rounded-xl border border-black/10 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold">{item.name}</p>
+                      <p className="text-xs text-ink-soft">{item.price} 🪙 · {item.rarity === "legendary" ? "أسطوري" : item.rarity === "epic" ? "أيبك" : "نادر"}</p>
+                    </div>
+                    {isOwned ? (
+                      <button
+                        className="btn btn-quiet shrink-0 text-xs"
+                        onClick={() => {
+                          if (item.kind === "board") updateSettings({ theme: item.targetId });
+                          else updateSettings({ pieceSet: item.targetId as PieceSet });
+                          say(`${item.name} اتشغّلت! 🎉`, "happy");
+                        }}
+                      >
+                        استخدمها
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-marker shrink-0 text-xs"
+                        disabled={shopBusy === item.productId || session.status !== "ready"}
+                        onClick={() => void buyCosmetic(item)}
+                      >
+                        {shopBusy === item.productId ? "…" : "اشتري"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </details>
         </aside>

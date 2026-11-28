@@ -26,6 +26,7 @@ const REVIEW_KEY = "magic-chess-review";
 type ReviewPayload = { moves: { from: number; to: number; promo?: string | null }[] };
 
 const CLASS_STYLE: Record<MoveClass, string> = {
+  brilliant: "bg-fuchsia-500/15 text-fuchsia-600",
   best: "bg-emerald-500/15 text-emerald-600",
   good: "bg-ink/5 text-ink",
   inaccuracy: "bg-yellow-500/15 text-yellow-600",
@@ -133,12 +134,22 @@ export default function ChessReviewPage() {
             <div className="sheet-card p-4">
               <p className="text-xs text-ink-soft">دقتك (الأبيض)</p>
               <p className="mono text-3xl font-bold text-marker">{accuracyW}%</p>
-              <p className="text-xs text-ink-soft">⭐ {reviews.filter((r) => r.side === "w" && r.cls === "best").length} نقلة أفضل</p>
+              <p className="text-xs text-ink-soft">
+                ⭐ {reviews.filter((r) => r.side === "w" && r.cls === "best").length} نقلة أفضل
+                {reviews.some((r) => r.side === "w" && r.cls === "brilliant") && (
+                  <> · 🤯 {reviews.filter((r) => r.side === "w" && r.cls === "brilliant").length} أسطورية</>
+                )}
+              </p>
             </div>
             <div className="sheet-card p-4">
               <p className="text-xs text-ink-soft">دقة الخصم (الأسود)</p>
               <p className="mono text-3xl font-bold">{accuracyB}%</p>
-              <p className="text-xs text-ink-soft">⭐ {reviews.filter((r) => r.side === "b" && r.cls === "best").length} نقلة أفضل</p>
+              <p className="text-xs text-ink-soft">
+                ⭐ {reviews.filter((r) => r.side === "b" && r.cls === "best").length} نقلة أفضل
+                {reviews.some((r) => r.side === "b" && r.cls === "brilliant") && (
+                  <> · 🤯 {reviews.filter((r) => r.side === "b" && r.cls === "brilliant").length} أسطورية</>
+                )}
+              </p>
             </div>
           </section>
 

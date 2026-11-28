@@ -11,14 +11,15 @@
  * pure — بدون React. (Stockfish WASM كمحرك أعمق — مرحلة جاية).
  */
 import {
-  legalMoves, makeMove, status, sqName, isAttacked,
+  legalMoves, makeMove, status, sqName, isAttacked, PIECE_VALUES,
   type GameState, type Move, type PieceType,
 } from "./engine";
 import { bestMove } from "./ai";
 
-export type MoveClass = "best" | "good" | "inaccuracy" | "mistake" | "blunder";
+export type MoveClass = "brilliant" | "best" | "good" | "inaccuracy" | "mistake" | "blunder";
 
 export const CLASS_LABEL: Record<MoveClass, string> = {
+  brilliant: "نقلة أسطورية",
   best: "أفضل نقلة",
   good: "كويسة",
   inaccuracy: "غير دقيقة",
@@ -27,6 +28,7 @@ export const CLASS_LABEL: Record<MoveClass, string> = {
 };
 
 export const CLASS_EMOJI: Record<MoveClass, string> = {
+  brilliant: "🤯",
   best: "⭐",
   good: "✅",
   inaccuracy: "🟡",
@@ -85,7 +87,9 @@ function explain(
 
   const parts: string[] = [];
 
-  if (cls === "best") {
+  if (cls === "brilliant") {
+    parts.push("نقلة أسطورية! 🤯 ضحّيت بقطعة قيمة ولو الخصم أكلها هيتصعّد الوضع لصالحك — شجاعة محسوبة!");
+  } else if (cls === "best") {
     parts.push("أحسن نقلة في الموقف 👏 كمّل كده!");
   } else {
     // كان في مات فات؟
@@ -155,12 +159,35 @@ export function analyzeOne(
   const bestValue = best ? best.value : 0;
   const actualValue = evalAfterMove(makeMove(state, move), REVIEW_DEPTH - 1);
 
+  // لو النقلة اللي اتلعبت هي نفسها أحسن نقلة عند المحرك — الخسارة صفر
+  // (مقارنة القيم بين عمقين مختلفين بتضخّم الخسارة زور، وبتكسر التضحيات
+  // اللي شكلها خسارة مادة على عمق ضحل بس هي الأقوى فعلًا)
+  const isEngineBest = Boolean(best
+    && best.move.from === move.from && best.move.to === move.to
+    && (best.move.promo ?? null) === (move.promo ?? null));
+
   // الخسارة من منظور اللاعب اللي عليه الدور
   const maximizing = side === "w";
-  const loss = Math.max(0, Math.round(maximizing ? bestValue - actualValue : actualValue - bestValue));
-  const cls = classify(loss);
+  const loss = isEngineBest ? 0
+    : Math.max(0, Math.round(maximizing ? bestValue - actualValue : actualValue - bestValue));
+  let cls = classify(loss);
   const next = makeMove(state, move);
   const victim = state.board[move.to];
+
+  // 🤯 النقلة الأسطورية: تضحية بمادة (قطعة قيمة تنزل مربع معروض للأكل
+  // من غير مقابل فوري). التضحية شكلها خسارة على العمق الضحل — فبنأكد
+  // ببحث أعمق (للتضحيات بس) إنها فعلًا أحسن نقلة قبل ما نسميها أسطورية.
+  const movedVal = moved ? PIECE_VALUES[moved.t] : 0;
+  const victimVal = victim ? PIECE_VALUES[victim.t] : 0;
+  const sacrificed = movedVal >= 300 && victimVal < movedVal
+    && isAttacked(next.board, move.to, side === "w" ? "b" : "w");
+  if (sacrificed) {
+    const deep = bestMove(state, REVIEW_DEPTH + 1);
+    const deepSame = Boolean(deep
+      && deep.move.from === move.from && deep.move.to === move.to
+      && (deep.move.promo ?? null) === (move.promo ?? null));
+    if (deepSame) cls = "brilliant";
+  }
 
   const san = `${moved ? AR_PIECE[moved.t] : ""} ${sqName(move.from)}${victim ? "×" : "–"}${sqName(move.to)}`;
   return {

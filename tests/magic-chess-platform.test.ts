@@ -67,8 +67,8 @@ describe("Magic Chess الرقع وأطقم القطع والإعدادات", ()
     expect(boardThemeById("not-exist").id).toBe(BOARD_THEMES[0].id);
   });
 
-  it("٣ أطقم قطع — المينيمال بيرموز مفرغة مختلفة عن الكلاسيك", () => {
-    expect(PIECE_SETS.map((s) => s.id)).toEqual(["classic", "minimal", "neon"]);
+  it("٤ أطقم قطع — المينيمال بيرموز مفرغة مختلفة عن الكلاسيك (الفرعوني premium من Phase 6)", () => {
+    expect(PIECE_SETS.map((s) => s.id)).toEqual(["classic", "minimal", "neon", "pharaoh"]);
     const g = initialGame();
     const queen = g.board.find((p) => p && p.t === "q")!;
     expect(glyphFor("classic", queen)).not.toBe(glyphFor("minimal", queen));
