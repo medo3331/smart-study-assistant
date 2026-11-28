@@ -123,6 +123,9 @@ type LessonStudioContextValue = {
   sendTutorPrompt: (text: string) => void;
   /** بعد ما الـ UnifiedChat يستهلك البرومبت — نفضّي سياق التحديد. */
   clearTutorSelection: () => void;
+  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح تاب التطبيق. */
+  examModeNonce: number;
+  requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
 };
@@ -374,6 +377,13 @@ export function LessonStudioProvider({
 
   const clearTutorSelection = useCallback(() => setTutorSelection(null), []);
 
+  // 🎓 وضع الامتحان — nonce بيرتفع مع كل طلب (PracticeLabTab بيرصده).
+  const [examModeNonce, setExamModeNonce] = useState(0);
+  const requestExamMode = useCallback(() => {
+    setExamModeNonce((n) => n + 1);
+    setActiveTabState("practice");
+  }, []);
+
   // ── Smart Resume — localStorage `lesson-resume:<dayId>` (عمود resume = P2) ──
   const [progress, setProgress] = useState<ResumeState>({ lastTab: null, lastSectionId: null, lastVideoId: null, updatedAt: null });
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -523,6 +533,8 @@ export function LessonStudioProvider({
       askTutorAbout,
       sendTutorPrompt,
       clearTutorSelection,
+      examModeNonce,
+      requestExamMode,
       tutorContext,
     }),
     [
@@ -531,7 +543,7 @@ export function LessonStudioProvider({
       openVideo, closeVideo, ensureVideoLoaded, dismissVideoCandidate, savedVideo, notebookOpen, pendingDraft, lastAppended,
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, progress, saveResume,
-      tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, tutorContext,
+      tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
     ]
   );
 

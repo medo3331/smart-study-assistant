@@ -48,7 +48,7 @@ export default function StudyNavigator({
 }: {
   planProgress: { completed: number; total: number } | null;
 }) {
-  const { lesson, outline, currentSectionId, setCurrentSectionId, setActiveTab, progress, savedVideo } = useLessonStudio();
+  const { lesson, outline, currentSectionId, setCurrentSectionId, setActiveTab, progress, savedVideo, requestExamMode, toggleNavigator } = useLessonStudio();
 
   const overallPercent =
     planProgress && planProgress.total > 0
@@ -394,6 +394,18 @@ export default function StudyNavigator({
           </ul>
         )}
       </div>
+
+      {/* ─── 🎓 وضع الامتحان — مراجعة امتحانية من المحتوى المخزّن ─── */}
+      <button
+        onClick={() => {
+          requestExamMode();
+          toggleNavigator();
+        }}
+        className="btn btn-quiet text-xs px-3.5 py-2 w-full"
+        title="ملخص مراجعة الامتحان + نقاط ضعفك + اختبار تجريبي (10 أسئلة) بمؤقت"
+      >
+        🎓 وضع الامتحان
+      </button>
 
       {/* ─── 🔖 الماركرات المحفوظة — أقسام ونقاط فيديو علّمها الطالب ─── */}
       {bookmarks.length > 0 && (
