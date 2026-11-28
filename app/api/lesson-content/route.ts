@@ -57,6 +57,12 @@ import {
   readSrsState,
   reviewCard,
 } from "@/lib/lesson/srs";
+import {
+  addBookmark,
+  readBookmarks,
+  removeBookmark,
+  type LessonBookmark,
+} from "@/lib/lesson/bookmarks";
 import { extractDocument, ExtractError } from "@/lib/extract-text";
 import { readFileUrl } from "@/lib/files/storage";
 import {
@@ -538,6 +544,9 @@ type LessonContentBody = {
   /* SRS */
   key?: unknown;
   known?: unknown;
+  /* Bookmarks */
+  bookmark?: unknown;
+  bookmarkId?: unknown;
 };
 
 function badRequest(message: string, code: string) {
@@ -566,7 +575,7 @@ export async function GET(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, source_material, checkpoints, srs, generated_at")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, checkpoints, srs, bookmarks, generated_at")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -619,6 +628,8 @@ export async function GET(req: Request) {
       // أسئلة الأقسام الاختيارية (checkpoints) + حالة المراجعة المتباعدة (SRS).
       checkpoints: readCheckpoints(row?.checkpoints),
       srs: readSrsState(row?.srs),
+      // 🔖 ماركرات الطالب (Bookmarks — أقسام + نقاط فيديو).
+      bookmarks: readBookmarks(row?.bookmarks),
       // توقيت آخر توليد — الكلاينت بيكتشف «الشرح قديم» لما المادة تتغير بعده.
       generatedAt: typeof row?.generated_at === "string" ? row.generated_at : null,
       // إصدارات الأوضاع الثلاثة (شرح عام/تلخيصي/تفصيلي) — لعرض الإصدارات السابقة.
@@ -785,7 +796,7 @@ export async function POST(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, checkpoints, srs")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, checkpoints, srs, bookmarks")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -1096,6 +1107,68 @@ export async function POST(req: Request) {
         );
       }
       return NextResponse.json({ ok: true, srs: next });
+    }
+
+    /* ── 🔖 Bookmarks — إضافة/حذف ماركر قسم/نقطة فيديو ── */
+    if (body.action === "add_bookmark") {
+      const limited = await checkRateLimit(`lesson-content-bookmark:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const input = body.bookmark && typeof body.bookmark === "object" && !Array.isArray(body.bookmark)
+        ? (body.bookmark as Record<string, unknown>)
+        : null;
+      const sectionId = typeof input?.sectionId === "string" ? clampText(input.sectionId, 120).trim() : "";
+      const heading = typeof input?.heading === "string" ? clampText(input.heading, 200).trim() : "";
+      if (!sectionId || !heading) return badRequest("بيانات الماركر ناقصة (لازم قسم وعنوان).", "BAD_BOOKMARK");
+      const videoT =
+        typeof input?.videoT === "number" && Number.isFinite(input.videoT) && input.videoT >= 0
+          ? Math.floor(input.videoT)
+          : null;
+
+      const existing = readBookmarks(row?.bookmarks);
+      const { items, item } = addBookmark(existing, { kind: "section", sectionId, heading, videoT });
+      if (!item) {
+        // متكرر أو وصلنا الحد — رجّع القائمة الحالية (idempotent) مش خطأ.
+        return NextResponse.json({ ok: true, duplicated: true, bookmarks: existing });
+      }
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, bookmarks: { items, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حفظ الماركر فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ الماركر. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, bookmarks: items });
+    }
+
+    if (body.action === "remove_bookmark") {
+      const limited = await checkRateLimit(`lesson-content-bookmark:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const bookmarkId = typeof body.bookmarkId === "string" ? clampText(body.bookmarkId, 64).trim() : "";
+      if (!bookmarkId) return badRequest("مفيش معرّف ماركر.", "BAD_BOOKMARK");
+
+      const items = removeBookmark(readBookmarks(row?.bookmarks), bookmarkId);
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, bookmarks: { items, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حذف الماركر فشل:", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحذف الماركر. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, bookmarks: items });
     }
 
 
