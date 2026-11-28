@@ -14,6 +14,7 @@ import {
   type PlannerGoal,
 } from "@/lib/pages-data";
 import { awardCoins } from "@/lib/shop/shop-data";
+import { PlannerMagicSuggestions } from "@/components/magic/PlannerMagicSuggestions";
 
 /* ==========================================================================
    المخطط — أهدافك
@@ -477,6 +478,9 @@ export default function PlannerPage() {
           </button>
         </div>
       </form>
+
+      {/* 🪄 Magic يقترح — مهام على مقاس الخطة النشطة والمهام المفتوحة */}
+      <PlannerMagicSuggestions />
 
       {isLoading ? (
         <LoadingSheets count={2} />

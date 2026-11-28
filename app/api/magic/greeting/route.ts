@@ -98,7 +98,13 @@ export async function GET() {
       tasksDoneTotal: tasksDoneCount ?? 0,
     });
 
-    return NextResponse.json({ success: true, greeting, fallback });
+    return NextResponse.json({
+      success: true,
+      greeting,
+      fallback,
+      // 🎯 سياق الخطة النشطة — لاقتراحات صفحة المخطط (بالعناوين الخام).
+      plan: plan ? { subject: plan.subject, todayTask: today && !today.isDone ? today.title : null } : null,
+    });
   } catch (err) {
     console.error("magic-greeting:", err);
     return NextResponse.json({ success: false, error: "حصل خطأ غير متوقع." }, { status: 500 });

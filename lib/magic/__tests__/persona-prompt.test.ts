@@ -37,6 +37,16 @@ describe("buildMagicSystemPrompt — هوية Magic Agent", () => {
     expect(p).toContain("Agent متطور");
   });
 
+  it("الأوامر الجاهزة اللي بتستقبلها — كل الأوامر الأساسية موجودة", () => {
+    const p = buildMagicSystemPrompt({});
+    expect(p).toContain("الأوامر الجاهزة اللي بتستقبلها");
+    expect(p).toContain("اختبرني");
+    expect(p).toContain("خطط لي");
+    expect(p).toContain("مهامي");
+    expect(p).toContain("خلّصت");
+    expect(p).toContain("تقرير الأسبوع");
+  });
+
   it("لا يحتوي على Markdown formatting tokens كنص", () => {
     const p = buildMagicSystemPrompt({ subject: "x" });
     expect(p).not.toMatch(/\*\*|\#\#|```/);

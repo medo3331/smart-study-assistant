@@ -36,6 +36,17 @@ const STYLE_CHIPS = [
   { id: "steps", label: "🪜 خطوة بخطوة" },
   { id: "english", label: "🌍 بالإنجليزي" },
 ] as const;
+
+// ⚡ أوامر Magic الجاهزة — بتظهر في الشات الرئيسي لو مفيش chips من الخارج
+//    (الضغطة بتبعت الأمر فورًا والوكيل بينفّذه: اختبار/خطة/ملف/مهام/مخطط).
+const MAGIC_COMMANDS: { label: string; prompt: string; onClick?: () => void }[] = [
+  { label: "🧪 اختبرني", prompt: "اختبرني اختبار سريع على آخر جزء ذاكرته" },
+  { label: "🗺️ خطط لي", prompt: "اعمل لي خطة مذاكرة" },
+  { label: "📄 لخّص لي", prompt: "لخّص لي المحاضرة الأخيرة في ملف ملخص" },
+  { label: "📊 عرض تقديمي", prompt: "اعمل لي عرض تقديمي عن موضوع مذاكرتي الأخير" },
+  { label: "📋 مهامي", prompt: "مهامي إيه النهارده؟" },
+  { label: "🗺️ مخطط", prompt: "اعمل لي مخطط ذهني عن موضوع مذاكرتي الأخير" },
+];
 // 📡 أقصى عدد أجزاء التكملة — نفس القيمة اللي في الواجهة لعرض التكلفة القصوى للطالب.
 const MAX_CONTINUATION_PARTS = 4;
 
@@ -930,21 +941,19 @@ export function UnifiedChat({
       </div>
 
       {/* ⚡ أزرار سريعة (Lesson Studio P2) — الضغطة بتبعت نفس مسار الإرسال */}
-      {quickPrompts && quickPrompts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 mb-2 px-1">
-          {quickPrompts.map((q) => (
-            <button
-              key={q.label}
-              type="button"
-              onClick={() => { q.onClick?.(); void send(q.prompt); }}
-              disabled={loading || continuing}
-              className="text-[11px] font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {q.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-1.5 mb-2 px-1">
+        {(quickPrompts && quickPrompts.length > 0 ? quickPrompts : MAGIC_COMMANDS).map((q) => (
+          <button
+            key={q.label}
+            type="button"
+            onClick={() => { q.onClick?.(); void send(q.prompt); }}
+            disabled={loading || continuing}
+            className="text-[11px] font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {q.label}
+          </button>
+        ))}
+      </div>
 
       {/* Input bar */}
       <div className="flex items-end gap-2 bg-paper border border-rule rounded-2xl px-3 py-2 shadow-sm">
