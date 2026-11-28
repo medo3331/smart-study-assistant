@@ -53,7 +53,12 @@ export default function ChessHistoryPage() {
       eyebrow="Magicly Chess"
       title="📋 مبارياتي"
       lede="سجل آخر ٣٠ مباراة ضد الكمبيوتر — النتائج محفوظة على جهازك."
-      action={<Link className="btn btn-quiet text-sm" href="/games/chess">♟️ رجوع للعب</Link>}
+      action={
+        <>
+          <Link className="btn btn-quiet text-sm" href="/games/chess/review">🔍 راجع آخر مباراة</Link>
+          <Link className="btn btn-quiet text-sm" href="/games/chess">♟️ رجوع للعب</Link>
+        </>
+      }
     >
       {entries === null ? (
         <p className="text-sm text-ink-soft">جاري التحميل…</p>

@@ -185,6 +185,8 @@ export default function ChessOnlinePage() {
       const g = await refreshGame(gameId);
       if (g && g.status === "finished" && !submittedRef.current) {
         submittedRef.current = true;
+        // حفظ النقلات الخام لصفحة المراجعة (Game Review)
+        try { sessionStorage.setItem("magic-chess-review", JSON.stringify({ moves: g.moves })); } catch { /* تجاهل */ }
         const won = g.result !== "draw" && g.result && userId
           ? (g.result === "white" ? g.white === userId : g.black === userId)
           : false;
@@ -418,6 +420,7 @@ export default function ChessOnlinePage() {
               )}
               <div className="flex flex-wrap justify-center gap-2">
                 <button className="btn btn-marker text-sm" onClick={rematch}>🔄 ريماتش — تحدي نفس الخصم</button>
+                <Link className="btn btn-quiet text-sm" href="/games/chess/review">🔍 راجع المباراة</Link>
                 <button className="btn btn-quiet text-sm" onClick={() => { setGame(null); setGameId(null); setRoom(null); submittedRef.current = false; setLastMove(null); prevGameRef.current = null; setPhase("choose"); }}>
                   مباراة جديدة
                 </button>

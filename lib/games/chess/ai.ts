@@ -174,3 +174,20 @@ export function chooseAiMove(
   }
   return best;
 }
+
+/** أحسن نقلة لأي طرف بعمق محدد — لتحليل المباريات (Game Review) */
+export function bestMove(state: GameState, depth: number): { move: Move; value: number } | null {
+  const moves = legalMoves(state);
+  if (moves.length === 0) return null;
+  const maximizing = state.turn === "w";
+  let best: { move: Move; value: number } | null = null;
+  let bestValue = maximizing ? -Infinity : Infinity;
+  for (const m of orderMoves(state, moves)) {
+    const value = search(makeMove(state, m), depth - 1, -Infinity, Infinity);
+    if (maximizing ? value > bestValue : value < bestValue) {
+      bestValue = value;
+      best = { move: m, value };
+    }
+  }
+  return best;
+}

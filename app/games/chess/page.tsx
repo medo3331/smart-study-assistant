@@ -84,6 +84,7 @@ export default function ChessPage() {
   const [captured, setCaptured] = useState<{ byPlayer: PieceType[]; byAi: PieceType[] }>({ byPlayer: [], byAi: [] });
   const [sanList, setSanList] = useState<string[]>([]);
   const [past, setPast] = useState<GameState[]>([]); // للتراجع
+  const moveLog = useRef<{ from: number; to: number; promo: string | null }[]>([]); // سجل النقلات الخام — لمراجعة المباراة
   const [coach, setCoach] = useState<{ text: string; mood: CoachMood }>({
     text: "أنا ماجِك 🧙 — العب بالأبيض: دوس على قطعة، المربعات الملونة هي اللي تقدر تتحرك عليها!",
     mood: "normal",
@@ -120,6 +121,8 @@ export default function ChessPage() {
     submitted.current = true;
     setFinished(true);
     const draw = status(finalState) === "stalemate";
+    // حفظ النقلات الخام لصفحة المراجعة (Game Review)
+    try { sessionStorage.setItem("magic-chess-review", JSON.stringify({ moves: moveLog.current })); } catch { /* تجاهل */ }
     say(playerWon ? "كش مات! فزت 🎉 خطتك كانت حلوة — مكافأتك في الطريق!" : draw ? "تعادل بالحصر — مباراة محترمة 🤝" : "خسرت الجولة دي… بس كل مباراة بتعلّمك حاجة. جرب تاني!", playerWon ? "happy" : "sad");
     playSound(playerWon ? "win" : "lose", settings.sound);
     const material = finalState.board.reduce(
@@ -174,6 +177,7 @@ export default function ChessPage() {
         }
       }
       setSanList((l) => [...l, `…${sqName(move.from)}${victim ? "x" : "–"}${sqName(move.to)}`]);
+      moveLog.current.push({ from: move.from, to: move.to, promo: move.promo ?? null });
       const next = makeMove(current, move);
       gameRef.current = next;
       setGame(next);
@@ -201,6 +205,7 @@ export default function ChessPage() {
           say(PIECE_VALUES[victim.t] >= 500 ? "أكلت قطعة كبيرة! 🔥 كويس جدًا" : "أكلت قطعة! 👏 كمّل تقدّمك", "happy");
         }
         setSanList((l) => [...l, `${l.filter((x) => !x.startsWith("…")).length + 1}. ${sqName(move.from)}${victim ? "x" : "–"}${sqName(move.to)}`]);
+        moveLog.current.push({ from: promo.from, to: promo.to, promo: promo.promo ?? null });
 
         setSelected(null);
         gameRef.current = next;
@@ -235,6 +240,7 @@ export default function ChessPage() {
     setCaptured({ byPlayer: [], byAi: [] });
     setSanList([]);
     setPast([]);
+    moveLog.current = [];
     say("مباراة جديدة! العب بالأبيض — وأنا معاك خطوة بخطوة 🧙", "normal");
   };
 
@@ -243,15 +249,17 @@ export default function ChessPage() {
     if (finished || past.length === 0) return;
     // نرجع لآخر وضع كان دوره فيه اللاعب — نقلة كاملة للورا
     let target = past[past.length - 1];
-    setPast((p) => p.slice(0, -1));
+    let undone = 1;
     if (target.turn === "b" && past.length >= 2) {
       target = past[past.length - 2];
-      setPast((p) => p.slice(0, -1));
+      undone = 2;
     }
+    setPast((p) => p.slice(0, -undone));
+    moveLog.current = moveLog.current.slice(0, Math.max(0, moveLog.current.length - undone));
     gameRef.current = target;
     setGame(target);
     setLastMove(null);
-    setSanList((l) => l.slice(0, -2));
+    setSanList((l) => l.slice(0, -undone));
     say("رجعنا نقلة — فكّر تاني، أنا معاك 💪", "normal");
   };
 
@@ -265,7 +273,11 @@ export default function ChessPage() {
       action={
         <>
           <Link className="btn btn-marker text-sm" href="/games/chess/online">🌍 العب أونلاين</Link>
+          <Link className="btn btn-quiet text-sm" href="/games/chess/puzzles">🧩 الألغاز</Link>
           <Link className="btn btn-quiet text-sm" href="/games/chess/history">📋 مبارياتي</Link>
+          {finished && (
+            <Link className="btn btn-quiet text-sm" href="/games/chess/review">🔍 راجع المباراة</Link>
+          )}
           <button className="btn btn-quiet text-sm" onClick={takeback} disabled={finished || past.length === 0}>↩️ تراجع</button>
           <button className="btn btn-quiet text-sm" onClick={restart}>مباراة جديدة</button>
         </>

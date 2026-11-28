@@ -33,6 +33,8 @@ export type BoardViewProps = {
   onSquare?: (sq: number) => void;
   /** لون اللاعب لما يكون دوره — قطعه بس اللي بتاخد مؤشر التفاعل */
   myColor?: "w" | "b" | null;
+  /** سهم «أفضل نقلة» — في مراجعة المباراة */
+  bestArrow?: { from: number; to: number } | null;
 };
 
 /** إحداثيات العرض (بعد قلب الرقعة) — col/row من 0..7 */
@@ -106,7 +108,7 @@ export default function BoardView({
   state, theme, pieceSet,
   showLegal = true, coords = true, flipped = false,
   selected = null, targetSet, lastMove, checkedKing = -1,
-  onSquare, myColor = null,
+  onSquare, myColor = null, bestArrow = null,
 }: BoardViewProps) {
   const targets = targetSet ?? new Set<number>();
 
@@ -116,6 +118,11 @@ export default function BoardView({
     const f = displayPos(lastMove.from, flipped);
     const t = displayPos(lastMove.to, flipped);
     arrows.push({ fx: f.col + 0.5, fy: f.row + 0.5, tx: t.col + 0.5, ty: t.row + 0.5, color: "#eab308", width: 0.14, opacity: 0.9 });
+  }
+  if (bestArrow) {
+    const f = displayPos(bestArrow.from, flipped);
+    const t = displayPos(bestArrow.to, flipped);
+    arrows.push({ fx: f.col + 0.5, fy: f.row + 0.5, tx: t.col + 0.5, ty: t.row + 0.5, color: "#2563eb", width: 0.14, opacity: 0.95 });
   }
   if (showLegal && selected !== null) {
     const f = displayPos(selected, flipped);
