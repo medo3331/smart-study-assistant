@@ -337,6 +337,58 @@ alter table public.lesson_content
 
 **ربط اختياري بـ lecture_id:** موجود فعلًا (`source_lecture_id`) — التدقيق اسمه T2 وهو **أضمن مصدر transcript** (٣٣ محاضرة عندها `transcript_data`). مسار الربط UI جاهز (`LectureLinkModal`).
 
+### 3.2-c Content Pipeline + Checkpoints + SRS (migration مجمّع واحد: `db/120-lesson-source-material.sql`)
+
+> **Content Pipeline — مادة الطالب كمصدر أساسي (الأولوية الأعلى):** الطالب يرفع مادة الدرس
+> (PDF نصي) أو يلصق نص من تاب Learn («ارفع مادة الدرس») — الرفع عبر `POST /api/files`
+> الموجود (upload-ticket → PUT → complete) والاستخراج عبر `extractDocument`
+> (`lib/extract-text.ts` — حدود: 30MB ملف / 1MB صورة / 200k حرف). النص المستخرج بيتخزّن في
+> `lesson_content.source_material` jsonb (عمود من `db/120`) بصيغة موحّدة من
+> `lib/lesson/source-material.ts`:
+> `{ kind: "pdf" | "text", units: [{ label, text, unitLabel, index }], uploadedAt, name }`
+> — `materialToSegments` بيحوّل الوحدات لـ segments بنفس عقد citations، و`buildMaterialMessages`
+> بيولّد شرح **cited من المادة نفسها** (اقتباس متحقَّق نصيًا ≥ 0.6 عبر `parseCitedExplanation` +
+> وسم المرجع بـ `unitLabel`: «صفحة X» / «شريحة X» / «فقرة X»).
+>   • **الأولوية:** المادة المرفوعة فوق التفريغ فوق description — ومسار التوليد شغال جوّه
+>     `/api/lesson-content` بنفس الـ block المشترك مع `source: "material"`، والمراجع بتتخزّن في
+>     نفس `cited_explanation` (متجر واحد). الإزالة (`remove_source_material`) بتمسح المادة +
+>     cited + مفاتيح cited-mode من `explanation`.
+>   • **badge المصدر:** «من مادة الطالب» — والمعلومات الخارجية الإضافية (لو اطلبتها من الـ Tutor)
+>     بتتوسم «معلومة إضافية — مش من مادتك».
+>   • **stale:** لو المادة اتغيّرت، الشرح بيبقى قديم (مقارنة `generatedAt < uploadedAt` على مستوى
+>     الدرس) — تنبيه + زر إعادة توليد. **OCR مش في المرحلة:** لو النص المستخرج فاضي/قصير
+>     (PDF ممسوح) تظهر رسالة واضحة.
+
+> **Checkpoints (أسئلة الأقسام — اختيارية مش بوابة، قرار مقفول):** توليد **اقتصادي بنداء مجمّع
+> واحد** لكل أقسام `outline` (`MAX_CHECKPOINTS = 8`) عبر `action: "checkpoints"` جوّه
+> `/api/lesson-content` — التخزين في `lesson_content.checkpoints` jsonb (عمود من `db/119`)،
+> العقود في `lib/lesson/checkpoints.ts`. UI: `CheckpointCard` بعد كل قسم في LearnTab
+> (اختياري — اختياري الإجابة مش بوابة إكمال) + التصحيح محلي فوري مع تسجيل best-effort عبر
+> `action: "checkpoint_answer"`، والإجابات بتغذّي نقاط الضعف الموجودة (`extractWeakFromCheckpoints`
+> + `mergeWeakPoints` في `lib/lesson/weaknesses.ts` → StudyNavigator). إعادة التوليد بتصفّر الإجابات.
+
+> **SRS — المراجعة المتباعدة (Leitner):** حالة بسيطة لكل طالب+درس في `lesson_content.srs` jsonb
+> (عمود من **نفس** `db/120` — قرار موثّق: عمود واحد إضافي بدل جدول، بيتورّث RLS تلقائيًا):
+>   • **٥ صناديق** بفترات **1/3/7/16/35 يوم** — «عرفتها» يطلّع الصندوق، «معرفتهاش» يرجّعه للصندوق 1
+>     (`lib/lesson/srs.ts` — عقود نقية ومختبرة، ٩ اختبارات).
+>   • **مفتاح الكارت = `normalizeForMatch(front)`** — ثابت عبر إعادة توليد الفلاش كاردز (مؤشرات
+>     الصفيف بتتغير، المفتاح النصي لأ).
+>   • UI: `SrsReview.tsx` في تاب Practice (تبويب «مراجعة متباعدة») — الكروت **المستحقة النهاردة
+>     بس**، وعداد المستحقات في StudyNavigator مع CTA لتاب التطبيق.
+>   • فشل حفظ SRS لا يوقف المراجعة (تحديث محلي فوري — best-effort زي باقي الراوت).
+
+```sql
+-- db/120-lesson-source-material.sql (المنفَّذ فعليًا — additive فقط، نفس نمط db/119)
+alter table public.lesson_content
+  add column if not exists source_material jsonb,
+  -- مادة الدرس المرفوعة: { kind, name, units: [{ label, text, unitLabel, index }], uploadedAt }
+  add column if not exists srs jsonb;
+  -- { cards: { [key: normalizeForMatch(front)]: { box, due, reviewedAt } }, updatedAt }
+```
+
+> الأعمدة بتورّث RLS الجدول تلقائيًا (owner-only من db/46) — مفيش policies إضافية.
+> **ملاحظة تشغيلية:** `db/119` و`db/120` محتاجين تشغيل يدوي في Supabase (نفس طريقة باقي الـ migrations).
+
 ### 3.3 سياسة التوليد والتخزين
 
 | المبدأ | التفصيل |
@@ -604,6 +656,7 @@ P1-9 (Cleanup) في الآخر
 - **P4 — Summaries & Notebook (✅ منفَّذ):** ملخصات الأشكال الأربعة (نداء AI واحد مجمّع → `summaries` jsonb) + ربط النوتة بالدرس في الداتابيز (`notes` jsonb بدل localStorage) + «حوّل لـ Flashcard/MCQ» كامل (نص منسق عبر نفس postMessage — بدون لمس NotebookEditor).
 - **P5 — Practice & Assessment (✅ منفَّذ):** flashcards من الشرح المخزّن (`questions` jsonb — عرض/قلب/للنوتة) + تحويل أي جزء (شغّال من P4) + تحليل نتايج الاختبار (`extractWeakQuestions` من `lesson_quiz_attempts` — نقاط تحسين في الـ Navigator). Mind Map فضلت مؤجلة.
 - **P6 — Subject Labs (✅ أول Lab منفَّذ):** extension point الرسمي هو `SpecializationRegistry` (فوق `SpecializationTools` — وصلنا `id: "quantitative"`) + **Lab فعلي واحد: مختبر حل المشكلات خطوة بخطوة** (`ProblemSolvingLab`) للمواد الحسابية/البرمجية — AI يقسّم المسألة لخطوات توجيهية والطالب يحاول خطوة خطوة بتقييم (correct/partial/wrong + فيدباك)، الجلسة محفوظة في `lesson_content.labs` (آخر ٣). Labs تانية (طب/لغات…) scaffolding جاهز بنفس العقود.
+- **P2+ — Content Pipeline + Checkpoints + SRS (✅ منفَّذ — §3.2-c):** **مادة الطالب كمصدر أساسي** (رفع PDF نصي/لصق نص عبر `/api/files` الموجود → استخراج → `source_material` jsonb من `db/120` → شرح cited من المادة بمراجع «صفحة/شريحة/فقرة» — الأولوية: مادة > تفريغ > description، مع stale notice عند تغيير المادة وbadge «من مادة الطالب»؛ OCR مؤجل برسالة واضحة للـ PDF الممسوح). **Checkpoints:** أسئلة الأقسام بنداء مجمّع واحد (اختيارية مش بوابة) تغذّي نقاط الضعف في الـ Navigator. **SRS (Leitner):** ٥ صناديق بفترات 1/3/7/16/35 يوم في `srs` jsonb — تبويب «مراجعة متباعدة» يعرض الكروت المستحقة النهاردة بس + عداد في الـ Navigator.
 
 ---
 
