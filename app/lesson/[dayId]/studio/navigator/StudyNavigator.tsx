@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { LessonProgressPanel } from "../../components/LessonProgressPanel";
 import {
@@ -8,9 +8,9 @@ import {
   extractWeakQuestions,
   mergeWeakPoints,
   MAX_WEAK_POINTS,
-  type CheckpointLite,
   type QuizAttemptLite,
 } from "@/lib/lesson/weaknesses";
+import { readCheckpoints } from "@/lib/lesson/checkpoints";
 import { dueCount, readSrsState, cardKey } from "@/lib/lesson/srs";
 import { readFlashcards } from "@/lib/lesson/flashcards";
 import {
@@ -18,6 +18,12 @@ import {
   readBookmarks,
   type LessonBookmark,
 } from "@/lib/lesson/bookmarks";
+import {
+  buildKnowledgeMap,
+  suggestStep,
+  type KnowledgeMapSection,
+  type SuggestedStep,
+} from "@/lib/lesson/knowledge-map";
 import { useLessonStudio, type StudioTab } from "../LessonStudioProvider";
 
 /* ==========================================================================
@@ -141,6 +147,31 @@ export default function StudyNavigator({
   const [bookmarks, setBookmarks] = useState<LessonBookmark[]>([]);
   // مُعرّفات الماركرات المحلية المؤقتة (السيرفر بيرجّع المعرّف النهائي بعد الحفظ).
   const bookmarkLocalSeqRef = useRef(0);
+  // 🗺️ خريطة المعرفة — إجابات أسئلة الأقسام + هل فيه ضعف اختبار.
+  const [mapCheckpoints, setMapCheckpoints] = useState<{ sectionId: string; answer: number | null; correctIndex: number }[]>([]);
+  const [hasQuizWeakness, setHasQuizWeakness] = useState(false);
+
+  /** 🗺️ خريطة الأقسام بحالتها + الخطوة المقترحة — حساب نقّي (بدون نداءات). */
+  const knowledgeMap = useMemo<{ sections: KnowledgeMapSection[]; suggested: SuggestedStep }>(
+    () =>
+      buildKnowledgeMap(
+        outline.map((s) => ({ id: s.id, heading: s.heading })),
+        mapCheckpoints
+      ),
+    [outline, mapCheckpoints]
+  );
+  const knowledgeMapWithQuiz = useMemo<{ sections: KnowledgeMapSection[]; suggested: SuggestedStep }>(
+    () => ({
+      sections: knowledgeMap.sections,
+      suggested: suggestStep(knowledgeMap.sections, hasQuizWeakness),
+    }),
+    [knowledgeMap, hasQuizWeakness]
+  );
+  const statusBySectionId = useMemo(() => {
+    const map = new Map<string, KnowledgeMapSection["status"]>();
+    for (const item of knowledgeMapWithQuiz.sections) map.set(item.sectionId, item.status);
+    return map;
+  }, [knowledgeMapWithQuiz]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -166,11 +197,12 @@ export default function StudyNavigator({
 
         const quizWeak = extractWeakQuestions((attemptsResult.data ?? []) as unknown as QuizAttemptLite[], MAX_WEAK_POINTS);
         const contentRow = contentResult.data;
-        const cpItems = Array.isArray((contentRow?.checkpoints as { items?: unknown })?.items)
-          ? ((contentRow!.checkpoints as { items: CheckpointLite[] }).items ?? [])
-          : [];
+        const cpItems = readCheckpoints(contentRow?.checkpoints);
         const checkpointWeak = extractWeakFromCheckpoints(cpItems, MAX_WEAK_POINTS);
         setWeakPoints(mergeWeakPoints([quizWeak, checkpointWeak], MAX_WEAK_POINTS));
+        setHasQuizWeakness(quizWeak.length > 0);
+        // 🗺️ بيانات خريطة المعرفة — إجابات أسئلة الأقسام (آخر إجابة تحكم).
+        setMapCheckpoints(cpItems.map((cp) => ({ sectionId: cp.sectionId, answer: cp.answer, correctIndex: cp.correctIndex })));
 
         // 🔁 عداد المستحقات — من الكروت المخزّنة + حالة SRS (حساب نقّي على الكلاينت).
         const cards = readFlashcards(contentRow?.questions);
@@ -209,6 +241,38 @@ export default function StudyNavigator({
           </button>
         </div>
       )}
+
+      {/* ─── 🗺️ الخطوة المقترحة (Personal Learning Path) — من إجابات الأقسام ونقاط الاختبار ─── */}
+      {outline.length > 0 && (() => {
+        const suggested = knowledgeMapWithQuiz.suggested;
+        return (
+          <div className="rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3.5 space-y-2">
+            <p className="eyebrow eyebrow-flush mb-0">الخطوة المقترحة</p>
+            <p className="text-[12px] text-ink leading-relaxed">
+              {suggested.type === "section" ? (
+                <>
+                  <span className="font-bold">{suggested.heading}</span> — {suggested.reason}
+                </>
+              ) : (
+                suggested.reason
+              )}
+            </p>
+            {suggested.type === "section" && (
+              <button
+                onClick={() => jumpToSection(suggested.sectionId)}
+                className="btn btn-marker text-xs px-3.5 py-2 w-full"
+              >
+                ابدأ من القسم ده
+              </button>
+            )}
+            {suggested.type === "practice" && (
+              <button onClick={() => setActiveTab("practice")} className="btn btn-marker text-xs px-3.5 py-2 w-full">
+                افتح تاب التطبيق
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ─── نقاط الدرس — لوحة التقدّم الموجودة (الـ Navigator ورثتها) ─── */}
       <LessonProgressPanel
@@ -285,6 +349,14 @@ export default function StudyNavigator({
                       aria-hidden
                       className={`h-1.5 w-1.5 rounded-full shrink-0 ${current ? "bg-[var(--accent)]" : "bg-[var(--border)]"}`}
                     />
+                    {/* 🗺️ حالة القسم: 🟢 فاهم · 🟡 محتاج مراجعة · ⚪ لسه */}
+                    <span aria-hidden className="shrink-0 text-[10px] leading-none">
+                      {statusBySectionId.get(section.id) === "mastered"
+                        ? "🟢"
+                        : statusBySectionId.get(section.id) === "review"
+                          ? "🟡"
+                          : "⚪"}
+                    </span>
                     <span className="truncate">{section.heading}</span>
                     {/* ⏱️ من القسم للفيديو (P3) — لو القسم متحاذى مع توقيت في الفيديو المحفوظ */}
                     {savedVideo && typeof section.videoT === "number" && section.videoT != null && (
