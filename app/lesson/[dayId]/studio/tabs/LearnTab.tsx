@@ -32,6 +32,7 @@ import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
 import CheckpointCard from "../practice/CheckpointCard";
 import AskSelection from "../tools/AskSelection";
+import CompareCard from "../tools/CompareCard";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
 import { useLessonStudio } from "../LessonStudioProvider";
 
@@ -1250,6 +1251,11 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
             </div>
           </div>
         )}
+      </div>
+
+      {/* ⚖️ Compare Mode — «قارن بين X وY» (توليد مخزّن + تحويل للنوتة) */}
+      <div className="sheet-card p-5 sm:p-6">
+        <CompareCard dayId={dayId} topic={topic} subject={subject} />
       </div>
 
       {/* 📚 مصادر الدرس (P2 + Content Pipeline) — مادة الدرس المرفوعة + المحاضرة المرتبطة + ملفات المادة */}

@@ -20,11 +20,19 @@ export function TutorChatHost() {
   const inTab = activeTab === "tutor";
 
   // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
-  const quickPrompts = EXPLANATION_MODES.map((mode) => ({
-    label: EXPLANATION_MODE_LABELS[mode],
-    prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
-    onClick: () => setExplanationMode(mode),
-  }));
+  const quickPrompts = [
+    ...EXPLANATION_MODES.map((mode) => ({
+      label: EXPLANATION_MODE_LABELS[mode],
+      prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
+      onClick: () => setExplanationMode(mode),
+    })),
+    // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
+    {
+      label: "⚖️ قارن مفهومين",
+      prompt: `اقترح أهم مفهومين في درس «${tutorContext().lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
+      onClick: () => {},
+    },
+  ];
 
   useEffect(() => {
     const holder = holderRef.current;

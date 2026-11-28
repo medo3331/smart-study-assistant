@@ -37,6 +37,14 @@ import {
   type LabSession,
 } from "@/lib/lesson/lab";
 import { subjectMatches } from "@/lib/academics/subject-match";
+import {
+  buildComparePrompt,
+  comparePairKey,
+  MAX_COMPARISON_CHARS,
+  MAX_CONCEPT_CHARS,
+  parseComparison,
+  validateCompareInput,
+} from "@/lib/lesson/compare";
 import { extractOutline } from "@/lib/lesson/outline";
 import { alignHeadingsToTranscript } from "@/lib/lesson/video-align";
 import type { SavedLessonVideo } from "@/lib/lesson/video-server";
@@ -61,7 +69,6 @@ import {
   addBookmark,
   readBookmarks,
   removeBookmark,
-  type LessonBookmark,
 } from "@/lib/lesson/bookmarks";
 import { extractDocument, ExtractError } from "@/lib/extract-text";
 import { readFileUrl } from "@/lib/files/storage";
@@ -511,6 +518,10 @@ const MAX_CONVERSION_SOURCE_CHARS = 6_000;
 const CONVERSION_CACHE = new Map<string, { body: string; ts: number }>();
 const CONVERSION_CACHE_TTL_MS = 1000 * 60 * 30;
 
+/** ⚖️ كاش المقارنات in-memory — «ولّد مرة» لنفس زوج المفاهيم (بنفس فلسفة convert_note). */
+const COMPARE_CACHE = new Map<string, { body: string; ts: number }>();
+const COMPARE_CACHE_TTL_MS = CONVERSION_CACHE_TTL_MS;
+
 const CONVERSION_PROMPTS: Record<ConversionKind, (topic: string) => string> = {
   flashcard: (topic) =>
     `حوّل محتوى الدرس «${topic}» الآتي **فلاش كارد واحدة** (أو اتنين لو المحتوى فيه فكرتين مستقلتين) بصيغة نصية بالظبط دي، بالعربي والمصطلحات التقنية بالإنجليزية، وارجع النص فقط بدون أي مقدمات:\n\n🃏 فلاش كارد\n\n**السؤال:** سؤال قصير واضح\n\n**الإجابة:** إجابة دقيقة من المحتوى نفسه`,
@@ -547,6 +558,9 @@ type LessonContentBody = {
   /* Bookmarks */
   bookmark?: unknown;
   bookmarkId?: unknown;
+  /* Compare Mode */
+  conceptA?: unknown;
+  conceptB?: unknown;
 };
 
 function badRequest(message: string, code: string) {
@@ -1368,6 +1382,65 @@ export async function POST(req: Request) {
 
       CONVERSION_CACHE.set(conversionCacheKey, { body: converted, ts: Date.now() });
       return NextResponse.json({ ok: true, cached: false, body: converted });
+    }
+
+    /* ── ⚖️ Compare Mode — «قارن بين X وY»: مقارنة منظمة، تخزين مرة (كاش «ولّد مرة») ── */
+    if (body.action === "compare") {
+      const limited = await checkRateLimit(`lesson-content-compare:${user.id}`, 20, 60_000, "message");
+      if (limited) return limited;
+
+      const conceptA = typeof body.conceptA === "string" ? clampText(body.conceptA, MAX_CONCEPT_CHARS) : "";
+      const conceptB = typeof body.conceptB === "string" ? clampText(body.conceptB, MAX_CONCEPT_CHARS) : "";
+      const validated = validateCompareInput(conceptA, conceptB);
+      if (!validated.ok) return badRequest(validated.error, "BAD_CONCEPTS");
+
+      // «ولّد مرة»: نفس الزوج (بأي ترتيب) ⇒ نفس المقارنة من الكاش.
+      const pairKey = `${dayId}|${comparePairKey(validated.a, validated.b)}`;
+      const cachedCompare = COMPARE_CACHE.get(pairKey);
+      if (cachedCompare && Date.now() - cachedCompare.ts < COMPARE_CACHE_TTL_MS) {
+        return NextResponse.json({ ok: true, cached: true, body: cachedCompare.body });
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: SYSTEM_PROMPT },
+            { role: "user", content: buildComparePrompt(topic, subjectName, validated.a, validated.b) },
+          ],
+          temperature: 0.3,
+          maxTokens: 1600,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const comparison = parseComparison(completion.content ?? "");
+      if (!comparison) {
+        return NextResponse.json(
+          { error: { message: "المقارنة جهت بشكل غير مكتمل. جرّب تاني.", code: "COMPARE_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: comparison.length,
+      });
+
+      COMPARE_CACHE.set(pairKey, { body: comparison.slice(0, MAX_COMPARISON_CHARS), ts: Date.now() });
+      return NextResponse.json({ ok: true, cached: false, body: comparison });
     }
 
     /* ── فلاش كاردز من الشرح المخزّن (P5 — نداء AI واحد، تخزين مرة في questions jsonb) ── */
