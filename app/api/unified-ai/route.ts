@@ -29,6 +29,7 @@
 export const maxDuration = 60;
 
 import { NextResponse } from "next/server";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
@@ -90,6 +91,7 @@ import {
   type MagiclyContextInput,
 } from "@/lib/magicly-ai";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
+import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildPersonaIdentityPrompt } from "@/lib/magic/personas";
 import { loadPersonaSession, savePersonaSession } from "@/lib/magic/persona-session";
 import {
@@ -837,7 +839,7 @@ export async function POST(req: Request) {
     let conversationTurns: ChatTurn[] = [];
     if (userId && supabase && !isAnonymous) {
       try {
-        const studentContext = await getStudentContext(supabase, userId, ctxInput);
+        const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
         const selectedMode = parseMode(rawMode, prompt, intentResult.intent);
 
         const toolFacts = await getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" });
@@ -1325,6 +1327,41 @@ export async function POST(req: Request) {
       }
     };
 
+    // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
+    //    الطالب من رسالته ورد المساعد، ثم حفظها في `ai_memories` بسقف.
+    //    best-effort بالكامل — بيتنفّذ عبر `after()` فمايأخّرش الرد ولا
+    //    يكسره، وفشل الجدول (migration غير منفّذة) متوقّع ومتسامح.
+    const learnFromTurn = (userText: string, assistantText: string) => {
+      if (!(userId && supabase && !isAnonymous)) return;
+      const turnUser = userText.slice(0, 1500);
+      const turnAssistant = assistantText.slice(0, 2500);
+      if (turnUser.trim().length < 8) return;
+      const db = supabase;
+      const run = async () => {
+        try {
+          const extraction = await unifiedAI({
+            prompt: `رسالة الطالب:\n${turnUser}\n\nرد المساعد:\n${turnAssistant}`,
+            system: MEMORY_EXTRACTION_SYSTEM,
+            task: "chat",
+          });
+          if (!extraction.ok) return;
+          const candidates = parseMemoryExtraction(extraction.answer);
+          if (candidates.length > 0) {
+            await storeDurableMemories(db, userId as string, candidates);
+          }
+        } catch (e) {
+          console.warn("[magic-memory] extraction failed:", e);
+        }
+      };
+      // `after()` بيشتغل جوه request scope حقيقي — بره (اختبارات بتستدعي POST
+      // مباشرة) بيرمي، فبنرجع fire-and-forget عادي بدل ما نكسر الرد.
+      try {
+        after(run);
+      } catch {
+        void run();
+      }
+    };
+
     // ⚡ البث الحقيقي — NDJSON (chat نصي فقط، بدون مرفقات، بدون تكملة أجزاء).
     // الفحوصات المسبقة (rate limits/credits) عدّت كلها فوق — لو فشلت كانت رجعت
     // JSON عادي. من هنا الرسالة واحدة: delta...delta → reset → done.
@@ -1357,6 +1394,7 @@ export async function POST(req: Request) {
             );
             const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
             const creditBalance = await readCreditBalance();
+            learnFromTurn(userPromptForMemory, finalAnswer);
             send({
               type: "done",
               ok: true,
@@ -1442,6 +1480,7 @@ export async function POST(req: Request) {
     // SUCCESS → consume is implicit (reserve = consume); no extra ledger write
     const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
     const creditBalance = await readCreditBalance();
+    learnFromTurn(userPromptForMemory, finalAnswer);
 
     const uiResponse = {
       ok: true,

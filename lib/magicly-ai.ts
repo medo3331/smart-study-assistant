@@ -1,5 +1,6 @@
 import { buildMagicSystemPrompt } from "@/lib/magic/persona-prompt";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { rankMemories } from "@/lib/magic/memory";
 import { getCurrentLesson, getStudentProgress, searchUserFiles, shouldMarkCurrentLessonComplete, updateStudyProgress } from "@/lib/magicly-tools";
 import { withDiagramGuidelines } from "@/lib/ai/prompt-engine";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
@@ -109,7 +110,11 @@ export function parseMode(value: unknown, latestMessage: string, intent?: ChatIn
 export async function getStudentContext(
   supabase: SupabaseClient,
   userId: string,
-  input: MagiclyContextInput
+  input: MagiclyContextInput,
+  // 🧠 المرحلة 3 — لما يتّمرر سؤال الطالب الحالي، الذكريات بترتّب بالصلة
+  // مع السؤال (مش آخر 8 على الترتيب الزمني). اختياري — المستدعون القدامى
+  // بياخدوا نفس السلوك القديم.
+  latestMessage?: string
 ): Promise<StudentContext> {
   const configId = shortText(input.configId);
   const lessonDay = typeof input.lessonDay === "number" && Number.isInteger(input.lessonDay) ? input.lessonDay : null;
@@ -131,18 +136,21 @@ export async function getStudentContext(
       supabase.from("profiles").select("study_field, learning_goal, stage, grade").eq("id", userId).maybeSingle(),
       supabase
         .from("ai_memories")
-        .select("kind, value")
+        .select("kind, value, updated_at")
         .eq("user_id", userId)
         .order("updated_at", { ascending: false })
-        .limit(8),
+        .limit(30),
     ]);
+    const rawMemories = memoryResult.error
+      ? []
+      : ((memoryResult.data ?? []) as Array<{ kind: string; value: string; updated_at?: string }>);
     return {
       ...fallback,
       progress: { completed: 0, total: 0 },
       // فشل القراءة متوقّع قبل تنفيذ db/ai-learning.sql — المحادثة تكمل عادي.
-      memories: memoryResult.error
-        ? []
-        : ((memoryResult.data ?? []) as Array<{ kind: string; value: string }>),
+      // 🧠 المرحلة 3 — بالسؤال: ترتيب بالصلة؛ بدونه: آخر 8 (السلوك القديم).
+      memories: (latestMessage ? rankMemories(rawMemories, latestMessage, 8) : rawMemories.slice(0, 8))
+        .map(({ kind, value }) => ({ kind, value })),
       studyField: profileResult.data?.study_field ?? fallback.studyField,
       learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
       stage: profileResult.data?.stage ?? "",
@@ -153,13 +161,15 @@ export async function getStudentContext(
   const [configResult, daysResult, memoryResult, profileResult] = await Promise.all([
     supabase.from("study_configs").select("subject").eq("id", configId).eq("user_id", userId).maybeSingle(),
     supabase.from("study_days").select("day_number, topic, learning_style, is_completed").eq("config_id", configId).eq("user_id", userId),
-    supabase.from("ai_memories").select("kind, value").eq("user_id", userId).order("updated_at", { ascending: false }).limit(8),
+    supabase.from("ai_memories").select("kind, value, updated_at").eq("user_id", userId).order("updated_at", { ascending: false }).limit(30),
     supabase.from("profiles").select("study_field, learning_goal, stage, grade").eq("id", userId).maybeSingle(),
   ]);
 
   const days = (daysResult.data ?? []) as Array<{ day_number: number; topic: string | null; learning_style: string | null; is_completed: boolean | null }>;
   const currentDay = lessonDay === null ? undefined : days.find((day) => day.day_number === lessonDay);
   const completed = days.filter((day) => day.is_completed).length;
+
+  const rawMemories = memoryResult.error ? [] : ((memoryResult.data ?? []) as Array<{ kind: string; value: string; updated_at?: string }>);
 
   return {
     subject: shortText(configResult.data?.subject) || fallback.subject,
@@ -169,7 +179,9 @@ export async function getStudentContext(
       : fallback.learningStyle,
     progress: { completed, total: days.length },
     // failure here is expected before running db/ai-learning.sql; chat continues normally.
-    memories: memoryResult.error ? [] : ((memoryResult.data ?? []) as Array<{ kind: string; value: string }>),
+    // 🧠 المرحلة 3 — بالسؤال: ترتيب بالصلة؛ بدونه: آخر 8 (السلوك القديم).
+    memories: (latestMessage ? rankMemories(rawMemories, latestMessage, 8) : rawMemories.slice(0, 8))
+      .map(({ kind, value }) => ({ kind, value })),
     studyField: profileResult.data?.study_field ?? fallback.studyField,
     learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
     stage: profileResult.data?.stage ?? "",
