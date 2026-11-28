@@ -10,6 +10,14 @@ import { useAuthUser } from "@/app/dashboard/components/use-page-data";
  * جري لا نهائي في ٣ حارات جوه عالم Magicly: نط، انزلاق، تغيير حارة،
  * جمع كوينز الجولة، Power-ups (درع + مغناطيس)، والسرعة بتزيد تدريجيًا.
  *
+ * الفيزياء بتشتغل بخطوة زمنية ثابتة (٦٠Hz accumulator) — يعني اللعبة
+ * سلسة ونفس السرعة بالظبط على شاشات 60Hz و120Hz وأي refresh rate.
+ * الرسم بدقة DPR عشان يطلع حاد على شاشات الريتينا.
+ *
+ * تحكم سهل: أسهم/WASD + سحب بالإيماءات على الكانفس في الموبايل،
+ * مع Jump Buffer (لو دوست قبل الهبوط بشوية بيتنفذ) + Fast-fall
+ * (دوس تحت وأنت في الهوا بينزل بسرعة) + القفزة بتلغي الانزلاق.
+ *
  * الشخصية مرسومة Canvas بشخصية Magicly (كاب + وش + جسم بحركة جري).
  * النتيجة بتتسجل مرة واحدة عبر arcade_submit_score('run') — السيرفر
  * بيحسب الـ XP (الواجهة ماتبعتش XP) وبيحدد المكافآت.
@@ -21,6 +29,7 @@ const W = 420;
 const H = 640;
 const LANE_X = [110, 210, 310]; // مراكز الحارات الثلاثة
 const GROUND_Y = 540;
+const STEP_MS = 1000 / 60; // خطوة الفيزياء الثابتة
 
 type Obstacle = {
   x: number; y: number; w: number; h: number;
@@ -29,6 +38,7 @@ type Obstacle = {
 };
 type Coin = { x: number; y: number; r: number; taken: boolean };
 type Power = { x: number; y: number; kind: "shield" | "magnet"; taken: boolean };
+type Sparkle = { x: number; y: number; life: number };
 
 type Phase = "ready" | "playing" | "over";
 
@@ -50,6 +60,7 @@ export default function RunPage() {
     yAir: 0, // الارتفاع أثناء النط
     vy: 0, // سرعة النط
     sliding: 0, // عدّاد فريمات الانزلاق
+    jumpBuf: 0, // Jump Buffer — لو دوست قرب من الأرض بيتنفذ النط
     speed: 4,
     frame: 0,
     distance: 0,
@@ -60,17 +71,19 @@ export default function RunPage() {
     obstacles: [] as Obstacle[],
     coinsArr: [] as Coin[],
     powers: [] as Power[],
+    sparkles: [] as Sparkle[],
     nextSpawn: 60,
     shake: 0,
+    dead: false,
   });
 
   const reset = useCallback(() => {
     const s = state.current;
-    s.lane = 1; s.px = LANE_X[1]; s.yAir = 0; s.vy = 0; s.sliding = 0; s.speed = 4; s.frame = 0;
+    s.lane = 1; s.px = LANE_X[1]; s.yAir = 0; s.vy = 0; s.sliding = 0; s.jumpBuf = 0; s.speed = 4; s.frame = 0;
     s.distance = 0; s.coins = 0; s.score = 0;
     s.shield = false; s.magnet = 0;
-    s.obstacles = []; s.coinsArr = []; s.powers = [];
-    s.nextSpawn = 60; s.shake = 0;
+    s.obstacles = []; s.coinsArr = []; s.powers = []; s.sparkles = [];
+    s.nextSpawn = 60; s.shake = 0; s.dead = false;
     submitted.current = false;
     setResult(null);
     setHud({ score: 0, coins: 0 });
@@ -92,23 +105,56 @@ export default function RunPage() {
     else if (row) setResult(row as SubmitResult);
   }, [supabase, session.status]);
 
-  // تحكم الكيبورد
+  // أفعال التحكم — موحدة بين الكيبورد واللمس والإيماءات
+  const act = useCallback((action: "left" | "right" | "jump" | "down") => {
+    const s = state.current;
+    if (action === "left" && s.lane > 0) s.lane--;
+    else if (action === "right" && s.lane < 2) s.lane++;
+    else if (action === "jump") {
+      if (s.yAir === 0) {
+        if (s.sliding > 0) s.sliding = 0; // القفزة بتلغي الانزلاق
+        s.vy = -13;
+      } else {
+        s.jumpBuf = 8; // اتسجل النط — هينفذ أول ما يلمس الأرض
+      }
+    } else if (action === "down") {
+      if (s.yAir > 0) s.vy = Math.max(s.vy, 12); // Fast-fall — هبوط سريع
+      else if (s.sliding === 0) s.sliding = 30;
+    }
+  }, []);
+
+  // تحكم الكيبورد — أسهم + WASD
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (phase !== "playing") return;
-      const s = state.current;
-      if (e.key === "ArrowLeft" && s.lane > 0) s.lane--;
-      else if (e.key === "ArrowRight" && s.lane < 2) s.lane++;
-      else if ((e.key === "ArrowUp" || e.key === " ") && s.vy === 0 && s.sliding === 0) s.vy = -13;
-      else if (e.key === "ArrowDown" && s.vy === 0) s.sliding = 30;
+      if (e.code === "ArrowLeft" || e.code === "KeyA") act("left");
+      else if (e.code === "ArrowRight" || e.code === "KeyD") act("right");
+      else if (e.code === "ArrowUp" || e.code === "Space" || e.code === "KeyW") act("jump");
+      else if (e.code === "ArrowDown" || e.code === "KeyS") act("down");
       else return;
       e.preventDefault();
     };
     window.addEventListener("keydown", onKey, { passive: false });
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase]);
+  }, [phase, act]);
 
-  // حلقة اللعبة
+  // إيماءات السحب على الكانفس — للموبايل
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    swipe.current = { x: e.clientX, y: e.clientY };
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const st = swipe.current;
+    swipe.current = null;
+    if (!st || phase !== "playing") return;
+    const dx = e.clientX - st.x;
+    const dy = e.clientY - st.y;
+    if (Math.abs(dx) < 26 && Math.abs(dy) < 26) return; // نقطة عادية — تجاهل
+    if (Math.abs(dx) > Math.abs(dy)) act(dx > 0 ? "right" : "left");
+    else act(dy < 0 ? "jump" : "down");
+  };
+
+  // حلقة اللعبة — فيزياء بخطوة ثابتة + رسم بمعدل الشاشة
   useEffect(() => {
     if (phase !== "playing") return;
     let raf = 0;
@@ -117,28 +163,38 @@ export default function RunPage() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const collide = null; // الاصطدام بيحسب جوا اللوب مباشرة
-    void collide;
+    // دقة DPR — الكانفس بيترسم حاد على شاشات الريتينا
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const loop = () => {
-      const s = state.current;
+    let last = 0;
+    let acc = 0;
+
+    const step = (s: typeof state.current) => {
       s.frame++;
       s.speed = Math.min(11, s.speed + 0.0016);
       s.distance += s.speed * 0.1;
       s.score = Math.floor(s.distance) + s.coins * 10;
       if (s.magnet > 0) s.magnet--;
       if (s.sliding > 0) s.sliding--;
+      if (s.jumpBuf > 0) s.jumpBuf--;
       if (s.shake > 0) s.shake--;
 
       // فيزياء النط — قفزة واحدة في الهوا
       if (s.vy !== 0 || s.yAir > 0) {
         s.yAir += s.vy;
         s.vy += 0.7;
-        if (s.yAir <= 0) { s.yAir = 0; s.vy = 0; }
+        if (s.yAir <= 0) {
+          s.yAir = 0; s.vy = 0;
+          // Jump Buffer — لو اللاعب دوست قبل الهبوط بشوية
+          if (s.jumpBuf > 0) { s.jumpBuf = 0; s.vy = -13; }
+        }
       }
 
       // انزياح سلس نحو مركز الحارة المختارة
-      s.px += (LANE_X[s.lane] - s.px) * 0.3;
+      s.px += (LANE_X[s.lane] - s.px) * 0.35;
 
       // توليد العقبات والكوينز
       if (s.frame >= s.nextSpawn) {
@@ -153,6 +209,8 @@ export default function RunPage() {
       s.obstacles = s.obstacles.filter((o) => o.y < H + 40);
       s.coinsArr = s.coinsArr.filter((c) => c.y < H + 40 && !c.taken);
       s.powers = s.powers.filter((p) => p.y < H + 40 && !p.taken);
+      for (const sp of s.sparkles) sp.life--;
+      s.sparkles = s.sparkles.filter((sp) => sp.life > 0);
 
       // مغناطيس — الكوينز القريبة بتتسحب للاعب
       const px = s.px;
@@ -165,27 +223,28 @@ export default function RunPage() {
         }
       }
 
-      // جمع الكوينز
+      // جمع الكوينز — نطاق أوسع شوية عشان الإحساس يبقى مريح
       const hitY = GROUND_Y - (s.yAir ?? 0) - 40;
       for (const c of s.coinsArr) {
-        if (!c.taken && Math.abs(c.x - px) < 34 && Math.abs(c.y - hitY) < 44) {
+        if (!c.taken && Math.abs(c.x - px) < 38 && Math.abs(c.y - hitY) < 48) {
           c.taken = true;
           s.coins++;
+          for (let i = 0; i < 5; i++) s.sparkles.push({ x: c.x + (Math.random() - 0.5) * 14, y: c.y + (Math.random() - 0.5) * 14, life: 12 });
         }
       }
       for (const p of s.powers) {
-        if (!p.taken && Math.abs(p.x - px) < 34 && Math.abs(p.y - hitY) < 44) {
+        if (!p.taken && Math.abs(p.x - px) < 38 && Math.abs(p.y - hitY) < 48) {
           p.taken = true;
           if (p.kind === "shield") s.shield = true;
           else s.magnet = 420; // ~٧ ثواني
         }
       }
 
-      // الاصطدام
+      // الاصطدام — hitbox أرفع من الشكل المرسوم (عادل للاعب)
       const playerTop = hitY - (s.sliding > 0 ? 14 : 44);
       const playerBottom = hitY + (s.sliding > 0 ? 4 : 8);
       for (const o of s.obstacles) {
-        const sameLane = Math.abs(o.x - px) < (o.w + 24) / 2;
+        const sameLane = Math.abs(o.x - px) < (o.w + 18) / 2;
         if (!sameLane) continue;
         const overlap = o.y + o.h > playerTop && o.y < playerBottom;
         if (!overlap) continue;
@@ -194,12 +253,28 @@ export default function RunPage() {
         const slidUnder = s.sliding > 0 && o.kind === "overhead";
         if (jumpedOver || slidUnder) continue;
         if (s.shield) { s.shield = false; o.y = H + 999; s.shake = 12; }
-        else { void finish(s.score); raf = 0; return; }
+        else { s.dead = true; void finish(s.score); return; }
       }
+    };
 
+    const loop = (now: number) => {
+      const s = state.current;
+      if (s.dead) { draw(ctx, s); return; }
+      if (!last) last = now;
+      // كل فريم رسم ممكن يشغّل أكتر من خطوة فيزياء ثابتة —
+      // السرعة ثابتة على أي شاشة (60Hz / 120Hz / 144Hz)
+      acc += Math.min(now - last, 100);
+      last = now;
+      let steps = 0;
+      while (acc >= STEP_MS && steps < 4) {
+        step(s);
+        acc -= STEP_MS;
+        steps++;
+        if (s.dead) break;
+      }
       draw(ctx, s);
       if (s.frame % 8 === 0) setHud({ score: s.score, coins: s.coins });
-      raf = requestAnimationFrame(loop);
+      if (!s.dead) raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
@@ -210,7 +285,7 @@ export default function RunPage() {
     <PageShell
       eyebrow="Magicly Run"
       title="🏃‍♂️ ماجِك رَن"
-      lede="اجرى في عالم Magicly — نط وانزلق وغيّر حارة، اجمع كوينز الجولة، والنتيجة بتتحول XP في مستواك."
+      lede="اجرى في عالم Magicly — اسحب على الشاشة أو استخدم الأسهم: نط وانزلق وغيّر حارة، اجمع كوينز الجولة، والنتيجة بتتحول XP في مستواك."
       action={
         phase === "over" || phase === "ready" ? (
           <button className="btn btn-marker text-sm" onClick={start}>{phase === "over" ? "جولة جديدة" : "ابدأ الجري"}</button>
@@ -227,8 +302,10 @@ export default function RunPage() {
             ref={canvasRef}
             width={W}
             height={H}
-            className="block h-auto w-full touch-none"
+            className="block h-auto w-full touch-none select-none"
             style={{ aspectRatio: `${W}/${H}` }}
+            onPointerDown={onPointerDown}
+            onPointerUp={onPointerUp}
           />
           {phase !== "playing" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-paper/85 p-6 text-center">
@@ -248,7 +325,8 @@ export default function RunPage() {
               {phase === "ready" && (
                 <>
                   <h2 className="h2 font-extrabold">🏃‍♂️ Magicly Run</h2>
-                  <p className="text-sm text-ink-soft">الأسهم للحركة · مسافة/فوق للنط · تحت للانزلاق</p>
+                  <p className="text-sm text-ink-soft">اسحب على الشاشة (يمين/شمال/فوق/تحت) · أو الأسهم/WASD · مسافة للنط</p>
+                  <p className="text-xs text-ink-soft">💡 دوس فوق وقرب من الأرض = نط تلقائي · دوس تحت في الهوا = هبوط سريع</p>
                 </>
               )}
               <button className="btn btn-marker" onClick={start}>{phase === "over" ? "جولة جديدة" : "ابدأ الجري"}</button>
@@ -257,13 +335,13 @@ export default function RunPage() {
         </div>
       </div>
 
-      {/* تحكم اللمس للموبايل */}
+      {/* تحكم اللمس للموبايل — بجانب الإيماءات */}
       {phase === "playing" && (
         <div className="mx-auto grid w-full max-w-md grid-cols-4 gap-2" dir="ltr">
-          <TouchBtn label="◀" onPress={() => { const s = state.current; if (s.lane > 0) s.lane--; }} />
-          <TouchBtn label="▲ نط" onPress={() => { const s = state.current; if (s.vy === 0 && s.sliding === 0) s.vy = -13; }} />
-          <TouchBtn label="▼ زحف" onPress={() => { const s = state.current; if (s.vy === 0) s.sliding = 30; }} />
-          <TouchBtn label="▶" onPress={() => { const s = state.current; if (s.lane < 2) s.lane++; }} />
+          <TouchBtn label="◀" onPress={() => act("left")} />
+          <TouchBtn label="▲ نط" onPress={() => act("jump")} />
+          <TouchBtn label="▼ زحف" onPress={() => act("down")} />
+          <TouchBtn label="▶" onPress={() => act("right")} />
         </div>
       )}
 
@@ -324,7 +402,7 @@ function spawnPattern(s: { obstacles: Obstacle[]; coinsArr: Coin[]; powers: Powe
 
 function draw(ctx: CanvasRenderingContext2D, s: {
   px: number; lane: number; yAir: number; vy: number; sliding: number; speed: number;
-  frame: number; obstacles: Obstacle[]; coinsArr: Coin[]; powers: Power[];
+  frame: number; obstacles: Obstacle[]; coinsArr: Coin[]; powers: Power[]; sparkles: Sparkle[];
   shield: boolean; magnet: number; shake: number;
 }) {
   ctx.save();
@@ -343,6 +421,20 @@ function draw(ctx: CanvasRenderingContext2D, s: {
     const sx = (i * 97 + (s.frame * 0.3)) % W;
     const sy = 30 + ((i * 53) % 160);
     ctx.fillRect(sx, sy, 2, 2);
+  }
+
+  // خطوط السرعة — تظهر مع السرعة العالية
+  if (s.speed > 6.5) {
+    ctx.strokeStyle = `rgba(255,255,255,${Math.min(0.25, (s.speed - 6.5) * 0.06)})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      const ly = ((i * 113 + s.frame * s.speed * 2.2) % (GROUND_Y + 40)) - 20;
+      const lx = 40 + ((i * 71) % (W - 80));
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx, ly + 26);
+      ctx.stroke();
+    }
   }
 
   // الطريق — ٣ حارات بمنظور بسيط
@@ -383,9 +475,25 @@ function draw(ctx: CanvasRenderingContext2D, s: {
     ctx.fill();
   }
 
+  // بريق الكوينز المجمّعة
+  for (const sp of s.sparkles) {
+    ctx.fillStyle = `rgba(253,224,71,${sp.life / 12})`;
+    const r = 2 + (12 - sp.life) * 0.3;
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y - (12 - sp.life) * 1.2, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // العقبات
   for (const o of s.obstacles) {
     if (o.y > H + 100) continue;
+    // ظل تحت العقبة — يدي إحساس بالعمق
+    if (o.kind !== "overhead") {
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.beginPath();
+      ctx.ellipse(o.x, o.y + o.h + 4, o.w / 2 + 6, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (o.kind === "barrier") {
       ctx.fillStyle = "#dc2626";
       ctx.fillRect(o.x - o.w / 2, o.y, o.w, o.h);
@@ -449,12 +557,15 @@ function drawRunner(ctx: CanvasRenderingContext2D, s: {
   const sliding = s.sliding > 0;
   const baseY = GROUND_Y - air;
   const step = Math.sin(s.frame * 0.45) * (s.speed * 0.6);
+  // ميلان الجسم أثناء تغيير الحارة — إحساس بالحركة
+  const lean = Math.max(-0.22, Math.min(0.22, (LANE_X[s.lane] - px) * 0.02));
 
   ctx.save();
   ctx.translate(px, baseY);
+  ctx.rotate(lean);
 
-  // ظل
-  ctx.fillStyle = "rgba(0,0,0,0.3)";
+  // ظل — بيصغر واللاعب في الهوا
+  ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.3 - air * 0.002)})`;
   ctx.beginPath();
   ctx.ellipse(0, 4, sliding ? 26 : 18, 5, 0, 0, Math.PI * 2);
   ctx.fill();
