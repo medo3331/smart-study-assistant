@@ -7,6 +7,13 @@ import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import type {
   UnitExplanationStatus,
   UnitStatusMap,
+  UnitExplanationStyle,
+} from "@/lib/lesson/unit-explanations";
+import {
+  UNIT_BILINGUAL_SUFFIX,
+  UNIT_EXPLANATION_STYLES,
+  UNIT_EXPLANATION_STYLE_LABELS,
+  unitExplanationStoreKey,
 } from "@/lib/lesson/unit-explanations";
 import type { ExplanationMode } from "@/lib/lesson/explanations";
 import { EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
@@ -20,8 +27,15 @@ import { useLessonStudio } from "../LessonStudioProvider";
    • ضغطة على أي وحدة ⇒ شرحها (cited متحقَّق منه بمراجع «صفحة/شريحة» + badge
      المصدر) — التوليد lazy عند الطلب: نداء صغير لكل وحدة (`explain_unit`)،
      والباقي يفضل ⚪ لحد ما الطالب يطلبها أو يضغط «اشرح الكل» (سلسلة نداءات
-     صغيرة ورا بعض بprogress — مش نداء واحد ضخم).
+     صغيرة ورا بعض بprogress — مش نداء واحد ضخم). «اشرح الكل» مايقفش على أول
+     فشل: إعادة محاولة واحدة لكل وحدة فاشلة، واللي فشلت بعد كده بتتسجّل في
+     قائمة فشل مع زر «أعد الفاشل» — والباقي بيكمل.
    • تنقّل سابق/تالي + حفظ مكان الطالب الأخير (localStorage لكل درس).
+   • طرق شرح (أساليب): عادي/مبسّط/أكاديمي/بأمثلة/سؤال وجواب + toggle «عربي+EN»
+     — التخزين بمفتاح مركّب `mode__style__langSuffix` (موثَّق في unit-explanations).
+   • 📄 عارض المحاضرة الفعلية (split): صفحة الـ PDF الأصلية جنب الشرح — رابط
+     قراءة موقّع من /api/files بنفس نمط openWorkspaceFile، و`#page=N` بيتحدث
+     مع اختيار الوحدة (remount بـ key لضمان تطبيق الـ hash).
    • عنوان الوحدة (label / أول سطر) في الـ tooltip — الطالب يختار بالموضوع.
    ========================================================================== */
 
@@ -33,16 +47,23 @@ function unitTopicHint(text: string): string {
 
 type UnitPayload = {
   unitNumber: number;
+  /** المفتاح المركّب اللي اتولّد/اتقرأ بيه (mode__style__langSuffix). */
+  storeKey: string;
   mode: ExplanationMode;
   kind: "cited" | "text";
   cited: LessonCitedExplanation | null;
   text: string | null;
   summaryLine: string | null;
+  /** شرح نصي احتياطي (فشل تحقق المراجع مرتين على السيرفر). */
+  fallback: boolean;
   stale: boolean;
   cached: boolean;
 };
 
-/** عارض نصي بسيط (وضع التلخيصي المشتق) — عريض + نقط + عناوين. */
+/** عرض اللوحة: شرح بس / مقسوم (شرح + صفحة) / الصفحة بس — زر واحد بيبدّل (وبيغطي الموبايل). */
+type PageView = "text" | "split" | "page";
+
+/** عارض نصي بسيط (وضع التلخيصي المشتق + الـ fallback) — عريض + نقط + عناوين. */
 function renderSimpleText(text: string): React.ReactNode[] {
   const elements: React.ReactNode[] = [];
   let listBuffer: React.ReactNode[] = [];
@@ -92,6 +113,7 @@ export default function UnitSlideExplorer({
   onModeChange,
   initialStatuses,
   reloadNonce = 0,
+  fileId = null,
 }: {
   dayId: string;
   material: LessonSourceMaterial;
@@ -101,6 +123,8 @@ export default function UnitSlideExplorer({
   initialStatuses: UnitStatusMap | null;
   /** بيزيد لما لغة الشرح تتغير ⇒ إعادة شرح الوحدة الحالية force. */
   reloadNonce?: number;
+  /** 📄 معرّف ملف المادة في مكتبة الطالب (source_material.fileId أو مطابقة الاسم) — لو موجود: عارض الصفحات split. */
+  fileId?: string | null;
 }) {
   const { setLastUnitNumber } = useLessonStudio();
   const [statuses, setStatuses] = useState<UnitStatusMap>(initialStatuses ?? {});
@@ -119,21 +143,71 @@ export default function UnitSlideExplorer({
   const [error, setError] = useState<string | null>(null);
   // «اشرح الكل» — سلسلة نداءات صغيرة واحدة ورا التانية مع progress.
   const [explainAll, setExplainAll] = useState<{ at: number; total: number } | null>(null);
+  // الوحدات اللي فشلت في آخر «اشرح الكل» — زر «أعد الفاشل» بيشغّلهم بس.
+  const [explainAllResult, setExplainAllResult] = useState<{ attempted: number; failed: number[] } | null>(null);
+  // أسلوب الشرح + «عربي+EN» — اختيارات المستكشف بس (مش selector لغة الدرس).
+  const [style, setStyle] = useState<UnitExplanationStyle>("plain");
+  const [bilingual, setBilingual] = useState(false);
+  // 📄 عارض المحاضرة: رابط موقّع + عرض (شرح/مقسوم/صفحة) + تكبير.
+  // الرابط متخزَّن مع fileId بتاعه — لو الملف اتغير قبل وصول الرابط القديم بيتشال (اشتقاق آمن).
+  const [pageUrlByFile, setPageUrlByFile] = useState<{ fileId: string; url: string } | null>(null);
+  const [pageView, setPageView] = useState<PageView>("split");
+  const [pageZoom, setPageZoom] = useState(100);
   const stopAllRef = useRef(false);
   const statusesRef = useRef(statuses);
   const modeRef = useRef(mode);
+  const styleRef = useRef(style);
+  const bilingualRef = useRef(bilingual);
   const firstNonce = useRef(true);
   // مزامنة المراجع بعد الـ render (مش أثناءه — قاعدة react-hooks/refs).
   useEffect(() => {
     statusesRef.current = statuses;
     modeRef.current = mode;
+    styleRef.current = style;
+    bilingualRef.current = bilingual;
   });
 
   const lastKey = `lesson-unit-last:${dayId}`;
+  /** المفتاح المركّب الحالي — مصدر قراءة/كتابة الحالات والـ payload. */
+  const currentStoreKey = unitExplanationStoreKey(mode, style, bilingual);
 
-  /** تحميل/توليد شرح وحدة — cached من التخزين لو متولدة قبل كده. */
+  // 📄 رابط قراءة موقّع لملف المادة — POST /api/files بنفس عقد openWorkspaceFile.
+  // الفشل صامت: اللوحة بتختفي بدون أخطاء (الميزة إضافية). مفيش setState متزامن —
+  // النتيجة بتنزل مع fileId بتاعها، والاشتقاق تحت بيتجاهل الرابط لملف تاني.
+  useEffect(() => {
+    if (!fileId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/files", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileId }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!cancelled && res.ok && typeof data?.url === "string") {
+          setPageUrlByFile({ fileId, url: data.url });
+        }
+      } catch { /* اللوحة تختفي بصمت */ }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileId]);
+
+  /** رابط الصفحة المفعّل — null لو مفيش ملف أو الرابط لملف قديم (اللوحة تختفي). */
+  const pageUrl = pageUrlByFile?.fileId === fileId && fileId ? pageUrlByFile.url : null;
+
+  /** تحميل/توليد شرح وحدة — cached من التخزين لو متولدة قبل كده (بنفس المفتاح المركّب). */
   const loadUnit = useCallback(
-    async (unitNumber: number, unitMode: ExplanationMode, opts?: { force?: boolean; silent?: boolean }): Promise<boolean> => {
+    async (
+      unitNumber: number,
+      unitMode: ExplanationMode,
+      opts?: { force?: boolean; silent?: boolean; style?: UnitExplanationStyle; bilingual?: boolean }
+    ): Promise<boolean> => {
+      const unitStyle = opts?.style ?? styleRef.current;
+      const unitBilingual = opts?.bilingual ?? bilingualRef.current;
+      const storeKey = unitExplanationStoreKey(unitMode, unitStyle, unitBilingual);
       if (!opts?.silent) {
         setLoadingUnit(unitNumber);
         setError(null);
@@ -142,7 +216,15 @@ export default function UnitSlideExplorer({
         const response = await fetch("/api/lesson-content", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dayId, action: "explain_unit", unitNumber, mode: unitMode, force: opts?.force === true }),
+          body: JSON.stringify({
+            dayId,
+            action: "explain_unit",
+            unitNumber,
+            mode: unitMode,
+            force: opts?.force === true,
+            style: unitStyle,
+            ...(unitBilingual ? { langOverride: UNIT_BILINGUAL_SUFFIX } : {}),
+          }),
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) {
@@ -153,11 +235,13 @@ export default function UnitSlideExplorer({
           if (opts?.silent && prev) return prev;
           return {
             unitNumber,
+            storeKey,
             mode: unitMode,
             kind: data.kind === "text" ? "text" : "cited",
             cited: (data.cited as LessonCitedExplanation) ?? null,
             text: typeof data.text === "string" ? data.text : null,
             summaryLine: typeof data.summaryLine === "string" ? data.summaryLine : null,
+            fallback: data.fallback === true,
             stale: data.stale === true,
             cached: data.cached === true,
           };
@@ -166,10 +250,11 @@ export default function UnitSlideExplorer({
           ...prev,
           [String(unitNumber)]: {
             ...(prev[String(unitNumber)] ?? {}),
-            [unitMode]: {
+            [storeKey]: {
               generatedAt: typeof data.generatedAt === "string" ? data.generatedAt : new Date().toISOString(),
               stale: false,
               kind: data.kind === "text" ? "text" : "cited",
+              ...(data.fallback === true ? { fallback: true } : {}),
             } satisfies UnitExplanationStatus,
           },
         }));
@@ -200,7 +285,10 @@ export default function UnitSlideExplorer({
       } catch { /* تجاهل */ }
       setLastUnitNumber(clamped);
       const shown = payloadRef.current;
-      if (shown?.unitNumber !== clamped || shown.mode !== modeRef.current) void loadUnit(clamped, modeRef.current);
+      const shownKey = shown ? unitExplanationStoreKey(shown.mode, styleRef.current, bilingualRef.current) : null;
+      if (shown?.unitNumber !== clamped || shownKey !== unitExplanationStoreKey(modeRef.current, styleRef.current, bilingualRef.current)) {
+        void loadUnit(clamped, modeRef.current);
+      }
     },
     [material.units.length, lastKey, loadUnit, setLastUnitNumber]
   );
@@ -214,7 +302,7 @@ export default function UnitSlideExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- أول تركيب/تغيير مادة بس.
   }, [material.uploadedAt]);
 
-  // الوضع اتغير (عام/تلخيصي/تفصيلي) → حمّل الوحدة الحالية بالوضع الجديد.
+  // الوضع اتغير (عام/تلخيصي/تفصيلي) → حمّل الوحدة الحالية بالمفتاح الجديد (cached لو متولدة).
   useEffect(() => {
     if (firstNonce.current) {
       firstNonce.current = false;
@@ -224,6 +312,18 @@ export default function UnitSlideExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- بالتبديل اليدوي للوضع بس.
   }, [mode]);
 
+  // الأسلوب اتغير (عادي/مبسّط/…) → حمّل الوحدة الحالية بالمفتاح الجديد (cached لو متولدة).
+  useEffect(() => {
+    void loadUnit(current, modeRef.current, { style });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- بالتبديل اليدوي للأسلوب بس.
+  }, [style]);
+
+  // «عربي+EN» اتغير → نفس الشيء.
+  useEffect(() => {
+    void loadUnit(current, modeRef.current, { bilingual });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- بالتبديل اليدوي للـ bilingual بس.
+  }, [bilingual]);
+
   // لغة الشرح اتغيرت → إعادة شرح الوحدة الحالية force (القديمة بلغة تانية).
   useEffect(() => {
     if (reloadNonce === 0) return;
@@ -231,29 +331,41 @@ export default function UnitSlideExplorer({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- بتغير اللغة بس.
   }, [reloadNonce]);
 
-  /** «اشرح الكل» — نداء صغير لكل وحدة ناقصة بالترتيب مع progress + زر إيقاف. */
-  const runExplainAll = async () => {
+  /**
+   * «اشرح الكل» — نداء صغير لكل وحدة ناقصة بالترتيب مع progress + زر إيقاف.
+   * الفشل مايوقفش السلسلة: إعادة محاولة واحدة لكل وحدة فاشلة، واللي فضلت فاشلة
+   * بتتسجّل في قائمة `failed` مع زر «أعد الفاشل» (يشغّل نفس اللوب عليها بس).
+   * `only` = إعادة الوحدات الفاشلة بس (زر «أعد الفاشل»).
+   */
+  const runExplainAll = async (only?: number[]) => {
     if (explainAll) return;
     stopAllRef.current = false;
     setError(null);
-    setExplainAll({ at: 0, total: material.units.length });
-    let failedAt: number | null = null;
-    for (const unit of material.units) {
+    const units = only ? material.units.filter((u) => only.includes(u.number)) : material.units;
+    setExplainAll({ at: 0, total: units.length });
+    setExplainAllResult(null);
+    const storeKey = unitExplanationStoreKey(modeRef.current, styleRef.current, bilingualRef.current);
+    const failed: number[] = [];
+    for (const unit of units) {
       if (stopAllRef.current) break;
-      setExplainAll({ at: unit.number, total: material.units.length });
-      const status = statusesRef.current[String(unit.number)]?.[modeRef.current];
+      setExplainAll({ at: unit.number, total: units.length });
+      const status = statusesRef.current[String(unit.number)]?.[storeKey];
       if (status && !status.stale) continue;
-      const ok = await loadUnit(unit.number, modeRef.current, { silent: true });
+      let ok = await loadUnit(unit.number, modeRef.current, { silent: true });
       if (!ok) {
-        failedAt = unit.number;
-        break;
+        // إعادة محاولة واحدة بعد مهلة قصيرة — وبعدها نكمل مهما حصل (ممنوع break).
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        if (!stopAllRef.current) ok = await loadUnit(unit.number, modeRef.current, { silent: true });
       }
+      if (!ok) failed.push(unit.number);
     }
     setExplainAll(null);
-    if (failedAt !== null) {
-      setError(`توقّف «اشرح الكل» عند الوحدة ${failedAt} — جرّب تاني وهيكمل من اللي فات.`);
-      await loadUnit(failedAt, modeRef.current);
+    if (stopAllRef.current) return; // إيقاف يدوي — من غير رسالة فشل.
+    if (failed.length > 0) {
+      setExplainAllResult({ attempted: units.length, failed });
+      setError(`اتشرح ${units.length - failed.length} من ${units.length} — فشل: ${failed.join("، ")}`);
     } else {
+      setExplainAllResult(null);
       // عرض الوحدة الحالية بالمحتوى اللي اتولّد.
       await loadUnit(current, modeRef.current);
     }
@@ -264,11 +376,99 @@ export default function UnitSlideExplorer({
   };
 
   const generatedCount = material.units.filter(
-    (u) => statuses[String(u.number)]?.[mode] && !statuses[String(u.number)]?.[mode]!.stale
+    (u) => statuses[String(u.number)]?.[currentStoreKey] && !statuses[String(u.number)]?.[currentStoreKey]!.stale
   ).length;
   const currentUnit = material.units.find((u) => u.number === current) ?? null;
-  const currentStatus = current ? statuses[String(current)]?.[mode] ?? null : null;
-  const showStale = Boolean(currentStatus?.stale || payload?.stale);
+  // 📄 لوحة الصفحة بتظهر بس لما نعرف ملف الـ PDF (مفيش fileId ⇒ تختفي بدون أخطاء).
+  const showPagePanel = Boolean(fileId && material.kind === "pdf" && pageUrl);
+
+  const explanationNode =
+    payload &&
+    payload.unitNumber === current &&
+    payload.storeKey === currentStoreKey ? (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="tag tag-quiet">المصدر: من مادة الطالب — {currentUnit?.label}</span>
+          {payload.cached && <span className="tag tag-quiet">الشرح المخزَّن</span>}
+          {payload.fallback && (
+            <span className="tag tag-quiet" title="فشل التحقق من المراجع مرتين — الشرح نصي بدون مراجع">
+              ⚠️ شرح نصي احتياطي
+            </span>
+          )}
+          {payload.stale && (
+            <span className="text-[11px] text-ink-soft">
+              ⚠️ الشرح من نسخة قديمة من المادة — أعد شرح الوحدة عشان يلتزم بالنسخة الجديدة.
+            </span>
+          )}
+          <button
+            onClick={() => void loadUnit(current, mode, { force: true })}
+            disabled={loadingUnit !== null}
+            className="btn btn-quiet text-[11px] px-2.5 py-1 ms-auto shrink-0"
+            title="توليد صياغة جديدة لهذه الوحدة بس"
+          >
+            ♻️ أعد شرح الوحدة
+          </button>
+        </div>
+        {payload.kind === "cited" && payload.cited ? (
+          <LessonCitedExplanationView
+            cited={payload.cited}
+            lectureId={null}
+            summary={payload.summaryLine}
+          />
+        ) : payload.text ? (
+          <div className="text-[12.5px] text-ink leading-relaxed">{renderSimpleText(payload.text)}</div>
+        ) : (
+          <p className="text-[12.5px] text-ink-soft">الشرح فاضي — أعد شرح الوحدة.</p>
+        )}
+      </div>
+    ) : null;
+
+  /** 📄 لوحة صفحة المحاضرة الأصلية — iframe موقّع + `#page=N` (remount بـ key يضمن تطبيق الـ hash). */
+  const pagePanelNode = fileId && material.kind === "pdf" && pageUrl && pageView !== "text" ? (
+    <div className="space-y-1.5 min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-bold text-ink-soft">📄 المحاضرة الأصلية — {currentUnit?.label}</span>
+        <div className="flex items-center gap-1 ms-auto">
+          <button
+            onClick={() => setPageZoom((z) => Math.max(75, z - 25))}
+            disabled={pageZoom <= 75}
+            className="btn btn-quiet text-[11px] px-2 py-0.5"
+            aria-label="تصغير الصفحة"
+          >
+            −
+          </button>
+          <span className="text-[11px] text-ink-soft w-9 text-center">{pageZoom}%</span>
+          <button
+            onClick={() => setPageZoom((z) => Math.min(200, z + 25))}
+            disabled={pageZoom >= 200}
+            className="btn btn-quiet text-[11px] px-2 py-0.5"
+            aria-label="تكبير الصفحة"
+          >
+            +
+          </button>
+          <a
+            href={pageUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-quiet text-[11px] px-2 py-0.5"
+            title="فتح الملف في تاب جديد"
+          >
+            ↗
+          </a>
+        </div>
+      </div>
+      <div className="overflow-auto rounded-[var(--r-sm)] border border-rule bg-paper h-[420px]">
+        {/* key={current}: تغيير الـ hash على iframe قائم مش بيتطبق دايمًا — الـ remount بيضمن #page=N. */}
+        <iframe
+          key={current}
+          src={`${pageUrl}#page=${current}`}
+          title={`صفحة المحاضرة ${current}`}
+          className="border-0 h-full"
+          style={{ width: `${pageZoom}%`, minWidth: "100%" }}
+        />
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="space-y-3">
@@ -303,7 +503,7 @@ export default function UnitSlideExplorer({
         </div>
         <div className="flex gap-1 overflow-x-auto pb-1.5" role="listbox" aria-label="وحدات المادة">
           {material.units.map((unit) => {
-            const st = statuses[String(unit.number)]?.[mode] ?? null;
+            const st = statuses[String(unit.number)]?.[currentStoreKey] ?? null;
             const isCurrent = unit.number === current;
             const isLoading = loadingUnit === unit.number || (explainAll !== null && explainAll.at === unit.number);
             const stateIcon = isLoading ? "⏳" : st ? (st.stale ? "⚠️" : "✅") : "⚪";
@@ -367,13 +567,68 @@ export default function UnitSlideExplorer({
         ))}
       </div>
 
-      {/* ── محتوى الوحدة الحالية ── */}
+      {/* ── أساليب الشرح + «عربي+EN» + لوحة الصفحة (اختيارات المستكشف) ── */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-bold text-ink-soft shrink-0">أسلوب الشرح:</span>
+        {UNIT_EXPLANATION_STYLES.map((s) => (
+          <button
+            key={s}
+            onClick={() => setStyle(s)}
+            aria-pressed={style === s}
+            className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition ${
+              style === s ? "bg-ink text-paper-2 border-ink" : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+            }`}
+          >
+            {UNIT_EXPLANATION_STYLE_LABELS[s]}
+          </button>
+        ))}
+        <button
+          onClick={() => setBilingual((b) => !b)}
+          aria-pressed={bilingual}
+          title="الشرح بالعربية مع إبقاء المصطلحات العلمية والتعريفات الأساسية بالإنجليزية"
+          className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition ms-1 ${
+            bilingual ? "bg-ink text-paper-2 border-ink" : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+          }`}
+        >
+          عربي + EN
+        </button>
+        {showPagePanel && (
+          <div className="flex items-center gap-1 ms-auto" role="group" aria-label="عرض المحاضرة والشرح">
+            {(["text", "split", "page"] as PageView[]).map((v) => (
+              <button
+                key={v}
+                onClick={() => setPageView(v)}
+                aria-pressed={pageView === v}
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition ${
+                  pageView === v ? "bg-ink text-paper-2 border-ink" : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+                }`}
+              >
+                {v === "text" ? "الشرح بس" : v === "split" ? "مقسوم" : "الصفحة بس"}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── نتيجة «اشرح الكل» — فشل جزئي مع زر «أعد الفاشل» ── */}
       {error && (
         <div className="py-4 text-center space-y-2">
           <p className="text-[12.5px] text-ink-soft">{error}</p>
-          <button onClick={() => void loadUnit(current, mode)} className="btn btn-quiet text-xs px-3.5 py-2">
-            جرّب تاني
-          </button>
+          <div className="flex items-center justify-center gap-2">
+            {explainAllResult && explainAllResult.failed.length > 0 ? (
+              <button
+                onClick={() => void runExplainAll(explainAllResult.failed)}
+                disabled={loadingUnit !== null}
+                className="btn btn-quiet text-xs px-3.5 py-2"
+              >
+                أعد الفاشل
+              </button>
+            ) : (
+              <button onClick={() => void loadUnit(current, mode)} className="btn btn-quiet text-xs px-3.5 py-2">
+                جرّب تاني
+              </button>
+            )}
+          </div>
         </div>
       )}
       {loadingUnit === current && !payload ? (
@@ -381,41 +636,17 @@ export default function UnitSlideExplorer({
           <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
           <p className="tag justify-center">بيجهّز شرح {currentUnit?.label ?? "الوحدة"}…</p>
         </div>
+      ) : showPagePanel && pageView === "split" ? (
+        /* ── مقسوم: الشرح جنب صفحة المحاضرة (يتكدّس فوق بعضه على الموبايل) ── */
+        <div className="grid gap-3 lg:grid-cols-2">
+          <div className="min-w-0">{explanationNode}</div>
+          {pagePanelNode}
+        </div>
       ) : (
-        payload &&
-        payload.unitNumber === current &&
-        payload.mode === mode && (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="tag tag-quiet">المصدر: من مادة الطالب — {currentUnit?.label}</span>
-              {payload.cached && <span className="tag tag-quiet">الشرح المخزَّن</span>}
-              {showStale && (
-                <span className="text-[11px] text-ink-soft">
-                  ⚠️ الشرح من نسخة قديمة من المادة — أعد شرح الوحدة عشان يلتزم بالنسخة الجديدة.
-                </span>
-              )}
-              <button
-                onClick={() => void loadUnit(current, mode, { force: true })}
-                disabled={loadingUnit !== null}
-                className="btn btn-quiet text-[11px] px-2.5 py-1 ms-auto shrink-0"
-                title="توليد صياغة جديدة لهذه الوحدة بس"
-              >
-                ♻️ أعد شرح الوحدة
-              </button>
-            </div>
-            {payload.kind === "cited" && payload.cited ? (
-              <LessonCitedExplanationView
-                cited={payload.cited}
-                lectureId={null}
-                summary={payload.summaryLine}
-              />
-            ) : payload.text ? (
-              <div className="text-[12.5px] text-ink leading-relaxed">{renderSimpleText(payload.text)}</div>
-            ) : (
-              <p className="text-[12.5px] text-ink-soft">الشرح فاضي — أعد شرح الوحدة.</p>
-            )}
-          </div>
-        )
+        <>
+          {explanationNode}
+          {pagePanelNode}
+        </>
       )}
     </div>
   );
