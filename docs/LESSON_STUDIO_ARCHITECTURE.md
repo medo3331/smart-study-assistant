@@ -318,7 +318,7 @@ lesson_content (PK: user_id + day_id)
 >
 > - **اكتشاف اللغة:** `detectContentLanguage` (`lib/lesson/language.ts` — نقي ومتختبر):
 >   نسبة الحروف العربية مقابل اللاتينية على عيّنة من المحتوى المتاح
->   (نص المصدر/التفريغ → الوصف → الموضوع؛ عتبة 0.5، حد أدنى 20 حرفًا → `null` بصدق).
+>   (بترتيب Content Pipeline: **مادة الطالب source_material.text → التفريغ → الوصف → الموضوع**؛ عتبة 0.5، حد أدنى 20 حرفًا → `null` بصدق).
 >   `resolveExplanationLanguage` بيفصل الاختيار: `auto` ⇒ لغة المحتوى المكتشفة، وإلا اختيار الطالب.
 > - **اختيار الطالب:** selector في تاب Learn — «لغة الشرح: نفس المادة / العربية / English» —
 >   بيتحفظ عبر `action: "set_language"` (الراوت الموجود) في `explanation_lang`.
