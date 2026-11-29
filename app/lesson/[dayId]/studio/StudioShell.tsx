@@ -12,6 +12,7 @@ import LearnTab, { type LearningStyle, type ResourceLink } from "./tabs/LearnTab
 import VideoCenterTab from "./tabs/VideoCenterTab";
 import NotesTab from "./tabs/NotesTab";
 import PracticeLabTab from "./tabs/PracticeLabTab";
+import FinishTab from "./tabs/FinishTab";
 import TutorTab from "./tabs/TutorTab";
 import TutorPanel, { TutorChatHost } from "./tools/TutorPanel";
 import NotebookPanel from "./tools/NotebookPanel";
@@ -176,6 +177,20 @@ export default function StudioShell(props: StudioShellProps) {
                 onComplete={props.onComplete}
                 nextDayId={props.nextDayId}
                 dayNumber={props.dayNumber}
+                onCelebrationToggle={props.onCelebrationToggle}
+              />
+            </div>
+            <div className={activeTab === "finish" ? "" : "hidden"}>
+              <FinishTab
+                dayId={props.dayId}
+                topic={props.topic}
+                subject={props.quizSubject}
+                description={props.quizDescription}
+                xpReward={props.xpReward}
+                dayNumber={props.dayNumber}
+                isCompleted={props.isCompleted}
+                onComplete={props.onComplete}
+                nextDayId={props.nextDayId}
                 onCelebrationToggle={props.onCelebrationToggle}
               />
             </div>

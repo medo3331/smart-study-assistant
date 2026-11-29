@@ -55,21 +55,21 @@ export function DailyProgress({
       <Reveal index={0}>
         <div className="flex items-center justify-between mb-4">
           <div>
-            <h2 className="text-xl font-bold text-white">{title}</h2>
-            {subtitle && <p className="text-sm text-[#9AA0C0] mt-1">{subtitle}</p>}
+            <h2 className="text-xl font-bold text-[var(--text)]">{title}</h2>
+            {subtitle && <p className="text-sm text-[var(--text-muted)] mt-1">{subtitle}</p>}
           </div>
           <div className="text-left">
-            <p className="text-lg font-mono font-bold text-[#34D399]">{completedCount} / {totalCount}</p>
-            <p className="text-xs text-[#9AA0C0]">مكتمل</p>
+            <p className="text-lg font-mono font-bold text-[var(--success-ink)]">{completedCount} / {totalCount}</p>
+            <p className="text-xs text-[var(--text-muted)]">مكتمل</p>
           </div>
         </div>
       </Reveal>
 
       <Reveal index={1}>
         <GlassCard className="p-4">
-          <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden mb-4">
+          <div className="h-1.5 bg-[color-mix(in_srgb,var(--text)_6%,transparent)] rounded-full overflow-hidden mb-4">
             <motion.div
-              className="h-full bg-gradient-to-r from-[#10B981] to-[#34D399] rounded-full"
+              className="h-full bg-gradient-to-r from-[var(--success)] to-[var(--success-ink)] rounded-full"
               initial={{ width: 0 }}
               animate={{ width: `${progress}%` }}
               transition={{ duration: 1, ease: "easeOut" }}
@@ -97,21 +97,21 @@ export function DailyProgress({
                 className={cn(
                   "flex w-full items-center gap-4 rounded-2xl p-4 text-right transition-colors",
                   item.completed 
-                    ? "border border-[#34D399]/20 bg-white/[0.02]" 
+                    ? "border border-[color-mix(in_srgb,var(--success-ink)_20%,transparent)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)]" 
                     : item.current 
-                      ? "border border-[#10B981]/20 bg-[#10B981]/5" 
-                      : "border border-white/[0.04] bg-white/[0.02]",
-                  interactive && "hover:bg-white/[0.04] cursor-pointer",
+                      ? "border border-[color-mix(in_srgb,var(--success)_20%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)]" 
+                      : "border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)]",
+                  interactive && "hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] cursor-pointer",
                   !interactive && "cursor-default"
                 )}>
                 {/* Status Indicator */}
                 <div className={cn(
                   "flex-shrink-0 flex h-10 w-10 items-center justify-center rounded-xl",
                   item.completed 
-                    ? "bg-[#34D399]/15 text-[#34D399]" 
+                    ? "bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-[var(--success-ink)]" 
                     : item.current 
-                      ? "bg-[#10B981]/15 text-[#10B981]" 
-                      : "bg-white/[0.04] text-[#9AA0C0]"
+                      ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" 
+                      : "bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-[var(--text-muted)]"
                 )}>
                   {item.completed ? (
                     <CheckCircle size={20} aria-hidden />
@@ -121,10 +121,10 @@ export function DailyProgress({
                 </div>
 
                 {/* Icon */}
-                <div className="flex-shrink-0 flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04]">
+                <div className="flex-shrink-0 flex h-10 w-10 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
                   <Icon size={20} className={cn(
-                    item.completed ? "text-[#34D399]" : 
-                    item.current ? "text-[#10B981]" : "text-[#9AA0C0]"
+                    item.completed ? "text-[var(--success-ink)]" : 
+                    item.current ? "text-[var(--success)]" : "text-[var(--text-muted)]"
                   )} aria-hidden />
                 </div>
 
@@ -132,18 +132,18 @@ export function DailyProgress({
                 <div className="flex-1 min-w-0">
                   <p className={cn(
                     "font-medium truncate",
-                    item.completed ? "text-white" : 
-                    item.current ? "text-[#6EE7B7]" : "text-[#C7CBE6]"
+                    item.completed ? "text-[var(--text)]" : 
+                    item.current ? "text-[var(--success-ink)]" : "text-[var(--text)]"
                   )}>
                     {item.arabicLabel}
                   </p>
-                  <p className="text-xs text-[#9AA0C0] mt-0.5">{item.label}</p>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">{item.label}</p>
                 </div>
 
                 {/* Time */}
                 {item.time && (
                   <div className="flex-shrink-0 text-right">
-                    <p className="text-sm font-mono font-medium text-[#6EE7B7]">{item.time}</p>
+                    <p className="text-sm font-mono font-medium text-[var(--success-ink)]">{item.time}</p>
                   </div>
                 )}
               </button>

@@ -160,9 +160,12 @@ export const viewport: Viewport = {
 };
 
 /* بيتنفّذ قبل أول رسم للصفحة عشان يمنع فلاشة الثيم الغلط.
-   من غيره الـ HTML بيتبعت من غير data-theme، فالباليت الفاتحة (الافتراضية)
-   بترسم الأول وبعدين الـ useEffect بيقلبها لغامق — يعني ومضة بيضا كل تحميل.
-   الاتنين لازم يفضلوا متطابقين مع منطق ThemeProvider.
+   من غيره الـ HTML بيتبعت من غير data-mode/data-accent، فالمود الغامق
+   (الافتراضي على :root) بيرسم الأول وبعدين الـ useEffect بيقلبه —
+   يعني ومضة غلط كل تحميل. لازم يفضل متطابق مع منطق ThemeProvider.
+
+   بقرا المحورين (theme-mode/theme-accent) وبرجّع لأي قيمة 'theme' قديمة
+   عبر نفس جدول الجسر بتاع ThemeProvider (THEME_TO_AXES).
 
    وبيحطّ كمان باليتة المتجر (data-pack) من نفس السبب بالظبط: الباليتة
    الملبوسة بتيجي من Supabase، فمن غير السطرين دول المستخدم بيشوف الورق
@@ -171,23 +174,26 @@ export const viewport: Viewport = {
    (شوف PACK_KEY في lib/shop/shop-data.ts — الاسم لازم يتطابق.) */
 const noFlashTheme = `
 (function(){try{
-  var VALID=['colorful','crimson','azure','mono','indigo-light','warm-dark','slate','deep-green'];
-  var LEGACY={light:'indigo-light',dark:'warm-dark'};
+  var ACCENTS=['ember','crimson','azure','indigo','slate','green','gold','mono'];
+  var OLD2AX={colorful:['dark','ember'],'warm-dark':['dark','ember'],crimson:['dark','crimson'],azure:['dark','azure'],slate:['dark','slate'],'deep-green':['dark','green'],'indigo-light':['light','indigo'],mono:['light','mono'],light:['light','indigo'],dark:['dark','ember']};
+  var m=localStorage.getItem('theme-mode');
+  var a=localStorage.getItem('theme-accent');
   var s=localStorage.getItem('theme');
-  var t=null;
-  if(s && VALID.indexOf(s)!==-1) t=s;
-  else if(s && LEGACY[s]) { t=LEGACY[s]; try{localStorage.setItem('theme',t);}catch(e){} }
-  else if(!s) {
-    t=(window.matchMedia('(prefers-color-scheme: light)').matches?'indigo-light':'colorful');
-    try{localStorage.setItem('theme',t);}catch(e){}
-  }
-  if(!t || VALID.indexOf(t)===-1) t='colorful';
-  document.documentElement.setAttribute('data-theme',t);
+  if((!m||!a)&&s&&OLD2AX[s]){var ax=OLD2AX[s];m=m||ax[0];a=a||ax[1];}
+  if(!m){m=(window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');}
+  if(!a||ACCENTS.indexOf(a)===-1){a='ember';}
+  if(m!=='light'&&m!=='dark'){m='dark';}
+  var d=document.documentElement;
+  d.setAttribute('data-mode',m);
+  d.setAttribute('data-accent',a);
+  var OLDID={ember:(m==='light'?'indigo-light':'colorful'),crimson:'crimson',azure:'azure',slate:(m==='light'?'indigo-light':'slate'),green:'deep-green',gold:(m==='light'?'indigo-light':'colorful'),mono:(m==='light'?'mono':'colorful'),indigo:(m==='light'?'indigo-light':'warm-dark')};
+  d.setAttribute('data-theme',OLDID[a]||'colorful');
+  try{localStorage.setItem('theme-mode',m);localStorage.setItem('theme-accent',a);}catch(e){}
   var p=localStorage.getItem('shop_pack');
-  if(p){document.documentElement.setAttribute('data-pack',p);}
+  if(p){d.setAttribute('data-pack',p);}
   var l=localStorage.getItem('locale');
-  if(l==='en'){document.documentElement.lang='en';document.documentElement.dir='ltr';}
-}catch(e){try{document.documentElement.setAttribute('data-theme','warm-dark');}catch(_){}}})();
+  if(l==='en'){d.lang='en';d.dir='ltr';}
+}catch(e){try{document.documentElement.setAttribute('data-mode','dark');document.documentElement.setAttribute('data-accent','ember');}catch(_){}}})();
 `;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

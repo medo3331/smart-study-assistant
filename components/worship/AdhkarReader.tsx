@@ -37,11 +37,11 @@ const CATEGORY_ICONS: Record<AdhkarCategory, any> = {
 };
 
 const CATEGORY_COLORS: Record<AdhkarCategory, { color: string; bg: string }> = {
-  morning: { color: "text-[#FB923C]", bg: "bg-[#FB923C]/15" },
-  evening: { color: "text-[#F97316]", bg: "bg-[#F97316]/15" },
-  "after-prayer": { color: "text-[#2DD4BF]", bg: "bg-[#2DD4BF]/15" },
-  sleep: { color: "text-[#2DD4BF]", bg: "bg-[#2DD4BF]/15" },
-  general: { color: "text-[#34D399]", bg: "bg-[#2DD4BF]/15" },
+  morning: { color: "text-[var(--warning)]", bg: "bg-[var(--warning)]/15" },
+  evening: { color: "text-[var(--warning)]", bg: "bg-[var(--warning)]/15" },
+  "after-prayer": { color: "text-[var(--info)]", bg: "bg-[var(--info)]/15" },
+  sleep: { color: "text-[var(--info)]", bg: "bg-[var(--info)]/15" },
+  general: { color: "text-[var(--success-ink)]", bg: "bg-[var(--info)]/15" },
 };
 
 const CATEGORY_LABELS: Record<AdhkarCategory, string> = {
@@ -130,7 +130,7 @@ export function AdhkarReader({
           <div className="flex items-center gap-3 flex-1 justify-center">
             <IconBadge icon={CategoryIcon} color={color} bg={bg} size={44} />
             <div className="text-center">
-              <p className="text-sm text-[#9AA0C0]">أنت في</p>
+              <p className="text-sm text-[var(--text-muted)]">أنت في</p>
               <p className="text-lg font-bold text-white">{CATEGORY_LABELS[category]}</p>
             </div>
           </div>
@@ -143,18 +143,18 @@ export function AdhkarReader({
       <Reveal index={1}>
         <GlassCard className="p-3 mb-6">
           <div className="flex items-center justify-between text-sm mb-2">
-            <span className="text-[#9AA0C0]">التقدم الكلي</span>
+            <span className="text-[var(--text-muted)]">التقدم الكلي</span>
             <span className="font-mono font-bold text-white">{Math.round(progress)}%</span>
           </div>
           <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
             <motion.div
-              className="h-full bg-gradient-to-r from-[#10B981] to-[#2DD4BF] rounded-full"
+              className="h-full bg-gradient-to-r from-[var(--success)] to-[var(--info)] rounded-full"
               initial={{ width: 0 }}
               animate={{ width: `${progress}%` }}
               transition={{ duration: 0.8, ease: "easeOut" }}
             />
           </div>
-          <p className="text-xs text-[#9AA0C0] mt-2 text-center">
+          <p className="text-xs text-[var(--text-muted)] mt-2 text-center">
             {completed.filter(Boolean).length} من {adhkar.length} أذكار مكتملة
           </p>
         </GlassCard>
@@ -178,7 +178,7 @@ export function AdhkarReader({
               <div className="relative z-10 flex flex-col flex-1 items-center justify-center text-center px-4">
                 {/* Dhikr Counter */}
                 <div className="mb-6">
-                  <p className="text-xs text-[#9AA0C0] mb-2">التكرار</p>
+                  <p className="text-xs text-[var(--text-muted)] mb-2">التكرار</p>
                   <div className="flex items-center justify-center gap-4">
                     <Button
                       variant="ghost"
@@ -200,7 +200,7 @@ export function AdhkarReader({
                       >
                         {counts[currentIndex]}
                       </motion.span>
-                      <span className="text-xl text-[#9AA0C0] font-mono">/ {currentDhikr?.repeatCount}</span>
+                      <span className="text-xl text-[var(--text-muted)] font-mono">/ {currentDhikr?.repeatCount}</span>
                     </div>
                     <Button
                       variant="primary"
@@ -216,11 +216,11 @@ export function AdhkarReader({
                 {/* Dhikr Text */}
                 <div className="mb-6 max-w-xl">
                   <div className="mb-3 flex items-center justify-center gap-2">
-                    <span className="px-3 py-1 rounded-full bg-white/[0.04] text-xs font-medium text-[#9AA0C0]">
+                    <span className="px-3 py-1 rounded-full bg-white/[0.04] text-xs font-medium text-[var(--text-muted)]">
                       {currentIndex + 1} / {adhkar.length}
                     </span>
                     {completed[currentIndex] && (
-                      <IconBadge icon={CheckCircle} color="text-[#2DD4BF]" bg="bg-[#2DD4BF]/15" size={28} />
+                      <IconBadge icon={CheckCircle} color="text-[var(--info)]" bg="bg-[var(--info)]/15" size={28} />
                     )}
                   </div>
                   
@@ -229,15 +229,15 @@ export function AdhkarReader({
                   </p>
                   
                   {currentDhikr?.transliteration && (
-                    <p className="mt-3 text-sm text-[#9AA0C0] italic text-center" dir="ltr">
+                    <p className="mt-3 text-sm text-[var(--text-muted)] italic text-center" dir="ltr">
                       {currentDhikr.transliteration}
                     </p>
                   )}
 
                   {currentDhikr?.source && (
-                    <p className="mt-2 text-xs text-[#2DD4BF] text-center">
+                    <p className="mt-2 text-xs text-[var(--info)] text-center">
                       {currentDhikr.sourceUrl ? (
-                        <a href={currentDhikr.sourceUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-[#34D399]">
+                        <a href={currentDhikr.sourceUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-[var(--success-ink)]">
                           المصدر: {currentDhikr.source}
                         </a>
                       ) : (
@@ -252,10 +252,10 @@ export function AdhkarReader({
                   <motion.div
                     initial={{ scale: 0.8, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    className="mb-4 p-3 rounded-xl bg-[#2DD4BF]/10 border border-[#2DD4BF]/30 flex items-center justify-center gap-2"
+                    className="mb-4 p-3 rounded-xl bg-[var(--info)]/10 border border-[var(--info)]/30 flex items-center justify-center gap-2"
                   >
-                    <CheckCircle size={20} className="text-[#2DD4BF]" aria-hidden />
-                    <span className="text-sm font-medium text-[#2DD4BF]">اكتمل هذا الذكر، اضغط للسؤال</span>
+                    <CheckCircle size={20} className="text-[var(--info)]" aria-hidden />
+                    <span className="text-sm font-medium text-[var(--info)]">اكتمل هذا الذكر، اضغط للسؤال</span>
                   </motion.div>
                 )}
 
@@ -280,9 +280,9 @@ export function AdhkarReader({
                         className={cn(
                           "h-2 w-2 rounded-full transition-all",
                           i === currentIndex
-                            ? "bg-[#2DD4BF] w-6"
+                            ? "bg-[var(--info)] w-6"
                             : completed[i]
-                              ? "bg-[#2DD4BF]"
+                              ? "bg-[var(--info)]"
                               : "bg-white/[0.1] hover:bg-white/[0.2]"
                         )}
                         aria-label={`الذكر ${i + 1}`}
@@ -324,11 +324,11 @@ export function AdhkarReader({
               onClick={e => e.stopPropagation()}
             >
               <div className="mb-4">
-                <div className="inline-flex h-20 w-20 items-center justify-center rounded-full bg-[#2DD4BF]/20 text-[#2DD4BF] mb-4">
+                <div className="inline-flex h-20 w-20 items-center justify-center rounded-full bg-[var(--info)]/20 text-[var(--info)] mb-4">
                   <CheckCircle size={40} aria-hidden />
                 </div>
                 <h3 className="text-2xl font-bold text-white mb-2">مبارك! 🎉</h3>
-                <p className="text-[#C7CBE6]">أكملت جميع أذكار {CATEGORY_LABELS[category]}</p>
+                <p className="text-[var(--text)]">أكملت جميع أذكار {CATEGORY_LABELS[category]}</p>
               </div>
               <Button
                               variant="primary"

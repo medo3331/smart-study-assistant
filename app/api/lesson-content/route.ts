@@ -49,6 +49,12 @@ import {
 } from "@/lib/lesson/compare";
 import { extractOutline } from "@/lib/lesson/outline";
 import { alignHeadingsToTranscript } from "@/lib/lesson/video-align";
+import {
+  buildPlainCompletion,
+  buildQuizCompletion,
+  readLessonCompletion,
+  type LessonCompletion,
+} from "@/lib/lesson/completion";
 import type { SavedLessonVideo } from "@/lib/lesson/video-server";
 import {
   buildSourceMaterial,
@@ -637,6 +643,10 @@ type LessonContentBody = {
   conceptB?: unknown;
   /** لغة الشرح (action: set_language) — null = «نفس المادة». */
   lang?: unknown;
+  /* 🏁 إكمال الدرس (action: complete_lesson) — رحلة الدرس محطة 3 */
+  completionKind?: unknown;
+  quizAttemptId?: unknown;
+  score?: unknown;
 };
 
 function badRequest(message: string, code: string) {
@@ -747,7 +757,7 @@ export async function GET(req: Request) {
     // (video/transcript/summaries/notes/questions/labs) — فكانت بترجع null دايمًا.
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, generated_at")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, generated_at, completion")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -811,6 +821,8 @@ export async function GET(req: Request) {
       srs: readSrsState(row?.srs),
       // 🔖 ماركرات الطالب (Bookmarks — أقسام + نقاط فيديو).
       bookmarks: readBookmarks(row?.bookmarks),
+      // 🏁 إكمال الدرس (رحلة الدرس) — null لو لسه ما اتسجلش.
+      completion: readLessonCompletion(row?.completion),
       // توقيت آخر توليد — الكلاينت بيكتشف «الشرح قديم» لما المادة تتغير بعده.
       generatedAt: typeof row?.generated_at === "string" ? row.generated_at : null,
       // لغة الشرح: stored = اختيار صريح | null (auto) · detected = لغة المادة · resolved = المفعّلة.
@@ -1012,7 +1024,7 @@ export async function POST(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, completion")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -2106,6 +2118,46 @@ export async function POST(req: Request) {
         console.warn("lesson-content: تحديث جلسة المختبر فشل (best-effort):", saveError);
       }
       return NextResponse.json({ ok: true, session: updatedSession });
+    }
+
+    /* ── 🏁 إكمال الدرس (رحلة الدرس — محطة 3): تسجيل الإكمال مرة واحدة ──
+       ممنوع كوينز إضافية للإكمال — كوينز الكويز نفسها محمية بالفهرس الفريد
+       (user_id, source, ref_id) والسقف اليومي زي ما هما في /api/lesson-quiz/submit. */
+    if (body.action === "complete_lesson") {
+      const limited = await checkRateLimit(`lesson-content-complete:${user.id}`, 20, 60_000, "message");
+      if (limited) return limited;
+
+      // منع التكرار: لو فيه إكمال مخزَّن وصالح — نرجّعه كما هو (cached) بدون كتابة.
+      const existing = readLessonCompletion(row?.completion);
+      if (existing) {
+        return NextResponse.json({ ok: true, completion: existing, cached: true });
+      }
+
+      if (body.completionKind !== "quiz" && body.completionKind !== "plain") {
+        return badRequest("نوع الإكمال غير صالح (مسموح: quiz / plain).", "BAD_COMPLETION_KIND");
+      }
+      const completion: LessonCompletion =
+        body.completionKind === "quiz"
+          ? buildQuizCompletion(
+              typeof body.quizAttemptId === "string" ? body.quizAttemptId : null,
+              typeof body.score === "number" ? body.score : null
+            )
+          : buildPlainCompletion();
+
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, completion, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حفظ الإكمال فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نسجّل إكمال الدرس. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, completion, cached: false });
     }
 
     /* ── مسار المصدر الأساسي: مادة الطالب المرفوعة (الأولوية) أو التفريغ المرتبط ── */

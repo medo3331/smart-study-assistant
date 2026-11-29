@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Star, LogOut, MessageCircle, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { useTheme, THEME_META, type ThemeId } from "@/theme/ThemeProvider";
+import { useTheme, ACCENT_IDS, ACCENT_META } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
 import type { ThemeColor, ThemeStyles } from "../components/types";
@@ -27,18 +27,10 @@ import { THEME_STYLES } from "../components/theme-helpers";
    المستخدم في «التريكز» (/dashboard/tracks) مع مؤقت المذاكرة.
    ========================================================================== */
 
-/* ألوان السواتش — نفس الثيمات الثمانية المعتمدة في العجلة والدرج القديم.
-   الأسماء الإنجليزية قيم محفوظة في قاعدة البيانات ولازم تفضل زي ما هي. */
-const THEME_SWATCHES: { id: ThemeId; label: string; accent: string; bg: string }[] = [
-  { id: "colorful", label: "ملوّن (حالي)", accent: "#F0D24A", bg: "#0D0906" },
-  { id: "crimson", label: "أسود وأحمر", accent: "#E23A3A", bg: "#0a0a0c" },
-  { id: "azure", label: "أزرق", accent: "#4FA9F5", bg: "#0A1428" },
-  { id: "mono", label: "أبيض ورمادي", accent: "#4B5563", bg: "#F4F5F7" },
-  { id: "indigo-light", label: "نيلي فاتح", accent: "#4338CA", bg: "#F3F5FC" },
-  { id: "warm-dark", label: "أسود دافي", accent: "#DC4C4C", bg: "#0D0906" },
-  { id: "slate", label: "رمادي", accent: "#64748B", bg: "#1A1D23" },
-  { id: "deep-green", label: "أخضر داكن", accent: "#10B981", bg: "#0B1A14" },
-];
+/* نظام الثيمات الموحد: مود (فاتح/غامق) + أكسنت (لون الهوية).
+   الأكسنتات من ACCENT_META في ThemeProvider — نفس أسماء data-accent
+   في globals.css. القيم القديمة المحفوظة (الثيمات الثمانية) بتترجّع
+   تلقائياً للمحورين عبر الجسر في ThemeProvider. */
 
 const CARD =
   "rounded-[var(--r-lg)] border border-rule bg-paper-2 p-4 sm:p-5 space-y-3";
@@ -49,7 +41,7 @@ const SECTION_TITLE = "eyebrow eyebrow-flush";
 export default function SettingsPage() {
   const router = useRouter();
   const supabase = createClient();
-  const { theme: activeTheme, setTheme: setAppTheme } = useTheme();
+  const { mode: activeMode, setMode: setAppMode, accent: activeAccent, setAccent: setAppAccent } = useTheme();
 
   /* ---------- حالة التحميل ---------- */
   const [loading, setLoading] = useState(true);
@@ -460,31 +452,52 @@ export default function SettingsPage() {
         <section className={CARD} aria-label="المظهر">
           <p className={SECTION_TITLE}>المظهر</p>
           <p className="text-xs leading-5 text-ink-soft m-0">
-            اختر مظهر الداشبورد — بيتحفظ تلقائياً
+            اختار الفاتح أو الغامق ولون الهوية — بيتحفظوا تلقائياً
           </p>
-          <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="اختيار الثيم">
-            {THEME_SWATCHES.map((sw) => {
-              const selected = activeTheme === sw.id;
+          <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="الوضع">
+            <button
+              type="button"
+              onClick={() => setAppMode("dark")}
+              aria-pressed={activeMode === "dark"}
+              className={`px-4 py-2 rounded-[var(--r-sm)] border text-sm font-semibold transition ${
+                activeMode === "dark"
+                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:border-[var(--accent-highlight)]"
+              }`}
+            >
+              🌙 غامق
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppMode("light")}
+              aria-pressed={activeMode === "light"}
+              className={`px-4 py-2 rounded-[var(--r-sm)] border text-sm font-semibold transition ${
+                activeMode === "light"
+                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:border-[var(--accent-highlight)]"
+              }`}
+            >
+              ☀️ فاتح
+            </button>
+          </div>
+          <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="لون الهوية">
+            {ACCENT_IDS.map((id) => {
+              const selected = activeAccent === id;
               return (
                 <button
-                  key={sw.id}
+                  key={id}
                   type="button"
-                  onClick={() => setAppTheme(sw.id)}
-                  aria-label={sw.label}
+                  onClick={() => setAppAccent(id)}
+                  aria-label={ACCENT_META[id].label}
                   aria-pressed={selected}
-                  title={sw.label}
+                  title={ACCENT_META[id].label}
                   className={`relative h-10 w-10 shrink-0 rounded-full border-2 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
                     selected
                       ? "border-[var(--accent)] shadow-[0_0_0_3px_var(--card-secondary,#2c261f)]"
                       : "border-[var(--card-secondary,#2c261f)] hover:border-[var(--accent-highlight)]"
                   }`}
-                  style={{ backgroundColor: sw.accent }}
+                  style={{ backgroundColor: ACCENT_META[id].color }}
                 >
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-[6px] rounded-full"
-                    style={{ backgroundColor: sw.bg, opacity: 0.18 }}
-                  />
                   {selected && (
                     <span aria-hidden className="absolute inset-0 grid place-items-center text-[11px] font-bold text-white drop-shadow">
                       ✓
@@ -495,7 +508,7 @@ export default function SettingsPage() {
             })}
           </div>
           <p className="mono text-[11px] text-ink-soft m-0">
-            الحالي: {THEME_SWATCHES.find((t) => t.id === activeTheme)?.label ?? THEME_META[activeTheme as ThemeId]?.label ?? activeTheme}
+            الحالي: {activeMode === "dark" ? "غامق" : "فاتح"} + {ACCENT_META[activeAccent]?.label ?? activeAccent}
           </p>
         </section>
 

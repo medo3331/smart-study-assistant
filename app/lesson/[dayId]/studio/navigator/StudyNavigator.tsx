@@ -40,6 +40,7 @@ const TAB_LABELS: Record<StudioTab, string> = {
   video: "الفيديو",
   notes: "النوتة",
   practice: "التطبيق",
+  finish: "إنهاء الدرس",
   tutor: "مساعد الدرس",
 };
 

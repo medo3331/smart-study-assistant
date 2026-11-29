@@ -44,21 +44,21 @@ export function QuranWirdCard({
     <Reveal index={index}>
       <GlassCard glow className="p-6 relative overflow-hidden">
         {/* Subtle background pattern */}
-        <div className="absolute inset-0 bg-gradient-to-br from-[#10B981]/5 via-transparent to-[#34D399]/5" aria-hidden />
+        <div className="absolute inset-0 bg-gradient-to-br from-[color-mix(in_srgb,var(--success)_5%,transparent)] via-transparent to-[color-mix(in_srgb,var(--success-ink)_5%,transparent)]" aria-hidden />
         
         <div className="relative z-10">
           {/* Header */}
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
-              <IconBadge icon={BookOpen} color="text-[#34D399]" bg="bg-[#34D399]/15" size={44} />
+              <IconBadge icon={BookOpen} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]" size={44} />
               <div>
-                <p className="text-sm text-[#9AA0C0]">ورد القرآن اليومي</p>
-                <p className="text-xl font-bold text-white">{arabicSurahName}</p>
+                <p className="text-sm text-[var(--text-muted)]">ورد القرآن اليومي</p>
+                <p className="text-xl font-bold text-[var(--text)]">{arabicSurahName}</p>
               </div>
             </div>
             <div className="text-left">
-              <p className="text-xs text-[#9AA0C0]">جزء {juzNumber}</p>
-              <p className="text-xs text-[#10B981] font-medium">{surahName}</p>
+              <p className="text-xs text-[var(--text-muted)]">جزء {juzNumber}</p>
+              <p className="text-xs text-[var(--success)] font-medium">{surahName}</p>
             </div>
           </div>
           {readingPosition && (
@@ -66,22 +66,22 @@ export function QuranWirdCard({
           )}
 
           {/* Ayah Range */}
-          <div className="mb-4 p-4 rounded-2xl bg-white/[0.02] border border-white/[0.04]">
+          <div className="mb-4 p-4 rounded-2xl bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-[var(--border)]">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#34D399]/15 text-[#34D399] font-mono text-xl font-bold">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-[var(--success-ink)] font-mono text-xl font-bold">
                   {startAyah}
                 </div>
                 <div className="text-center">
-                  <div className="w-px h-8 bg-white/[0.1] mx-auto" />
+                  <div className="w-px h-8 bg-[color-mix(in_srgb,var(--text)_10%,transparent)] mx-auto" />
                 </div>
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#34D399]/15 text-[#34D399] font-mono text-xl font-bold">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-[var(--success-ink)] font-mono text-xl font-bold">
                   {endAyah}
                 </div>
               </div>
               <div className="text-center">
-                <p className="text-xs text-[#9AA0C0]">نطاق الآيات</p>
-                <p className="text-lg font-bold text-white font-mono">{startAyah} - {endAyah}</p>
+                <p className="text-xs text-[var(--text-muted)]">نطاق الآيات</p>
+                <p className="text-lg font-bold text-[var(--text)] font-mono">{startAyah} - {endAyah}</p>
               </div>
             </div>
           </div>
@@ -98,32 +98,32 @@ export function QuranWirdCard({
                 className="flex-shrink-0"
               />
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <IconBadge icon={BookOpen} color="text-[#34D399]" bg="bg-[#34D399]/10" size={40} />
+                <IconBadge icon={BookOpen} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success-ink)_10%,transparent)]" size={40} />
               </div>
             </div>
 
             <div className="flex-1 min-w-0 space-y-3">
               <div className="flex justify-between text-sm">
-                <span className="text-[#9AA0C0]">الهدف اليومي</span>
-                <span className="font-mono font-bold text-white">{Math.round(progress)}%</span>
+                <span className="text-[var(--text-muted)]">الهدف اليومي</span>
+                <span className="font-mono font-bold text-[var(--text)]">{Math.round(progress)}%</span>
               </div>
-              <div className="h-2 bg-white/[0.06] rounded-full overflow-hidden">
+              <div className="h-2 bg-[color-mix(in_srgb,var(--text)_6%,transparent)] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-[#34D399] to-[#10B981] rounded-full transition-all duration-500"
+                  className="h-full bg-gradient-to-r from-[var(--success-ink)] to-[var(--success)] rounded-full transition-all duration-500"
                   style={{ width: `${progress}%` }}
                 />
               </div>
-              <p className="text-xs text-[#9AA0C0]">
+              <p className="text-xs text-[var(--text-muted)]">
                 {currentAyah} / {targetAyah} آيات
-                {progress >= 100 && <span className="ml-2 text-[#34D399] font-medium">✓ تم الهدف اليومي</span>}
+                {progress >= 100 && <span className="ml-2 text-[var(--success-ink)] font-medium">✓ تم الهدف اليومي</span>}
               </p>
             </div>
           </div>
 
           {/* Stats Row */}
-          <div className="flex items-center justify-between text-sm text-[#9AA0C0] mb-4">
+          <div className="flex items-center justify-between text-sm text-[var(--text-muted)] mb-4">
             <div className="flex items-center gap-1">
-              <CheckCircle size={14} className="text-[#34D399]" aria-hidden />
+              <CheckCircle size={14} className="text-[var(--success-ink)]" aria-hidden />
               <span>{currentAyah} آيات مقروءة</span>
             </div>
             <div className="flex items-center gap-1">

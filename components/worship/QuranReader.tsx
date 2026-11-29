@@ -760,8 +760,8 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
               className={cn(
                 "px-3 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap",
                 viewMode === "mushaf"
-                  ? "bg-[#10B981] text-white"
-                  : "text-[#9AA0C0] hover:text-white",
+                  ? "bg-[var(--success)] text-white"
+                  : "text-[var(--text-muted)] hover:text-white",
               )}
             >
               المصحف 📖
@@ -774,8 +774,8 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
               className={cn(
                 "px-3 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap",
                 viewMode === "ayat"
-                  ? "bg-[#10B981] text-white"
-                  : "text-[#9AA0C0] hover:text-white",
+                  ? "bg-[var(--success)] text-white"
+                  : "text-[var(--text-muted)] hover:text-white",
               )}
             >
               الآيات ✍️
@@ -785,7 +785,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           {selectedSurah && (
             <div className="flex-1 flex items-center justify-end sm:justify-center gap-2 min-w-0">
               <div className="text-right sm:text-center min-w-0">
-                <p className="text-sm text-[#9AA0C0]">سورة</p>
+                <p className="text-sm text-[var(--text-muted)]">سورة</p>
                 <p className="text-lg font-bold text-white truncate">
                   {selectedSurah.arabicName}
                 </p>
@@ -813,13 +813,13 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           <Reveal index={1}>
             <GlassCard className="p-4 mb-4">
               <div className="relative">
-                <Search size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-[#9AA0C0]" aria-hidden />
+                <Search size={20} className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" aria-hidden />
                 <input
                   type="search"
                   placeholder="ابحث عن سورة بالاسم أو الرقم..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full h-11 pl-4 pr-12 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[#9AA0C0] focus:outline-none focus:border-[#10B981]/50 focus:bg-white/[0.06]"
+                  className="w-full h-11 pl-4 pr-12 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06]"
                   dir="rtl"
                 />
               </div>
@@ -829,12 +829,12 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           <Reveal index={2}>
             <GlassCard className="flex-1 overflow-hidden">
               {loading ? (
-                <div className="flex h-full items-center justify-center text-[#9AA0C0]">
+                <div className="flex h-full items-center justify-center text-[var(--text-muted)]">
                   <Loader2 size={24} className="animate-spin mr-2" />
                   جاري تحميل السور...
                 </div>
               ) : filteredSurahs.length === 0 ? (
-                <div className="flex h-full items-center justify-center text-[#9AA0C0]">
+                <div className="flex h-full items-center justify-center text-[var(--text-muted)]">
                   لا توجد سور مطابقة
                 </div>
               ) : (
@@ -845,20 +845,20 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       onClick={() => handleSurahSelect(surah)}
                       className={cn(
                         "w-full flex items-center gap-4 p-4 border-b border-white/[0.04] last:border-0 hover:bg-white/[0.02] transition-colors text-right",
-                        selectedSurah?.id === surah.id && "bg-[#10B981]/5"
+                        selectedSurah?.id === surah.id && "bg-[var(--success)]/5"
                       )}
                       style={{ animationDelay: `${index * 0.02}s` }}
                     >
-                      <div className="flex-shrink-0 flex h-12 w-12 items-center justify-center rounded-xl bg-[#10B981]/10 text-[#6EE7B7] font-mono font-bold">
+                      <div className="flex-shrink-0 flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--success)]/10 text-[var(--success-ink)] font-mono font-bold">
                         {surah.id}
                       </div>
                       <div className="flex-1 min-w-0 text-right">
                         <p className="font-bold text-white">{surah.arabicName}</p>
-                        <p className="text-xs text-[#9AA0C0]">
+                        <p className="text-xs text-[var(--text-muted)]">
                           {surah.name} • {surah.ayahCount} آية
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 text-[#9AA0C0]">
+                      <div className="flex items-center gap-2 text-[var(--text-muted)]">
                         <span className="px-2 py-1 rounded-full text-xs bg-white/[0.04]">
                           {surah.revelationType === "Meccan" ? "مكية" : "مدنية"}
                         </span>
@@ -886,13 +886,13 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           {/* Resume banner — «أنا واقف فين»: الموضع المحفوظ + زرار كمل من هنا */}
           {resumeLocation && (
             <Reveal index={0}>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#10B981]/25 bg-[#10B981]/[0.06] px-4 py-3 mb-4">
-                <p className="text-sm text-[#C7CBE6]">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--success)]/25 bg-[var(--success)]/[0.06] px-4 py-3 mb-4">
+                <p className="text-sm text-[var(--text)]">
                   متابعة القراءة: <span className="font-bold text-white">{resumeLocation.surahName}</span>
                   {resumeLocation.pageNumber ? (
                     <>
                       {" "}— صفحة <bdi>{resumeLocation.pageNumber}</bdi> من المصحف{" "}
-                      <span className="text-[#9AA0C0]">
+                      <span className="text-[var(--text-muted)]">
                         (<bdi>{resumeLocation.pageNumber}</bdi>/<bdi>604</bdi>)
                       </span>
                     </>
@@ -905,7 +905,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   icon={ChevronLeft}
                   iconPosition="end"
                   onClick={handleResumeReading}
-                  className="text-[#6EE7B7]"
+                  className="text-[var(--success-ink)]"
                 >
                   كمل من هنا
                 </Button>
@@ -917,21 +917,21 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           <Reveal index={0}>
             <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 mb-4">
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span className="text-[#9AA0C0]">
+                <span className="text-[var(--text-muted)]">
                   ورد اليوم:{" "}
                   <bdi className="font-bold text-white">
                     {wordProgress.completedLabel}
                   </bdi>{" "}
                   من <bdi>{wordProgress.targetLabel}</bdi>
                   {wordUnit !== "ayat" && (
-                    <span className="text-[#9AA0C0]/70"> (≈ {wordProgress.ayahsEquivalent} آية)</span>
+                    <span className="text-[var(--text-muted)]/70"> (≈ {wordProgress.ayahsEquivalent} آية)</span>
                   )}
                 </span>
-                <span className="font-mono font-bold text-[#6EE7B7]">{Math.round(wordProgress.percent)}%</span>
+                <span className="font-mono font-bold text-[var(--success-ink)]">{Math.round(wordProgress.percent)}%</span>
               </div>
               <div className="mt-2 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-[#34D399] to-[#10B981] rounded-full transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-[var(--success-ink)] to-[var(--success)] rounded-full transition-all duration-300"
                   style={{ width: `${wordProgress.percent}%` }}
                 />
               </div>
@@ -945,7 +945,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 {/* سطر السورة الحالية + فتح قائمة السور */}
                 {selectedSurah && (
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <p className="text-sm text-[#9AA0C0] truncate">
+                    <p className="text-sm text-[var(--text-muted)] truncate">
                       سورة{" "}
                       <span className="font-bold text-white">{selectedSurah.arabicName}</span>
                     </p>
@@ -963,7 +963,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
 
                 {/* مؤشر الصفحة + صندوق القفز المباشر — شريط مضغوط للموبايل */}
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <span className="px-3 py-1 rounded-full text-xs bg-[#10B981]/10 text-[#6EE7B7] font-mono whitespace-nowrap">
+                  <span className="px-3 py-1 rounded-full text-xs bg-[var(--success)]/10 text-[var(--success-ink)] font-mono whitespace-nowrap">
                     صفحة <bdi>{mushafPage ?? "…"}</bdi> من <bdi>{MUSHAF_PAGE_COUNT}</bdi>
                   </span>
                   <form onSubmit={handleMushafJump} className="flex items-center gap-1.5">
@@ -977,7 +977,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       aria-label="الذهاب إلى صفحة"
                       value={mushafJumpValue}
                       onChange={(e) => setMushafJumpValue(e.target.value)}
-                      className="w-24 h-9 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white text-sm text-center placeholder-[#9AA0C0]/70 focus:outline-none focus:border-[#10B981]/50"
+                      className="w-24 h-9 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white text-sm text-center placeholder-[var(--text-muted)]/70 focus:outline-none focus:border-[var(--success)]/50"
                     />
                     <Button variant="ghost" type="submit" className="px-3" aria-label="اذهب إلى الصفحة">
                       اذهب
@@ -1017,7 +1017,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       />
                       {/* تحميل تدريجي أنيق + رسالة إعادة محاولة عند الفشل */}
                       {mushafImageStatus !== "ready" && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[#9AA0C0]">
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                           {mushafImageStatus === "loading" ? (
                             <>
                               <div className="absolute inset-0 bg-white/[0.03] animate-pulse" aria-hidden />
@@ -1042,7 +1042,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                     </>
                   )}
                 </div>
-                <p className="mt-2 text-center text-[11px] text-[#9AA0C0]/70">
+                <p className="mt-2 text-center text-[11px] text-[var(--text-muted)]/70">
                   اسحب بإصبعك للتقليب • الثلث الأيمن = السابقة والأيسر = التالية • نقرة مزدوجة على الوسط للتكبير
                 </p>
 
@@ -1079,7 +1079,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   </div>
                   <div className="flex items-center gap-4">
                     {isLoadingAudio && (
-                      <Loader2 size={22} className="animate-spin text-[#10B981]" aria-label="جاري التحميل" />
+                      <Loader2 size={22} className="animate-spin text-[var(--success)]" aria-label="جاري التحميل" />
                     )}
                     {!recitersLoading && selectedReciter && selectedSurah && (
                       <Button
@@ -1096,12 +1096,12 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                     )}
                   </div>
                   {selectedReciter && selectedSurah && (
-                    <p className="text-xs text-[#9AA0C0]">
+                    <p className="text-xs text-[var(--text-muted)]">
                       {selectedReciter.arabicName} • {selectedReciter.rewaya}
                     </p>
                   )}
                   {shared?.user && !shared.user.is_anonymous && (
-                    <p className="text-xs text-[#9AA0C0]" role="status">
+                    <p className="text-xs text-[var(--text-muted)]" role="status">
                       {positionSync === "saving"
                         ? "جاري مزامنة موضع القراءة..."
                         : positionSync === "saved"
@@ -1122,10 +1122,10 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
             <GlassCard className="p-4 mb-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-3 min-w-0">
-                  <IconBadge icon={BookOpen} color="text-[#10B981]" bg="bg-[#10B981]/15" size={44} />
+                  <IconBadge icon={BookOpen} color="text-[var(--success)]" bg="bg-[var(--success)]/15" size={44} />
                   <div className="min-w-0">
                     <p className="text-2xl font-bold text-white">{selectedSurah.arabicName}</p>
-                    <p className="text-sm text-[#9AA0C0] flex items-center gap-2 flex-wrap">
+                    <p className="text-sm text-[var(--text-muted)] flex items-center gap-2 flex-wrap">
                       <span>{selectedSurah.name}</span>
                       <span>•</span>
                       <span>{selectedSurah.ayahCount} آيات</span>
@@ -1146,14 +1146,14 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
               {/* Progress Bar */}
               <div className="mt-4">
                 <div className="flex justify-between text-sm mb-2">
-                  <span className="text-[#9AA0C0]">
+                  <span className="text-[var(--text-muted)]">
                     قرأت <bdi>{ayahsThroughPage}</bdi> من <bdi>{selectedSurah.ayahCount}</bdi> آية
                   </span>
                   <span className="font-mono font-bold text-white">{Math.round(readPercent)}%</span>
                 </div>
                 <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-[#34D399] to-[#10B981] rounded-full transition-all duration-300"
+                    className="h-full bg-gradient-to-r from-[var(--success-ink)] to-[var(--success)] rounded-full transition-all duration-300"
                     style={{ width: `${readPercent}%` }}
                   />
                 </div>
@@ -1167,7 +1167,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
           <Reveal index={2}>
             <div className="flex-1 overflow-y-auto pr-2">
               {loading || (!currentPage && ayahs.length === 0) ? (
-                <GlassCard className="p-6 text-center text-[#9AA0C0]">
+                <GlassCard className="p-6 text-center text-[var(--text-muted)]">
                   <Loader2 size={20} className="animate-spin mx-auto mb-2" />
                   جاري تحميل الآيات...
                 </GlassCard>
@@ -1175,7 +1175,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 <GlassCard className="p-6 mb-4">
                   {/* Mushaf page indicator */}
                   <div className="flex items-center justify-center mb-4">
-                    <span className="px-3 py-1 rounded-full text-xs bg-[#10B981]/10 text-[#6EE7B7] font-mono">
+                    <span className="px-3 py-1 rounded-full text-xs bg-[var(--success)]/10 text-[var(--success-ink)] font-mono">
                       صفحة {currentPage.pageNumber} • {pageIndex + 1} من {pages.length}
                     </span>
                   </div>
@@ -1195,14 +1195,14 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                           className={cn(
                             "w-full flex items-start gap-3 rounded-xl text-right transition-colors cursor-pointer",
                             isSelected
-                              ? "bg-[#10B981]/10 ring-1 ring-[#10B981]/50 px-3 py-2"
-                              : "px-3 py-2 hover:bg-white/[0.03] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#10B981]/40",
+                              ? "bg-[var(--success)]/10 ring-1 ring-[var(--success)]/50 px-3 py-2"
+                              : "px-3 py-2 hover:bg-white/[0.03] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--success)]/40",
                           )}
                         >
                           <span
                             className={cn(
                               "flex-shrink-0 mt-1 flex h-8 min-w-8 px-1 items-center justify-center rounded-lg font-mono text-sm font-bold",
-                              isSelected ? "bg-[#10B981] text-white" : "bg-[#10B981]/10 text-[#34D399]",
+                              isSelected ? "bg-[var(--success)] text-white" : "bg-[var(--success)]/10 text-[var(--success-ink)]",
                             )}
                           >
                             {ayah.number}
@@ -1225,7 +1225,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                     </div>
                     <div className="flex items-center gap-4">
                       {isLoadingAudio && (
-                        <Loader2 size={22} className="animate-spin text-[#10B981]" aria-label="جاري التحميل" />
+                        <Loader2 size={22} className="animate-spin text-[var(--success)]" aria-label="جاري التحميل" />
                       )}
                       {!recitersLoading && selectedReciter && (
                         <Button
@@ -1242,12 +1242,12 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       )}
                     </div>
                     {selectedReciter && (
-                      <p className="text-xs text-[#9AA0C0]">
+                      <p className="text-xs text-[var(--text-muted)]">
                         {selectedReciter.arabicName} • {selectedReciter.rewaya}
                       </p>
                     )}
                     {shared?.user && !shared.user.is_anonymous && (
-                      <p className="text-xs text-[#9AA0C0]" role="status">
+                      <p className="text-xs text-[var(--text-muted)]" role="status">
                         {positionSync === "saving"
                           ? "جاري مزامنة موضع القراءة..."
                           : positionSync === "saved"
@@ -1260,7 +1260,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   </div>
                 </GlassCard>
               ) : (
-                <GlassCard className="p-6 text-center text-[#9AA0C0]">
+                <GlassCard className="p-6 text-center text-[var(--text-muted)]">
                   لا توجد آيات متاحة لهذه السورة
                 </GlassCard>
               )}
@@ -1270,10 +1270,10 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 <GlassCard className="p-5 mb-4">
                   <div className="flex items-center justify-between gap-3 mb-3">
                     <div className="flex items-center gap-2 min-w-0">
-                      <IconBadge icon={ScrollText} color="text-[#6EE7B7]" bg="bg-[#10B981]/15" size={34} />
+                      <IconBadge icon={ScrollText} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={34} />
                       <div className="min-w-0">
                         <p className="font-bold text-white">تفسير الآية</p>
-                        <p className="text-xs text-[#9AA0C0]">
+                        <p className="text-xs text-[var(--text-muted)]">
                           {selectedSurah?.arabicName} • آية <bdi>{selectedAyah.number}</bdi>
                         </p>
                       </div>
@@ -1290,7 +1290,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   </div>
 
                   {tafsirStatus === "loading" && (
-                    <div className="flex items-center justify-center gap-2 py-6 text-[#9AA0C0]">
+                    <div className="flex items-center justify-center gap-2 py-6 text-[var(--text-muted)]">
                       <Loader2 size={18} className="animate-spin" />
                       جاري جلب التفسير...
                     </div>
@@ -1298,7 +1298,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
 
                   {tafsirStatus === "error" && (
                     <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-center">
-                      <p className="text-sm text-[#9AA0C0]">
+                      <p className="text-sm text-[var(--text-muted)]">
                         تعذّر جلب التفسير حاليًا — اتأكد من اتصالك وجرّب تاني.
                       </p>
                       <Button
@@ -1321,12 +1321,12 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                           open={index === 0}
                           className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3"
                         >
-                          <summary className="cursor-pointer list-none marker:content-none flex items-center justify-between text-sm font-semibold text-[#6EE7B7] hover:text-[#10B981] transition-colors">
+                          <summary className="cursor-pointer list-none marker:content-none flex items-center justify-between text-sm font-semibold text-[var(--success-ink)] hover:text-[var(--success)] transition-colors">
                             {entry.name}
                             <ChevronLeft size={16} aria-hidden className="shrink-0" />
                           </summary>
                           <p
-                            className="mt-2 text-right text-lg leading-loose text-[#E7E9F5] whitespace-pre-line"
+                            className="mt-2 text-right text-lg leading-loose text-[var(--text)] whitespace-pre-line"
                             style={{ fontFamily: "var(--font-plex-arabic)" }}
                           >
                             {entry.text}

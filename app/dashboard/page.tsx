@@ -57,6 +57,7 @@ const BossFight = dynamic(() => import("@/components/BossFight").then((m) => m.B
 import { useAudio } from "@/components/audio/AudioProvider";
 import { QuranSection } from "./components/QuranSection";
 import { NavRail } from "./components/NavRail";
+import { DashboardModeToggle } from "@/components/DashboardModeToggle";
 import { railAccountFromUser, takeNavIntent, type NavSignal } from "./components/nav-config";
 import { WeeklyProgress } from "./components/WeeklyProgress";
 import { AchievementsStrip } from "./components/AchievementsStrip";
@@ -1493,6 +1494,9 @@ export default function DashboardPage() {
       }}
       dir="rtl"
     >
+      {/* 🌗 زرار تبديل المود (فاتح/غامق) — مثبت أعلى الصفحة ويفضل ظاهر مع السكرول */}
+      <DashboardModeToggle />
+
       {/* ًںژ§ عنصر الـ <audio> والمشغّل العائم بقوا في `AudioProvider` جوه
           app/layout.tsx — عشان الصوت يفضل شغّال لما تنتقل لأي صفحة. */}
 
@@ -1807,14 +1811,14 @@ export default function DashboardPage() {
             <button
               type="button"
               aria-label="عباداتي — Worship Center"
-              className="w-full flex items-center gap-3 px-5 py-4 rounded-2xl bg-gradient-to-l from-[#2DD4BF]/10 to-[#7C5CFF]/10 border border-[#2DD4BF]/20 hover:border-[#7C5CFF]/40 transition-colors text-right"
+              className="w-full flex items-center gap-3 px-5 py-4 rounded-2xl bg-gradient-to-l from-[var(--info)]/10 to-[var(--interactive)]/10 border border-[var(--info)]/20 hover:border-[var(--interactive)]/40 transition-colors text-right"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] text-xl">ًں•Œ</span>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--info)]/15 text-[var(--info)] text-xl">ًں•Œ</span>
               <div className="min-w-0">
                 <h3 className="font-bold text-white leading-snug">عباداتي — Worship Center</h3>
-                <p className="text-sm text-[#B69CFF]">مواقيت الصلاة آ· الأذكار آ· القرآن آ· التسبيح</p>
+                <p className="text-sm text-[var(--interactive-ink)]">مواقيت الصلاة آ· الأذكار آ· القرآن آ· التسبيح</p>
               </div>
-              <ArrowLeft size={18} className="mr-auto text-[#9AA0C0] shrink-0" aria-hidden />
+              <ArrowLeft size={18} className="mr-auto text-[var(--text-muted)] shrink-0" aria-hidden />
             </button>
           </Link>
 

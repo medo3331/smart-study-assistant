@@ -5,6 +5,7 @@ import type { VideoCandidate, SavedLessonVideo } from "@/lib/lesson/video-server
 import type { OutlineSection } from "@/lib/lesson/outline";
 import { EXPLANATION_MODE_LABELS, type ExplanationMode } from "@/lib/lesson/explanations";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
+import type { LessonCompletion } from "@/lib/lesson/completion";
 import {
   resolveExplanationLanguage,
   tutorLanguageLine,
@@ -19,7 +20,7 @@ import {
    أي تاب أو أداة بتقرا/تكتب عبر الـ hooks تحت — مفيش props drilling.
    ========================================================================== */
 
-export type StudioTab = "learn" | "video" | "notes" | "practice" | "tutor";
+export type StudioTab = "learn" | "video" | "notes" | "practice" | "finish" | "tutor";
 
 export type NotebookDraft = {
   title: string;
@@ -158,6 +159,10 @@ type LessonStudioContextValue = {
   /** آخر وحدة فتحها الطالب — أزرار «اشرح Slide رقم…» في الـ Tutor بتبني عليها. */
   lastUnitNumber: number | null;
   setLastUnitNumber: (unitNumber: number | null) => void;
+  // ── 🏁 إكمال الدرس (رحلة الدرس — محطة 3) ──
+  /** الإكمال المخزَّن سيرفري (completion jsonb) — مصدر شارة «درس مكتمل 🎉». */
+  lessonCompletion: LessonCompletion | null;
+  setLessonCompletion: (completion: LessonCompletion | null) => void;
 };
 
 const LessonStudioContext = createContext<LessonStudioContextValue | null>(null);
@@ -383,6 +388,8 @@ export function LessonStudioProvider({
   // مستكشف الـ Slides: مادة الدرس (كتالوج الوحدات) + آخر وحدة فتحها الطالب.
   const [studioSourceMaterial, setStudioSourceMaterial] = useState<LessonSourceMaterial | null>(null);
   const [lastUnitNumber, setLastUnitNumber] = useState<number | null>(null);
+  // 🏁 إكمال الدرس — بيتعرّف من GET أو بعد action: complete_lesson (تاب الإنهاء).
+  const [lessonCompletion, setLessonCompletion] = useState<LessonCompletion | null>(null);
 
   // ── طريقة الشرح (P2): الوضع الافتراضي = شرح عام ──
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
@@ -611,6 +618,8 @@ export function LessonStudioProvider({
       setStudioSourceMaterial,
       lastUnitNumber,
       setLastUnitNumber,
+      lessonCompletion,
+      setLessonCompletion,
     }),
     [
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
@@ -621,7 +630,7 @@ export function LessonStudioProvider({
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
-      tutorPanelShown, studioSourceMaterial, lastUnitNumber,
+      tutorPanelShown, studioSourceMaterial, lastUnitNumber, lessonCompletion,
     ]
   );
 

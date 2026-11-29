@@ -64,8 +64,8 @@ function SettingsHome() {
   if (!shared || !settings || !update) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[#10B981]" />
-        <span className="ml-3 text-[#9AA0C0]">جاري تحميل الإعدادات…</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[var(--success)]" />
+        <span className="ml-3 text-[var(--text-muted)]">جاري تحميل الإعدادات…</span>
       </div>
     );
   }
@@ -140,7 +140,7 @@ function SettingsHome() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-white">إعدادات العبادات</h1>
-            <p className="mt-1 text-[#9AA0C0]">
+            <p className="mt-1 text-[var(--text-muted)]">
               تخصيص مواقيت الصلاة والأذكار والقرآن
               {shared.profile && !shared.profile.isAnonymous
                 ? " • بتتزامن مع حسابك"
@@ -149,7 +149,7 @@ function SettingsHome() {
           </div>
           <Link
             href="/worship"
-            className="flex items-center gap-1 text-sm text-[#6EE7B7] transition-colors hover:text-[#10B981]"
+            className="flex items-center gap-1 text-sm text-[var(--success-ink)] transition-colors hover:text-[var(--success)]"
           >
             <ArrowLeft size={18} aria-hidden />
             <span>عباداتي</span>
@@ -163,8 +163,8 @@ function SettingsHome() {
           <GlassCard className="space-y-6 p-6">
             <SectionHeader
               icon={MapPin}
-              color="text-[#FB923C]"
-              bg="bg-[#FB923C]/15"
+              color="text-[var(--warning)]"
+              bg="bg-[var(--warning)]/15"
               title="الموقع"
               description="تحديد الموقع لحساب مواقيت الصلاة الدقيقة"
             />
@@ -228,27 +228,27 @@ function SettingsHome() {
                 type="button"
                 onClick={requestCurrentLocation}
                 disabled={locationRequest.kind === "locating"}
-                className="rounded-xl border border-[#10B981]/30 px-4 py-2 text-sm text-[#6EE7B7] hover:bg-[#10B981]/10 disabled:opacity-60"
+                className="rounded-xl border border-[var(--success)]/30 px-4 py-2 text-sm text-[var(--success-ink)] hover:bg-[var(--success)]/10 disabled:opacity-60"
               >
                 {locationRequest.kind === "locating"
                   ? "جاري تحديد موقعك…"
                   : "استخدام موقعي الحالي بموافقتي"}
               </button>
-              <p className="text-xs text-[#9AA0C0]">يمكنك رفض إذن الموقع والاستمرار بإدخال المدينة والإحداثيات يدويًا.</p>
+              <p className="text-xs text-[var(--text-muted)]">يمكنك رفض إذن الموقع والاستمرار بإدخال المدينة والإحداثيات يدويًا.</p>
               {/* رسالة حالة الموقع — نجاح بالإحداثيات، رفض يرجّع لآخر موقع محفوظ بهدوء. */}
               <p aria-live="polite" className="text-xs">
                 {locationRequest.kind === "success" && (
-                  <span className="text-[#34D399]">
+                  <span className="text-[var(--success-ink)]">
                     ✅ تم تحديث موقعك: {locationRequest.latitude.toFixed(4)}, {locationRequest.longitude.toFixed(4)} — المنطقة الزمنية اتظبطت تلقائيًا.
                   </span>
                 )}
                 {locationRequest.kind === "denied" && (
-                  <span className="text-[#FB923C]">
+                  <span className="text-[var(--warning)]">
                     تم رفض إذن الموقع — بنكمل بآخر موقع محفوظ (أو القاهرة افتراضيًا). تقدر تجرب تاني أو تعدّل الإحداثيات يدويًا فوق.
                   </span>
                 )}
                 {locationRequest.kind === "unsupported" && (
-                  <span className="text-[#FB923C]">
+                  <span className="text-[var(--warning)]">
                     المتصفح مش بيدعم تحديد الموقع — عدّل الإحداثيات يدويًا.
                   </span>
                 )}
@@ -261,8 +261,8 @@ function SettingsHome() {
           <GlassCard className="space-y-6 p-6">
             <SectionHeader
               icon={LayersIcon}
-              color="text-[#10B981]"
-              bg="bg-[#10B981]/15"
+              color="text-[var(--success)]"
+              bg="bg-[var(--success)]/15"
               title="طريقة الحساب والمذهب"
               description="اختيار طريقة حساب مواقيت الصلاة والمذهب الفقهي"
             />
@@ -277,7 +277,7 @@ function SettingsHome() {
                   className={selectClass}
                 >
                   {CALCULATION_METHODS.map((method) => (
-                    <option key={method.id} value={method.id} className="bg-[#0D1029]">
+                    <option key={method.id} value={method.id} className="bg-[var(--surface-1)]">
                       {method.name}
                     </option>
                   ))}
@@ -293,7 +293,7 @@ function SettingsHome() {
                   className={selectClass}
                 >
                   {MADHABS.map((madhab) => (
-                    <option key={madhab.id} value={madhab.id} className="bg-[#0D1029]">
+                    <option key={madhab.id} value={madhab.id} className="bg-[var(--surface-1)]">
                       {madhab.name}
                     </option>
                   ))}
@@ -307,8 +307,8 @@ function SettingsHome() {
           <GlassCard className="space-y-6 p-6">
             <SectionHeader
               icon={Bell}
-              color="text-[#34D399]"
-              bg="bg-[#34D399]/15"
+              color="text-[var(--success-ink)]"
+              bg="bg-[var(--success-ink)]/15"
               title="الإشعارات والتنبيهات"
               description="إدارة تنبيهات الصلاة والأذان"
             />
@@ -356,8 +356,8 @@ function SettingsHome() {
         <GlassCard className="space-y-6 p-6">
           <SectionHeader
             icon={BookOpen}
-            color="text-[#34D399]"
-            bg="bg-[#34D399]/15"
+            color="text-[var(--success-ink)]"
+            bg="bg-[var(--success-ink)]/15"
             title="إعدادات القراءة"
             description="تخصيص الورد اليومي وتتبع التقدم"
           />
@@ -372,7 +372,7 @@ function SettingsHome() {
                 onChange={(e) =>
                   handleDailyTargetChange(parseInt(e.target.value))
                 }
-                className="h-2 w-full appearance-none rounded-full bg-white/[0.06] accent-[#34D399]"
+                className="h-2 w-full appearance-none rounded-full bg-white/[0.06] accent-[var(--success-ink)]"
               />
             </Field>
 
@@ -383,7 +383,7 @@ function SettingsHome() {
                 className={selectClass}
               >
                 {QURAN_WORD_UNIT_OPTIONS.map((unit) => (
-                  <option key={unit.id} value={unit.id} className="bg-[#0D1029]">
+                  <option key={unit.id} value={unit.id} className="bg-[var(--surface-1)]">
                     {unit.label}
                   </option>
                 ))}
@@ -411,12 +411,12 @@ function SettingsHome() {
                   className={inputClass}
                   dir="ltr"
                 />
-                <p className="mt-2 text-xs text-[#9AA0C0]">
+                <p className="mt-2 text-xs text-[var(--text-muted)]">
                   جزء ≈ ٢٠ صفحة • الحزب ≈ ١٠ • الربع ≈ ٢٫٥ — القارئ بيعرض تقدمك بالوحدة دي.
                 </p>
               </Field>
             ) : (
-              <p className="text-xs text-[#9AA0C0]">
+              <p className="text-xs text-[var(--text-muted)]">
                 وحدة «آيات» بتستخدم هدف القراءة اليومي فوق — عدّاد الآيات ومكافأة الورد بتفضل زي ما هي.
               </p>
             )}
@@ -429,8 +429,8 @@ function SettingsHome() {
         <GlassCard className="space-y-6 p-6">
           <SectionHeader
             icon={Headphones}
-            color="text-[#10B981]"
-            bg="bg-[#10B981]/15"
+            color="text-[var(--success)]"
+            bg="bg-[var(--success)]/15"
             title="إعدادات الصوت"
             description="اختيار القارئ المفضل لتلاوة القرآن"
           />
@@ -451,14 +451,14 @@ function SettingsHome() {
                 },
               );
             }}
-            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] px-4 py-3 text-sm font-medium text-[#9AA0C0] transition-colors hover:bg-white/[0.04] hover:text-[#E7E9F5]"
+            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] px-4 py-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-white/[0.04] hover:text-[var(--text)]"
           >
             <RotateCcw size={16} aria-hidden />
             إعادة تعيين
           </button>
           <Link
             href="/worship"
-            className="flex flex-1 items-center justify-center rounded-2xl bg-[#10B981] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#059669]"
+            className="flex flex-1 items-center justify-center rounded-2xl bg-[var(--success)] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)]"
           >
             العودة لعباداتي
           </Link>
@@ -473,9 +473,9 @@ function SettingsHome() {
 /* -------------------------------------------------------------------------- */
 
 const inputClass =
-  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[#9AA0C0] focus:outline-none focus:border-[#10B981]/50 focus:bg-white/[0.06]";
+  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06]";
 const selectClass =
-  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white focus:outline-none focus:border-[#10B981]/50 focus:bg-white/[0.06] appearance-none";
+  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06] appearance-none";
 
 function Field({
   label,
@@ -486,7 +486,7 @@ function Field({
 }) {
   return (
     <div>
-      <label className="mb-2 block text-sm font-medium text-[#C7CBE6]">
+      <label className="mb-2 block text-sm font-medium text-[var(--text)]">
         {label}
       </label>
       {children}
@@ -512,7 +512,7 @@ function SectionHeader({
       <IconBadge icon={Icon} color={color} bg={bg} size={40} />
       <div>
         <h3 className="text-lg font-bold text-white">{title}</h3>
-        <p className="text-sm text-[#9AA0C0]">{description}</p>
+        <p className="text-sm text-[var(--text-muted)]">{description}</p>
       </div>
     </div>
   );
@@ -578,10 +578,10 @@ function NotificationPermissionRow() {
     <div className="rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex flex-1 items-center gap-3">
-          <BellRing size={20} className="flex-shrink-0 text-[#10B981]" aria-hidden />
+          <BellRing size={20} className="flex-shrink-0 text-[var(--success)]" aria-hidden />
           <div className="flex-1">
             <p className="font-medium text-white">{state.label}</p>
-            <p className="mt-0.5 text-sm text-[#9AA0C0]">{state.description}</p>
+            <p className="mt-0.5 text-sm text-[var(--text-muted)]">{state.description}</p>
           </div>
         </div>
         {state.action && (
@@ -593,7 +593,7 @@ function NotificationPermissionRow() {
               setPermission(await requestNotificationPermission());
               setRequesting(false);
             }}
-            className="flex-shrink-0 rounded-xl bg-[#10B981] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#059669] disabled:opacity-60"
+            className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
           >
             {requesting ? "جاري التفعيل…" : state.action}
           </button>
@@ -607,12 +607,12 @@ function NotificationPermissionRow() {
             type="button"
             onClick={() => setShowHelp((v) => !v)}
             aria-expanded={showHelp}
-            className="text-sm font-medium text-[#6EE7B7] transition-colors hover:text-[#10B981]"
+            className="text-sm font-medium text-[var(--success-ink)] transition-colors hover:text-[var(--success)]"
           >
             {showHelp ? "إخفاء الخطوات" : "إزاي أفتح الإشعارات من المتصفح؟"}
           </button>
           {showHelp && (
-            <ul className="mt-2 list-inside list-disc space-y-1.5 text-sm text-[#9AA0C0]">
+            <ul className="mt-2 list-inside list-disc space-y-1.5 text-sm text-[var(--text-muted)]">
               {state.help.map((step) => (
                 <li key={step}>{step}</li>
               ))}
@@ -639,7 +639,7 @@ function SettingToggle({
     <div className="flex items-center justify-between rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
       <div className="flex-1">
         <p className="font-medium text-white">{label}</p>
-        <p className="mt-0.5 text-sm text-[#9AA0C0]">{description}</p>
+        <p className="mt-0.5 text-sm text-[var(--text-muted)]">{description}</p>
       </div>
       <button
         type="button"
@@ -649,7 +649,7 @@ function SettingToggle({
         aria-label={label}
         className={
           "relative h-6 w-11 flex-shrink-0 rounded-full transition-colors " +
-          (checked ? "bg-[#10B981]" : "bg-white/[0.1]")
+          (checked ? "bg-[var(--success)]" : "bg-white/[0.1]")
         }
       >
         <span

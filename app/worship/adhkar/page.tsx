@@ -138,8 +138,8 @@ function AdhkarHome() {
       <Reveal index={0}>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-white">الأذكار</h1>
-            <p className="mt-1 text-[#9AA0C0]">
+            <h1 className="text-2xl font-bold text-[var(--text)]">الأذكار</h1>
+            <p className="mt-1 text-[var(--text-muted)]">
               أذكار الصباح والمساء والنوم وبعد الصلاة
             </p>
           </div>
@@ -204,27 +204,27 @@ function AdhkarHome() {
       <Reveal index={2}>
         <GlassCard className="p-6">
           <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-[#10B981]/15 text-[#6EE7B7]">
+            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success-ink)]">
               <Landmark size={24} aria-hidden />
             </div>
             <div>
-              <h3 className="mb-2 text-lg font-bold text-white">عن الأذكار</h3>
-              <p className="leading-relaxed text-[#C7CBE6]">
+              <h3 className="mb-2 text-lg font-bold text-[var(--text)]">عن الأذكار</h3>
+              <p className="leading-relaxed text-[var(--text)]">
                 الأذكار هي كلماتٌ يذُكر بها العبدُ ربه سبحانه وتعالى في أوقاتٍ
                 مخصوصة، وقد جاءت بها السنّة النبوية المطهرة. المحافظة عليها
                 سببٌ للطمأنينة والبركة في الوقت والعمل، وحفظٌ من كل سوء.
               </p>
               <div className="mt-4 flex flex-wrap gap-2">
-                <span className="rounded-full bg-[#10B981]/15 px-3 py-1 text-xs text-[#6EE7B7]">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--success)_15%,transparent)] px-3 py-1 text-xs text-[var(--success-ink)]">
                   مصادر معتمدة
                 </span>
-                <span className="rounded-full bg-[#34D399]/15 px-3 py-1 text-xs text-[#34D399]">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] px-3 py-1 text-xs text-[var(--success-ink)]">
                   بدون إنترنت
                 </span>
-                <span className="rounded-full bg-[#FB923C]/15 px-3 py-1 text-xs text-[#FB923C]">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] px-3 py-1 text-xs text-[var(--warning-ink)]">
                   عداد تفاعلي
                 </span>
-                <span className="rounded-full bg-[#6EE7B7]/15 px-3 py-1 text-xs text-[#6EE7B7]">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] px-3 py-1 text-xs text-[var(--success-ink)]">
                   تتبع التقدم على حسابك
                 </span>
               </div>
@@ -237,4 +237,4 @@ function AdhkarHome() {
 }
 
 const backLinkClass =
-  "flex items-center gap-1 text-sm text-[#6EE7B7] transition-colors hover:text-[#10B981]";
+  "flex items-center gap-1 text-sm text-[var(--success-ink)] transition-colors hover:text-[var(--success)]";

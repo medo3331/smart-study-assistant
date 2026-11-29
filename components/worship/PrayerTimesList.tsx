@@ -70,12 +70,12 @@ export function PrayerTimesList({
   };
 
   const prayerColors: Record<string, { color: string; bg: string }> = {
-    Fajr: { color: "text-[#FB923C]", bg: "bg-[#FB923C]/15" },
-    Sunrise: { color: "text-[#F97316]", bg: "bg-[#F97316]/15" },
-    Dhuhr: { color: "text-[#34D399]", bg: "bg-[#34D399]/15" },
-    Asr: { color: "text-[#06B6D4]", bg: "bg-[#06B6D4]/15" },
-    Maghrib: { color: "text-[#F97316]", bg: "bg-[#F97316]/15" },
-    Isha: { color: "text-[#10B981]", bg: "bg-[#10B981]/15" },
+    Fajr: { color: "text-[var(--warning)]", bg: "bg-[var(--warning)]/15" },
+    Sunrise: { color: "text-[var(--warning)]", bg: "bg-[var(--warning)]/15" },
+    Dhuhr: { color: "text-[var(--success-ink)]", bg: "bg-[var(--success-ink)]/15" },
+    Asr: { color: "text-[var(--info)]", bg: "bg-[var(--info)]/15" },
+    Maghrib: { color: "text-[var(--warning)]", bg: "bg-[var(--warning)]/15" },
+    Isha: { color: "text-[var(--success)]", bg: "bg-[var(--success)]/15" },
   };
 
   return (
@@ -85,7 +85,7 @@ export function PrayerTimesList({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold text-white">مواقيت الصلاة</h2>
-            <p className="text-sm text-[#9AA0C0]">{data.location}</p>
+            <p className="text-sm text-[var(--text-muted)]">{data.location}</p>
           </div>
           <div className="flex items-center gap-2">
             <Button variant="ghost" icon={Settings} onClick={onSettingsClick} aria-label="إعدادات الصلاة">
@@ -100,23 +100,23 @@ export function PrayerTimesList({
         <GlassCard className="p-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
             <div className="p-3 rounded-xl bg-white/[0.02]">
-              <IconBadge icon={Calendar} color="text-[#6EE7B7]" bg="bg-[#10B981]/15" size={36} />
-              <p className="text-xs text-[#9AA0C0] mt-1">التاريخ الميلادي</p>
+              <IconBadge icon={Calendar} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={36} />
+              <p className="text-xs text-[var(--text-muted)] mt-1">التاريخ الميلادي</p>
               <p className="font-mono font-medium text-white">{new Date(`${data.date}T12:00:00Z`).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}</p>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.02]">
-              <IconBadge icon={Calendar} color="text-[#34D399]" bg="bg-[#34D399]/15" size={36} />
-              <p className="text-xs text-[#9AA0C0] mt-1">التاريخ الهجري</p>
+              <IconBadge icon={Calendar} color="text-[var(--success-ink)]" bg="bg-[var(--success-ink)]/15" size={36} />
+              <p className="text-xs text-[var(--text-muted)] mt-1">التاريخ الهجري</p>
               <p className="font-mono font-medium text-white" dir="ltr">{data.hijriDate}</p>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.02]">
-              <IconBadge icon={MapPin} color="text-[#FB923C]" bg="bg-[#FB923C]/15" size={36} />
-              <p className="text-xs text-[#9AA0C0] mt-1">الموقع</p>
+              <IconBadge icon={MapPin} color="text-[var(--warning)]" bg="bg-[var(--warning)]/15" size={36} />
+              <p className="text-xs text-[var(--text-muted)] mt-1">الموقع</p>
               <p className="text-sm font-medium text-white truncate">{data.location}</p>
             </div>
             <div className="p-3 rounded-xl bg-white/[0.02]">
-              <IconBadge icon={Settings} color="text-[#10B981]" bg="bg-[#10B981]/15" size={36} />
-              <p className="text-xs text-[#9AA0C0] mt-1">طريقة الحساب</p>
+              <IconBadge icon={Settings} color="text-[var(--success)]" bg="bg-[var(--success)]/15" size={36} />
+              <p className="text-xs text-[var(--text-muted)] mt-1">طريقة الحساب</p>
               <p className="text-xs font-medium text-white truncate">{data.calculationMethod}</p>
             </div>
           </div>
@@ -128,8 +128,8 @@ export function PrayerTimesList({
             onClick={() => setShowDetails(!showDetails)}
             aria-expanded={showDetails}
           >
-            <IconBadge icon={Globe} color="text-[#9AA0C0]" bg="bg-white/[0.04]" size={28} />
-            <span className="text-sm text-[#9AA0C0]">تفاصيل الحساب</span>
+            <IconBadge icon={Globe} color="text-[var(--text-muted)]" bg="bg-white/[0.04]" size={28} />
+            <span className="text-sm text-[var(--text-muted)]">تفاصيل الحساب</span>
             <ChevronDown size={16} className={cn("transition-transform", showDetails && "rotate-180")} aria-hidden />
           </Button>
 
@@ -138,7 +138,7 @@ export function PrayerTimesList({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              className="mt-4 space-y-3 text-sm text-[#9AA0C0] border-t border-white/[0.04] pt-4"
+              className="mt-4 space-y-3 text-sm text-[var(--text-muted)] border-t border-white/[0.04] pt-4"
             >
               <div className="flex justify-between">
                 <span>المذهب</span>
@@ -177,20 +177,20 @@ export function PrayerTimesList({
       {/* Next Prayer Highlight */}
       {data.nextPrayer && (
         <Reveal index={3}>
-          <GlassCard className="p-4 border-[#10B981]/30 bg-[#10B981]/5">
+          <GlassCard className="p-4 border-[var(--success)]/30 bg-[var(--success)]/5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#10B981]/20 text-[#10B981]">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--success)]/20 text-[var(--success)]">
                   <Bell size={24} aria-hidden />
                 </div>
                 <div>
-                  <p className="text-sm text-[#6EE7B7] font-medium">الصلاة القادمة</p>
+                  <p className="text-sm text-[var(--success-ink)] font-medium">الصلاة القادمة</p>
                   <p className="text-xl font-bold text-white">{data.nextPrayer.arabicName}</p>
                 </div>
               </div>
               <div className="text-left">
-                <p className="text-2xl font-mono font-bold text-[#6EE7B7]">{data.nextPrayer.time}</p>
-                <p className="text-xs text-[#9AA0C0]">متبقي: {formatTimeRemaining(data.nextPrayer.timestamp)}</p>
+                <p className="text-2xl font-mono font-bold text-[var(--success-ink)]">{data.nextPrayer.time}</p>
+                <p className="text-xs text-[var(--text-muted)]">متبقي: {formatTimeRemaining(data.nextPrayer.timestamp)}</p>
               </div>
             </div>
           </GlassCard>
@@ -211,7 +211,7 @@ interface PrayerTimeRowProps {
 
 function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComplete }: PrayerTimeRowProps) {
   const Icon = icons[prayer.name] || Sun;
-  const { color, bg } = colors[prayer.name] || { color: "text-[#9AA0C0]", bg: "bg-white/[0.04]" };
+  const { color, bg } = colors[prayer.name] || { color: "text-[var(--text-muted)]", bg: "bg-white/[0.04]" };
   const isNext = prayer.isNext;
   const isCurrent = prayer.isCurrent;
 
@@ -223,9 +223,9 @@ function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComp
       className={cn(
         "relative flex items-center gap-4 p-4 rounded-2xl transition-all",
         isNext
-          ? "bg-[#10B981]/5 border border-[#10B981]/30 shadow-[0_0_20px_rgba(124,92,255,0.15)]"
+          ? "bg-[var(--success)]/5 border border-[var(--success)]/30 shadow-[0_0_20px_rgba(124,92,255,0.15)]"
           : isCurrent
-            ? "bg-[#34D399]/5 border border-[#34D399]/30"
+            ? "bg-[var(--success-ink)]/5 border border-[var(--success-ink)]/30"
             : "bg-white/[0.02] border border-white/[0.04] hover:bg-white/[0.04]"
       )}
       role="listitem"
@@ -233,14 +233,14 @@ function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComp
       {/* Next/Current indicator */}
       {isNext && (
         <div className="absolute -right-3 top-1/2 -translate-y-1/2">
-          <span className="px-2 py-1 rounded-full bg-[#10B981] text-white text-xs font-bold">
+          <span className="px-2 py-1 rounded-full bg-[var(--success)] text-white text-xs font-bold">
             القادمة
           </span>
         </div>
       )}
       {isCurrent && !isNext && (
         <div className="absolute -right-3 top-1/2 -translate-y-1/2">
-          <span className="px-2 py-1 rounded-full bg-[#34D399] text-[#06231F] text-xs font-bold">
+          <span className="px-2 py-1 rounded-full bg-[var(--success-ink)] text-[color-mix(in srgb, var(--success) 12%, var(--bg))] text-xs font-bold">
             الآن
           </span>
         </div>
@@ -254,14 +254,14 @@ function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComp
         <div className="flex items-center gap-2">
           <p className={cn(
             "text-lg font-bold",
-            isNext ? "text-[#6EE7B7]" : isCurrent ? "text-[#34D399]" : "text-white"
+            isNext ? "text-[var(--success-ink)]" : isCurrent ? "text-[var(--success-ink)]" : "text-white"
           )}>
             {prayer.arabicName}
           </p>
-          <p className="text-xs text-[#9AA0C0] font-mono">{prayer.name}</p>
+          <p className="text-xs text-[var(--text-muted)] font-mono">{prayer.name}</p>
         </div>
         {isNext && (
-          <p className="text-xs text-[#10B981] mt-1">متبقي {formatTimeRemaining(prayer.timestamp)}</p>
+          <p className="text-xs text-[var(--success)] mt-1">متبقي {formatTimeRemaining(prayer.timestamp)}</p>
         )}
       </div>
 
@@ -274,8 +274,8 @@ function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComp
           className={cn(
             "rounded-xl border px-3 py-2 text-xs font-medium transition-colors",
             completed
-              ? "border-[#2DD4BF]/30 bg-[#2DD4BF]/10 text-[#2DD4BF]"
-              : "border-white/[0.08] text-[#C7CBE6] hover:border-[#2DD4BF]/30 hover:text-[#2DD4BF]",
+              ? "border-[var(--info)]/30 bg-[var(--info)]/10 text-[var(--info)]"
+              : "border-white/[0.08] text-[var(--text)] hover:border-[var(--info)]/30 hover:text-[var(--info)]",
           )}
         >
           {completed ? <CheckCircle2 size={18} aria-hidden /> : "سجلت الصلاة"}
@@ -286,11 +286,11 @@ function PrayerTimeRow({ prayer, icons, colors, index, completed = false, onComp
       <div className="text-left">
         <p className={cn(
           "text-xl font-mono font-bold",
-          isNext ? "text-[#6EE7B7]" : isCurrent ? "text-[#34D399]" : "text-white"
+          isNext ? "text-[var(--success-ink)]" : isCurrent ? "text-[var(--success-ink)]" : "text-white"
         )}>
           {prayer.time}
         </p>
-        <p className="text-xs text-[#9AA0C0]">الساعة</p>
+        <p className="text-xs text-[var(--text-muted)]">الساعة</p>
       </div>
     </motion.div>
   );

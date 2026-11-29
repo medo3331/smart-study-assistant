@@ -123,15 +123,15 @@ export default async function ExamsPage({
 
       {/* Taxonomy breadcrumbs — only from DB, never hardcoded */}
       <nav aria-label="تسلسل اختيار الامتحان" className="flex flex-wrap gap-3 mb-8 text-sm">
-        <span className="px-3 py-1 rounded-full bg-[#161B36] border border-[#2A3050] text-amber-300">الدولة</span>
+        <span className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-amber-300">الدولة</span>
         <span className="text-slate-500">↓</span>
-        <span className="px-3 py-1 rounded-full bg-[#161B36] border border-[#2A3050] text-amber-300">المنهج</span>
+        <span className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-amber-300">المنهج</span>
         <span className="text-slate-500">↓</span>
-        <span className="px-3 py-1 rounded-full bg-[#161B36] border border-[#2A3050] text-amber-300">المادة</span>
+        <span className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-amber-300">المادة</span>
         <span className="text-slate-500">↓</span>
-        <span className="px-3 py-1 rounded-full bg-[#161B36] border border-[#2A3050] text-amber-300">السنة</span>
+        <span className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-amber-300">السنة</span>
         <span className="text-slate-500">↓</span>
-        <span className="px-3 py-1 rounded-full bg-[#161B36] border border-[#2A3050] text-[#F0E6D2]">الامتحان</span>
+        <span className="px-3 py-1 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-[var(--text)]">الامتحان</span>
       </nav>
 
       {/* Taxonomy selectors — driven by DB (only existing rows shown) */}
@@ -205,9 +205,9 @@ function parseDifficulty(raw: string): ExamDifficulty | null {
 
 function SelectBox({ label, items }: { label: string; items: { id: string; label: string }[] }) {
   return (
-    <div className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-4 shadow-md">
+    <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-4 shadow-md">
       <label className="block text-xs text-slate-400 mb-2 font-medium" htmlFor={`sel-${label}`}>{label}</label>
-      <select id={`sel-${label}`} className="w-full bg-[#0D1029] border border-[#2A3050] rounded-xl px-3 py-2 text-sm text-[#F0E6D2] focus:outline-none focus:border-amber-300" aria-label={label}>
+      <select id={`sel-${label}`} className="w-full bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl px-3 py-2 text-sm text-[var(--text)] focus:outline-none focus:border-amber-300" aria-label={label}>
         <option value="">اختر {label}</option>
         {items.map((it) => (
           <option key={it.id} value={it.id}>{it.label}</option>
@@ -219,7 +219,7 @@ function SelectBox({ label, items }: { label: string; items: { id: string; label
 
 function ExamCard({ exam }: { exam: { id: string; title: string; exam_date: string | null; duration_minutes: number | null; total_marks: number | null } }) {
   return (
-    <article className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 shadow hover:shadow-lg transition-shadow" aria-label={`امتحان ${exam.title}`}>
+    <article className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 shadow hover:shadow-lg transition-shadow" aria-label={`امتحان ${exam.title}`}>
       <div className="flex items-center gap-2 mb-3">
         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300 bg-amber-950/40 px-2.5 py-1 rounded-full border border-amber-700/30">امتحان</span>
         {exam.exam_date ? (
@@ -232,7 +232,7 @@ function ExamCard({ exam }: { exam: { id: string; title: string; exam_date: stri
         {exam.total_marks ? <span>الدرجة: {exam.total_marks}</span> : null}
       </div>
       <div className="flex gap-3">
-        <a href={`/exams/${encodeURIComponent(exam.id)}`} className="inline-flex items-center gap-2 rounded-xl bg-[#2A3050] hover:bg-[#3A4060] text-[#F0E6D2] px-4 py-2 text-sm font-bold transition-colors">عرض الامتحان</a>
+        <a href={`/exams/${encodeURIComponent(exam.id)}`} className="inline-flex items-center gap-2 rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] text-[var(--text)] px-4 py-2 text-sm font-bold transition-colors">عرض الامتحان</a>
       </div>
     </article>
   );
@@ -240,7 +240,7 @@ function ExamCard({ exam }: { exam: { id: string; title: string; exam_date: stri
 
 function EmptyState({ message, sub }: { message: string; sub?: string }) {
   return (
-    <div className="rounded-2xl border border-dashed border-[#2A3050] bg-[#13182E]/60 p-10 text-center" role="status" aria-live="polite">
+    <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-1)]/60 p-10 text-center" role="status" aria-live="polite">
       <div className="text-4xl mb-3">📋</div>
       <h3 className="text-xl font-extrabold mb-2">{message}</h3>
       {sub ? <p className="text-slate-400 text-sm">{sub}</p> : null}

@@ -524,7 +524,7 @@ export function ExamGenerator({
   if (loading) {
     return (
       <div className="py-16 text-center flex flex-col items-center gap-3">
-        <span className="w-5 h-5 border-2 border-[#2A3050] border-t-amber-300 rounded-full animate-spin" />
+        <span className="w-5 h-5 border-2 border-[var(--border-strong)] border-t-amber-300 rounded-full animate-spin" />
         <p className="text-sm text-slate-400">بنحمّل محاضراتك…</p>
       </div>
     );
@@ -547,14 +547,14 @@ export function ExamGenerator({
       <h2 className="text-2xl font-extrabold">ولّد امتحانك</h2>
 
       {/*1️⃣ المادة */}
-      <section className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 space-y-3" aria-label="اختيار المادة">
+      <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-3" aria-label="اختيار المادة">
         <h3 className="text-sm font-extrabold text-amber-300">1️⃣ المادة</h3>
         <input
           list="exam-subjects"
           value={subjectName}
           onChange={(e) => setSubjectName(e.target.value)}
           placeholder="اكتب أو اختار المادة… (مثلاً: فيزياء)"
-          className="w-full bg-[#0D1029] border border-[#2A3050] rounded-xl px-4 py-2.5 text-sm text-[#F0E6D2] placeholder:text-slate-500 focus:outline-none focus:border-amber-300"
+          className="w-full bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl px-4 py-2.5 text-sm text-[var(--text)] placeholder:text-slate-500 focus:outline-none focus:border-amber-300"
           aria-label="اسم المادة"
         />
         <datalist id="exam-subjects">
@@ -570,7 +570,7 @@ export function ExamGenerator({
       </section>
 
       {/*2️⃣ المصدر — تسجيل صوتي ولا مستند ولا موضوع عام */}
-      <section className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 space-y-3" aria-label="اختيار مصدر الامتحان">
+      <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-3" aria-label="اختيار مصدر الامتحان">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-extrabold text-amber-300">2️⃣ مصدر الامتحان</h3>
           <span className="text-[11px] text-slate-400 ltr-num">
@@ -597,7 +597,7 @@ export function ExamGenerator({
               className={`flex-1 rounded-xl border px-3 py-2 text-xs font-extrabold transition ${
                 sourceTab === tab.key
                   ? "border-amber-400 bg-amber-400/10 text-amber-300"
-                  : "border-[#2A3050] text-slate-400 hover:text-slate-200"
+                  : "border-[var(--border-strong)] text-slate-400 hover:text-slate-200"
               }`}
             >
               {tab.label}
@@ -612,7 +612,7 @@ export function ExamGenerator({
           // 🌍 الموضوع العام (من غير ملفات) — ورفع ملف
           //    من صفحة الامتحانات مباشرة (بيتحفظ في مساحة العمل).
           <div className="space-y-4">
-            <div className="rounded-xl border border-[#2A3050] bg-[#0D1029] p-4 space-y-3">
+            <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-4 space-y-3">
               <label htmlFor="exam-topic" className="block text-xs font-bold text-slate-300">
                 🌍 اكتب الموضوع اللي عايز تتحن عليه
               </label>
@@ -626,7 +626,7 @@ export function ExamGenerator({
                   setNotice(null);
                 }}
                 placeholder="مثال: البناء الضوئي — أو: الخلقة والأنسجة"
-                className="w-full rounded-xl border border-[#2A3050] bg-[#0D1029] px-4 py-3 text-sm text-[#F0E6D2] placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 py-3 text-sm text-[var(--text)] placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
               />
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 الامتحان هيتبني على <span className="text-amber-300">معلومات عامة</span> في الموضوع —
@@ -635,9 +635,9 @@ export function ExamGenerator({
             </div>
 
             {/* 📄 رفع ملف من صفحة الامتحانات (من غير ما تروح مساحة العمل). */}
-            <div className="rounded-xl border border-dashed border-[#2A3050] p-4 space-y-3">
+            <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-4 space-y-3">
               <p className="text-xs font-bold text-slate-300">📄 أو ارفع ملف هنا (PDF / PowerPoint / Word)</p>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-4 py-2 text-sm font-bold transition-colors">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-4 py-2 text-sm font-bold transition-colors">
                 <Upload size={14} aria-hidden />
                 {uploading ? "بيرفع…" : "اختار ملف"}
                 <input
@@ -664,7 +664,7 @@ export function ExamGenerator({
           </div>
         ) : sourceTab === "recordings" ? (
           visibleLectures.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#2A3050] p-6 text-center space-y-3">
+            <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-6 text-center space-y-3">
               <p className="text-sm text-slate-300 leading-relaxed">
                 {subjectName.trim()
                   ? "مفيش محاضرات صوتية مسجّلة في المادة دي، ارفع تسجيل الأول."
@@ -672,7 +672,7 @@ export function ExamGenerator({
               </p>
               <Link
                 href="/lecture-transcription"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-4 py-2 text-sm font-bold transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-4 py-2 text-sm font-bold transition-colors"
               >
                 <Upload size={14} aria-hidden />
                 ارفع تسجيل صوتي
@@ -695,7 +695,7 @@ export function ExamGenerator({
                       className={`w-full text-right rounded-xl border px-4 py-3 flex items-start gap-3 transition ${
                         isSelected
                           ? "border-amber-400 bg-amber-400/10"
-                          : "border-[#2A3050] bg-[#0D1029] hover:border-slate-500"
+                          : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-slate-500"
                       } ${!lecture.hasTranscript ? "opacity-50 cursor-not-allowed" : ""}`}
                     >
                       <span
@@ -704,10 +704,10 @@ export function ExamGenerator({
                         }`}
                         aria-hidden
                       >
-                        {isSelected && <Check size={11} className="text-[#0D1029]" strokeWidth={4} />}
+                        {isSelected && <Check size={11} className="text-[var(--on-marker)]" strokeWidth={4} />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-bold text-[#F0E6D2] truncate">{lecture.title}</span>
+                        <span className="block text-sm font-bold text-[var(--text)] truncate">{lecture.title}</span>
                         <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                           {lecture.created_at && <span>{shortDate(lecture.created_at)}</span>}
                           {duration && (
@@ -729,13 +729,13 @@ export function ExamGenerator({
           )
         ) : (
           documents.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#2A3050] p-6 text-center space-y-3">
+            <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-6 text-center space-y-3">
               <p className="text-sm text-slate-300 leading-relaxed">
                 مفيش مستندات جاهزة. ارفع PDF أو PowerPoint أو Word من مساحة العمل.
               </p>
               <Link
                 href="/dashboard/workspace?tab=files"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-4 py-2 text-sm font-bold transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-4 py-2 text-sm font-bold transition-colors"
               >
                 <Upload size={14} aria-hidden />
                 ارفع مستند
@@ -755,7 +755,7 @@ export function ExamGenerator({
                       className={`w-full text-right rounded-xl border px-4 py-3 flex items-start gap-3 transition ${
                         isSelected
                           ? "border-amber-400 bg-amber-400/10"
-                          : "border-[#2A3050] bg-[#0D1029] hover:border-slate-500"
+                          : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-slate-500"
                       }`}
                     >
                       <span
@@ -764,10 +764,10 @@ export function ExamGenerator({
                         }`}
                         aria-hidden
                       >
-                        {isSelected && <Check size={11} className="text-[#0D1029]" strokeWidth={4} />}
+                        {isSelected && <Check size={11} className="text-[var(--on-marker)]" strokeWidth={4} />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-bold text-[#F0E6D2] truncate">
+                        <span className="block text-sm font-bold text-[var(--text)] truncate">
                           {doc.title ?? "مستند"}
                         </span>
                         <span className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -797,7 +797,7 @@ export function ExamGenerator({
       </section>
 
       {/*3️⃣ شكل الامتحان */}
-      <section className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 space-y-5" aria-label="شكل الامتحان">
+      <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-5" aria-label="شكل الامتحان">
         <h3 className="text-sm font-extrabold text-amber-300">3️⃣ شكل الامتحان — كله قرارك</h3>
 
         {/* الأنواع */}
@@ -816,11 +816,11 @@ export function ExamGenerator({
                   className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-bold transition ${
                     active
                       ? "border-amber-400 bg-amber-400/15 text-amber-300"
-                      : "border-[#2A3050] text-slate-400 hover:text-slate-200"
+                      : "border-[var(--border-strong)] text-slate-400 hover:text-slate-200"
                   }`}
                 >
                   <span className={`w-3.5 h-3.5 rounded border grid place-items-center ${active ? "bg-amber-400 border-amber-400" : "border-slate-600"}`} aria-hidden>
-                    {active && <Check size={9} className="text-[#0D1029]" strokeWidth={5} />}
+                    {active && <Check size={9} className="text-[var(--on-marker)]" strokeWidth={5} />}
                   </span>
                   {TYPE_LABELS[type]}
                 </button>
@@ -846,7 +846,7 @@ export function ExamGenerator({
                   className={`rounded-full border px-4 py-2 text-xs font-bold transition ${
                     active
                       ? "border-amber-400 bg-amber-400/15 text-amber-300"
-                      : "border-[#2A3050] text-slate-400 hover:text-slate-200"
+                      : "border-[var(--border-strong)] text-slate-400 hover:text-slate-200"
                   }`}
                   title={DIFFICULTY_HINTS[level]}
                 >
@@ -908,7 +908,7 @@ export function ExamGenerator({
         <button
           onClick={() => void handleCreate()}
           disabled={!canCreate}
-          className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed text-[#0D1029] px-6 py-3 text-sm font-extrabold transition-colors"
+          className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed text-[var(--on-marker)] px-6 py-3 text-sm font-extrabold transition-colors"
         >
           <Sparkles size={16} aria-hidden />
           {busy ? "بنجهّز الامتحان…" : "⚡ ولّد الامتحان — كريدت واحد"}
@@ -916,7 +916,7 @@ export function ExamGenerator({
         <button
           onClick={onCancel}
           disabled={busy}
-          className="rounded-xl border border-[#2A3050] px-5 py-3 text-sm font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40"
+          className="rounded-xl border border-[var(--border-strong)] px-5 py-3 text-sm font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40"
         >
           إلغاء
         </button>

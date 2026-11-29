@@ -59,8 +59,8 @@ function PrayerTimesHome() {
   if (!settings || (isLoading && !prayerTimes)) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[#10B981]" />
-        <span className="ml-3 text-[#9AA0C0]">جاري تحميل مواقيت الصلاة…</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[var(--success)]" />
+        <span className="ml-3 text-[var(--text-muted)]">جاري تحميل مواقيت الصلاة…</span>
       </div>
     );
   }
@@ -68,10 +68,10 @@ function PrayerTimesHome() {
   if (error && !prayerTimes) {
     return (
       <div className="py-12 text-center">
-        <p className="text-[#FB923C]">⚠️ {error}</p>
+        <p className="text-[var(--warning)]">⚠️ {error}</p>
         <button
           onClick={() => void refetch()}
-          className="mt-4 rounded-lg bg-[#10B981] px-4 py-2 text-white transition-colors hover:bg-[#059669]"
+          className="mt-4 rounded-lg bg-[var(--success)] px-4 py-2 text-white transition-colors hover:bg-[var(--success-hover)]"
         >
           إعادة المحاولة
         </button>
@@ -131,17 +131,17 @@ function PrayerTimesHome() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-white">مواقيت الصلاة</h1>
-            <p className="mt-1 flex items-center gap-2 text-[#9AA0C0]">
+            <p className="mt-1 flex items-center gap-2 text-[var(--text-muted)]">
               <MapPin size={14} aria-hidden />
               {locationLabel}
-              <span className="text-[#9AA0C0]/60">•</span>
+              <span className="text-[var(--text-muted)]/60">•</span>
               <Clock size={14} aria-hidden />
               {settings.timezone}
             </p>
           </div>
           <Link
             href="/worship"
-            className="flex items-center gap-1 text-sm text-[#6EE7B7] transition-colors hover:text-[#10B981]"
+            className="flex items-center gap-1 text-sm text-[var(--success-ink)] transition-colors hover:text-[var(--success)]"
           >
             <ArrowLeft size={18} aria-hidden />
             <span>عباداتي</span>
@@ -156,12 +156,12 @@ function PrayerTimesHome() {
             type="button"
             onClick={requestCurrentLocation}
             disabled={locationRequest.kind === "locating"}
-            className="flex items-center gap-2 rounded-xl border border-[#10B981]/30 px-4 py-2 text-sm text-[#6EE7B7] transition-colors hover:bg-[#10B981]/10 disabled:opacity-60"
+            className="flex items-center gap-2 rounded-xl border border-[var(--success)]/30 px-4 py-2 text-sm text-[var(--success-ink)] transition-colors hover:bg-[var(--success)]/10 disabled:opacity-60"
           >
             <Navigation size={16} aria-hidden />
             {locationRequest.kind === "locating" ? "جاري تحديد موقعك…" : "استخدم موقعي"}
           </button>
-          <p aria-live="polite" className="text-xs text-[#9AA0C0]">
+          <p aria-live="polite" className="text-xs text-[var(--text-muted)]">
             {locationRequest.kind === "success" &&
               `تم تحديث موقعك: ${locationRequest.latitude.toFixed(4)}, ${locationRequest.longitude.toFixed(4)}`}
             {locationRequest.kind === "denied" &&
@@ -182,7 +182,7 @@ function PrayerTimesHome() {
             }}
           />
         ) : (
-          <div className="py-12 text-center text-[#9AA0C0]">
+          <div className="py-12 text-center text-[var(--text-muted)]">
             <p>جاري تحميل مواقيت الصلاة...</p>
           </div>
         )}
@@ -192,7 +192,7 @@ function PrayerTimesHome() {
       <Reveal index={3}>
         <GlassCard className="p-6">
           <h3 className="mb-4 text-lg font-bold text-white">حول مواقيت الصلاة</h3>
-          <div className="space-y-3 leading-relaxed text-[#C7CBE6]">
+          <div className="space-y-3 leading-relaxed text-[var(--text)]">
             <p>
               تُحسب مواقيت الصلاة بناءً على موقعك الجغرافي وطريقة الحساب
               المعتمدة في إعداداتك
@@ -206,16 +206,16 @@ function PrayerTimesHome() {
               يُنصح بتفعيل الإشعارات لتلقي تنبيهات قبل كل صلاة.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <span className="rounded-full bg-[#10B981]/15 px-3 py-1 text-xs text-[#6EE7B7]">
+              <span className="rounded-full bg-[var(--success)]/15 px-3 py-1 text-xs text-[var(--success-ink)]">
                 تنبيهات الصلاة
               </span>
-              <span className="rounded-full bg-[#34D399]/15 px-3 py-1 text-xs text-[#34D399]">
+              <span className="rounded-full bg-[var(--success-ink)]/15 px-3 py-1 text-xs text-[var(--success-ink)]">
                 صوت الأذان
               </span>
-              <span className="rounded-full bg-[#FB923C]/15 px-3 py-1 text-xs text-[#FB923C]">
+              <span className="rounded-full bg-[var(--warning)]/15 px-3 py-1 text-xs text-[var(--warning)]">
                 تحديث كل دقيقة
               </span>
-              <span className="rounded-full bg-[#6EE7B7]/15 px-3 py-1 text-xs text-[#6EE7B7]">
+              <span className="rounded-full bg-[var(--success-ink)]/15 px-3 py-1 text-xs text-[var(--success-ink)]">
                 طريقة الحساب
               </span>
             </div>

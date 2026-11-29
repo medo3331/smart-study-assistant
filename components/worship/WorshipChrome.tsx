@@ -75,7 +75,7 @@ export function WorshipChrome({
 
   return (
     <WorshipDataProvider data={data}>
-      <div className="flex min-h-screen bg-[#07091A]">
+      <div className="flex min-h-screen bg-[var(--bg)]">
         <WorshipSidebar
           items={navItems}
           profile={data.profile}
@@ -105,7 +105,7 @@ function WorshipMobileNav({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="تنقّل العبادات"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[#0D1029]/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom,0px)] md:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[var(--surface-1)]/95 backdrop-blur-xl pb-[env(safe-area-inset-bottom,0px)] md:hidden"
     >
       <div className="flex gap-1 overflow-x-auto px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {items.map((item) => {
@@ -118,8 +118,8 @@ function WorshipMobileNav({ items }: { items: NavItem[] }) {
               className={cn(
                 "flex h-12 min-w-[4.5rem] flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-3 text-[11px] font-medium transition-colors",
                 item.active
-                  ? "bg-[#10B981]/15 text-[#6EE7B7]"
-                  : "text-[#9AA0C0] hover:text-[#E7E9F5]"
+                  ? "bg-[var(--success)]/15 text-[var(--success-ink)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
               )}
             >
               <Icon size={18} aria-hidden />
@@ -172,13 +172,13 @@ function WorshipSidebar({
         authStatus === "signed-in" ? (
           <Link
             href="/shop"
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#FFD54D]/20 bg-[#FFD54D]/[0.06] p-3 transition-colors hover:bg-[#FFD54D]/[0.1]"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_20%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)] p-3 transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
             aria-label="الذهاب إلى المتجر"
           >
-            <span className="text-sm font-bold text-[#FFD54D]">
+            <span className="text-sm font-bold text-[var(--accent-ink)]">
               🪙 <bdi>{coins}</bdi>
             </span>
-            <span className="text-xs text-[#9AA0C0]">المتجر</span>
+            <span className="text-xs text-[var(--text-muted)]">المتجر</span>
           </Link>
         ) : null
       }

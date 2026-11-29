@@ -370,7 +370,7 @@ export default function ProgressExperiencePage() {
               type="button"
               onClick={() => void load()}
               className="mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition hover:brightness-110 active:scale-[0.98]"
-              style={{ background: "var(--accent)", color: "white" }}
+              style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             >
               إعادة المحاولة
             </button>
@@ -531,8 +531,8 @@ function StudyPlanCard({
           <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "var(--accent)" }}>{completed}</div>
           <div className="text-[11px] font-semibold" style={{ color: "var(--muted)" }}>مكتملة</div>
         </div>
-        <div className="rounded-2xl border p-3 text-center" style={{ background: "color-mix(in srgb, #FB923C 8%, var(--card-primary))", borderColor: "color-mix(in srgb, #FB923C 14%, transparent)" }}>
-          <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "#FB923C" }}>{remaining}</div>
+        <div className="rounded-2xl border p-3 text-center" style={{ background: "color-mix(in srgb, var(--warning) 8%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--warning) 14%, transparent)" }}>
+          <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "var(--warning)" }}>{remaining}</div>
           <div className="text-[11px] font-semibold" style={{ color: "var(--muted)" }}>متبقية</div>
         </div>
       </div>
@@ -568,14 +568,14 @@ function TodayProgressCard({
     <section aria-label="إنجاز اليوم" className="rounded-[20px] border p-5" style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}>
       <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>إنجاز اليوم</p>
       <div className="mt-3 flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style={{ background: done ? "color-mix(in srgb, #10B981 14%, transparent)" : "color-mix(in srgb, var(--accent) 12%, transparent)", color: done ? "#10B981" : "var(--accent)", border: `1px solid ${done ? "rgba(16,185,129,.18)" : "color-mix(in srgb, var(--accent) 14%, transparent)"}` }} aria-hidden>{done ? "✓" : "◷"}</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style={{ background: done ? "color-mix(in srgb, var(--success) 14%, transparent)" : "color-mix(in srgb, var(--accent) 12%, transparent)", color: done ? "var(--success)" : "var(--accent)", border: `1px solid ${done ? "color-mix(in srgb, var(--success) 18%, transparent)" : "color-mix(in srgb, var(--accent) 14%, transparent)"}` }} aria-hidden>{done ? "✓" : "◷"}</span>
         <div className="min-w-0">
           <p className="text-sm font-black" style={{ color: "var(--text)" }}>{done ? "مكتمل" : today.label}</p>
           <p className="truncate text-xs leading-5" style={{ color: "var(--muted)" }}>{today.sub}</p>
         </div>
       </div>
       <div className="mt-4 h-2 overflow-hidden rounded-full" style={{ background: "rgba(127,127,140,0.14)" }}>
-        <div className="h-full rounded-full transition-[width] duration-700" style={{ width: done ? "100%" : "0%", background: done ? "#10B981" : "var(--accent)" }} />
+        <div className="h-full rounded-full transition-[width] duration-700" style={{ width: done ? "100%" : "0%", background: done ? "var(--success)" : "var(--accent)" }} />
       </div>
       {!done && today.dayLabel && <p className="mt-2 font-mono text-[11px]" style={{ color: "var(--muted)" }}>{today.dayLabel} · 1 مهمة</p>}
     </section>
@@ -588,7 +588,7 @@ function StreakCard({ streak }: { streak: number }) {
     <section aria-label="السلسلة" className="rounded-[20px] border p-5" style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}>
       <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>السلسلة</p>
       <div className="mt-3 flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: "color-mix(in srgb, #FB923C 14%, transparent)", border: "1px solid rgba(251,146,60,.18)" }} aria-hidden>🔥</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: "color-mix(in srgb, var(--warning) 14%, transparent)", border: "1px solid color-mix(in srgb, var(--warning) 18%, transparent)" }} aria-hidden>🔥</span>
         <div>
           <p className="font-mono text-lg font-black" style={{ color: "var(--text)" }}>{safe} أيام متتالية</p>
           <p className="text-xs" style={{ color: "var(--muted)" }}>استمر — لا تكسر السلسلة</p>
@@ -623,8 +623,8 @@ function StatusCard({
   }
   if (status === "completed") {
     return (
-      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #7C5CFF 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #7C5CFF 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#A78BFA" }}>الحالة</p>
+      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--interactive) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--interactive) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--interactive-ink)" }}>الحالة</p>
         <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>أكملت خطتك الحالية 🎉</p>
         <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>جاهز للتحدي التالي.</p>
       </section>
@@ -632,8 +632,8 @@ function StatusCard({
   }
   if (status === "behind") {
     return (
-      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #FB923C 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #FB923C 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#FDBA74" }}>الحالة</p>
+      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--warning) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--warning) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--warning-ink)" }}>الحالة</p>
         <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>لديك بعض الأيام المتأخرة</p>
         <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>
           آخر نشاط منذ {daysSinceLastActivity} أيام — {progressPct}% مكتمل.
@@ -642,8 +642,8 @@ function StatusCard({
     );
   }
   return (
-    <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #10B981 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #10B981 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-      <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#6EE7B7" }}>الحالة</p>
+    <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--success) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--success) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+      <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--success-ink)" }}>الحالة</p>
       <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>أنت ماشي على خطتك 👌</p>
       <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>لا تأخر — استمر بنفس الوتيرة.</p>
     </section>
@@ -664,17 +664,17 @@ function NextActionCard({
   // Completed plan
   if (!currentTask && total > 0 && completed >= total) {
     return (
-      <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, #7C5CFF 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, #7C5CFF 38%, transparent)", opacity: 0.5 }} />
+      <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, var(--interactive) 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, var(--interactive) 38%, transparent)", opacity: 0.5 }} />
         <div className="flex flex-wrap items-center gap-4">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "#7C5CFF", color: "white" }} aria-hidden>🎉</span>
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--interactive)", color: "var(--on-accent)" }} aria-hidden>🎉</span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>خطوتك التالية</p>
             <h3 className="mt-1 text-[16px] font-black leading-6" style={{ color: "var(--text)" }}>راجع إنجازك أو ابدأ خطة جديدة</h3>
             <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>كل أيام الخطة مكتملة — وقت المراجعة أو التوسّع.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/exams" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "#7C5CFF", color: "white" }}>
+            <Link href="/exams" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--interactive)", color: "var(--on-accent)" }}>
               راجع باختبار <span aria-hidden>←</span>
             </Link>
             <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
@@ -696,7 +696,7 @@ function NextActionCard({
             <h3 className="mt-1 font-black" style={{ color: "var(--text)" }}>ابدأ أول خطوة</h3>
             <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>لا توجد مهام بعد — أنشئ خطتك.</p>
           </div>
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "white" }}>
+          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن <span aria-hidden>←</span>
           </Link>
         </div>
@@ -710,7 +710,7 @@ function NextActionCard({
     <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, var(--accent) 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, var(--accent) 38%, transparent)", opacity: 0.5 }} />
       <div className="flex flex-wrap items-center gap-4">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--accent)", color: "white" }} aria-hidden>🎯</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--accent)", color: "var(--on-accent)" }} aria-hidden>🎯</span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>خطوتك التالية</p>
           <h3 className="mt-1 text-[15px] font-black leading-6 sm:text-[16px]" style={{ color: "var(--text)" }}>
@@ -726,7 +726,7 @@ function NextActionCard({
             {currentTask.description && <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--muted)" }}>20 دقيقة</span>}
           </div>
         </div>
-        <Link href={href} className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "white" }}>
+        <Link href={href} className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
           ابدأ الآن <span aria-hidden>←</span>
         </Link>
       </div>
@@ -821,7 +821,7 @@ function EmptyState({ subject }: { subject: string }) {
           {subject ? ` مادتك المقترحة: ${subject}.` : ""}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "white" }}>
+          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن — أنشئ خطتك <span aria-hidden>←</span>
           </Link>
           <Link href="/assessment" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>

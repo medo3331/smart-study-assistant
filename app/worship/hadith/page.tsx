@@ -44,11 +44,11 @@ import {
 
 /** أيقونة ولون كل تصنيف — ألوان القسم المعتمدة (أخضر/fاتح فقط). */
 const CATEGORY_STYLE: Record<HadithCategory, { icon: LucideIcon; color: string; bg: string }> = {
-  iman: { icon: Heart, color: "text-[#6EE7B7]", bg: "bg-[#10B981]/15" },
-  akhlaq: { icon: Users, color: "text-[#6EE7B7]", bg: "bg-[#10B981]/15" },
-  ilm: { icon: BookOpen, color: "text-[#6EE7B7]", bg: "bg-[#10B981]/15" },
-  adhkar: { icon: Sparkles, color: "text-[#6EE7B7]", bg: "bg-[#10B981]/15" },
-  sadaqah: { icon: Gift, color: "text-[#6EE7B7]", bg: "bg-[#10B981]/15" },
+  iman: { icon: Heart, color: "text-[var(--success-ink)]", bg: "bg-[var(--success)]/15" },
+  akhlaq: { icon: Users, color: "text-[var(--success-ink)]", bg: "bg-[var(--success)]/15" },
+  ilm: { icon: BookOpen, color: "text-[var(--success-ink)]", bg: "bg-[var(--success)]/15" },
+  adhkar: { icon: Sparkles, color: "text-[var(--success-ink)]", bg: "bg-[var(--success)]/15" },
+  sadaqah: { icon: Gift, color: "text-[var(--success-ink)]", bg: "bg-[var(--success)]/15" },
 };
 
 /** حديث مقتطع للعرض في الكروت (نهاية المتن). */
@@ -109,11 +109,11 @@ function HadithHome() {
       {/* رأس القسم */}
       <Reveal index={0}>
         <div className="mb-6">
-          <p className="text-sm text-[#9AA0C0]">مركز العبادات</p>
+          <p className="text-sm text-[var(--text-muted)]">مركز العبادات</p>
           <h1 className="mt-1 text-2xl font-bold text-white md:text-3xl">
             الأحاديث الشريفة
           </h1>
-          <p className="mt-2 text-sm text-[#9AA0C0]">
+          <p className="mt-2 text-sm text-[var(--text-muted)]">
             {getHadithTotal()} حديثاً مختاراً من الصحيحين — البخاري ومسلم — بالتصنيف والبحث.
           </p>
         </div>
@@ -123,22 +123,22 @@ function HadithHome() {
       <Reveal index={1}>
         <GlassCard glow className="p-6 mb-8">
           <div className="flex items-center gap-3 mb-4">
-            <IconBadge icon={Sparkles} color="text-[#6EE7B7]" bg="bg-[#10B981]/15" size={44} />
+            <IconBadge icon={Sparkles} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={44} />
             <div>
-              <p className="text-xs text-[#9AA0C0]">حديث اليوم</p>
-              <p className="text-sm font-bold text-[#6EE7B7]">{dailyHadith.source}</p>
+              <p className="text-xs text-[var(--text-muted)]">حديث اليوم</p>
+              <p className="text-sm font-bold text-[var(--success-ink)]">{dailyHadith.source}</p>
             </div>
           </div>
           <p className="text-lg leading-loose text-white whitespace-pre-wrap" dir="rtl">
             {dailyHadith.text}
           </p>
-          <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[#9AA0C0]">
+          <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[var(--text-muted)]">
             <span>الراوي: {dailyHadith.narrator} رضي الله عنه</span>
             <a
               href={dailyHadith.sourceUrl}
               target="_blank"
               rel="noreferrer"
-              className="underline underline-offset-4 hover:text-[#6EE7B7]"
+              className="underline underline-offset-4 hover:text-[var(--success-ink)]"
             >
               تحقّق من المصدر
             </a>
@@ -151,7 +151,7 @@ function HadithHome() {
         <div className="relative mb-4">
           <Search
             size={18}
-            className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[#9AA0C0]"
+            className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[var(--text-muted)]"
             aria-hidden
           />
           <input
@@ -161,7 +161,7 @@ function HadithHome() {
               setOpenIndex(null);
             }}
             placeholder="ابحث في نصوص الأحاديث والراويين…"
-            className="w-full rounded-2xl border border-white/[0.06] bg-[#0D1029]/70 px-12 py-3 text-white placeholder:text-[#9AA0C0]/70 outline-none focus:border-[#10B981]/40"
+            className="w-full rounded-2xl border border-white/[0.06] bg-[var(--surface-1)]/70 px-12 py-3 text-white placeholder:text-[var(--text-muted)]/70 outline-none focus:border-[var(--success)]/40"
             aria-label="البحث في الأحاديث"
           />
         </div>
@@ -195,13 +195,13 @@ function HadithHome() {
         <Reveal index={3}>
           <GlassCard className="p-6 mb-8">
             <div className="mb-4 flex items-center justify-between">
-              <span className="rounded-full bg-white/[0.04] px-3 py-1 text-xs text-[#9AA0C0]">
+              <span className="rounded-full bg-white/[0.04] px-3 py-1 text-xs text-[var(--text-muted)]">
                 {(openIndex as number) + 1} / {filtered.length}
               </span>
               <button
                 type="button"
                 onClick={() => setOpenIndex(null)}
-                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[#9AA0C0] hover:bg-white/[0.04] hover:text-white"
+                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
                 aria-label="إغلاق القارئ"
               >
                 <X size={16} aria-hidden />
@@ -213,7 +213,7 @@ function HadithHome() {
               {currentHadith.text}
             </p>
 
-            <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[#9AA0C0]">
+            <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[var(--text-muted)]">
               <span>
                 {HADITH_CATEGORY_INFO[currentHadith.category].label} — الراوي:{" "}
                 {currentHadith.narrator} رضي الله عنه
@@ -222,7 +222,7 @@ function HadithHome() {
                 href={currentHadith.sourceUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="underline underline-offset-4 hover:text-[#6EE7B7]"
+                className="underline underline-offset-4 hover:text-[var(--success-ink)]"
               >
                 {currentHadith.source}
               </a>
@@ -260,7 +260,7 @@ function HadithHome() {
                 className="block h-full w-full text-right"
                 aria-label={`فتح الحديث: ${hadith.source}`}
               >
-                <GlassCard className="h-full p-5 transition-all hover:shadow-[0_12px_40px_rgba(0,0,0,0.4)] hover:border-[#10B981]/30">
+                <GlassCard className="h-full p-5 transition-all hover:shadow-[0_12px_40px_rgba(0,0,0,0.4)] hover:border-[var(--success)]/30">
                   <div className="mb-3 flex items-center gap-2">
                     <IconBadge
                       icon={CATEGORY_STYLE[hadith.category].icon}
@@ -268,14 +268,14 @@ function HadithHome() {
                       bg={CATEGORY_STYLE[hadith.category].bg}
                       size={36}
                     />
-                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[#9AA0C0]">
+                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
                       {HADITH_CATEGORY_INFO[hadith.category].label}
                     </span>
                   </div>
                   <p className="leading-relaxed text-white line-clamp-3" dir="rtl">
                     {hadithPreview(hadith.text)}
                   </p>
-                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[#9AA0C0]">
+                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[var(--text-muted)]">
                     <span>{hadith.narrator} رضي الله عنه</span>
                     <span>{hadith.source}</span>
                   </div>
@@ -285,7 +285,7 @@ function HadithHome() {
           ))}
           {filtered.length === 0 && (
             <GlassCard className="p-8 text-center sm:col-span-2">
-              <p className="text-[#9AA0C0]">لا توجد نتائج مطابقة — جرّب كلمة أخرى.</p>
+              <p className="text-[var(--text-muted)]">لا توجد نتائج مطابقة — جرّب كلمة أخرى.</p>
             </GlassCard>
           )}
         </div>
@@ -296,10 +296,10 @@ function HadithHome() {
         <Reveal index={6}>
           <div className="mt-10">
             <div className="mb-4 flex items-center gap-2">
-              <IconBadge icon={BookOpen} color="text-[#6EE7B7]" bg="bg-[#10B981]/15" size={40} />
+              <IconBadge icon={BookOpen} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={40} />
               <div>
                 <p className="text-lg font-bold text-white">إضافات من الموسوعة</p>
-                <p className="text-xs text-[#9AA0C0]">أحاديث أخرى من الصحيحين تُجاب عبر بروكسي مع كاش أسبوعي.</p>
+                <p className="text-xs text-[var(--text-muted)]">أحاديث أخرى من الصحيحين تُجاب عبر بروكسي مع كاش أسبوعي.</p>
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -312,20 +312,20 @@ function HadithHome() {
                       bg={CATEGORY_STYLE[hadith.category].bg}
                       size={36}
                     />
-                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[#9AA0C0]">
+                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
                       {HADITH_CATEGORY_INFO[hadith.category].label}
                     </span>
                   </div>
                   <p className="leading-relaxed text-white line-clamp-4" dir="rtl">
                     {hadithPreview(hadith.text, 220)}
                   </p>
-                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[#9AA0C0]">
+                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[var(--text-muted)]">
                     <span>{hadith.narrator} رضي الله عنه</span>
                     <a
                       href={hadith.sourceUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="underline underline-offset-4 hover:text-[#6EE7B7]"
+                      className="underline underline-offset-4 hover:text-[var(--success-ink)]"
                     >
                       {hadith.source}
                     </a>
@@ -342,7 +342,7 @@ function HadithHome() {
         <div className="mt-10 flex justify-center">
           <Link
             href="/worship"
-            className="flex items-center gap-2 rounded-2xl border border-white/[0.06] px-5 py-2.5 text-sm text-[#9AA0C0] hover:bg-white/[0.04] hover:text-white"
+            className="flex items-center gap-2 rounded-2xl border border-white/[0.06] px-5 py-2.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
           >
             <ChevronRight size={16} aria-hidden />
             رجوع إلى مركز العبادات
@@ -374,8 +374,8 @@ function CategoryChip({
       className={cn(
         "rounded-full border px-4 py-1.5 text-sm transition-all",
         active
-          ? "border-[#10B981]/50 bg-[#10B981]/15 text-[#6EE7B7]"
-          : "border-white/[0.06] bg-white/[0.02] text-[#9AA0C0] hover:text-white",
+          ? "border-[var(--success)]/50 bg-[var(--success)]/15 text-[var(--success-ink)]"
+          : "border-white/[0.06] bg-white/[0.02] text-[var(--text-muted)] hover:text-white",
       )}
     >
       {label}

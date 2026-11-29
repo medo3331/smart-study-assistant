@@ -83,21 +83,7 @@
      الفسفوري أصفر في الحالتين، فلازم يفضل عليه حبر كحلي. */
   --on-marker: #232D49;
 
-  /* ---- V2 Semantic tokens (alias theme-adaptive vars) ----
-     These resolve lazily per active theme/shop-pack. Do NOT hardcode here.
-     primary = red (important actions); interactive/focus = indigo-blue;
-     progress = blue; danger = red (outlined + icon in components). */
-  --color-primary: var(--redpen);
-  --color-primary-hover: var(--redpen);
-  --color-interactive: var(--hl-indigo-fill);
-  --color-progress: var(--hl-blue-fill);
-  --color-danger: var(--redpen);
-  --color-surface-1: var(--paper-2);
-  --color-surface-2: var(--paper-3);
-  --color-text-primary: var(--ink);
-  --color-text-muted: var(--ink-soft);
-  --color-border: var(--rule);
-  --color-focus-ring: var(--hl-indigo-fill);
+  /* V2 Semantic tokens اتنقلت لنظام الثيمات الموحد تحت (ابحث عن V2 Semantic) */
 }
 
 /* ==========================================================================
@@ -140,8 +126,7 @@
 }
 
 /* ---- override النهار: خلفية ورق الملزمة + عناصر مقروءة على الفاتح ---- */
-:root[data-theme="light"],
-:root[data-theme="mono"] {
+:root[data-mode="light"] {
   --bg-0: #E4EAF4;
   --bg-1: #EEF2F8;
   --bg-panel: #FFFFFF;
@@ -190,379 +175,138 @@
    هدّينا الحدود كمان كانت الصفحة هترجع "ملخبطة" — وهي المشكلة اللي التصميم ده
    اتعمل أصلاً لحلها. */
 /* ==========================================================================
-   Dashboard Premium — 4-theme foundation (Phase 1)
-   Contract: --app-bg / --card-primary / --card-secondary / --accent /
-             --accent-highlight / --text / --muted / --app-bg-image
-   Legacy bridge: --paper/--paper-2/--paper-3/--ink/--ink-soft etc
-                 map to the new vars so existing sheet-card etc adapt.
-   Legacy aliases: "light" → indigo-light, "dark" → warm-dark.
-   PACKS ([data-pack]) are defined later and override these when present.
+   نظام الثيمات الموحد — محورين (Theme Unification)
+   ==========================================================================
+   بدل 8 ثيمات كاملة، النظام بقى محورين مستقلين على <html>:
+
+     data-mode="dark"   (الافتراضي على :root، من غير attribute)
+     data-mode="light"
+     data-accent="ember | crimson | azure | indigo | slate | green | gold | mono"
+
+   التوكنز الدلالية — دي الوحيدة المسموح لأي صفحة/مكوّن يقراها:
+     أسطح:      --bg / --surface-1 / --surface-2 / --app-bg-image
+     نص:        --text / --text-muted
+     حدود:      --border / --border-strong
+     أكسنت:     --accent / --accent-hover / --accent-highlight /
+                --accent-ink (نص بلون الأكسنت على السطح) / --on-accent (نص فوق الأكسنت)
+     حالات:     --success / --danger / --warning / --info / --interactive / --violet
+                ولكل واحد لاحقة -ink (نسخة مقروءة كنص على السطح)
+
+   كل الأسماء القديمة (--paper/--ink/--rule/--card-primary/--hl-*/...) بقت
+   alias على التوكنز دي في بلوك الـ bridge تحت — الكود الموجود بيشتغل من
+   غير تعديل، والهجرة بتحصل ملف ملف. الجديد يكتب بالتوكنز الدلالية بس.
+
+   PACKS ([data-pack] تحت في الملف) بتتركّب فوق كل ده: بتغيّر الأكسنت
+   و tint الخلفية — والمود (فاتح/غامق) مستقل عنها.
+
+   Mapping الرجعي (localStorage/profiles.theme القديمة → المحورين) في
+   theme/ThemeProvider.tsx — لازم يفضل متطابق مع الأسماء هنا.
    ========================================================================== */
 
-/* ---- THEME 1 — نيلي فاتح (Indigo Light) ---- */
-:root,
-:root[data-theme="indigo-light"],
-:root[data-theme="light"] {
-  --app-bg: #F3F5FC;
-  --card-primary: #FFFFFF;
-  --card-secondary: #F6F7FD;
-  --accent: #4338CA;
-  --accent-highlight: #6366F1;
-  --text: #1E2340;
-  --muted: #6B7280;
+/* ---- المود الغامق — الافتراضي (بيطابق warm-dark/colorful القديم) ---- */
+:root {
+  --bg: #0D0906;
+  --surface-1: #161009;
+  --surface-2: #1D1510;
+  --text: #F3F0EC;
+  --text-muted: #9A958F;
+  --border: rgba(243, 240, 236, 0.08);
+  --border-strong: rgba(243, 240, 236, 0.16);
+  --shade: rgba(0, 0, 0, 0.45);
+  --shade-lift: rgba(0, 0, 0, 0.6);
+  --on-danger: #1A0A0A;
+  --on-accent: #FFFFFF;
   --app-bg-image: none;
 
-  /* legacy bridge — بقيّة المشروع لسه بيقرا --paper/--ink */
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: #D6DDF0;
-  --rule-strong: #BFC9E6;
-  --marker: var(--accent);
-  --marker-deep: #3730A3;
-  --redpen: #CE5A6C;
-  --redpen-soft: rgba(206, 90, 108, 0.34);
+  /* الأكسنت الافتراضي = ember (هوية اللاندينج والداشبورد) */
+  --accent: #DC4C4C;
+  --accent-highlight: #F2745C;
+
+  /* مشتقات الأكسنت — بتتحسب من --accent فبتبدل مع كل أكسنت تلقائياً */
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, white);
+  --accent-ink: color-mix(in srgb, var(--accent) 55%, white);
+  --marker-deep: var(--accent-deep, color-mix(in srgb, var(--accent) 72%, black));
+
+  /* حالات — fill للخلفيات، ink للنص على السطح الغامق */
+  --success: #35C285;
+  --success-ink: #5FD3A0;
+  --danger: #E8697F;
+  --danger-ink: #E8697F;
+  --warning: #F0D24A;
+  --warning-ink: #F0D24A;
+  --info: #4FBEE8;
+  --info-ink: #6FD0F0;
+  --interactive: #6E79E8;
+  --interactive-ink: #8F98F0;
+  --violet: #DC4C4C;
+  --violet-ink: #C0A0F0;
+}
+
+/* ---- المود الفاتح (بيطابق indigo-light القديم) ---- */
+:root[data-mode="light"] {
+  --bg: #F3F5FC;
+  --surface-1: #FFFFFF;
+  --surface-2: #F6F7FD;
+  --text: #1E2340;
+  --text-muted: #6B7280;
+  --border: rgba(35, 45, 73, 0.12);
+  --border-strong: rgba(35, 45, 73, 0.22);
   --shade: rgba(30, 35, 64, 0.07);
   --shade-lift: rgba(30, 35, 64, 0.11);
   --on-danger: #FFFFFF;
-  --on-marker: #FFFFFF;
+  --on-accent: #FFFFFF;
 
-  --hl-yellow-fill: #F5DE72;
-  --hl-yellow-deep: #E2C95C;
-  --hl-yellow-ink: #7A5A00;
-  --hl-green-fill: #35C285;
-  --hl-green-ink: #0F6B4E;
-  --hl-red-fill: #D8455E;
-  --hl-red-ink: #B3283F;
-  --hl-orange-ink: #9A4B10;
-  --hl-blue-fill: #3BA8D4;
-  --hl-blue-ink: #0E6389;
-  --hl-purple-fill: #DC4C4C;
-  --hl-purple-ink: #F2745C;
-  --hl-indigo-fill: #4F5BD5;
-  --hl-indigo-ink: #3A44B0;
+  --accent-hover: color-mix(in srgb, var(--accent) 85%, black);
+  --accent-ink: color-mix(in srgb, var(--accent) 72%, black);
+  --marker-deep: var(--accent-deep, color-mix(in srgb, var(--accent) 68%, black));
 
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
+  --success: #2FA573;
+  --success-ink: #0F6B4E;
+  --danger: #D8455E;
+  --danger-ink: #B3283F;
+  --warning: #F5DE72;
+  --warning-ink: #7A5A00;
+  --info: #3BA8D4;
+  --info-ink: #0E6389;
+  --interactive: #4F5BD5;
+  --interactive-ink: #3A44B0;
+  --violet: #DC4C4C;
+  --violet-ink: #F2745C;
 }
 
-/* ---- THEME 2 — أسود دافي (Warm Dark) — الحالي ----
-   🎡 «colorful» (الملون الحالي في تصميم العجلة) بيشارك نفس التوكينز بالظبط؛
-   الفرق الوحيد إن العجلة ترسم فروعها ملونة — وده بيتقرّر في الكومبوننت. */
-:root[data-theme="warm-dark"],
-:root[data-theme="colorful"],
-:root[data-theme="dark"] {
-  --app-bg: #0D0906;
-  --card-primary: #161009;
-  --card-secondary: #1D1510;
-  --accent: #DC4C4C;
-  --accent-highlight: #F2745C;
-  --text: #F3F0EC;
-  --muted: #9A958F;
-  --app-bg-image: none;
+/* ==========================================================================
+   محور الأكسنت — كل أكسنت بيغيّر لون الهوية، والمود مستقل عنه.
+   الأكسنتات الداكنة ليها surface flavor خاص في الغامق (نفس باليتات
+   الثيمات القديمة crimson/azure/slate/deep-green) عشان الهوية ما تضيعش.
+   ========================================================================== */
+:root[data-accent="crimson"] { --accent: #E23A3A; --accent-highlight: #FF6B5B; }
+:root[data-accent="azure"]   { --accent: #4FA9F5; --accent-highlight: #7CC4FF; }
+:root[data-accent="indigo"]  { --accent: #4338CA; --accent-highlight: #6366F1; }
+:root[data-accent="slate"]   { --accent: #64748B; --accent-highlight: #94A3B8; }
+:root[data-accent="green"]   { --accent: #10B981; --accent-highlight: #34D399; }
+:root[data-accent="gold"]    { --accent: #E8B04B; --accent-highlight: #F2C876; }
+:root[data-accent="mono"]    { --accent: #4B5563; --accent-highlight: #6B7280; }
 
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(243, 240, 236, 0.08);
-  --rule-strong: rgba(243, 240, 236, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #B91C1C;
-  --redpen: #E8697F;
-  --redpen-soft: rgba(232, 105, 127, 0.36);
-  --shade: rgba(0, 0, 0, 0.45);
-  --shade-lift: rgba(0, 0, 0, 0.6);
-  --on-danger: #1A0A0A;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #35C285;
-  --hl-green-ink: #5FD3A0;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #E8697F;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #4FBEE8;
-  --hl-blue-ink: #6FD0F0;
-  --hl-purple-fill: #DC4C4C;
-  --hl-purple-ink: #C0A0F0;
-  --hl-indigo-fill: #6E79E8;
-  --hl-indigo-ink: #8F98F0;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
+/* surface flavors — في الغامق بس، الفاتح بيستخدم ورق الملزمة الموحد */
+:root:where(:not([data-mode="light"])):where([data-accent="crimson"]) {
+  --bg: #0a0a0c; --surface-1: #111113; --surface-2: #16161a;
+}
+:root:where(:not([data-mode="light"])):where([data-accent="azure"]) {
+  --bg: #0A1428; --surface-1: #101F3C; --surface-2: #16294C;
+}
+:root:where(:not([data-mode="light"])):where([data-accent="slate"]) {
+  --bg: #1A1D23; --surface-1: #22262E; --surface-2: #2A2F38;
+}
+:root:where(:not([data-mode="light"])):where([data-accent="green"]) {
+  --bg: #0B1A14; --surface-1: #10261D; --surface-2: #163326;
 }
 
-/* ---- THEME 3 — رمادي (Slate) ---- */
-:root[data-theme="slate"] {
-  --app-bg: #1A1D23;
-  --card-primary: #22262E;
-  --card-secondary: #2A2F38;
-  --accent: #64748B;
-  --accent-highlight: #94A3B8;
-  --text: #E5E7EB;
-  --muted: #8B93A3;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(229, 231, 235, 0.08);
-  --rule-strong: rgba(229, 231, 235, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #475569;
-  --redpen: #E0697A;
-  --redpen-soft: rgba(224, 105, 122, 0.32);
-  --shade: rgba(0, 0, 0, 0.4);
-  --shade-lift: rgba(0, 0, 0, 0.55);
-  --on-danger: #0F1419;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #34D399;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #F08090;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #60A5FA;
-  --hl-blue-ink: #93C5FD;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 4 — أخضر داكن (Deep Green) ---- */
-:root[data-theme="deep-green"] {
-  --app-bg: #0B1A14;
-  --card-primary: #10261D;
-  --card-secondary: #163326;
-  --accent: #10B981;
-  --accent-highlight: #34D399;
-  --text: #EAF5EF;
-  --muted: #7FA394;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(234, 245, 239, 0.08);
-  --rule-strong: rgba(234, 245, 239, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #059669;
-  --redpen: #E8697F;
-  --redpen-soft: rgba(232, 105, 127, 0.32);
-  --shade: rgba(0, 0, 0, 0.45);
-  --shade-lift: rgba(0, 0, 0, 0.6);
-  --on-danger: #0B1A14;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #10B981;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #F08090;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #38BDF8;
-  --hl-blue-ink: #7DD3FC;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 5 — أسود وأحمر (Crimson) — من باليتة preview العجلة المعتمدة ---- */
-:root[data-theme="crimson"] {
-  --app-bg: #0a0a0c;
-  --card-primary: #111113;
-  --card-secondary: #16161a;
-  --accent: #E23A3A;
-  --accent-highlight: #FF6B5B;
-  --text: #f1f1f4;
-  --muted: #a0a0a8;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(241, 241, 244, 0.10);
-  --rule-strong: rgba(241, 241, 244, 0.20);
-  --marker: var(--accent);
-  --marker-deep: #B32828;
-  --redpen: #FF6B5B;
-  --redpen-soft: rgba(255, 107, 91, 0.36);
-  --shade: rgba(0, 0, 0, 0.5);
-  --shade-lift: rgba(0, 0, 0, 0.65);
-  --on-danger: #1A0A0A;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #6FCF97;
-  --hl-green-ink: #8FE3B6;
-  --hl-red-fill: #FF6B5B;
-  --hl-red-ink: #FF6B5B;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #4FA9F5;
-  --hl-blue-ink: #7CC4FF;
-  --hl-purple-fill: #B57BF4;
-  --hl-purple-ink: #C9A0F7;
-  --hl-indigo-fill: #7B7EF4;
-  --hl-indigo-ink: #9DA0F8;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 6 — أزرق (Azure) ---- */
-:root[data-theme="azure"] {
-  --app-bg: #0A1428;
-  --card-primary: #101F3C;
-  --card-secondary: #16294C;
-  --accent: #4FA9F5;
-  --accent-highlight: #7CC4FF;
-  --text: #EAF2FF;
-  --muted: #8AA3C4;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(234, 242, 255, 0.10);
-  --rule-strong: rgba(234, 242, 255, 0.20);
-  --marker: var(--accent);
-  --marker-deep: #2D7CC9;
-  --redpen: #FF8FA3;
-  --redpen-soft: rgba(255, 143, 163, 0.32);
-  --shade: rgba(4, 10, 24, 0.5);
-  --shade-lift: rgba(4, 10, 24, 0.68);
-  --on-danger: #08111F;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #34D399;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #F0708A;
-  --hl-red-ink: #FF9FB1;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #60A5FA;
-  --hl-blue-ink: #93C5FD;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 7 — أبيض ورمادي (Mono) ---- */
-:root[data-theme="mono"] {
-  --app-bg: #F4F5F7;
-  --card-primary: #FFFFFF;
-  --card-secondary: #ECEEF1;
-  --accent: #4B5563;
-  --accent-highlight: #6B7280;
-  --text: #1F2937;
-  --muted: #6B7280;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: #D9DDE3;
-  --rule-strong: #C2C8D1;
-  --marker: var(--accent);
-  --marker-deep: #374151;
-  --redpen: #C0565F;
-  --redpen-soft: rgba(192, 86, 95, 0.30);
-  --shade: rgba(31, 41, 55, 0.08);
-  --shade-lift: rgba(31, 41, 55, 0.14);
-  --on-danger: #FFFFFF;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #E8CE55;
-  --hl-yellow-deep: #D4B93F;
-  --hl-yellow-ink: #7A5A00;
-  --hl-green-fill: #2FA573;
-  --hl-green-ink: #0F6B4E;
-  --hl-red-fill: #C94F63;
-  --hl-red-ink: #A63A4D;
-  --hl-orange-ink: #9A4B10;
-  --hl-blue-fill: #2F86C9;
-  --hl-blue-ink: #1E5E94;
-  --hl-purple-fill: #7B5CD6;
-  --hl-purple-ink: #5B3FAE;
-  --hl-indigo-fill: #4353B8;
-  --hl-indigo-ink: #32409A;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* لمّة اللاندينج لثيم Mono: رمادي بدل كحلي الورق — نفس روح [data-theme="light"] */
-:root[data-theme="mono"] {
+/* لمّة اللاندينج لأكسنت mono في الفاتح: رمادي محايد بدل كحلي الورق */
+:root[data-mode="light"][data-accent="mono"] {
   --bg-0: #F1F2F4;
   --bg-1: #F7F8FA;
   --bg-panel: #FFFFFF;
   --white: #1F2937;
-  --muted: #5B6472;
   --muted-2: #8A91A0;
   --line: rgba(31, 41, 55, 0.12);
   --line-strong: rgba(31, 41, 55, 0.22);
@@ -572,6 +316,74 @@
   --tag-bg: rgba(31, 41, 55, 0.05);
   --card-shadow: rgba(31, 41, 55, 0.10);
   --check-green: #2FA573;
+}
+
+/* ==========================================================================
+   الـ bridge — كل الأسماء القديمة alias على التوكنز الجديدة.
+   متعرّفة على :root وبتحل التوكن اللي المود فعال، فمش محتاجة نسخ لكل مود.
+   ⚠️ دي طبقة انتقالية: الكود الجديد ما يكتبش بالأسماء دي.
+   ========================================================================== */
+:root {
+  /* عقد Dashboard Premium القديم */
+  --app-bg: var(--bg);
+  --card-primary: var(--surface-1);
+  --card-secondary: var(--surface-2);
+  --muted: var(--text-muted);
+
+  /* توكنز الملزمة الأصلية */
+  --paper: var(--bg);
+  --paper-2: var(--surface-1);
+  --paper-3: var(--surface-2);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+  --rule: var(--border);
+  --rule-strong: var(--border-strong);
+  --marker: var(--accent);
+  --redpen: var(--danger);
+  --redpen-soft: var(--danger-soft, color-mix(in srgb, var(--danger) 34%, transparent));
+
+  --bg-elevated: var(--surface-1);
+  --emerald: var(--text);
+  --amber: var(--accent);
+  --shadow: var(--shade);
+
+  /* أقلام الفسفوري (hl-*) → حالات دلالية */
+  --hl-yellow-fill: var(--warning);
+  --hl-yellow-deep: color-mix(in srgb, var(--warning) 88%, black);
+  --hl-yellow-ink: var(--warning-ink);
+  --hl-orange-ink: color-mix(in srgb, var(--warning) 40%, var(--warning-ink));
+  --hl-green-fill: var(--success);
+  --hl-green-ink: var(--success-ink);
+  --hl-red-fill: var(--danger);
+  --hl-red-ink: var(--danger-ink);
+  --hl-blue-fill: var(--info);
+  --hl-blue-ink: var(--info-ink);
+  --hl-purple-fill: var(--violet);
+  --hl-purple-ink: var(--violet-ink);
+  --hl-indigo-fill: var(--interactive);
+  --hl-indigo-ink: var(--interactive-ink);
+}
+
+/* ==========================================================================
+   V2 Semantic tokens — بقيت alias على العقد الجديد برضه
+   primary = الأكسنت (إجراءات مهمة)؛ interactive/focus = نيلي؛
+   progress = أزرق المعلومات؛ danger = الأحمر الدلالي.
+   ========================================================================== */
+:root {
+  --color-primary: var(--accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-interactive: var(--interactive);
+  --color-progress: var(--info);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-text-primary: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-focus-ring: var(--interactive);
 }
 
 /* ==========================================================================
@@ -819,18 +631,18 @@
 /* المكتبة الغامقة — أغلفة جلدية وكحلي هادي — مكتب بالليل */
 :root[data-pack="dark-library"] {
   color-scheme: dark;
-  --paper: #212B3D;
-  --paper-2: #29344B;
-  --paper-3: #2E3B56;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #95A1BB;
-  --marker: #E4C158;
-  --marker-deep: #DDB12C;
+  --bg: #212B3D;
+  --surface-1: #29344B;
+  --surface-2: #2E3B56;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #95A1BB;
+  --accent: #E4C158;
+  --accent-deep: #DDB12C;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -854,18 +666,18 @@
 /* منتصف الليل — كحلي غامق بارد — سهرة خفيفة */
 :root[data-pack="midnight"] {
   color-scheme: dark;
-  --paper: #252844;
-  --paper-2: #2E3156;
-  --paper-3: #353962;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #9C9FBF;
-  --marker: #618DE5;
-  --marker-deep: #356DDE;
+  --bg: #252844;
+  --surface-1: #2E3156;
+  --surface-2: #353962;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #9C9FBF;
+  --accent: #618DE5;
+  --accent-deep: #356DDE;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -889,18 +701,18 @@
 /* ريترو — وردي رجعي — CRT وشريط كاسيت */
 :root[data-pack="retro"] {
   color-scheme: dark;
-  --paper: #3E212B;
-  --paper-2: #4D2935;
-  --paper-3: #582F3D;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #BC96A3;
-  --marker: #E4AA58;
-  --marker-deep: #DD932C;
+  --bg: #3E212B;
+  --surface-1: #4D2935;
+  --surface-2: #582F3D;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #BC96A3;
+  --accent: #E4AA58;
+  --accent-deep: #DD932C;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -924,18 +736,18 @@
 /* سايبربانك — نيون وردي على ليل — سايبر */
 :root[data-pack="cyberpunk"] {
   color-scheme: dark;
-  --paper: #3E212F;
-  --paper-2: #4C293A;
-  --paper-3: #572F43;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #BC96A9;
-  --marker: #58E4D8;
-  --marker-deep: #2CDDCE;
+  --bg: #3E212F;
+  --surface-1: #4C293A;
+  --surface-2: #572F43;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #BC96A9;
+  --accent: #58E4D8;
+  --accent-deep: #2CDDCE;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -959,18 +771,18 @@
 /* ماتريكس — شاشة خضرا — وضع التركيز */
 :root[data-pack="matrix"] {
   color-scheme: dark;
-  --paper: #192F19;
-  --paper-2: #1F3A1F;
-  --paper-3: #244224;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #7DAC7D;
-  --marker: #64E458;
-  --marker-deep: #3BDD2C;
+  --bg: #192F19;
+  --surface-1: #1F3A1F;
+  --surface-2: #244224;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #7DAC7D;
+  --accent: #64E458;
+  --accent-deep: #3BDD2C;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -994,18 +806,18 @@
 /* المجرّة — سديم بنفسجي — الفضاء */
 :root[data-pack="galaxy"] {
   color-scheme: dark;
-  --paper: #322444;
-  --paper-2: #3C2D53;
-  --paper-3: #45335F;
-  --rule: color-mix(in srgb, var(--paper) 85%, var(--ink) 15%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #EDF1FA;
-  --ink-soft: #AA9BBF;
-  --marker: #C665E6;
-  --marker-deep: #B539DF;
+  --bg: #322444;
+  --surface-1: #3C2D53;
+  --surface-2: #45335F;
+  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #EDF1FA;
+  --text-muted: #AA9BBF;
+  --accent: #C665E6;
+  --accent-deep: #B539DF;
   --on-marker: #1B2233;
-  --redpen: #DD5F74;
-  --redpen-soft: color-mix(in srgb, #DD5F74 34%, transparent);
+  --danger: #DD5F74;
+  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
   --shade: rgba(0, 0, 0, 0.28);
   --shade-lift: rgba(0, 0, 0, 0.42);
   --on-danger: #0E1322;
@@ -1029,18 +841,18 @@
 /* أزرق المحيط — مياه صافية — شطّ هادي */
 :root[data-pack="ocean-blue"] {
   color-scheme: light;
-  --paper: #E6EBEF;
-  --paper-2: #F7F8F9;
-  --paper-3: #EAEEF2;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #203B4E;
-  --ink-soft: #4A738F;
-  --marker: #58C1E4;
-  --marker-deep: #2CB1DD;
+  --bg: #E6EBEF;
+  --surface-1: #F7F8F9;
+  --surface-2: #EAEEF2;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #203B4E;
+  --text-muted: #4A738F;
+  --accent: #58C1E4;
+  --accent-deep: #2CB1DD;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1064,18 +876,18 @@
 /* الغابة — أوراق صباح — نسمة هواء */
 :root[data-pack="forest"] {
   color-scheme: light;
-  --paper: #E4EDE9;
-  --paper-2: #F7F9F8;
-  --paper-3: #E8F0EC;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #1A402D;
-  --ink-soft: #3F795C;
-  --marker: #92E458;
-  --marker-deep: #76DD2C;
+  --bg: #E4EDE9;
+  --surface-1: #F7F9F8;
+  --surface-2: #E8F0EC;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #1A402D;
+  --text-muted: #3F795C;
+  --accent: #92E458;
+  --accent-deep: #76DD2C;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1099,18 +911,18 @@
 /* القهوة — بنّي دافئ — مقهى الصباح */
 :root[data-pack="coffee-shop"] {
   color-scheme: light;
-  --paper: #EFEAE6;
-  --paper-2: #F9F8F7;
-  --paper-3: #F1EEEA;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #49341E;
-  --ink-soft: #896746;
-  --marker: #E4B558;
-  --marker-deep: #DDA22C;
+  --bg: #EFEAE6;
+  --surface-1: #F9F8F7;
+  --surface-2: #F1EEEA;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #49341E;
+  --text-muted: #896746;
+  --accent: #E4B558;
+  --accent-deep: #DDA22C;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1134,18 +946,18 @@
 /* الغروب — أشعة الشفق — دفا آخر اليوم */
 :root[data-pack="sunset"] {
   color-scheme: light;
-  --paper: #EFEAE7;
-  --paper-2: #F9F8F7;
-  --paper-3: #F2EEEA;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #4D321F;
-  --ink-soft: #8E6649;
-  --marker: #E47B58;
-  --marker-deep: #DD582C;
+  --bg: #EFEAE7;
+  --surface-1: #F9F8F7;
+  --surface-2: #F2EEEA;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #4D321F;
+  --text-muted: #8E6649;
+  --accent: #E47B58;
+  --accent-deep: #DD582C;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1169,18 +981,18 @@
 /* الذهبي — ذهبي — ندرة عالية */
 :root[data-pack="golden"] {
   color-scheme: light;
-  --paper: #EDEBE4;
-  --paper-2: #F9F8F7;
-  --paper-3: #F1EFE8;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #41371B;
-  --ink-soft: #7C6D40;
-  --marker: #E4C858;
-  --marker-deep: #DDB92C;
+  --bg: #EDEBE4;
+  --surface-1: #F9F8F7;
+  --surface-2: #F1EFE8;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #41371B;
+  --text-muted: #7C6D40;
+  --accent: #E4C858;
+  --accent-deep: #DDB92C;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1204,18 +1016,18 @@
 /* الحد الأدنى — ورق أبيض نضيف — مفيش تشويش */
 :root[data-pack="minimal"] {
   color-scheme: light;
-  --paper: #E7EBF0;
-  --paper-2: #F7F8F9;
-  --paper-3: #EBEEF2;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #223A52;
-  --ink-soft: #4D7196;
-  --marker: #589EE4;
-  --marker-deep: #2C84DD;
+  --bg: #E7EBF0;
+  --surface-1: #F7F8F9;
+  --surface-2: #EBEEF2;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #223A52;
+  --text-muted: #4D7196;
+  --accent: #589EE4;
+  --accent-deep: #2C84DD;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1239,18 +1051,18 @@
 /* النيون البنفسجي — قلم بنفسجي — مذاكرة تركيز */
 :root[data-pack="purple-neon"] {
   color-scheme: light;
-  --paper: #EFE8F1;
-  --paper-2: #F8F7F9;
-  --paper-3: #F2ECF3;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #50275E;
-  --ink-soft: #9255A6;
-  --marker: #E458E4;
-  --marker-deep: #DD2CDD;
+  --bg: #EFE8F1;
+  --surface-1: #F8F7F9;
+  --surface-2: #F2ECF3;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #50275E;
+  --text-muted: #9255A6;
+  --accent: #E458E4;
+  --accent-deep: #DD2CDD;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1274,18 +1086,18 @@
 /* العالم الجليدي — جليد صباح — نضارة */
 :root[data-pack="ice-world"] {
   color-scheme: light;
-  --paper: #E5ECEE;
-  --paper-2: #F7F8F9;
-  --paper-3: #EAEFF1;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #1D3C47;
-  --ink-soft: #447485;
-  --marker: #58D8E4;
-  --marker-deep: #2CCEDD;
+  --bg: #E5ECEE;
+  --surface-1: #F7F8F9;
+  --surface-2: #EAEFF1;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #1D3C47;
+  --text-muted: #447485;
+  --accent: #58D8E4;
+  --accent-deep: #2CCEDD;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1309,18 +1121,18 @@
 /* الأورورا — تركواز — شفق قطبي */
 :root[data-pack="aurora"] {
   color-scheme: light;
-  --paper: #E5EDEE;
-  --paper-2: #F7F9F9;
-  --paper-3: #E9F1F1;
-  --rule: color-mix(in srgb, var(--paper-2) 75%, var(--ink) 25%);
-  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);
-  --ink: #1A3E41;
-  --ink-soft: #40767B;
-  --marker: #58E4AA;
-  --marker-deep: #2CDD93;
+  --bg: #E5EDEE;
+  --surface-1: #F7F9F9;
+  --surface-2: #E9F1F1;
+  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
+  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
+  --text: #1A3E41;
+  --text-muted: #40767B;
+  --accent: #58E4AA;
+  --accent-deep: #2CDD93;
   --on-marker: #1B2233;
-  --redpen: #BE2841;
-  --redpen-soft: color-mix(in srgb, #BE2841 34%, transparent);
+  --danger: #BE2841;
+  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
   --shade: rgba(35, 45, 73, 0.08);
   --shade-lift: rgba(35, 45, 73, 0.12);
   --on-danger: #FFFFFF;
@@ -1454,6 +1266,26 @@
   --color-marker-deep: var(--marker-deep);
   --color-redpen: var(--redpen);
   --color-paper-3: var(--paper-3);
+
+  /* ---- توكنز النظام الموحد: المود والأكسنت والحالات ---- */
+  --color-app-bg: var(--bg);
+  --color-surface: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-onaccent: var(--on-accent);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warning-ink);
+  --color-info: var(--info);
+  --color-info-ink: var(--info-ink);
+  --color-interactive: var(--interactive);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-body: var(--text);
+  --color-body-muted: var(--text-muted);
 }
 
 /* ==========================================================================
@@ -7089,9 +6921,7 @@ html {
   gap: 0.25rem;
   box-shadow: 0 4px 24px var(--shade), 0 0 18px color-mix(in srgb, var(--node-c, var(--accent)) 22%, transparent);
   transition: box-shadow 0.3s ease, border-color 0.3s ease, background 0.3s ease;
-  animation:
-    mw-pop-in 0.65s ease-out var(--mw-delay, 0ms) both,
-    mw-float 5s ease-in-out infinite calc(var(--mw-delay, 0ms) + 1.1s);
+  animation: mw-pop-in 0.65s ease-out var(--mw-delay, 0ms) both;
 }
 .mw-node:hover .mw-node-card {
   box-shadow: 0 8px 30px var(--shade-lift), 0 0 26px color-mix(in srgb, var(--node-c, var(--accent)) 40%, transparent);
@@ -7172,10 +7002,6 @@ html {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.06); }
 }
-@keyframes mw-float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
 @keyframes mw-draw { to { stroke-dashoffset: 0; } }
 @keyframes mw-pop-in {
   from { opacity: 0; transform: scale(0.55) translateY(14px); }
@@ -7187,7 +7013,7 @@ html {
   50% { transform: scale(1.15); opacity: 0.85; }
 }
 
-/* — عجلة ماجيك: حركة حيّة — دوران طاحونة، تلألؤ ظهور/اختفاء، دوران ألوان، هالة، ولمعة ضوئية —
+/* — عجلة ماجيك: حركة حيّة — دوران طاحونة، تلألؤ ظهور/اختفاء، هالة، ولمعة ضوئية —
    كلها transform/opacity/filter فقط (GPU-friendly) ويتم تعطيلها كاملة مع Reduce Motion. */
 .mw-orbit {
   position: absolute;
@@ -7204,13 +7030,6 @@ html {
 .mw-wheel-square:hover .mw-orbit,
 .mw-wheel-square:hover .mw-orbit > div {
   animation-play-state: paused;
-}
-
-.mw-cycle { animation: mw-hue 26s linear infinite; }
-.mw-cycle .mw-center {
-  animation:
-    mw-pulse 5s ease-in-out infinite,
-    mw-hue-rev 26s linear infinite;
 }
 
 .mw-center::before {
@@ -7268,14 +7087,6 @@ html {
 @keyframes mw-twinkle {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }
-}
-@keyframes mw-hue {
-  from { filter: hue-rotate(0deg); }
-  to { filter: hue-rotate(360deg); }
-}
-@keyframes mw-hue-rev {
-  from { filter: hue-rotate(0deg); }
-  to { filter: hue-rotate(-360deg); }
 }
 @keyframes mw-halo {
   0%, 100% { opacity: 0.3; transform: scale(0.92); }
@@ -7376,7 +7187,6 @@ html {
   .mw-root .mw-ring-dot,
   .mw-root .mw-center,
   .mw-root .mw-node-card,
-  .mw-root .mw-cycle,
   .mw-root .mw-orbit,
   .mw-root .mw-orbit > div,
   .mw-root .mw-shimmer-band,

@@ -99,15 +99,15 @@ export function ReciterSelector() {
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <IconBadge
             icon={Sparkles}
-            color="text-[#10B981]"
-            bg="bg-[#10B981]/15"
+            color="text-[var(--success)]"
+            bg="bg-[var(--success)]/15"
             size={36}
           />
           <div className="min-w-0 text-right">
             <p className="text-sm font-medium text-white truncate">
               {selected?.arabicName || "اختر القارئ"}
             </p>
-            <p className="text-xs text-[#9AA0C0] truncate">
+            <p className="text-xs text-[var(--text-muted)] truncate">
               {rewayaLabel(selected, currentStyle) || ""}
             </p>
           </div>
@@ -115,7 +115,7 @@ export function ReciterSelector() {
         <ChevronDown
           size={18}
           className={cn(
-            "text-[#9AA0C0] transition-transform",
+            "text-[var(--text-muted)] transition-transform",
             open && "rotate-180"
           )}
           aria-hidden
@@ -162,9 +162,9 @@ export function ReciterSelector() {
                       className={cn(
                         "flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors",
                         active
-                          ? "bg-[#10B981]/20 text-[#6EE7B7]"
-                          : "text-[#9AA0C0] hover:text-white",
-                        unavailable && "opacity-40 cursor-not-allowed hover:text-[#9AA0C0]"
+                          ? "bg-[var(--success)]/20 text-[var(--success-ink)]"
+                          : "text-[var(--text-muted)] hover:text-white",
+                        unavailable && "opacity-40 cursor-not-allowed hover:text-[var(--text-muted)]"
                       )}
                     >
                       {label}
@@ -175,7 +175,7 @@ export function ReciterSelector() {
 
               {/* القارئ الحالي ماعندوش مجود والمستخدم طلب مجود — إيضاح التحول التلقائي */}
               {currentStyle === "mujawwad" && selected && !selected.mujawwadServer && (
-                <p className="px-2 pb-2 text-xs text-[#FB923C]">
+                <p className="px-2 pb-2 text-xs text-[var(--warning)]">
                   المجوّد مش متاح للقارئ ده — اتولّينا على أقرب قارئ عنده نسخة مجوّدة.
                 </p>
               )}
@@ -184,7 +184,7 @@ export function ReciterSelector() {
               <div className="relative mb-2">
                 <Search
                   size={18}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9AA0C0]"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]"
                   aria-hidden
                 />
                 <input
@@ -192,21 +192,21 @@ export function ReciterSelector() {
                   placeholder="ابحث عن قارئ..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[#9AA0C0] focus:outline-none focus:border-[#10B981]/50"
+                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50"
                   dir="rtl"
                 />
               </div>
 
               {/* List */}
               {isLoading && (
-                <div className="flex items-center justify-center py-6 text-[#9AA0C0]">
+                <div className="flex items-center justify-center py-6 text-[var(--text-muted)]">
                   <Loader2 size={20} className="animate-spin mr-2" />
                   جاري تحميل القراء...
                 </div>
               )}
 
               {error && (
-                <div className="py-4 text-center text-[#FB923C] text-sm">
+                <div className="py-4 text-center text-[var(--warning)] text-sm">
                   {error}
                 </div>
               )}
@@ -218,7 +218,7 @@ export function ReciterSelector() {
                   aria-label="اختيار القارئ"
                 >
                   {filtered.length === 0 ? (
-                    <p className="text-center py-4 text-sm text-[#9AA0C0]">
+                    <p className="text-center py-4 text-sm text-[var(--text-muted)]">
                       لا يوجد قراة مطابقون
                     </p>
                   ) : (
@@ -234,8 +234,8 @@ export function ReciterSelector() {
                           className={cn(
                             "w-full flex items-center justify-between gap-3 rounded-xl px-3 py-3 text-right transition-colors",
                             isSelected
-                              ? "bg-[#10B981]/10 text-[#6EE7B7]"
-                              : "hover:bg-white/[0.04] text-[#C7CBE6]"
+                              ? "bg-[var(--success)]/10 text-[var(--success-ink)]"
+                              : "hover:bg-white/[0.04] text-[var(--text)]"
                           )}
                           role="option"
                           aria-selected={isSelected}
@@ -244,30 +244,30 @@ export function ReciterSelector() {
                             <span
                               className={cn(
                                 "font-mono text-sm",
-                                isSelected ? "text-[#6EE7B7]" : "text-[#9AA0C0]"
+                                isSelected ? "text-[var(--success-ink)]" : "text-[var(--text-muted)]"
                               )}
                             >
                               #{reciter.id}
                             </span>
                             {reciter.surahs.includes(1) &&
                             reciter.surahs.includes(114) ? (
-                              <span className="px-2 py-0.5 rounded-full text-xs bg-[#34D399]/15 text-[#34D399]">
+                              <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--success-ink)]/15 text-[var(--success-ink)]">
                                 114 سورة
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full text-xs bg-[#9AA0C0]/15 text-[#9AA0C0]">
+                              <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--text-muted)]/15 text-[var(--text-muted)]">
                                 {reciter.surahs.length} سورة
                               </span>
                             )}
                           </div>
                           <div className="text-right min-w-0 flex-1">
                             <p className="font-medium">{reciter.arabicName}</p>
-                            <p className="text-xs text-[#9AA0C0]">
+                            <p className="text-xs text-[var(--text-muted)]">
                               {rewayaLabel(reciter, currentStyle)}
                             </p>
                           </div>
                           {isSelected && (
-                            <Check size={18} className="text-[#6EE7B7] flex-shrink-0" />
+                            <Check size={18} className="text-[var(--success-ink)] flex-shrink-0" />
                           )}
                         </button>
                       );

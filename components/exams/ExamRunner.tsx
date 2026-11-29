@@ -242,7 +242,7 @@ export function ExamRunner({
         رجوع لقائمتي
       </button>
 
-      <div className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-6 text-center space-y-4">
+      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-6 text-center space-y-4">
         <div className="text-3xl" aria-hidden>⚙️</div>
         <h2 className="text-xl font-extrabold">
           {phase === "error"
@@ -250,7 +250,7 @@ export function ExamRunner({
             : `بنجهّز أسئلتك… ${readyCount}/${total || "…"} ${total === 1 ? "مصدر" : "مصادر"}`}
         </h2>
 
-        <div className="h-2 rounded-full bg-[#0D1029] overflow-hidden max-w-md mx-auto">
+        <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden max-w-md mx-auto">
           <div
             className="h-full rounded-full bg-amber-400 transition-all duration-500"
             style={{ width: `${percent}%` }}
@@ -274,7 +274,7 @@ export function ExamRunner({
             {items.map((item) => (
               <li
                 key={item.id}
-                className="flex items-center gap-2.5 rounded-xl border border-[#2A3050] bg-[#0D1029] px-4 py-2.5 text-sm"
+                className="flex items-center gap-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 py-2.5 text-sm"
               >
                 {item.status === "ready" ? (
                   <CheckCircle2 size={16} className="text-emerald-400 shrink-0" aria-hidden />
@@ -313,14 +313,14 @@ export function ExamRunner({
             <div className="flex items-center justify-center gap-2">
               <button
                 onClick={() => setAttempt((value) => value + 1)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
               >
                 <RotateCcw size={14} aria-hidden />
                 جرّب تاني
               </button>
               <button
                 onClick={onCancel}
-                className="rounded-xl border border-[#2A3050] px-4 py-2 text-sm font-bold text-slate-300 hover:border-slate-500 transition"
+                className="rounded-xl border border-[var(--border-strong)] px-4 py-2 text-sm font-bold text-slate-300 hover:border-slate-500 transition"
               >
                 رجوع
               </button>

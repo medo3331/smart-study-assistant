@@ -165,7 +165,7 @@ export function AiUsageCard() {
       style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 24px var(--shade)" }}
     >
       <div className="flex items-center gap-3 mb-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#7C5CFF]/15 text-[#7C5CFF] text-lg">🤖</div>
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--interactive)]/15 text-[var(--interactive)] text-lg">🤖</div>
         <div className="flex-1 min-w-0">
           <p className="text-xs font-semibold text-[var(--text-muted)]">AI Usage</p>
           {loading ? (
@@ -196,7 +196,7 @@ export function AiUsageCard() {
           {/* progress */}
           <div className="h-1.5 rounded-full bg-[var(--rule)] overflow-hidden" aria-hidden>
             <div
-              className="h-full bg-[#7C5CFF] transition-all duration-500"
+              className="h-full bg-[var(--interactive)] transition-all duration-500"
               style={{ width: `${Math.min(100, Math.round((text.used / Math.max(1, text.limit)) * 100))}%` }}
             />
           </div>

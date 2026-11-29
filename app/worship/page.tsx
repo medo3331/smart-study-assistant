@@ -166,8 +166,8 @@ function WorshipHome() {
   if (!settingsLoaded || isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[#10B981]" />
-        <span className="ml-3 text-[#9AA0C0]">جاري تحميل مواقيت الصلاة…</span>
+        <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-[var(--success)]" />
+        <span className="ml-3 text-[var(--text-muted)]">جاري تحميل مواقيت الصلاة…</span>
       </div>
     );
   }
@@ -175,10 +175,10 @@ function WorshipHome() {
   if (error || !shared) {
     return (
       <div className="py-12 text-center">
-        <p className="text-[#FB923C]">⚠️ {error ?? "تعذر تحميل بيانات العبادة."}</p>
+        <p className="text-[var(--warning-ink)]">⚠️ {error ?? "تعذر تحميل بيانات العبادة."}</p>
         <button
           onClick={() => window.location.reload()}
-          className="mt-4 rounded-lg bg-[#10B981] px-4 py-2 text-white transition-colors hover:bg-[#059669]"
+          className="mt-4 rounded-lg bg-[var(--success)] px-4 py-2 text-[var(--on-accent)] transition-colors hover:bg-[var(--success-hover)]"
         >
           إعادة المحاولة
         </button>
@@ -249,21 +249,21 @@ function WorshipHome() {
       <Reveal index={0}>
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h1 className="text-2xl font-bold text-white">
+            <h1 className="text-2xl font-bold text-[var(--text)]">
               السلام عليكم، {shared.profile?.name ?? ""} 👋
             </h1>
             <Link
               href="/worship/settings"
               aria-label="إعدادات العبادات"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] text-[#9AA0C0] transition-colors hover:bg-white/[0.06] hover:text-[#E7E9F5]"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] hover:text-[var(--text)]"
             >
               ⚙️
             </Link>
           </div>
-          <p className="text-[#6EE7B7]">
+          <p className="text-[var(--success-ink)]">
             نسأل الله لك يومًا مباركًا مليئًا بالطاعات والتوفيق
           </p>
-          <div className="flex flex-wrap items-center gap-4 text-sm text-[#9AA0C0]">
+          <div className="flex flex-wrap items-center gap-4 text-sm text-[var(--text-muted)]">
             <span>📅 {currentDate}</span>
             <span>🌙 {prayerTimes?.hijriDate}</span>
             <span>📍 {prayerTimes?.location ?? "غير محدد"}</span>
@@ -274,22 +274,22 @@ function WorshipHome() {
       {/* ملخص النهارده — كل الأرقام من الداتابيز */}
       <Reveal index={1}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-bold text-white">عباداتي اليوم</h2>
+          <h2 className="text-xl font-bold text-[var(--text)]">عباداتي اليوم</h2>
           <div className="flex flex-wrap items-center gap-3 text-left">
             {shared.isCloudReady && (
               <>
-                <span className="rounded-full border border-[#FFD54D]/25 bg-[#FFD54D]/[0.07] px-3 py-1 font-mono text-sm font-bold text-[#FFD54D]">
+                <span className="rounded-full border border-[color-mix(in_srgb,var(--warning)_25%,transparent)] bg-[color-mix(in_srgb,var(--warning)_7%,transparent)] px-3 py-1 font-mono text-sm font-bold text-[var(--warning-ink)]">
                   🪙 <bdi>{shared.coinsBalance}</bdi>
                 </span>
-                <span className="text-xs text-[#9AA0C0]">
+                <span className="text-xs text-[var(--text-muted)]">
                   اليوم: <bdi>+{shared.coinsToday}</bdi> 🪙
                 </span>
-                <span className="text-xs text-[#FB923C]">
+                <span className="text-xs text-[var(--warning-ink)]">
                   🔥 سلسلة <bdi>{shared.streak}</bdi> يوم
                 </span>
               </>
             )}
-            <span className="font-mono font-bold text-[#34D399]">
+            <span className="font-mono font-bold text-[var(--success-ink)]">
               {getDailyPercent(
                 prayersDoneCount,
                 morningCompleted,
@@ -299,7 +299,7 @@ function WorshipHome() {
               )}
               %
             </span>
-            <span className="text-xs text-[#9AA0C0]"> مكتمل</span>
+            <span className="text-xs text-[var(--text-muted)]"> مكتمل</span>
           </div>
         </div>
       </Reveal>
@@ -405,38 +405,38 @@ function WorshipHome() {
       {/* Quick Actions */}
       <Reveal index={9}>
         <section className="space-y-4">
-          <h2 className="text-xl font-bold text-white">الوصول السريع</h2>
+          <h2 className="text-xl font-bold text-[var(--text)]">الوصول السريع</h2>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Link href="/worship/quran">
-              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4 text-center transition-all hover:border-[#34D399]/20 hover:bg-white/[0.04]">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#34D399]/15 text-xl text-[#34D399]">
+              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4 text-center transition-all hover:border-[color-mix(in_srgb,var(--success-ink)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-xl text-[var(--success-ink)]">
                   📖
                 </span>
-                <span className="text-sm font-medium text-white">القرآن</span>
+                <span className="text-sm font-medium text-[var(--text)]">القرآن</span>
               </button>
             </Link>
             <Link href="/worship/adhkar">
-              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4 text-center transition-all hover:border-[#10B981]/20 hover:bg-white/[0.04]">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#10B981]/15 text-xl text-[#10B981]">
+              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4 text-center transition-all hover:border-[color-mix(in_srgb,var(--success)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-xl text-[var(--success)]">
                   🤲
                 </span>
-                <span className="text-sm font-medium text-white">الأذكار</span>
+                <span className="text-sm font-medium text-[var(--text)]">الأذكار</span>
               </button>
             </Link>
             <Link href="/worship/prayer-times">
-              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4 text-center transition-all hover:border-[#FB923C]/20 hover:bg-white/[0.04]">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#FB923C]/15 text-xl text-[#FB923C]">
+              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4 text-center transition-all hover:border-[color-mix(in_srgb,var(--warning)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-xl text-[var(--warning-ink)]">
                   🕌
                 </span>
-                <span className="text-sm font-medium text-white">مواقيت الصلاة</span>
+                <span className="text-sm font-medium text-[var(--text)]">مواقيت الصلاة</span>
               </button>
             </Link>
             <Link href="/worship#tasbih">
-              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4 text-center transition-all hover:border-[#34D399]/20 hover:bg-white/[0.04]">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#34D399]/15 text-xl text-[#34D399]">
+              <button className="flex w-full flex-col items-center gap-2 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4 text-center transition-all hover:border-[color-mix(in_srgb,var(--success-ink)_20%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">
+                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-xl text-[var(--success-ink)]">
                   📿
                 </span>
-                <span className="text-sm font-medium text-white">التسبيح</span>
+                <span className="text-sm font-medium text-[var(--text)]">التسبيح</span>
               </button>
             </Link>
           </div>
@@ -445,7 +445,7 @@ function WorshipHome() {
 
       {/* Reward rules hint */}
       <Reveal index={10}>
-        <p className="pb-2 text-center text-xs text-[#9AA0C0]/70">
+        <p className="pb-2 text-center text-xs text-[color-mix(in_srgb,var(--text-muted)_70%,transparent)]">
           🪙 الصلاة +{WORSHIP_REWARD_LABELS.worship_prayer} • هدف ذكر +
           {WORSHIP_REWARD_LABELS.worship_adhkar} • ورد القرآن +
           {WORSHIP_REWARD_LABELS.worship_quran}

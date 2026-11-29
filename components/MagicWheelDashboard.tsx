@@ -25,13 +25,6 @@ import {
   ShoppingBag, BarChart3, Settings, GraduationCap, Bell, Flame,
   Volume2, VolumeX,
 } from "lucide-react";
-import {
-  useTheme,
-  MAGIC_THEME_CYCLE,
-  COLORFUL_WHEEL_THEMES,
-  THEME_META,
-  type ThemeId,
-} from "@/theme/ThemeProvider";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import dynamic from "next/dynamic";
 
@@ -246,7 +239,7 @@ function useThemeColors() {
     };
     read();
     const obs = new MutationObserver(read);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode", "data-accent", "data-theme", "data-pack"] });
     return () => obs.disconnect();
   }, []);
   return colors;
@@ -332,9 +325,6 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
     notificationsEnabled, activeBranch,
   } = props;
 
-  const { theme, setTheme } = useTheme();
-  const themeId = theme as ThemeId;
-  const colorful = COLORFUL_WHEEL_THEMES.has(themeId);
   const reduced = useReducedMotion();
   const colors = useThemeColors();
   const router = useRouter();
@@ -386,21 +376,10 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
     }
   }, [progressPct, soundOn, startCelebration]);
 
-  /* 🎨 زرار الثيمات الأربعة — بيدور على MAGIC_THEME_CYCLE ويحفظ عبر
-     ThemeProvider (localStorage.theme + data-theme) زي التصميم بالظبط. */
-  const cycleIdx = MAGIC_THEME_CYCLE.indexOf(themeId);
-  const nextTheme =
-    cycleIdx === -1 ? MAGIC_THEME_CYCLE[0] : MAGIC_THEME_CYCLE[(cycleIdx + 1) % MAGIC_THEME_CYCLE.length];
-  const currentLabel =
-    THEME_META[themeId]?.label ?? (cycleIdx === -1 ? "ملوّن (حالي)" : themeId);
-  const SWATCH_DOTS: { id: ThemeId; color: string }[] = [
-    { id: "colorful", color: "#F0D24A" },
-    { id: "crimson", color: "#E23A3A" },
-    { id: "azure", color: "#4FA9F5" },
-    { id: "mono", color: "#9CA3AF" },
-  ];
-
-  const colorFor = (i: number) => (colorful ? BRANCH_COLORS[i % BRANCH_COLORS.length] : colors.accent);
+  /* 🎨 أفرع العجلة بتاخد ألوانها الثابتة (BRANCH_COLORS) — دي هوية العجلة
+     نفسها، مش نظام ثيمات. تغيير المود/الألوان بقى من الإعدادات أو زرار
+     المود المثبت أعلى الداشبورد. */
+  const colorFor = (i: number) => BRANCH_COLORS[i % BRANCH_COLORS.length];
 
   /* داتا الخطة على الفروع — زي ما التصميم بيعرض، بس من props حقيقية */
   const badgeFor = (id: WheelBranchId): string | undefined => {
@@ -417,7 +396,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
 
       <div className="relative z-10 mx-auto flex w-full max-w-[1100px] flex-col gap-5 px-4 py-6 md:px-8 md:py-8">
 
-        {/* ═════ الهيدر + زرار الثيم (سلوك التصميم: دورة على الأربعة + حفظ) ═════ */}
+        {/* ═════ الهيدر + زرار الصوت (تغيير المود بقى من الإعدادات/زرار أعلى الداشبورد) ═════ */}
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span
@@ -438,29 +417,6 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
           </div>
 
           <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTheme(nextTheme)}
-            className="mw-theme-btn"
-            aria-label={`تبديل الثيم — الحالي ${currentLabel}. الضغط يحوّل لـ ${THEME_META[nextTheme]?.label}. الثيمات: ملوّن، أسود وأحمر، أزرق، أبيض ورمادي.`}
-          >
-            <span className="flex items-center gap-1" aria-hidden>
-              {SWATCH_DOTS.map((s) => (
-                <span
-                  key={s.id}
-                  className="h-2.5 w-2.5 rounded-full border"
-                  style={{
-                    backgroundColor: s.color,
-                    borderColor: s.id === themeId ? "var(--text)" : "transparent",
-                    outline: s.id === themeId ? `1px solid ${s.color}` : "none",
-                    outlineOffset: 1,
-                  }}
-                />
-              ))}
-            </span>
-            <span>{currentLabel}</span>
-          </button>
-
             <button
               type="button"
               onClick={() => {
@@ -480,7 +436,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
 
         {/* ═════ أفرع العجلة — العرض الدائري (كل الشاشات: العجلة بتتقاس نسبيًا فتصغر على الموبايل) ═════ */}
           <div
-            className={`mw-wheel-square relative mx-auto flex aspect-square w-full max-w-[720px] items-center justify-center${reduced ? "" : " mw-cycle"}${celebrating && !reduced ? " mw-celebrate" : ""}`}
+            className={`mw-wheel-square relative mx-auto flex aspect-square w-full max-w-[720px] items-center justify-center${celebrating && !reduced ? " mw-celebrate" : ""}`}
           >
             <div
               className="mw-ring mw-ring-dash"
@@ -856,14 +812,4 @@ function EmptyChartHint({ text }: { text: string }) {
       {text}
     </div>
   );
-}
-
-/* إعادة تصدير زرار الثيم لوحده — يستعمله أي صفحة عايزة نفس السلوك
-   (صفحة /magic-wheel المستقلة مثلًا). */
-export function useMagicThemeCycle() {
-  const { theme, setTheme } = useTheme();
-  const themeId = theme as ThemeId;
-  const idx = MAGIC_THEME_CYCLE.indexOf(themeId);
-  const next = idx === -1 ? MAGIC_THEME_CYCLE[0] : MAGIC_THEME_CYCLE[(idx + 1) % MAGIC_THEME_CYCLE.length];
-  return { theme: themeId, next, setNext: () => setTheme(next) };
 }

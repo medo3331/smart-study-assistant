@@ -316,7 +316,7 @@ export function FirstSession({
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[20px]"
                 style={{
                   backgroundColor: "rgba(251,146,60,0.13)",
-                  color: "#FB923C",
+                  color: "var(--warning)",
                   border: "1px solid rgba(251,146,60,0.14)",
                 }}
                 aria-hidden
@@ -331,7 +331,7 @@ export function FirstSession({
                   اختبر فهمك بأسئلة ذكية وتقييم فوري
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "#FB923C" }}>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "var(--warning)" }}>
                 ابدأ الاختبار <span aria-hidden>←</span>
               </span>
             </motion.button>
@@ -355,7 +355,7 @@ export function FirstSession({
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[20px]"
                 style={{
                   backgroundColor: "rgba(167,139,250,0.14)",
-                  color: "#A78BFA",
+                  color: "var(--interactive-ink)",
                   border: "1px solid rgba(167,139,250,0.15)",
                 }}
                 aria-hidden
@@ -370,7 +370,7 @@ export function FirstSession({
                   اشرح لي نقطة معيّنة ببساطة وأمثلة
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "#A78BFA" }}>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold" style={{ color: "var(--interactive-ink)" }}>
                 اسأل المساعد <span aria-hidden>←</span>
               </span>
             </motion.button>
@@ -393,7 +393,7 @@ export function FirstSession({
               <div className="flex items-center gap-3">
                 <span
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[20px]"
-                  style={{ backgroundColor: "var(--accent)", color: "white" }}
+                  style={{ backgroundColor: "var(--accent)", color: "var(--on-accent)" }}
                   aria-hidden
                 >
                   🎯
@@ -410,7 +410,7 @@ export function FirstSession({
                 {hasPlan && (
                   <span
                     className="mr-auto hidden items-center gap-1 rounded-full px-2.5 py-1 font-mono text-[11px] font-bold sm:inline-flex"
-                    style={{ backgroundColor: "var(--accent)", color: "white" }}
+                    style={{ backgroundColor: "var(--accent)", color: "var(--on-accent)" }}
                   >
                     {progressPct}% ← تابع
                   </span>
@@ -519,7 +519,7 @@ export function FirstSession({
             className="rounded-full px-3 py-1.5 text-xs font-semibold transition hover:brightness-110 active:scale-95"
             style={{
               backgroundColor: "rgba(45,212,191,0.10)",
-              color: "#2DD4BF",
+              color: "var(--info)",
               border: "1px solid rgba(45,212,191,0.14)",
             }}
           >
@@ -531,7 +531,7 @@ export function FirstSession({
             className="rounded-full px-3 py-1.5 text-xs font-semibold transition hover:brightness-110 active:scale-95"
             style={{
               backgroundColor: "rgba(251,146,60,0.10)",
-              color: "#FB923C",
+              color: "var(--warning)",
               border: "1px solid rgba(251,146,60,0.14)",
             }}
           >
@@ -543,7 +543,7 @@ export function FirstSession({
             className="rounded-full px-3 py-1.5 text-xs font-semibold transition hover:brightness-110 active:scale-95"
             style={{
               backgroundColor: "rgba(167,139,250,0.10)",
-              color: "#A78BFA",
+              color: "var(--interactive-ink)",
               border: "1px solid rgba(167,139,250,0.14)",
             }}
           >
@@ -553,7 +553,7 @@ export function FirstSession({
             type="button"
             onClick={handleContinuePlan}
             className="rounded-full px-3.5 py-1.5 text-xs font-bold transition hover:brightness-110 active:scale-95"
-            style={{ backgroundColor: "var(--accent)", color: "white", border: "1px solid var(--accent)" }}
+            style={{ backgroundColor: "var(--accent)", color: "var(--on-accent)", border: "1px solid var(--accent)" }}
           >
             🎯 أكمل خطتي
           </button>

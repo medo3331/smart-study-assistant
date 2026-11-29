@@ -19,10 +19,10 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
   const { data: questions, error: qErr } = questionsResult;
 
   return (
-    <main dir="rtl" className="min-h-screen bg-[#0D1029] text-[#F0E6D2] font-sans p-6 md:p-10">
+    <main dir="rtl" className="min-h-screen bg-[var(--surface-2)] text-[var(--text)] font-sans p-6 md:p-10">
       <div className="max-w-3xl mx-auto">
         <a href="/exams" className="text-sm text-amber-300 hover:underline mb-4 inline-block">← العودة لبنك الامتحانات</a>
-        <article className="rounded-3xl border border-[#2A3050] bg-[#13182E] shadow-xl p-6 md:p-8">
+        <article className="rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-1)] shadow-xl p-6 md:p-8">
           <header className="mb-6">
             <h1 className="text-3xl font-extrabold leading-snug mb-3">{ex.title}</h1>
             <div className="flex flex-wrap gap-2 text-sm text-slate-300">
@@ -35,7 +35,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
 
           <section aria-label="تفاصيل الامتحان" className="mb-6">
             {ex.exam_file_path ? (
-              <a href={ex.exam_file_path} className="inline-block rounded-xl bg-[#2A3050] hover:bg-[#3A4060] text-[#F0E6D2] px-5 py-3 font-bold mb-4" target="_blank" rel="noopener noreferrer">📄 تحميل ورقة الامتحان</a>
+              <a href={ex.exam_file_path} className="inline-block rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] text-[var(--text)] px-5 py-3 font-bold mb-4" target="_blank" rel="noopener noreferrer">📄 تحميل ورقة الامتحان</a>
             ) : (
               <p className="text-sm text-slate-400 mb-4">ملف الامتحان غير متوفر حالياً — سيتم إضافته عند التحقق من المصدر.</p>
             )}
@@ -53,7 +53,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
             ) : questions && questions.length > 0 ? (
               <ol className="list-decimal list-inside space-y-3 text-sm leading-relaxed">
                 {questions.map((q: any) => (
-                  <li key={q.id} className="bg-[#0D1029] border border-[#2A3050] rounded-xl p-3">
+                  <li key={q.id} className="bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl p-3">
                     <span className="font-bold">{q.question_number}. </span>
                     <span>{q.question_text}</span>
                     {q.marks ? <span className="text-xs text-amber-300"> ({q.marks} نقطة)</span> : null}
@@ -61,7 +61,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
                 ))}
               </ol>
             ) : (
-              <div className="rounded-xl border border-dashed border-[#2A3050] bg-[#13182E]/60 p-6 text-center" role="status" aria-live="polite">
+              <div className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-1)]/60 p-6 text-center" role="status" aria-live="polite">
                 <p className="font-extrabold text-lg mb-1">لم تتم إضافة أسئلة هذا الامتحان بعد.</p>
                 <p className="text-slate-400 text-sm">سيتم إدخال الأسئلة بعد التحقق من مصدر الامتحان الرسمي.</p>
               </div>

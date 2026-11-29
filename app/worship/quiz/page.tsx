@@ -41,7 +41,7 @@ function QuizHome() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-white">الأسئلة الدينية</h1>
-            <p className="mt-1 text-[#9AA0C0]">
+            <p className="mt-1 text-[var(--text-muted)]">
               شات مساعد ديني بيجاوبك ويسألك — واكسب كوينز من «اختبرني»
             </p>
           </div>
@@ -66,13 +66,13 @@ function QuizHome() {
 
       {/* Info Card */}
       <Reveal index={2}>
-        <div className="flex items-start gap-4 rounded-[24px] border border-white/[0.06] bg-[#0D1029]/70 p-6">
-          <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-[#10B981]/15 text-[#6EE7B7]">
+        <div className="flex items-start gap-4 rounded-[24px] border border-white/[0.06] bg-[var(--surface-1)]/70 p-6">
+          <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-[var(--success)]/15 text-[var(--success-ink)]">
             <MessagesSquare size={24} aria-hidden />
           </div>
           <div>
             <h3 className="mb-2 text-lg font-bold text-white">عن الشات</h3>
-            <p className="leading-relaxed text-[#C7CBE6]">
+            <p className="leading-relaxed text-[var(--text)]">
               اسأل عن أي موضوع ديني والمساعد بيجاوبك بمصادر موثوقة فقط: آيات
               قرآنية بأسماء السور وأرقام الآيات، وأحاديث من الصحيحين والكتب
               الستة بأرقامها — بدون أحاديث ضعيفة وبدون خلافات فقهية، ولو
@@ -88,4 +88,4 @@ function QuizHome() {
 }
 
 const backLinkClass =
-  "flex items-center gap-1 text-sm text-[#6EE7B7] transition-colors hover:text-[#10B981]";
+  "flex items-center gap-1 text-sm text-[var(--success-ink)] transition-colors hover:text-[var(--success)]";

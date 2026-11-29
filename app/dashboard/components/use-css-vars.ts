@@ -31,7 +31,7 @@ export function useCssVars<T extends string>(names: readonly T[]): Record<T, str
     const observer = new MutationObserver(read);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-mode", "data-accent", "data-theme", "data-pack"],
     });
     return () => observer.disconnect();
   }, [key]);
