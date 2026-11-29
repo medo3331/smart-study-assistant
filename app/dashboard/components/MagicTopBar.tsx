@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { LogOut, Settings, UserRound, UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import NotificationBell from "@/components/NotificationBell";
+import MessagesBadge from "@/components/MessagesBadge";
 import { railAccountFromUser, type RailAccount } from "./nav-config";
 
 const AVATAR_STORAGE_KEY = "magicly_avatar";
@@ -193,6 +194,7 @@ export function MagicTopBar() {
           </span>
         </Link>
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <MessagesBadge />
           <NotificationBell />
           <AccountMenu account={account} />
         </div>

@@ -24,7 +24,7 @@ export async function reportHandler(req: Request) {
   const targetId = body?.targetId;
   const reason = body?.reason;
   if (
-    (targetType !== "post" && targetType !== "comment" && targetType !== "user") ||
+    (targetType !== "post" && targetType !== "comment" && targetType !== "user" && targetType !== "message") ||
     typeof targetId !== "string" || !UUID_RE.test(targetId) ||
     typeof reason !== "string"
   ) {
@@ -60,7 +60,7 @@ export async function reportHandler(req: Request) {
         .map((t) => t.user_id as string)
         .filter((id) => id && id !== auth.user.id);
       if (targets.length === 0) return;
-      const targetLabel = targetType === "post" ? "منشور" : targetType === "comment" ? "تعليق" : "حساب";
+      const targetLabel = targetType === "post" ? "منشور" : targetType === "comment" ? "تعليق" : targetType === "message" ? "رسالة" : "حساب";
       const reasonAr = REPORT_REASONS.find((r) => r.id === reason)?.label ?? (reason as string);
       await Promise.allSettled(
         targets.map((id) =>

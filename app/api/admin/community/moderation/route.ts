@@ -37,7 +37,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const status = url.searchParams.get("status") === "all" ? null : (url.searchParams.get("status") ?? "pending");
 
-  const [reports, actions, appeals, audit, blockedWords, moderators, bannedProfiles, pendingPosts] = await Promise.all([
+  const [reports, actions, appeals, audit, blockedWords, moderators, bannedProfiles, pendingPosts, groupRequests] = await Promise.all([
     g.service.rpc("mod_list_reports", { p_status: status ?? "pending", p_limit: 100 }),
     g.service.rpc("mod_list_actions", { p_active_only: false, p_limit: 100 }),
     g.service.rpc("mod_list_appeals", { p_status: status ?? "pending", p_limit: 100 }),
@@ -56,6 +56,12 @@ export async function GET(req: Request) {
       .limit(200),
     // طابور الموافقات (C15): المنشورات المنتظرة مراجعة الإشراف
     g.service.rpc("mod_list_pending_posts", { p_limit: 100 }),
+    // طلبات إنشاء الجروبات (C20) — ببيانات صاحب الطلب
+    g.service
+      .from("group_creation_requests")
+      .select("id, user_id, status, note, created_at")
+      .order("created_at", { ascending: false })
+      .limit(100),
   ]);
 
   // أسماء المشرفين للعرض
@@ -68,6 +74,19 @@ export async function GET(req: Request) {
       .in("id", moderatorRows.map((m) => m.user_id));
     moderatorProfiles = ((profs ?? []) as { id: string; display_name: string | null; email: string | null }[])
       .map((p) => ({ user_id: p.id, display_name: p.display_name, email: g.role === "owner" || g.role === "admin" ? p.email : null }));
+  }
+
+  // أسماء صاحبي طلبات الجروبات (C20)
+  const greqRows = ((groupRequests.data ?? []) as { id: string; user_id: string; status: string; note: string | null; created_at: string }[]);
+  let groupRequestProfiles: Record<string, { display_name: string | null; public_user_code: string | null }> = {};
+  if (greqRows.length > 0) {
+    const { data: greqProfs } = await g.service
+      .from("profiles")
+      .select("id, display_name, public_user_code")
+      .in("id", greqRows.map((r) => r.user_id));
+    groupRequestProfiles = Object.fromEntries(
+      ((greqProfs ?? []) as { id: string; display_name: string | null; public_user_code: string | null }[]).map((p) => [p.id, { display_name: p.display_name, public_user_code: p.public_user_code }]),
+    );
   }
 
   type ListPayload = { ok?: boolean; code?: string; reports?: unknown[]; actions?: unknown[]; appeals?: unknown[]; entries?: unknown[] };
@@ -90,6 +109,7 @@ export async function GET(req: Request) {
     pendingPosts: pick(pendingPosts).entries ?? [],
     moderators: moderatorProfiles,
     bannedProfiles: (bannedProfiles.data ?? []) as unknown[],
+    groupRequests: greqRows.map((r) => ({ ...r, profile: groupRequestProfiles[r.user_id] ?? null })),
     canManageTeam: g.role === "owner" || g.role === "admin",
   });}
 
@@ -298,6 +318,24 @@ export async function POST(req: Request) {
       }
       const { socialNotify } = await import("@/lib/community/handlers");
       void socialNotify(g.service, body.userId, "تم رفع الإجراء الإشرافي", "تمت مراجعة حالتك ورُفع الإجراء — أهلًا بيك تاني في مجتمع Magicly.", "/community");
+      return NextResponse.json({ success: true });
+    }
+    case "review_group_request": {
+      // C20 — موافقة/رفض طلب إنشاء جروبات (RPC بيطبّق + بيبلّغ صاحب الطلب)
+      if (typeof body.requestId !== "string" || !UUID_RE.test(body.requestId) ||
+          (body.approve !== true && body.approve !== false)) {
+        return NextResponse.json({ success: false, error: "Invalid body." }, { status: 400 });
+      }
+      const { data: rvRes, error: rvErr } = await g.service.rpc("review_group_creation", {
+        p_request_id: body.requestId,
+        p_approve: body.approve,
+      });
+      const rv = rvRes as { ok?: boolean; code?: string } | null;
+      if (rvErr || !rv?.ok) {
+        console.error("[admin/moderation] review_group_request:", rvErr?.message ?? rv?.code);
+        const codes: Record<string, string> = { forbidden: "مش مسموح ليك.", not_found: "الطلب مش موجود.", already_reviewed: "الطلب اتراجع بالفعل." };
+        return NextResponse.json({ success: false, error: codes[rv?.code ?? ""] ?? "Action failed." }, { status: 409 });
+      }
       return NextResponse.json({ success: true });
     }
     case "ai_review": {

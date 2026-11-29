@@ -66,7 +66,7 @@ function dt(iso: string | null): string {
 }
 
 export default function AdminModerationClient() {
-  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "team" | "bans">("queue");
+  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "groups" | "team" | "bans">("queue");
   const [reports, setReports] = useState<Report[]>([]);
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>([]);
   const [actions, setActions] = useState<Action[]>([]);
@@ -78,6 +78,7 @@ export default function AdminModerationClient() {
   const [canManageTeam, setCanManageTeam] = useState(false);
   const [moderatorInput, setModeratorInput] = useState("");
   const [bannedProfiles, setBannedProfiles] = useState<BannedProfile[]>([]);
+  const [groupRequests, setGroupRequests] = useState<{ id: string; user_id: string; status: string; note: string | null; created_at: string; profile: { display_name: string | null; public_user_code: string | null } | null }[]>([]);
   const [aiSuggestion, setAiSuggestion] = useState<Record<string, AiSuggestion | "loading" | "error">>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -108,6 +109,7 @@ export default function AdminModerationClient() {
         setBlockedWords(d.blockedWords ?? []);
         setModerators(d.moderators ?? []);
         setBannedProfiles(d.bannedProfiles ?? []);
+        setGroupRequests(d.groupRequests ?? []);
         setCanManageTeam(d.canManageTeam === true);
       } else {
         setError(d.error || "فشل تحميل البيانات.");
@@ -178,6 +180,7 @@ export default function AdminModerationClient() {
     { id: "actions" as const, label: "العقوبات", icon: ShieldAlert },
     { id: "bans" as const, label: `سجلات الحظر (${bannedProfiles.length})`, icon: Ban },
     { id: "words" as const, label: `الكلمات الممنوعة (${blockedWords.length})`, icon: Ban },
+    { id: "groups" as const, label: `طلبات الجروبات (${groupRequests.filter((r) => r.status === "pending").length})`, icon: Users },
     { id: "team" as const, label: `فريق الإشراف (${moderators.length})`, icon: Users },
     { id: "audit" as const, label: "سجل التدقيق", icon: ScrollText },
   ];
@@ -291,6 +294,55 @@ export default function AdminModerationClient() {
       )}
 
       {/* ------------------------------------------------- الكلمات الممنوعة */}
+      {tab === "groups" && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="mb-1 text-sm font-bold text-slate-800">طلبات إنشاء الجروبات (C20)</h2>
+          <p className="mb-3 text-xs text-slate-500">
+            إنشاء جروبات المذاكرة محتاج موافقتكم — الموافقة بتدي صاحب الطلب صلاحية دائمة لإنشاء الجروبات، مع إشعار بالقرار.
+          </p>
+          {groupRequests.length === 0 && !loading ? (
+            <p className="text-sm text-slate-500">مفيش طلبات لسه.</p>
+          ) : (
+            <div className="space-y-2">
+              {groupRequests.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-800">
+                      {r.profile?.display_name ?? "طالب"}
+                      {r.profile?.public_user_code ? <span className="ml-2 text-xs font-normal text-slate-400">{r.profile.public_user_code}</span> : null}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {r.status === "pending" ? "⏳ قيد المراجعة" : r.status === "approved" ? "✅ معتمد" : "❌ مرفوض"}
+                      {" · "}
+                      {new Date(r.created_at).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                    {r.note && <p className="mt-1 text-xs text-slate-600">«{r.note}»</p>}
+                  </div>
+                  {r.status === "pending" && (
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => void post({ action: "review_group_request", requestId: r.id, approve: true }, `g-ap-${r.id}`).then((ok) => { if (ok) void load(); })}
+                        disabled={busy !== null}
+                        className="rounded bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                      >
+                        موافقة
+                      </button>
+                      <button
+                        onClick={() => void post({ action: "review_group_request", requestId: r.id, approve: false }, `g-rj-${r.id}`).then((ok) => { if (ok) void load(); })}
+                        disabled={busy !== null}
+                        className="rounded border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-red-600 disabled:opacity-50"
+                      >
+                        رفض
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {tab === "words" && (
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="mb-1 text-sm font-bold text-slate-800">الكلمات والعبارات الممنوعة</h2>

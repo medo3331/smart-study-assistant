@@ -53,6 +53,17 @@ export async function POST(req: Request) {
 
     // Owner must be a valid participant — المالك هو المستخدم الحالي دايمًا
     const owner = user.id;
+
+    // C20 — بوابة الجروبات: إنشاء الجروب محتاج اعتماد من المشرفين/Admin
+    const { data: gate } = await serverClient.rpc("my_group_creation_status");
+    const gateStatus = gate as { can_create_groups?: boolean } | null;
+    if (!gateStatus?.can_create_groups) {
+      return NextResponse.json(
+        { success: false, error: "إنشاء الجروبات متاح بس للي معتمدين من المشرفين — ابعت طلب من زر «جروب»." },
+        { status: 403 },
+      );
+    }
+
     const requested = [...new Set((participant_ids as string[]).filter((pid) => typeof pid === "string" && pid))];
     if (!requested.includes(owner)) requested.push(owner);
 

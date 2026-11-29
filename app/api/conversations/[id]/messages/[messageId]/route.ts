@@ -129,3 +129,42 @@ export async function DELETE(_req: Request, { params: paramsPromise }: RoutePara
     return NextResponse.json({ success: false, error: "Unexpected error." }, { status: 500 });
   }
 }
+
+/** POST — C20: تبديل تفاعل (إيموجي) على الرسالة — عبر toggle_message_reaction */
+export async function POST(req: Request, { params: paramsPromise }: RouteParams) {
+  const params = await paramsPromise;
+  try {
+    const r = await resolveMessage(params);
+    if ("error" in r) return r.error;
+    const { serverClient } = r;
+
+    const body = await req.json().catch(() => null);
+    const emoji = body?.emoji;
+    if (typeof emoji !== "string" || emoji.trim().length === 0 || emoji.length > 8) {
+      return NextResponse.json({ success: false, error: "تفاعل غير صالح." }, { status: 400 });
+    }
+
+    const { data, error } = await serverClient.rpc("toggle_message_reaction", {
+      p_message_id: params.messageId,
+      p_emoji: emoji.trim(),
+    });
+    const result = data as { ok?: boolean; code?: string; reactions?: Record<string, string[]> } | null;
+    if (error || !result?.ok) {
+      console.error("[messages] react error:", error?.message ?? result?.code);
+      const codeMessages: Record<string, string> = {
+        auth_required: "لازم تسجل دخول.",
+        not_found: "الرسالة مش موجودة.",
+        invalid_emoji: "تفاعل غير صالح.",
+      };
+      return NextResponse.json(
+        { success: false, error: codeMessages[result?.code ?? ""] ?? "تعذّر تسجيل التفاعل." },
+        { status: result?.code === "not_found" ? 404 : 403 },
+      );
+    }
+
+    return NextResponse.json({ success: true, reactions: result.reactions ?? {} });
+  } catch (e) {
+    console.error("[messages] POST unexpected", e);
+    return NextResponse.json({ success: false, error: "Unexpected error." }, { status: 500 });
+  }
+}

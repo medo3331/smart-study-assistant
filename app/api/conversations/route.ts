@@ -62,24 +62,29 @@ export async function GET(req: Request) {
     let otherByConv = new Map<string, MemberInfo>();
     let memberListByConv = new Map<string, (MemberInfo & { user_id: string })[]>();
     let lastMsgByConv = new Map<string, string>();
+    const lastTypeByConv = new Map<string, string>();
     const unreadByConv = new Map<string, number>();
+    const myStateByConv = new Map<string, { is_archived: boolean; is_muted: boolean }>();
     if (convIds.length > 0) {
       const [partsRes, msgsRes] = await Promise.all([
         serverClient
           .from("conversation_participants")
-          .select("conversation_id, participant_id, last_read_at")
+          .select("conversation_id, participant_id, last_read_at, is_archived, is_muted")
           .in("conversation_id", convIds),
         serverClient
           .from("messages")
-          .select("conversation_id, body, created_at")
+          .select("conversation_id, body, created_at, sender_id, message_type")
           .in("conversation_id", convIds)
           .order("created_at", { ascending: false })
           .limit(convIds.length * 20),
       ]);
-      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; last_read_at: string | null }[];
+      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; last_read_at: string | null; is_archived: boolean; is_muted: boolean }[];
       const myReadByConv = new Map<string, string>();
       for (const p of parts) {
-        if (p.participant_id === user.id && p.last_read_at) myReadByConv.set(p.conversation_id, p.last_read_at);
+        if (p.participant_id === user.id) {
+          if (p.last_read_at) myReadByConv.set(p.conversation_id, p.last_read_at);
+          myStateByConv.set(p.conversation_id, { is_archived: p.is_archived, is_muted: p.is_muted });
+        }
       }
       const otherIds = [...new Set(parts.filter((p) => p.participant_id !== user.id).map((p) => p.participant_id))];
       const profIds = [...new Set(parts.map((p) => p.participant_id))];
@@ -115,8 +120,11 @@ export async function GET(req: Request) {
       for (const c of conversations as any[]) {
         if (c.is_group) memberListByConv.set(c.id, membersOf(c.id));
       }
-      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string }[]) {
-        if (!lastMsgByConv.has(m.conversation_id)) lastMsgByConv.set(m.conversation_id, m.body);
+      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null }[]) {
+        if (!lastMsgByConv.has(m.conversation_id)) {
+          lastMsgByConv.set(m.conversation_id, m.body);
+          lastTypeByConv.set(m.conversation_id, m.message_type ?? "text");
+        }
         // غير المقروء: رسايل من غيري بعد آخر قراءة ليا (سقف 20+)
         const readAt = myReadByConv.get(m.conversation_id);
         if (m.sender_id !== user.id && m.created_at > (readAt ?? "1970-01-01")) {
@@ -140,6 +148,9 @@ export async function GET(req: Request) {
         participant_count: members.length,
         other_last_active_at: other?.last_active_at ?? null,
         unread_count: unreadByConv.get(c.id) ?? 0,
+        is_muted: myStateByConv.get(c.id)?.is_muted ?? false,
+        is_archived: myStateByConv.get(c.id)?.is_archived ?? false,
+        last_message_type: lastTypeByConv.get(c.id) ?? "text",
         last_message_at: c.updated_at,
         last_message_id: null,
         last_message_body: lastMsgByConv.get(c.id) ?? null,

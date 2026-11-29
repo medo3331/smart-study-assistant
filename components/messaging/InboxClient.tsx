@@ -20,7 +20,7 @@ import SupportSection from "@/components/communication/SupportSection";
 import {
   Search, MessageCircle, Send, X, Plus, Inbox, LifeBuoy,
   UserPlus, Loader2, Check, ShieldAlert, Paperclip, Mic, Square,
-  Pencil, Trash2, File as FileIcon, Users, Palette, CheckCheck,
+  Pencil, Trash2, File as FileIcon, Users, Palette, CheckCheck, CornerUpLeft, Flag,
 } from "lucide-react";
 
 type Member = { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null };
@@ -38,6 +38,9 @@ type Conversation = {
   participant_count?: number;
   other_last_active_at?: string | null;
   unread_count?: number;
+  is_muted?: boolean;
+  is_archived?: boolean;
+  last_message_type?: string;
 };
 
 type Msg = {
@@ -49,6 +52,8 @@ type Msg = {
   message_type?: "text" | "image" | "audio" | "file" | string;
   media_url?: string | null;
   edited_at?: string | null;
+  reply_to_id?: string | null;
+  reactions?: Record<string, string[]> | null;
 };
 
 // مرفق جاهز للإرسال (اترفع على التخزين)
@@ -138,6 +143,15 @@ export default function InboxClient() {
   const channelRef = useRef<RealtimeChannel | null>(null);
   const [wallpaper, setWallpaper] = useState<string>("");
   const [wpOpen, setWpOpen] = useState(false);
+
+  // C20 — رد + تفاعلات + قايمة ⋮ + بحث + مؤرشفة
+  const [replyTo, setReplyTo] = useState<Msg | null>(null);
+  const [reactPickerFor, setReactPickerFor] = useState<string | null>(null);
+  const [convMenuOpen, setConvMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<{ id: string; conversation_id: string; conversation_title: string; sender_name: string; mine?: boolean; body: string; created_at: string }[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -295,6 +309,8 @@ export default function InboxClient() {
         setMessages(data.messages ?? []);
         // آخر قراءة الطرف التاني — لعلامات ✓✓ (C19)
         setPeerLastReadAt(data.peer_last_read_at ?? null);
+        // C20 — البادج في الهيدر يتحدث فورًا
+        window.dispatchEvent(new Event("magicly:messages-read"));
       }
       else if (!silent) setError(data.error || "تعذّر فتح المحادثة.");
     } catch { if (!silent) setError("مشكلة شبكة."); }
@@ -314,14 +330,15 @@ export default function InboxClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           pendingMedia
-            ? { body: body || " ", message_type: pendingMedia.kind, media_url: pendingMedia.url }
-            : { body },
+            ? { body: body || " ", message_type: pendingMedia.kind, media_url: pendingMedia.url, reply_to_id: replyTo?.id }
+            : { body, reply_to_id: replyTo?.id },
         ),
       });
       const data = await res.json();
       if (data.success) {
         setDraft("");
         setPendingMedia(null);
+        setReplyTo(null);
         await openConversation(selectedConv, true);
         void loadConversations();
         requestAnimationFrame(() => {
@@ -514,7 +531,37 @@ export default function InboxClient() {
   };
 
   // ------------------------------------------------------------- الجروبات (C18)
+  // C20 — بوابة: إنشاء الجروب محتاج موافقة المشرفين
+  const [groupGate, setGroupGate] = useState<null | { requestStatus: string | null }>(null);
+
+  const sendGroupRequest = async () => {
+    try {
+      const res = await fetch("/api/community/group-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: "" }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setGroupGate({ requestStatus: "pending" });
+      } else {
+        setError(data.error || "تعذّر إرسال الطلب.");
+        setGroupGate(null);
+      }
+    } catch { setError("مشكلة شبكة."); }
+  };
+
   const openGroupModal = async () => {
+    // فحص البوابة الأول
+    try {
+      const gRes = await fetch("/api/community/group-requests");
+      const gData = await gRes.json();
+      if (gData.success && !gData.can_create_groups) {
+        setGroupGate({ requestStatus: gData.request?.status ?? null });
+        return;
+      }
+    } catch { /* لو فشل الفحص نكمل عادي */ }
+    setGroupGate(null);
     setGroupOpen(true);
     setGroupName("");
     setGroupPicked(new Set());
@@ -560,6 +607,80 @@ export default function InboxClient() {
       setGroupCreating(false);
     }
   };
+
+  // ------------------------------------------------------------- أفعال C20
+  const REACTION_EMOJIS = ["❤️", "👍", "😂", "🔥", "🎉"];
+
+  const toggleReaction = async (m: Msg, emoji: string) => {
+    setReactPickerFor(null);
+    if (!selectedConv) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/messages/${m.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji }),
+      });
+      const data = await res.json();
+      if (data.success && data.reactions) {
+        // التحديث اللحظي هيوصل من Realtime — ده fallback فوري
+        setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions: data.reactions } : x)));
+      }
+    } catch { /* تجاهل */ }
+  };
+
+  const convState = async (action: "mute" | "unmute" | "archive" | "unarchive") => {
+    if (!selectedConv) return;
+    setConvMenuOpen(false);
+    try {
+      await fetch(`/api/conversations/${selectedConv}/state?action=${action}`, { method: "POST" });
+      void loadConversations();
+    } catch { /* تجاهل */ }
+  };
+
+  const convBlock = async () => {
+    if (!selectedConv) return;
+    setConvMenuOpen(false);
+    const other = selectedConvMeta?.members?.find((mm) => mm.user_id !== me);
+    if (!other) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/block`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blocked_id: other.user_id }),
+      });
+      const data = await res.json();
+      setError(data.success ? "تم الحظر — التواصل متوقف في المحادثة دي." : (data.error || "تعذّر الحظر."));
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  const reportMessage = async (m: Msg) => {
+    if (!selectedConv) return;
+    setReactPickerFor(null);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/report`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: `بلاغ عن رسالة: ${(m.body || "").slice(0, 120)}`, message_id: m.id }),
+      });
+      const data = await res.json();
+      setError(data.success ? "اتبعت البلاغ للمشرفين ✅" : (data.error || "تعذّر إرسال البلاغ."));
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  // البحث في الرسايل (debounced)
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) { setSearchResults([]); return; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/messages/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        setSearchResults(data.success ? (data.results ?? []) : []);
+      } catch { setSearchResults([]); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery, searchOpen]);
 
   // حالة النشاط — ستايل واتساب: «متصل الآن» / «آخر ظهور اليوم الساعة…» / «أمس»
   const activityLabel = (lastActive: string | null | undefined): { text: string; online: boolean } | null => {
@@ -664,6 +785,54 @@ export default function InboxClient() {
         <div className="flex-1 overflow-y-auto">
           {tab === "chats" && (
             <div className="p-2">
+              <div className="mb-2 flex items-center gap-2 px-1">
+                <button
+                  onClick={() => { setSearchOpen((v) => !v); setSearchQuery(""); setSearchResults([]); }}
+                  className={`rounded-lg p-1.5 transition ${searchOpen ? "bg-marker/10 text-marker" : "text-ink-soft hover:bg-paper-3"}`}
+                  aria-label="بحث في الرسايل" title="بحث في الرسايل"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setShowArchived((v) => !v)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    showArchived ? "bg-marker/10 text-marker" : "text-ink-soft hover:bg-paper-3"
+                  }`}
+                  title="المحادثات المؤرشفة"
+                >
+                  📦 المؤرشفة
+                </button>
+              </div>
+              {searchOpen && (
+                <div className="mb-2 px-1">
+                  <input
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ابحث في كل رسايلك…"
+                    className="w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-2 text-sm text-ink outline-none focus:border-marker"
+                  />
+                  {searchResults.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {searchResults.map((r) => (
+                        <li key={r.id}>
+                          <button
+                            onClick={() => { setSearchOpen(false); void openConversation(r.conversation_id); }}
+                            className="w-full rounded-xl border border-rule/40 p-2.5 text-right transition hover:border-marker/50"
+                          >
+                            <p className="text-[11px] font-bold text-marker">{r.conversation_title} · {r.mine ? "رسالتك" : r.sender_name}</p>
+                            <p className="truncate text-xs text-ink-soft">{r.body}</p>
+                            <p className="text-[10px] text-slate-400">{new Date(r.created_at).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {searchQuery.trim().length >= 2 && searchResults.length === 0 && (
+                    <p className="mt-2 px-1 text-[11px] text-slate-400">مفيش نتائج.</p>
+                  )}
+                </div>
+              )}
               {convLoading ? (
                 <div className="space-y-2 p-2">{[1, 2, 3].map((i) => <ui.Skeleton key={i} className="h-16 w-full" />)}</div>
               ) : conversations.length === 0 ? (
@@ -673,7 +842,9 @@ export default function InboxClient() {
                   <p className="mt-1 text-xs">اضغط «محادثة جديدة» وابحث بالاسم أو @المعرف أو كود MAG.</p>
                 </div>
               ) : (
-                conversations.map((c) => {
+                conversations
+                  .filter((c) => (showArchived ? c.is_archived : !c.is_archived))
+                  .map((c) => {
                   const convOnline = !c.is_group && activityLabel(c.other_last_active_at)?.online;
                   const unread = c.unread_count ?? 0;
                   return (
@@ -704,13 +875,19 @@ export default function InboxClient() {
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <p className="truncate text-xs text-slate-400">
-                            {c.last_message_body || `${c.message_count} رسالة`}
+                            {c.last_message_type === "image" && !c.last_message_body?.trim() ? "📷 صورة"
+                              : c.last_message_type === "audio" ? "🎤 رسالة صوتية"
+                              : c.last_message_type === "file" ? "📎 مرفق"
+                              : c.last_message_body || `${c.message_count} رسالة`}
                           </p>
-                          {unread > 0 && (
-                            <span className="shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                              {unread > 20 ? "20+" : unread}
-                            </span>
-                          )}
+                          <span className="flex shrink-0 items-center gap-1">
+                            {c.is_muted && <span title="مكتومة">🔇</span>}
+                            {unread > 0 && (
+                              <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                {unread > 20 ? "20+" : unread}
+                              </span>
+                            )}
+                          </span>
                         </div>
                       </div>
                     </button>
@@ -854,6 +1031,30 @@ export default function InboxClient() {
               >
                 <Palette className="h-5 w-5" />
               </button>
+              <div className="relative">
+                <button
+                  onClick={() => setConvMenuOpen((v) => !v)}
+                  className="rounded-lg px-1.5 py-1.5 text-lg font-bold text-ink-soft transition hover:bg-paper-3 hover:text-ink"
+                  aria-label="خيارات المحادثة" title="خيارات"
+                >
+                  ⋮
+                </button>
+                {convMenuOpen && (
+                  <div className="absolute left-0 top-10 z-40 w-48 rounded-2xl border border-rule bg-paper p-1.5 shadow-xl">
+                    <button onClick={() => void convState(selectedConvMeta?.is_muted ? "unmute" : "mute")} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      {selectedConvMeta?.is_muted ? "🔔 إلغاء الكتم" : "🔇 كتم المحادثة"}
+                    </button>
+                    <button onClick={() => void convState(selectedConvMeta?.is_archived ? "unarchive" : "archive")} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      {selectedConvMeta?.is_archived ? "📥 إلغاء الأرشفة" : "📦 أرشفة"}
+                    </button>
+                    {!selectedConvMeta?.is_group && (
+                      <button onClick={() => void convBlock()} className="w-full rounded-xl px-3 py-2 text-right text-sm text-rose-600 transition hover:bg-rose-50">
+                        🚫 حظر الطرف التاني
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </header>
 
             {/* لوحة الخلفية (C19) */}
@@ -923,12 +1124,26 @@ export default function InboxClient() {
                   <p className="mt-1 text-xs">ابعت أول رسالة.</p>
                 </div>
               ) : (
-                messages.map((m) => {
+                messages.map((m, idx) => {
                   const mine = m.sender_id === me;
                   const deleted = m.is_deleted;
                   const isEditing = editingId === m.id;
+                  // C20 — فاصل التاريخ بين الأيام
+                  const showDate = idx === 0 || new Date(m.created_at).toDateString() !== new Date(messages[idx - 1].created_at).toDateString();
+                  const dateLabel = new Date(m.created_at).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" });
+                  const isToday = new Date(m.created_at).toDateString() === new Date().toDateString();
+                  const replyTarget = m.reply_to_id ? messages.find((x) => x.id === m.reply_to_id) : null;
+                  const reactions = (m.reactions ?? {}) as Record<string, string[]>;
                   return (
-                    <div key={m.id} className={`group flex items-end gap-1.5 ${mine ? "justify-start" : "justify-end"}`}>
+                    <div key={m.id}>
+                      {showDate && (
+                        <div className="my-3 flex justify-center">
+                          <span className="rounded-full bg-black/10 px-3 py-1 text-[11px] font-bold text-white mix-blend-luminosity">
+                            {idx === 0 || isToday ? (isToday ? "اليوم" : dateLabel) : dateLabel}
+                          </span>
+                        </div>
+                      )}
+                    <div className={`group flex items-end gap-1.5 ${mine ? "justify-start" : "justify-end"}`}>
                       {/* أدوات رسايلي: تعديل/حذف */}
                       {mine && !deleted && !isEditing ? (
                         <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
@@ -950,6 +1165,54 @@ export default function InboxClient() {
                           </button>
                         </div>
                       ) : null}
+                      {/* أدوات رسايل التانيين: تفاعل + رد + بلاغ */}
+                      {!mine && !deleted && !isEditing ? (
+                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                          <button
+                            onClick={() => setReactPickerFor(reactPickerFor === m.id ? null : m.id)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="تفاعل" title="تفاعل"
+                          >
+                            😊
+                          </button>
+                          <button
+                            onClick={() => setReplyTo(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="رد" title="رد"
+                          >
+                            <CornerUpLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => void reportMessage(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            aria-label="بلاغ" title="إبلاغ للمشرفين"
+                          >
+                            <Flag className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {/* زر رد على رسايلي كمان */}
+                      {mine && !deleted && !isEditing ? (
+                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                          <button
+                            onClick={() => setReplyTo(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="رد على رسالتك" title="رد"
+                          >
+                            <CornerUpLeft className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {/* C20 — منتقي التفاعلات */}
+                      {reactPickerFor === m.id && (
+                        <div className="mb-2 flex gap-1 rounded-full border border-rule bg-paper px-2.5 py-1 shadow-lg">
+                          {REACTION_EMOJIS.map((e) => (
+                            <button key={e} onClick={() => void toggleReaction(m, e)} className="text-lg transition hover:scale-125" aria-label={`تفاعل ${e}`}>
+                              {e}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div
                         className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
                           deleted
@@ -979,6 +1242,17 @@ export default function InboxClient() {
                           </div>
                         ) : (
                           <>
+                            {/* C20 — اقتباس الرسالة المُردّ عليها */}
+                            {m.reply_to_id && (
+                              <div className="mb-1.5 rounded-lg border-r-2 border-marker bg-black/5 px-2 py-1">
+                                <p className="text-[10px] font-bold text-marker">
+                                  {replyTarget
+                                    ? (replyTarget.sender_id === me ? "رسالتك" : (selectedConvMeta?.members?.find((mm) => mm.user_id === replyTarget.sender_id)?.display_name ?? "طالب"))
+                                    : "رسالة"}
+                                </p>
+                                <p className="truncate text-[11px] text-ink-soft">{replyTarget?.body ?? "…"}</p>
+                              </div>
+                            )}
                             {/* اسم المرسل في الجروبات */}
                             {selectedConvMeta?.is_group && !mine && (
                               <p className="mb-0.5 text-[11px] font-bold text-marker">
@@ -1014,12 +1288,46 @@ export default function InboxClient() {
                           </>
                         )}
                       </div>
+                      {/* C20 — التفاعلات أسفل الفقاعة */}
+                      {Object.keys(reactions).length > 0 && (
+                        <div className={`mt-0.5 flex gap-1 ${mine ? "justify-start" : "justify-end"}`}>
+                          {Object.entries(reactions).map(([emoji, uids]) => (
+                            <button
+                              key={emoji}
+                              onClick={() => void toggleReaction(m, emoji)}
+                              className={`flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] transition ${
+                                uids.includes(me ?? "") ? "border-marker bg-marker/10" : "border-rule/50 bg-paper-2/80"
+                              }`}
+                              title={uids.map((uid) => selectedConvMeta?.members?.find((mm) => mm.user_id === uid)?.display_name ?? "طالب").join("، ")}
+                            >
+                              <span>{emoji}</span>
+                              <span className="font-bold text-ink-soft">{uids.length}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     </div>
                   );
                 })
               )}
               </div>
             </div>
+
+            {/* C20 — معاينة الرد قبل الإرسال */}
+            {replyTo && !recording && (
+              <div className="mx-4 mb-1 flex items-center gap-2 rounded-xl border-r-4 border-marker bg-paper-2/80 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-marker">
+                    بترد على {replyTo.sender_id === me ? "رسالتك" : (selectedConvMeta?.members?.find((mm) => mm.user_id === replyTo.sender_id)?.display_name ?? "طالب")}
+                  </p>
+                  <p className="truncate text-xs text-ink-soft">{replyTo.body || "مرفق"}</p>
+                </div>
+                <button onClick={() => setReplyTo(null)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="إلغاء الرد">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="mx-4 mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
@@ -1120,6 +1428,42 @@ export default function InboxClient() {
           </>
         )}
       </main>
+
+      {/* ------------------------------------------------ بوابة الجروبات (C20) */}
+      {groupGate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-2xl bg-paper p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-ink">إنشاء جروب مذاكرة</h2>
+              <button onClick={() => setGroupGate(null)} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <p className="mb-4 text-sm leading-relaxed text-ink-soft">
+              عشان نحافظ على مجتمع آمن ومنظّم، إنشاء الجروبات بيكون بعد <b className="text-ink">موافقة المشرفين</b> — ابعت طلبك وهتوصلهم إشعار فورًا، والنتيجة توصلك في إشعاراتك.
+            </p>
+            {groupGate.requestStatus === "pending" ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                ⏳ طلبك قيد المراجعة من المشرفين — هتوصلك النتيجة في الإشعارات.
+              </div>
+            ) : groupGate.requestStatus === "rejected" ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                طلبك السابق اترفض — تقدر تبعت طلب جديد لو ظروفك اتغيرت.
+                <button onClick={() => void sendGroupRequest()} className="mt-2 block w-full rounded-lg bg-marker py-2 text-xs font-bold text-white hover:opacity-90">
+                  إعادة إرسال الطلب
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => void sendGroupRequest()}
+                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90"
+              >
+                ابعت طلب الموافقة 🚀
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ------------------------------------------------ نافذة جروب جديد */}
       {groupOpen && (
