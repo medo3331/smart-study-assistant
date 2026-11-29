@@ -18,6 +18,12 @@ import { useEffect, useRef, useState } from "react";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
 import type { AgentArtifact } from "@/lib/agent/actions";
+import {
+  buildOnboardingSteps,
+  nextOnboardingStep,
+  onboardingProgress,
+  type OnboardingSnapshot,
+} from "@/lib/magic/onboarding";
 
 /* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول تحميل (stats/tasks/nudge)
    من نفس API ترحيب الداشبورد — بدون AI. بيتجاب من الأول عشان اسم الطالب
@@ -28,6 +34,7 @@ interface QuickStats {
   level: number;
   openTasks: number;
   nudge: string | null;
+  onboarding: OnboardingSnapshot | null;
 }
 
 /* 🔔 رسايل Magic الاستباقية (المرحلة 4) — بتتجاب مرة واحدة عند التحميل
@@ -82,6 +89,7 @@ function useQuickStats(enabled: boolean): QuickStats | null {
             level: g.stats?.level ?? 1,
             openTasks: Array.isArray(g.tasks) ? g.tasks.length : 0,
             nudge: typeof g.nudge === "string" ? g.nudge : null,
+            onboarding: (data?.onboarding as OnboardingSnapshot | undefined) ?? null,
           });
         }
       } catch {
@@ -135,6 +143,7 @@ interface QuickMsg {
 
 /** موضع الفقاعة القابل للسحب — localStorage عشان تفضل في مكانها. */
 const MAGIC_POS_KEY = "magic-float-pos";
+const MAGIC_ONBOARDING_KEY = "magic-onboarding-done";
 function loadMagicPos(): { x: number; y: number } | null {
   try {
     const raw = window.localStorage.getItem(MAGIC_POS_KEY);
@@ -143,6 +152,15 @@ function loadMagicPos(): { x: number; y: number } | null {
     return Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null;
   } catch {
     return null;
+  }
+}
+/** خطوات «ابدأ صح» اللي خلصت بضغطة — محفوظة على الجهاز (تجربة/استكشاف). */
+function loadManualSteps(): string[] {
+  try {
+    const arr = JSON.parse(window.localStorage.getItem(MAGIC_ONBOARDING_KEY) || "[]");
+    return Array.isArray(arr) ? arr.filter((x: unknown): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
   }
 }
 /** تثبيت الموضع جوه حدود الشاشة (الفقاعة 56px + هامش). */
@@ -163,8 +181,26 @@ export function FloatingAssistant() {
   const listRef = useRef<HTMLDivElement>(null);
   // 🏅 الإحصائيات بتتجاب من التحميل الأول (مش مع الفتح) — عشان اسم الطالب
   //    يكون جاهز للترحيب الصوتي.
+  // ── 🧭 خطوات «ابدأ صح» — الخطوات اللي بضغطة بتتحفظ محليًا، واللي بالداتا بتتحسب ──
+  const [manualSteps, setManualSteps] = useState<string[]>(() =>
+    typeof window === "undefined" ? [] : loadManualSteps()
+  );
+  const completeOnboardingStep = (id: string) =>
+    setManualSteps((m) => {
+      if (m.includes(id)) return m;
+      const next = [...m, id];
+      try { window.localStorage.setItem(MAGIC_ONBOARDING_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+
   const quickStats = useQuickStats(true);
   const proactiveNudges = useProactiveNudges(true);
+  // 🧭 خطوات الطالب (Duolingo style) — أول خطوة متعملتش هي المقترحة
+  const onboardingSteps = quickStats?.onboarding
+    ? buildOnboardingSteps(quickStats.onboarding, manualSteps)
+    : null;
+  const onboardingNext = onboardingSteps ? nextOnboardingStep(onboardingSteps) : null;
+  const onboardingDoneCount = onboardingSteps ? onboardingProgress(onboardingSteps) : 0;
   const [dismissedNudges, setDismissedNudges] = useState<Set<string>>(new Set());
   const activeNudges = proactiveNudges.filter((n) => !dismissedNudges.has(n.kind));
   const dismissNudge = (kind: string) => setDismissedNudges((s) => new Set(s).add(kind));
@@ -290,7 +326,8 @@ export function FloatingAssistant() {
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           welcomeAudioRef.current = audio;
-          audio.playbackRate = 1.15; // 🗣️ إيقاع سريع طبيعي — مش بطيء ومليان غوشة
+          // الإيقاع بيتظبط على السيرفر (voice_settings.speed) — تسريع المشغّل
+          // كان بيعمل تشويش/تكسير في الصوت
           audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
           audio.onerror = () => { URL.revokeObjectURL(url); resolve(); };
           void audio.play().catch(() => resolve());
@@ -475,6 +512,40 @@ export function FloatingAssistant() {
               <span className="inline-flex items-center gap-0.5 rounded-full border border-rule bg-paper px-2 py-0.5 text-[10px] font-black text-ink">
                 📋 <span className="tnum">{quickStats.openTasks.toLocaleString("ar-EG")}</span> مهمة مفتوحة
               </span>
+            </div>
+          )}
+
+          {/* 🧭 خطوات «ابدأ صح» — نمط Duolingo: شريط تقدم + الخطوة الجاية */}
+          {onboardingSteps && onboardingNext && (
+            <div className="border-b border-rule bg-paper-2 px-3 py-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-black text-ink">🧭 ابدأ صح — خطوة {onboardingDoneCount + 1} من {onboardingSteps.length}</p>
+                <span className="tnum text-[10px] font-black text-ink-soft">
+                  {onboardingDoneCount.toLocaleString("ar-EG")}/{onboardingSteps.length.toLocaleString("ar-EG")}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-rule/60">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{
+                    width: `${Math.round((onboardingDoneCount / onboardingSteps.length) * 100)}%`,
+                    background: "linear-gradient(90deg, #7C3AED, #4F46E5)",
+                  }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] font-black text-ink">{onboardingNext.title}</p>
+              <p className="mt-0.5 text-[10px] leading-relaxed text-ink-soft">{onboardingNext.body}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!onboardingNext.auto) completeOnboardingStep(onboardingNext.id);
+                  router.push(onboardingNext.href);
+                }}
+                className="mt-1.5 rounded-full px-2.5 py-1 text-[10px] font-black text-white transition hover:opacity-90"
+                style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+              >
+                {onboardingNext.cta}
+              </button>
             </div>
           )}
 

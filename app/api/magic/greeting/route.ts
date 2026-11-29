@@ -104,6 +104,13 @@ export async function GET() {
       fallback,
       // 🎯 سياق الخطة النشطة — لاقتراحات صفحة المخطط (بالعناوين الخام).
       plan: plan ? { subject: plan.subject, todayTask: today && !today.isDone ? today.title : null } : null,
+      // 🧭 خطوات «ابدأ صح» — من بيانات حقيقية، بتتقابل في الواجهة مع الخطوات اللي بضغطة.
+      onboarding: {
+        hasPlan: Boolean(plan),
+        hasAnyTasks: goals.length > 0 || (tasksDoneCount ?? 0) > 0,
+        studiedToday: profile?.last_study_day === todayIso,
+        streak: profile?.streak ?? 0,
+      },
     });
   } catch (err) {
     console.error("magic-greeting:", err);

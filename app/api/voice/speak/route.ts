@@ -1,17 +1,57 @@
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { requireUser } from "@/lib/api-guard";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 
-// Phase 2: Text-to-Speech via ElevenLabs (إن كان متظبطًا) — وإلا Groq Orpheus مجانًا.
+// Phase 3: Text-to-Speech — ElevenLabs الأساسي (صوت بشري طبيعي بينطق المصري)
+// وGroq Orpheus مجانًا احتياطيًا.
+//
+// ✅ متحقق منه فعليًا (2026-11) بمفتاح الخطة المجانية:
+//    - يعمل (200): الأصوات الافتراضية Adam / George / Brian / Callum
+//    - ممنوع (402 paid_plan_required): أصوات المكتبة (Rachel...)
+//    - voice_settings.speed مدعوم على eleven_multilingual_v2
+// لو المفتاح فشل أو خلص رصيده → Groq Orpheus تلقائيًا (ومقاطعه بتتدمج WAV واحد).
+//
 // Credits: NOT deducted yet — ai_credit_ledger policy for TTS is pending review
 // (see economy.ts: AI_CREDITS status = FUTURE). When policy is approved,
 // wire guardAiAccessAndReserve/refundAiCreditIfNeeded here.
-//
-// ⚠️ **ليه Groq fallback (2026-11):** ElevenLabs مدفوع ومفتاحه مش متظبط في
-//    البيئة — بينما حساب Groq نفسه فيه TTS مجاني عربي (orpheus-arabic-saudi).
-//    ⚠️ حد Orpheus الرسمي: **200 حرف لكل طلب** — فالشرح الطويل يتقسم لمقاطع
-//    على حدود الجُمل، وكل مقطع يترجّع WAV مستقل، والمشغّل في الواجهة
-//    يشغّلهم بالترتيب (JSON {segments} بدل ملف صوتي واحد).
+
+// صوت Adam — رجالي دافئ، أفضل نطاق مجاني متاح للعامية المصرية.
+const ELEVEN_DEFAULT_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
+// إيقاع أسرع قليلًا من الطبيعي — كلام حيوي مش بطيء
+const ELEVEN_DEFAULT_SPEED = 1.1;
+
+/* ── 🧊 كاش TTS في الذاكرة: نفس النص بيرجع فورًا بدون انتظار المزوّد تاني ── */
+interface TtsCacheEntry {
+  kind: "bytes";
+  buf: Buffer;
+}
+const TTS_CACHE_TTL_MS = 30 * 60 * 1000;
+const TTS_CACHE_MAX = 40;
+const ttsCache = new Map<string, { entry: TtsCacheEntry; at: number }>();
+
+function ttsCacheKey(provider: string, text: string): string {
+  const h = createHash("sha1").update(text).digest("hex").slice(0, 20);
+  return `${provider}:${h}`;
+}
+
+function ttsCacheGet(key: string): TtsCacheEntry | null {
+  const hit = ttsCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > TTS_CACHE_TTL_MS) {
+    ttsCache.delete(key);
+    return null;
+  }
+  return hit.entry;
+}
+
+function ttsCacheSet(key: string, entry: TtsCacheEntry): void {
+  if (ttsCache.size >= TTS_CACHE_MAX) {
+    const oldest = ttsCache.keys().next().value;
+    if (oldest) ttsCache.delete(oldest);
+  }
+  ttsCache.set(key, { entry, at: Date.now() });
+}
 
 export async function POST(req: Request) {
   const { response: authError } = await requireUser("message");
@@ -29,12 +69,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: { message: "نص فارغ." } }, { status: 400 });
   }
 
-  // ---- Groq Orpheus المجاني — بديل ElevenLabs لما مفيش مفتاحها ----
+  // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) ----
   const elevenApiKey = process.env.ELEVENLABS_API_KEY;
-  const elevenVoiceId = process.env.ELEVENLABS_TTS_VOICE_ID;
-  if (!elevenApiKey || !elevenVoiceId) return speakWithGroq(text);
-
+  if (!elevenApiKey) return speakWithGroq(text);
+  const elevenVoiceId = process.env.ELEVENLABS_TTS_VOICE_ID || ELEVEN_DEFAULT_VOICE_ID;
   const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
+  const speed = Number(process.env.ELEVENLABS_TTS_SPEED) || ELEVEN_DEFAULT_SPEED;
+
+  const cacheKey = ttsCacheKey("eleven", `${elevenVoiceId}|${modelId}|${speed}|${text}`);
+  const cached = ttsCacheGet(cacheKey);
+  if (cached) {
+    return new Response(new Uint8Array(cached.buf), {
+      status: 200,
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-TTS-Cache": "hit" },
+    });
+  }
 
   try {
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`, {
@@ -47,19 +96,21 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         text,
         model_id: modelId,
-        voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+        voice_settings: { stability: 0.45, similarity_boost: 0.8, speed },
       }),
+      signal: AbortSignal.timeout(25000),
     });
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       console.warn("[tts] elevenlabs error", res.status, errText.slice(0, 200));
-      // مفتاح موجود بس فاشل — نجرّب Groq بدل ما نكسر الزر.
+      // مفتاح موجود بس فاشل/خلص رصيده — نجرّب Groq بدل ما نكسر الزر.
       return speakWithGroq(text);
     }
 
-    const audio = await res.arrayBuffer();
-    return new Response(audio, {
+    const buf = Buffer.from(await res.arrayBuffer());
+    ttsCacheSet(cacheKey, { kind: "bytes", buf });
+    return new Response(new Uint8Array(buf), {
       status: 200,
       headers: {
         "Content-Type": "audio/mpeg",
@@ -167,6 +218,15 @@ async function speakWithGroq(text: string): Promise<Response> {
     return NextResponse.json({ error: { message: "نص فارغ." } }, { status: 400 });
   }
 
+  const cacheKey = ttsCacheKey("groq", `${model}|${voice}|${text}`);
+  const cached = ttsCacheGet(cacheKey);
+  if (cached) {
+    return NextResponse.json(
+      { ok: true, segments: [cached.buf.toString("base64")], format: "wav" },
+      { headers: { "Cache-Control": "no-store", "X-TTS-Cache": "hit" } }
+    );
+  }
+
   try {
     const results = await Promise.all(
       chunks.map(async (input) => {
@@ -186,6 +246,8 @@ async function speakWithGroq(text: string): Promise<Response> {
     );
     // 🎧 ملف واحد سلس بدل مقاطع متفرقة بفجوات = بدون تقطيع
     const segments = mergeWavSegments(results);
+    const merged = segments[0] ?? "";
+    if (segments.length === 1 && merged) ttsCacheSet(cacheKey, { kind: "bytes", buf: Buffer.from(merged, "base64") });
     return NextResponse.json(
       { ok: true, segments, format: "wav" },
       { headers: { "Cache-Control": "no-store" } }
