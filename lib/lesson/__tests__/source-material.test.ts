@@ -103,9 +103,9 @@ describe("materialToSegments + attachUnitLabels", () => {
     uploadedAt: "2026-11-16T10:00:00.000Z",
   })!;
 
-  it("الوحدات ⇒ مقاطع بنفس شكل TimedSegment (start = 0)", () => {
+  it("الوحدات ⇒ مقاطع بنفس شكل TimedSegment — index = رقم الوحدة (1-based، يطابق أرقام الـ slides)", () => {
     const segments = materialToSegments(material);
-    expect(segments.map((s) => s.index)).toEqual([0, 1]);
+    expect(segments.map((s) => s.index)).toEqual([1, 2]);
     expect(segments[0].start).toBe(0);
     expect(segments[1].text).toContain("مثال محلول");
   });
@@ -116,7 +116,7 @@ describe("materialToSegments + attachUnitLabels", () => {
         {
           heading: "التعريف",
           claims: [
-            { text: "النظام تحويل للإشارة", seg: 0, start: 0, quote: "تعريف النظام والإشارة" },
+            { text: "النظام تحويل للإشارة", seg: 1, start: 0, quote: "تعريف النظام والإشارة" },
             { text: "جملة من غير مرجع", seg: null, start: null, quote: "" },
           ],
         },

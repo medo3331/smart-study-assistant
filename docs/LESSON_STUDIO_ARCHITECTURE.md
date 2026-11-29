@@ -454,6 +454,30 @@ alter table public.lesson_content
 
 > **ملاحظة تشغيلية:** `db/121` برضه محتاج تشغيل يدوي في Supabase. الأعمدة بتورّث RLS الجدول تلقائيًا (owner-only من db/46).
 
+### 3.2-e شرح الوحدات لوحدها — إصلاح 500/504 في مسار مادة الطالب (المنفَّذ)
+
+> **⚠️ محدَّث — إصلاح إنتاجي:** المسار القديم كان يولّد شرح **المادة كلها** (46 صفحة مثلًا) في نداء LLM واحد ⇒ تجاوز مهلة الـ serverless (504) وفشل (500) على المواد الكبيرة، والواجهة كانت تعرض «الشرح من نسخة قديمة / لم نتمكن من مادة الطالب».
+
+**القرار:** التوليد بقى **لكل وحدة (صفحة/شريحة/فقرة) على حدة عند الطلب** — نداء صغير لكل وحدة بدل نداء ضخم واحد، بنفس عقود `/api/lesson-content` (بدون endpoint جديد).
+
+| العنصر | التنفيذ |
+|---|---|
+| **التخزين** | `lesson_content.unit_explanations` jsonb (migration additive واحدة: `db/135-lesson-unit-explanations.sql` — **تم تشغيلها والتحقق منها**): `{ [unitNumber]: { [mode]: { kind, cited, text, summaryLine, generatedAt, model } } }` — stale لكل وحدة (`generatedAt < source_material.uploadedAt`). |
+| **العقود** | `lib/lesson/unit-explanations.ts` — أنواع `UnitExplanationStatus/UnitStatusMap` + `withUnitExplanation` (كتابة) + `readUnitExplanations` (قراءة) + `unitStatusesForClient` (خريطة حالة للكلاينت). |
+| **السيرفر** | action `explain_unit` جوه الراوت الموجود: يقطّع `source_material` بـ `materialToSegments` (وحدات 1-based مطابقة لأرقام الصفحات/الشرائح)، يبني برومبت **الوحدة فقط** بعقد citations نفسه (اقتباس متحقَّق ≥ 0.6 عبر `attachUnitLabels` — المطابقة بالرقم مش بالموضع)، ويخزّن في `unit_explanations`. GET يرجّع `unitStatuses` (بدون محتوى — خفيف). |
+| **الواجهة** | `studio/tools/UnitSlideExplorer.tsx` في تاب Learn: شريط تنقّل «‹ السابق / التالي ›» + قائمة منسدلة بأرقام الوحدات مع ✅ (مشرورة) / ⚪ (لسه) / ⚠️ (stale) — الطالب يختار أي شريحة أو موضوع. «اشرح الكل» = سلسلة نداءات صغيرة واحدة ورا التانية (وحدة ناقصة بس) مع progress وزر إيقاف — كل نداء تحت مهلة السيرفر. آخر مكان محفوظ في `localStorage` لكل درس. |
+| **المصادر** | كل وحدة معروضة بـ `LessonCitedExplanationView` بمراجعها «صفحة/شريحة X» — نفس نظام الاقتباسات، بدون أي مسار موازٍ. |
+| **اللغة** | شرح الوحدات بيورّث لغة الشرح المختارة (`set_language` ⇒ `reloadNonce` ⇒ إعادة شرح الوحدة الحالية force). |
+| **النافذة العائمة** | إصلاح مرفق: `clampSize`/حدود أدنى في `FloatingWindow` (النوتة والمساعد) + الـ TutorPanel افتراضي 440×640 وحد أدنى 360×480 — حقل الإدخال بقى ظاهر دايمًا بدل شاشة مقطوعة. |
+
+```sql
+-- db/135-lesson-unit-explanations.sql (المنفَّذة والتحقق منها على القاعدة الحية — additive فقط)
+alter table public.lesson_content
+  add column if not exists unit_explanations jsonb;
+```
+
+> **ملاحظة:** migration بتورّث RLS الجدول تلقائيًا — مفيش policies إضافية.
+
 ### 3.3 سياسة التوليد والتخزين
 
 | المبدأ | التفصيل |

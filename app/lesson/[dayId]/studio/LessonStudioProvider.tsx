@@ -4,6 +4,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { VideoCandidate, SavedLessonVideo } from "@/lib/lesson/video-server";
 import type { OutlineSection } from "@/lib/lesson/outline";
 import { EXPLANATION_MODE_LABELS, type ExplanationMode } from "@/lib/lesson/explanations";
+import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import {
   resolveExplanationLanguage,
   tutorLanguageLine,
@@ -150,6 +151,13 @@ type LessonStudioContextValue = {
   // ── النافذة العائمة للمساعد — ظاهرة فعلًا (لإعادة توجيه سلوتة الشات) ──
   tutorPanelShown: boolean;
   setTutorPanelShown: (shown: boolean) => void;
+  // ── مستكشف الـ Slides (شرح الوحدات لوحدها) ──
+  /** مادة الدرس المرفوعة — مصدر كتالوج الوحدات للـ Tutor وأزرار «اشرح Slide». */
+  studioSourceMaterial: LessonSourceMaterial | null;
+  setStudioSourceMaterial: (material: LessonSourceMaterial | null) => void;
+  /** آخر وحدة فتحها الطالب — أزرار «اشرح Slide رقم…» في الـ Tutor بتبني عليها. */
+  lastUnitNumber: number | null;
+  setLastUnitNumber: (unitNumber: number | null) => void;
 };
 
 const LessonStudioContext = createContext<LessonStudioContextValue | null>(null);
@@ -372,6 +380,9 @@ export function LessonStudioProvider({
 
   // ── النافذة العائمة للمساعد — ظاهرة فعلًا؟ (لإعادة توجيه سلوتة الشات) ──
   const [tutorPanelShown, setTutorPanelShown] = useState(true);
+  // مستكشف الـ Slides: مادة الدرس (كتالوج الوحدات) + آخر وحدة فتحها الطالب.
+  const [studioSourceMaterial, setStudioSourceMaterial] = useState<LessonSourceMaterial | null>(null);
+  const [lastUnitNumber, setLastUnitNumber] = useState<number | null>(null);
 
   // ── طريقة الشرح (P2): الوضع الافتراضي = شرح عام ──
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
@@ -596,6 +607,10 @@ export function LessonStudioProvider({
       tutorContext,
       tutorPanelShown,
       setTutorPanelShown,
+      studioSourceMaterial,
+      setStudioSourceMaterial,
+      lastUnitNumber,
+      setLastUnitNumber,
     }),
     [
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
@@ -606,7 +621,7 @@ export function LessonStudioProvider({
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
-      tutorPanelShown,
+      tutorPanelShown, studioSourceMaterial, lastUnitNumber,
     ]
   );
 

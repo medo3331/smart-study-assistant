@@ -157,10 +157,14 @@ export function readSourceMaterial(raw: unknown): LessonSourceMaterial | null {
  * الوحدات ⇒ مقاطع بنفس شكل `TimedSegment` — عشان `parseCitedExplanation`
  * تتأكد من الاقتباس بنفس الدوال (quoteOverlap ≥ 0.6) من غير أي تفرّع.
  * `start`/`end` = 0 — المادة مالهاش ثواني، والمرجع المعروض بيبقى `unitLabel`.
+ *
+ * ⚠️ `index` = `unit.number` (مش موضع الوحدة في المصفوفة) — البرومبت بيعرض
+ * `[U<رقم الوحدة>]` والموديل بينقل الرقم ده في `seg`؛ لو الفهرس كان موضعًا
+ * (0-based) كان كل مرجع اتخانف بوحدة، والأخيرة (`U<N>`) اترفضت كلها.
  */
 export function materialToSegments(material: LessonSourceMaterial): TimedSegment[] {
-  return material.units.map((unit, i) => ({
-    index: i,
+  return material.units.map((unit) => ({
+    index: unit.number,
     start: 0,
     end: 0,
     text: unit.text,
@@ -180,7 +184,8 @@ export function attachUnitLabels(
       ...section,
       claims: section.claims.map((claim) => {
         if (claim.seg === null || claim.seg === undefined) return claim;
-        const unit = material.units[claim.seg];
+        // seg = رقم الوحدة (1-based — يطابق unit.number) مش موضعها في المصفوفة.
+        const unit = material.units.find((u) => u.number === claim.seg);
         return { ...claim, start: null, unitLabel: unit?.label } as typeof claim;
       }),
     })),

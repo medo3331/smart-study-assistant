@@ -112,7 +112,7 @@ export default function VoiceTutorBar() {
   const hasSnapshot = Boolean(explanationSnapshot?.trim());
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-[var(--border)] bg-[var(--card-secondary)]">
+    <div className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 border-b border-[var(--border)] bg-[var(--card-secondary)] shrink-0">
       {micSupported ? (
         <button
           onClick={() => (listening ? stopListening() : startListening())}
