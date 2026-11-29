@@ -5,17 +5,20 @@ import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
+import FloatingWindow from "../FloatingWindow";
 
 /* ==========================================================================
-   TutorPanel (§4.1) — UnifiedChat واحد بحجمين: Panel مصغّر (docked على xl+)
-   + تاب Tutor بحجم كامل. **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة
-   واحدة جوه TutorChatHost، والـ DOM node بتاعه بيتنقّل بين سلوتي الـ panel
+   TutorPanel — UnifiedChat واحد بحجمين (مطلب «إعادة هيكلة مساحة العمل»):
+   **نافذة عائمة** (قبل كده: عمود جانبي ثابت بياخد من عرض المحتوى) + تاب Tutor
+   بحجم كامل. **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة واحدة جوه
+   TutorChatHost، والـ DOM node بتاعه بيتنقّل بين سلوتي النافذة العائمة
    والتاب (نقل DOM خارج React ⇒ صفر فقدان state).
+   النافذة: سحب + resize + تصغير + إغلاق مع زر استعادة — محفوظة لكل درس.
    ========================================================================== */
 
-/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوة التاب وسلوة الـ Panel. */
+/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة التاب وسلوتة النافذة. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection } = useLessonStudio();
+  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection, tutorPanelShown } = useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inTab = activeTab === "tutor";
@@ -43,7 +46,8 @@ export function TutorChatHost() {
       : document.getElementById("studio-tutor-panel-slot");
     // نقل الـ DOM node من غير لمس React — الـ state بتاع الشات بيفضل زي ما هو.
     if (target && holder.parentElement !== target) target.appendChild(holder);
-  }, [inTab]);
+    // tutorPanelShown: النافذة العائمة اتفتحت/اتقفلت ⇒ أعِد المحاولة (السلوتة بتتركيب/بتتفصل).
+  }, [inTab, tutorPanelShown]);
 
   const tc = tutorContext();
 
@@ -55,8 +59,8 @@ export function TutorChatHost() {
           compact={!inTab}
           quickPrompts={quickPrompts}
           initialContext={{
-            language: "ar",
-            preferences: { language: "ar", field: tc.lesson.subject || "study" },
+            language: tc.language === "en" ? "en" : "ar",
+            preferences: { language: tc.language === "en" ? "en" : "ar", field: tc.lesson.subject || "study" },
             // سياق الـ Studio (§2.4): القسم الحالي + مستوى الشرح + الفيديو المفتوح —
             // بيترسل مع كل رسالة جديدة من خلال initialContext الموجود — بدون تعديل السيرفر.
             studioContext: tc.extraContext,
@@ -71,31 +75,38 @@ export function TutorChatHost() {
   );
 }
 
-/** اللوحة الجانبية المصغّرة — docked على xl+ جوه عمود الـ grid. */
+/** النافذة العائمة للمساعد — مكان الـ panel الجانبي القديم (xl+ بس؛
+ *  الموبايل والتاب هو السطح عبر زر ✨ العائم والـ bottom bar). */
 export default function TutorPanel() {
-  const { activeTab } = useLessonStudio();
+  const { lesson, setTutorPanelShown, activeTab } = useLessonStudio();
   const chatInTab = activeTab === "tutor";
 
   return (
-    <div
-      dir="rtl"
-      className="h-full rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/70 backdrop-blur-xl overflow-hidden flex flex-col"
-      aria-label="مساعد Magic AI — لوحة جانبية"
+    <FloatingWindow
+      id="tutor"
+      dayId={lesson.dayId}
+      title="مساعد Magic — واعي بالدرس"
+      icon="✨"
+      open
+      onVisibleChange={setTutorPanelShown}
+      width={420}
+      height={640}
+      minWidth={340}
+      minHeight={380}
+      mobile="desktop-only"
+      ariaLabel="مساعد Magic AI — نافذة عائمة"
     >
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card-secondary)] shrink-0">
-        <span className="text-[12.5px] font-bold text-ink">✨ مساعد Magic — واعي بالدرس</span>
-        {chatInTab && <span className="tag tag-quiet text-[9px]">مفتوح في تاب الدرس</span>}
-      </div>
-      {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) */}
-      <VoiceTutorBar />
-      {/* سلوة الـ panel — الـ holder بيجي هنا لما التاب النشط مش tutor */}
-      <div id="studio-tutor-panel-slot" className="flex-1 min-h-0">
+      <div dir="rtl" className="h-full flex flex-col overflow-hidden">
+        {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}
+        <VoiceTutorBar />
         {chatInTab && (
-          <p className="p-4 text-xs text-ink-soft leading-relaxed">
+          <p className="px-4 py-3 text-xs text-ink-soft leading-relaxed border-b border-[var(--border)] shrink-0">
             المحادثة مفتوحة دلوقتي في تاب «مساعد الدرس» بحجم كامل — رجّع أي تاب تاني وهترجع هنا مصغّرة بنفس الرسائل.
           </p>
         )}
+        {/* سلوتة النافذة — الـ holder بيجي هنا لما التاب النشط مش tutor */}
+        <div id="studio-tutor-panel-slot" className="flex-1 min-h-0" />
       </div>
-    </div>
+    </FloatingWindow>
   );
 }

@@ -26,6 +26,8 @@ export type ExplanationLevel = "simplified" | "standard" | "deep_dive" | "practi
 export type TutorContextPayload = {
   lesson: { title: string; subject: string; content: string; description: string };
   extraContext: string;
+  /** لغة ردّ المساعد — افتراضيًا العربي؛ بتتبني من اختيار لغة الشرح (مطلب اللغة). */
+  language: "ar" | "en";
 };
 
 export type LessonStudioLesson = {
@@ -128,6 +130,9 @@ type LessonStudioContextValue = {
   requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
+  // ── النافذة العائمة للمساعد — ظاهرة فعلًا (لإعادة توجيه سلوتة الشات) ──
+  tutorPanelShown: boolean;
+  setTutorPanelShown: (shown: boolean) => void;
 };
 
 const LessonStudioContext = createContext<LessonStudioContextValue | null>(null);
@@ -348,6 +353,9 @@ export function LessonStudioProvider({
   // ── مستوى الشرح ──
   const [explanationLevel, setExplanationLevel] = useState<ExplanationLevel>("standard");
 
+  // ── النافذة العائمة للمساعد — ظاهرة فعلًا؟ (لإعادة توجيه سلوتة الشات) ──
+  const [tutorPanelShown, setTutorPanelShown] = useState(true);
+
   // ── طريقة الشرح (P2): الوضع الافتراضي = شرح عام ──
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
   const [explanationSnapshot, setExplanationSnapshot] = useState<string | null>(null);
@@ -483,6 +491,7 @@ export function LessonStudioProvider({
         description: lesson.description,
       },
       extraContext: lines.join("\n"),
+      language: "ar",
     };
   }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson]);
 
@@ -536,6 +545,8 @@ export function LessonStudioProvider({
       examModeNonce,
       requestExamMode,
       tutorContext,
+      tutorPanelShown,
+      setTutorPanelShown,
     }),
     [
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
@@ -544,6 +555,7 @@ export function LessonStudioProvider({
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
+      tutorPanelShown,
     ]
   );
 
