@@ -164,8 +164,9 @@ export const viewport: Viewport = {
    (الافتراضي على :root) بيرسم الأول وبعدين الـ useEffect بيقلبه —
    يعني ومضة غلط كل تحميل. لازم يفضل متطابق مع منطق ThemeProvider.
 
-   بقرا المحورين (theme-mode/theme-accent) وبرجّع لأي قيمة 'theme' قديمة
-   عبر نفس جدول الجسر بتاع ThemeProvider (THEME_TO_AXES).
+   بيقرا المحورين (theme-mode/theme-accent) بس — قيمة 'theme' القديمة
+   (من عجلة الثيمات القديمة) مش بتتقري عشان الحسابات القديمة تاخد
+   النظام الجديد من أول تحميل.
 
    وبيحطّ كمان باليتة المتجر (data-pack) من نفس السبب بالظبط: الباليتة
    الملبوسة بتيجي من Supabase، فمن غير السطرين دول المستخدم بيشوف الورق
@@ -175,11 +176,8 @@ export const viewport: Viewport = {
 const noFlashTheme = `
 (function(){try{
   var ACCENTS=['ember','crimson','azure','indigo','slate','green','gold','mono'];
-  var OLD2AX={colorful:['dark','ember'],'warm-dark':['dark','ember'],crimson:['dark','crimson'],azure:['dark','azure'],slate:['dark','slate'],'deep-green':['dark','green'],'indigo-light':['light','indigo'],mono:['light','mono'],light:['light','indigo'],dark:['dark','ember']};
   var m=localStorage.getItem('theme-mode');
   var a=localStorage.getItem('theme-accent');
-  var s=localStorage.getItem('theme');
-  if((!m||!a)&&s&&OLD2AX[s]){var ax=OLD2AX[s];m=m||ax[0];a=a||ax[1];}
   if(!m){m=(window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');}
   if(!a||ACCENTS.indexOf(a)===-1){a='ember';}
   if(m!=='light'&&m!=='dark'){m='dark';}
@@ -193,8 +191,7 @@ const noFlashTheme = `
   if(p){d.setAttribute('data-pack',p);}
   var l=localStorage.getItem('locale');
   if(l==='en'){d.lang='en';d.dir='ltr';}
-}catch(e){try{document.documentElement.setAttribute('data-mode','dark');document.documentElement.setAttribute('data-accent','ember');}catch(_){}}})();
-`;
+}catch(e){try{document.documentElement.setAttribute('data-mode','dark');document.documentElement.setAttribute('data-accent','ember');}catch(_){}}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
