@@ -83,21 +83,7 @@
      الفسفوري أصفر في الحالتين، فلازم يفضل عليه حبر كحلي. */
   --on-marker: #232D49;
 
-  /* ---- V2 Semantic tokens (alias theme-adaptive vars) ----
-     These resolve lazily per active theme/shop-pack. Do NOT hardcode here.
-     primary = red (important actions); interactive/focus = indigo-blue;
-     progress = blue; danger = red (outlined + icon in components). */
-  --color-primary: var(--redpen);
-  --color-primary-hover: var(--redpen);
-  --color-interactive: var(--hl-indigo-fill);
-  --color-progress: var(--hl-blue-fill);
-  --color-danger: var(--redpen);
-  --color-surface-1: var(--paper-2);
-  --color-surface-2: var(--paper-3);
-  --color-text-primary: var(--ink);
-  --color-text-muted: var(--ink-soft);
-  --color-border: var(--rule);
-  --color-focus-ring: var(--hl-indigo-fill);
+  /* V2 Semantic tokens اتنقلت لنظام الثيمات الموحد تحت (ابحث عن V2 Semantic) */
 }
 
 /* ==========================================================================
@@ -140,8 +126,7 @@
 }
 
 /* ---- override النهار: خلفية ورق الملزمة + عناصر مقروءة على الفاتح ---- */
-:root[data-theme="light"],
-:root[data-theme="mono"] {
+:root[data-mode="light"] {
   --bg-0: #E4EAF4;
   --bg-1: #EEF2F8;
   --bg-panel: #FFFFFF;
@@ -190,379 +175,140 @@
    هدّينا الحدود كمان كانت الصفحة هترجع "ملخبطة" — وهي المشكلة اللي التصميم ده
    اتعمل أصلاً لحلها. */
 /* ==========================================================================
-   Dashboard Premium — 4-theme foundation (Phase 1)
-   Contract: --app-bg / --card-primary / --card-secondary / --accent /
-             --accent-highlight / --text / --muted / --app-bg-image
-   Legacy bridge: --paper/--paper-2/--paper-3/--ink/--ink-soft etc
-                 map to the new vars so existing sheet-card etc adapt.
-   Legacy aliases: "light" → indigo-light, "dark" → warm-dark.
-   PACKS ([data-pack]) are defined later and override these when present.
+   نظام الثيمات الموحد — محورين (Theme Unification)
+   ==========================================================================
+   بدل 8 ثيمات كاملة، النظام بقى محورين مستقلين على <html>:
+
+     data-mode="dark"   (الافتراضي على :root، من غير attribute)
+     data-mode="light"
+     data-accent="ember | crimson | azure | indigo | slate | green | gold | mono"
+
+   التوكنز الدلالية — دي الوحيدة المسموح لأي صفحة/مكوّن يقراها:
+     أسطح:      --bg / --surface-1 / --surface-2 / --app-bg-image
+     نص:        --text / --text-muted
+     حدود:      --border / --border-strong
+     أكسنت:     --accent / --accent-hover / --accent-highlight /
+                --accent-ink (نص بلون الأكسنت على السطح) / --on-accent (نص فوق الأكسنت)
+     حالات:     --success / --danger / --warning / --info / --interactive / --violet
+                ولكل واحد لاحقة -ink (نسخة مقروءة كنص على السطح)
+
+   كل الأسماء القديمة (--paper/--ink/--rule/--card-primary/--hl-*/...) بقت
+   alias على التوكنز دي في بلوك الـ bridge تحت — الكود الموجود بيشتغل من
+   غير تعديل، والهجرة بتحصل ملف ملف. الجديد يكتب بالتوكنز الدلالية بس.
+
+   PACKS ([data-pack] تحت في الملف) بتتركّب فوق كل ده: بتغيّر الأكسنت
+   و tint الخلفية — والمود (فاتح/غامق) مستقل عنها.
+
+   Mapping الرجعي (localStorage/profiles.theme القديمة → المحورين) في
+   theme/ThemeProvider.tsx — لازم يفضل متطابق مع الأسماء هنا.
    ========================================================================== */
 
-/* ---- THEME 1 — نيلي فاتح (Indigo Light) ---- */
-:root,
-:root[data-theme="indigo-light"],
-:root[data-theme="light"] {
-  --app-bg: #F3F5FC;
-  --card-primary: #FFFFFF;
-  --card-secondary: #F6F7FD;
-  --accent: #4338CA;
-  --accent-highlight: #6366F1;
-  --text: #1E2340;
-  --muted: #6B7280;
+/* ---- المود الغامق — الافتراضي (بيطابق warm-dark/colorful القديم) ---- */
+:root {
+  --bg: #0D0906;
+  --surface-1: #161009;
+  --surface-2: #1D1510;
+  --text: #F3F0EC;
+  --text-muted: #9A958F;
+  --border: rgba(243, 240, 236, 0.08);
+  --border-strong: rgba(243, 240, 236, 0.16);
+  --shade: rgba(0, 0, 0, 0.45);
+  --shade-lift: rgba(0, 0, 0, 0.6);
+  --on-danger: #1A0A0A;
+  --on-marker: #FFFFFF;
+  --on-accent: #FFFFFF;
   --app-bg-image: none;
 
-  /* legacy bridge — بقيّة المشروع لسه بيقرا --paper/--ink */
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: #D6DDF0;
-  --rule-strong: #BFC9E6;
-  --marker: var(--accent);
-  --marker-deep: #3730A3;
-  --redpen: #CE5A6C;
-  --redpen-soft: rgba(206, 90, 108, 0.34);
+  /* الأكسنت الافتراضي = ember (هوية اللاندينج والداشبورد) */
+  --accent: #DC4C4C;
+  --accent-highlight: #F2745C;
+
+  /* مشتقات الأكسنت — بتتحسب من --accent فبتبدل مع كل أكسنت تلقائياً */
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, white);
+  --accent-ink: color-mix(in srgb, var(--accent) 55%, white);
+  --marker-deep: color-mix(in srgb, var(--accent) 72%, black);
+
+  /* حالات — fill للخلفيات، ink للنص على السطح الغامق */
+  --success: #35C285;
+  --success-ink: #5FD3A0;
+  --danger: #E8697F;
+  --danger-ink: #E8697F;
+  --warning: #F0D24A;
+  --warning-ink: #F0D24A;
+  --info: #4FBEE8;
+  --info-ink: #6FD0F0;
+  --interactive: #6E79E8;
+  --interactive-ink: #8F98F0;
+  --violet: #DC4C4C;
+  --violet-ink: #C0A0F0;
+}
+
+/* ---- المود الفاتح (بيطابق indigo-light القديم) ---- */
+:root[data-mode="light"] {
+  --bg: #F3F5FC;
+  --surface-1: #FFFFFF;
+  --surface-2: #F6F7FD;
+  --text: #1E2340;
+  --text-muted: #6B7280;
+  --border: rgba(35, 45, 73, 0.12);
+  --border-strong: rgba(35, 45, 73, 0.22);
   --shade: rgba(30, 35, 64, 0.07);
   --shade-lift: rgba(30, 35, 64, 0.11);
   --on-danger: #FFFFFF;
   --on-marker: #FFFFFF;
+  --on-accent: #FFFFFF;
 
-  --hl-yellow-fill: #F5DE72;
-  --hl-yellow-deep: #E2C95C;
-  --hl-yellow-ink: #7A5A00;
-  --hl-green-fill: #35C285;
-  --hl-green-ink: #0F6B4E;
-  --hl-red-fill: #D8455E;
-  --hl-red-ink: #B3283F;
-  --hl-orange-ink: #9A4B10;
-  --hl-blue-fill: #3BA8D4;
-  --hl-blue-ink: #0E6389;
-  --hl-purple-fill: #DC4C4C;
-  --hl-purple-ink: #F2745C;
-  --hl-indigo-fill: #4F5BD5;
-  --hl-indigo-ink: #3A44B0;
+  --accent-hover: color-mix(in srgb, var(--accent) 85%, black);
+  --accent-ink: color-mix(in srgb, var(--accent) 72%, black);
+  --marker-deep: color-mix(in srgb, var(--accent) 68%, black);
 
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
+  --success: #2FA573;
+  --success-ink: #0F6B4E;
+  --danger: #D8455E;
+  --danger-ink: #B3283F;
+  --warning: #F5DE72;
+  --warning-ink: #7A5A00;
+  --info: #3BA8D4;
+  --info-ink: #0E6389;
+  --interactive: #4F5BD5;
+  --interactive-ink: #3A44B0;
+  --violet: #DC4C4C;
+  --violet-ink: #F2745C;
 }
 
-/* ---- THEME 2 — أسود دافي (Warm Dark) — الحالي ----
-   🎡 «colorful» (الملون الحالي في تصميم العجلة) بيشارك نفس التوكينز بالظبط؛
-   الفرق الوحيد إن العجلة ترسم فروعها ملونة — وده بيتقرّر في الكومبوننت. */
-:root[data-theme="warm-dark"],
-:root[data-theme="colorful"],
-:root[data-theme="dark"] {
-  --app-bg: #0D0906;
-  --card-primary: #161009;
-  --card-secondary: #1D1510;
-  --accent: #DC4C4C;
-  --accent-highlight: #F2745C;
-  --text: #F3F0EC;
-  --muted: #9A958F;
-  --app-bg-image: none;
+/* ==========================================================================
+   محور الأكسنت — كل أكسنت بيغيّر لون الهوية، والمود مستقل عنه.
+   الأكسنتات الداكنة ليها surface flavor خاص في الغامق (نفس باليتات
+   الثيمات القديمة crimson/azure/slate/deep-green) عشان الهوية ما تضيعش.
+   ========================================================================== */
+:root[data-accent="crimson"] { --accent: #E23A3A; --accent-highlight: #FF6B5B; }
+:root[data-accent="azure"]   { --accent: #4FA9F5; --accent-highlight: #7CC4FF; }
+:root[data-accent="indigo"]  { --accent: #4338CA; --accent-highlight: #6366F1; }
+:root[data-accent="slate"]   { --accent: #64748B; --accent-highlight: #94A3B8; }
+:root[data-accent="green"]   { --accent: #10B981; --accent-highlight: #34D399; }
+:root[data-accent="gold"]    { --accent: #E8B04B; --accent-highlight: #F2C876; }
+:root[data-accent="mono"]    { --accent: #4B5563; --accent-highlight: #6B7280; }
 
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(243, 240, 236, 0.08);
-  --rule-strong: rgba(243, 240, 236, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #B91C1C;
-  --redpen: #E8697F;
-  --redpen-soft: rgba(232, 105, 127, 0.36);
-  --shade: rgba(0, 0, 0, 0.45);
-  --shade-lift: rgba(0, 0, 0, 0.6);
-  --on-danger: #1A0A0A;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #35C285;
-  --hl-green-ink: #5FD3A0;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #E8697F;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #4FBEE8;
-  --hl-blue-ink: #6FD0F0;
-  --hl-purple-fill: #DC4C4C;
-  --hl-purple-ink: #C0A0F0;
-  --hl-indigo-fill: #6E79E8;
-  --hl-indigo-ink: #8F98F0;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
+/* surface flavors — في الغامق بس، الفاتح بيستخدم ورق الملزمة الموحد */
+:root:not([data-mode="light"])[data-accent="crimson"] {
+  --bg: #0a0a0c; --surface-1: #111113; --surface-2: #16161a;
+}
+:root:not([data-mode="light"])[data-accent="azure"] {
+  --bg: #0A1428; --surface-1: #101F3C; --surface-2: #16294C;
+}
+:root:not([data-mode="light"])[data-accent="slate"] {
+  --bg: #1A1D23; --surface-1: #22262E; --surface-2: #2A2F38;
+}
+:root:not([data-mode="light"])[data-accent="green"] {
+  --bg: #0B1A14; --surface-1: #10261D; --surface-2: #163326;
 }
 
-/* ---- THEME 3 — رمادي (Slate) ---- */
-:root[data-theme="slate"] {
-  --app-bg: #1A1D23;
-  --card-primary: #22262E;
-  --card-secondary: #2A2F38;
-  --accent: #64748B;
-  --accent-highlight: #94A3B8;
-  --text: #E5E7EB;
-  --muted: #8B93A3;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(229, 231, 235, 0.08);
-  --rule-strong: rgba(229, 231, 235, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #475569;
-  --redpen: #E0697A;
-  --redpen-soft: rgba(224, 105, 122, 0.32);
-  --shade: rgba(0, 0, 0, 0.4);
-  --shade-lift: rgba(0, 0, 0, 0.55);
-  --on-danger: #0F1419;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #34D399;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #F08090;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #60A5FA;
-  --hl-blue-ink: #93C5FD;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 4 — أخضر داكن (Deep Green) ---- */
-:root[data-theme="deep-green"] {
-  --app-bg: #0B1A14;
-  --card-primary: #10261D;
-  --card-secondary: #163326;
-  --accent: #10B981;
-  --accent-highlight: #34D399;
-  --text: #EAF5EF;
-  --muted: #7FA394;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(234, 245, 239, 0.08);
-  --rule-strong: rgba(234, 245, 239, 0.16);
-  --marker: var(--accent);
-  --marker-deep: #059669;
-  --redpen: #E8697F;
-  --redpen-soft: rgba(232, 105, 127, 0.32);
-  --shade: rgba(0, 0, 0, 0.45);
-  --shade-lift: rgba(0, 0, 0, 0.6);
-  --on-danger: #0B1A14;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #10B981;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #E8697F;
-  --hl-red-ink: #F08090;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #38BDF8;
-  --hl-blue-ink: #7DD3FC;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 5 — أسود وأحمر (Crimson) — من باليتة preview العجلة المعتمدة ---- */
-:root[data-theme="crimson"] {
-  --app-bg: #0a0a0c;
-  --card-primary: #111113;
-  --card-secondary: #16161a;
-  --accent: #E23A3A;
-  --accent-highlight: #FF6B5B;
-  --text: #f1f1f4;
-  --muted: #a0a0a8;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(241, 241, 244, 0.10);
-  --rule-strong: rgba(241, 241, 244, 0.20);
-  --marker: var(--accent);
-  --marker-deep: #B32828;
-  --redpen: #FF6B5B;
-  --redpen-soft: rgba(255, 107, 91, 0.36);
-  --shade: rgba(0, 0, 0, 0.5);
-  --shade-lift: rgba(0, 0, 0, 0.65);
-  --on-danger: #1A0A0A;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #6FCF97;
-  --hl-green-ink: #8FE3B6;
-  --hl-red-fill: #FF6B5B;
-  --hl-red-ink: #FF6B5B;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #4FA9F5;
-  --hl-blue-ink: #7CC4FF;
-  --hl-purple-fill: #B57BF4;
-  --hl-purple-ink: #C9A0F7;
-  --hl-indigo-fill: #7B7EF4;
-  --hl-indigo-ink: #9DA0F8;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 6 — أزرق (Azure) ---- */
-:root[data-theme="azure"] {
-  --app-bg: #0A1428;
-  --card-primary: #101F3C;
-  --card-secondary: #16294C;
-  --accent: #4FA9F5;
-  --accent-highlight: #7CC4FF;
-  --text: #EAF2FF;
-  --muted: #8AA3C4;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: rgba(234, 242, 255, 0.10);
-  --rule-strong: rgba(234, 242, 255, 0.20);
-  --marker: var(--accent);
-  --marker-deep: #2D7CC9;
-  --redpen: #FF8FA3;
-  --redpen-soft: rgba(255, 143, 163, 0.32);
-  --shade: rgba(4, 10, 24, 0.5);
-  --shade-lift: rgba(4, 10, 24, 0.68);
-  --on-danger: #08111F;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #F0D24A;
-  --hl-yellow-deep: #D8B932;
-  --hl-yellow-ink: #F0D24A;
-  --hl-green-fill: #34D399;
-  --hl-green-ink: #6EE7B7;
-  --hl-red-fill: #F0708A;
-  --hl-red-ink: #FF9FB1;
-  --hl-orange-ink: #F0A868;
-  --hl-blue-fill: #60A5FA;
-  --hl-blue-ink: #93C5FD;
-  --hl-purple-fill: #A78BFA;
-  --hl-purple-ink: #C4B5FD;
-  --hl-indigo-fill: #818CF8;
-  --hl-indigo-ink: #A5B4FC;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* ---- THEME 7 — أبيض ورمادي (Mono) ---- */
-:root[data-theme="mono"] {
-  --app-bg: #F4F5F7;
-  --card-primary: #FFFFFF;
-  --card-secondary: #ECEEF1;
-  --accent: #4B5563;
-  --accent-highlight: #6B7280;
-  --text: #1F2937;
-  --muted: #6B7280;
-  --app-bg-image: none;
-
-  --paper: var(--app-bg);
-  --paper-2: var(--card-primary);
-  --paper-3: var(--card-secondary);
-  --ink: var(--text);
-  --ink-soft: var(--muted);
-  --rule: #D9DDE3;
-  --rule-strong: #C2C8D1;
-  --marker: var(--accent);
-  --marker-deep: #374151;
-  --redpen: #C0565F;
-  --redpen-soft: rgba(192, 86, 95, 0.30);
-  --shade: rgba(31, 41, 55, 0.08);
-  --shade-lift: rgba(31, 41, 55, 0.14);
-  --on-danger: #FFFFFF;
-  --on-marker: #FFFFFF;
-
-  --hl-yellow-fill: #E8CE55;
-  --hl-yellow-deep: #D4B93F;
-  --hl-yellow-ink: #7A5A00;
-  --hl-green-fill: #2FA573;
-  --hl-green-ink: #0F6B4E;
-  --hl-red-fill: #C94F63;
-  --hl-red-ink: #A63A4D;
-  --hl-orange-ink: #9A4B10;
-  --hl-blue-fill: #2F86C9;
-  --hl-blue-ink: #1E5E94;
-  --hl-purple-fill: #7B5CD6;
-  --hl-purple-ink: #5B3FAE;
-  --hl-indigo-fill: #4353B8;
-  --hl-indigo-ink: #32409A;
-
-  --bg: var(--paper);
-  --bg-elevated: var(--paper-2);
-  --border: var(--rule);
-  --emerald: var(--ink);
-  --amber: var(--marker);
-  --shadow: var(--shade);
-}
-
-/* لمّة اللاندينج لثيم Mono: رمادي بدل كحلي الورق — نفس روح [data-theme="light"] */
-:root[data-theme="mono"] {
+/* لمّة اللاندينج لأكسنت mono في الفاتح: رمادي محايد بدل كحلي الورق */
+:root[data-mode="light"][data-accent="mono"] {
   --bg-0: #F1F2F4;
   --bg-1: #F7F8FA;
   --bg-panel: #FFFFFF;
   --white: #1F2937;
-  --muted: #5B6472;
   --muted-2: #8A91A0;
   --line: rgba(31, 41, 55, 0.12);
   --line-strong: rgba(31, 41, 55, 0.22);
@@ -572,6 +318,74 @@
   --tag-bg: rgba(31, 41, 55, 0.05);
   --card-shadow: rgba(31, 41, 55, 0.10);
   --check-green: #2FA573;
+}
+
+/* ==========================================================================
+   الـ bridge — كل الأسماء القديمة alias على التوكنز الجديدة.
+   متعرّفة على :root وبتحل التوكن اللي المود فعال، فمش محتاجة نسخ لكل مود.
+   ⚠️ دي طبقة انتقالية: الكود الجديد ما يكتبش بالأسماء دي.
+   ========================================================================== */
+:root {
+  /* عقد Dashboard Premium القديم */
+  --app-bg: var(--bg);
+  --card-primary: var(--surface-1);
+  --card-secondary: var(--surface-2);
+  --muted: var(--text-muted);
+
+  /* توكنز الملزمة الأصلية */
+  --paper: var(--bg);
+  --paper-2: var(--surface-1);
+  --paper-3: var(--surface-2);
+  --ink: var(--text);
+  --ink-soft: var(--text-muted);
+  --rule: var(--border);
+  --rule-strong: var(--border-strong);
+  --marker: var(--accent);
+  --redpen: var(--danger);
+  --redpen-soft: color-mix(in srgb, var(--danger) 34%, transparent);
+
+  --bg-elevated: var(--surface-1);
+  --emerald: var(--text);
+  --amber: var(--accent);
+  --shadow: var(--shade);
+
+  /* أقلام الفسفوري (hl-*) → حالات دلالية */
+  --hl-yellow-fill: var(--warning);
+  --hl-yellow-deep: color-mix(in srgb, var(--warning) 88%, black);
+  --hl-yellow-ink: var(--warning-ink);
+  --hl-orange-ink: color-mix(in srgb, var(--warning) 40%, var(--warning-ink));
+  --hl-green-fill: var(--success);
+  --hl-green-ink: var(--success-ink);
+  --hl-red-fill: var(--danger);
+  --hl-red-ink: var(--danger-ink);
+  --hl-blue-fill: var(--info);
+  --hl-blue-ink: var(--info-ink);
+  --hl-purple-fill: var(--violet);
+  --hl-purple-ink: var(--violet-ink);
+  --hl-indigo-fill: var(--interactive);
+  --hl-indigo-ink: var(--interactive-ink);
+}
+
+/* ==========================================================================
+   V2 Semantic tokens — بقيت alias على العقد الجديد برضه
+   primary = الأكسنت (إجراءات مهمة)؛ interactive/focus = نيلي؛
+   progress = أزرق المعلومات؛ danger = الأحمر الدلالي.
+   ========================================================================== */
+:root {
+  --color-primary: var(--accent);
+  --color-primary-hover: var(--accent-hover);
+  --color-interactive: var(--interactive);
+  --color-progress: var(--info);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-text-primary: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-focus-ring: var(--interactive);
 }
 
 /* ==========================================================================
@@ -1454,6 +1268,26 @@
   --color-marker-deep: var(--marker-deep);
   --color-redpen: var(--redpen);
   --color-paper-3: var(--paper-3);
+
+  /* ---- توكنز النظام الموحد: المود والأكسنت والحالات ---- */
+  --color-app-bg: var(--bg);
+  --color-surface: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-onaccent: var(--on-accent);
+  --color-success: var(--success);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warning-ink);
+  --color-info: var(--info);
+  --color-info-ink: var(--info-ink);
+  --color-interactive: var(--interactive);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
+  --color-body: var(--text);
+  --color-body-muted: var(--text-muted);
 }
 
 /* ==========================================================================

@@ -246,7 +246,7 @@ function useThemeColors() {
     };
     read();
     const obs = new MutationObserver(read);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode", "data-accent", "data-theme", "data-pack"] });
     return () => obs.disconnect();
   }, []);
   return colors;

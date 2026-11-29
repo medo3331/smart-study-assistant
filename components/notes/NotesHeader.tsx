@@ -1,24 +1,19 @@
 "use client";
 
 import React from "react";
-import { useTheme, type ThemeId } from "@/theme/ThemeProvider";
+import { useTheme } from "@/theme/ThemeProvider";
 
 /**
  * Notes chrome — shared header, status chips and the light/dark switch.
  *
- * The switch drives the site's own theme system (`data-theme` on <html>) rather
+ * The switch drives the site's own theme system (`data-mode` on <html>) rather
  * than a parallel one, so a student who picks dark here sees every other page
  * dark too, and the choice survives a reload.
  */
 
-/** Themes whose --app-bg is a light surface. */
-const LIGHT_THEMES: readonly string[] = ["indigo-light", "mono"];
-const LIGHT_TARGET: ThemeId = "indigo-light";
-const DARK_TARGET: ThemeId = "warm-dark";
-
 export function NotesThemeToggle() {
-  const { theme, setTheme } = useTheme();
-  const isLight = LIGHT_THEMES.includes(theme);
+  const { mode, setMode } = useTheme();
+  const isLight = mode === "light";
 
   return (
     <div className="notes-theme-toggle" role="group" aria-label="نمط الألوان">
@@ -28,7 +23,7 @@ export function NotesThemeToggle() {
         aria-pressed={isLight}
         aria-label="النمط الفاتح"
         title="النمط الفاتح"
-        onClick={() => setTheme(LIGHT_TARGET)}
+        onClick={() => setMode("light")}
       >
         ☀
       </button>
@@ -38,7 +33,7 @@ export function NotesThemeToggle() {
         aria-pressed={!isLight}
         aria-label="النمط الداكن"
         title="النمط الداكن"
-        onClick={() => setTheme(DARK_TARGET)}
+        onClick={() => setMode("dark")}
       >
         ☾
       </button>
