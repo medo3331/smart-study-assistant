@@ -45,47 +45,57 @@
 
 ### 1.1 مناطق الشاشة (Desktop ≥ lg)
 
+> **⚠️ محدَّث — «شاشة واحدة، طبقة واحدة» (إنهاء التراكب):** قرار المستخدم المقفول:
+> **التنقّل = عمود حقيقي ثابت يطوى** (مش overlay) · **المساعد والنوتة = لوحة مقسومة ثابتة**
+> (مش نوافذ عائمة) — مفيش أي `fixed` فوق منطقة المحتوى على الديسكتوب.
+
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │ Studio Header: Breadcrumb · عنوان الدرس (✏️ إعادة تسمية inline) · CTA   │
 │ شريط تقدّم الوحدة (LessonUnitProgress الموجود)                          │
 ├────────────────────────────────────────────────────────────────────────┤
-│  Studio Tabs: Learn | Video | Notes | Practice | Tutor                 │
-├────────────────────────────────────────────────────────────────────────┤
-│  منطقة المحتوى — التاب النشط — **كامل العرض المتاح**                   │
-│  (مفيش أعمدة جانبية ثابتة بياخدوا منها مساحة)                          │
-├────────────────────────────────────────────────────────────────────────┤
-│  النوافذ العائمة فوق المحتوى (FloatingWindow — §1.1-b):                │
-│   📝 Notebook · ✨ Tutor — أي مكان، فوق بعض أو جنب بعض                  │
-│  + Navigator overlay (لو مفتوح — ثابت، مش بياخد عرض من المحتوى)        │
-│  + Mini Player (زي ما هو) + Bottom Action Bar (الموبايل بس)            │
+│  شريط الرأس: Studio Tabs (Learn|Video|Notes|Practice|Finish)            │
+│              + 💬 المساعد + 📝 النوتة (أزرار الـ Dock) + 🧭 الدرس       │
+├───────────────┬────────────────────────────────────────────────────────┤
+│  عمود التنقّل  │  منطقة المحتوى — التاب النشط — البطل البصري            │
+│  (aside حقيقي │  (لما لوحة Dock تفتح: انقسام 60/40 — المحتوى بيتقلص    │
+│  في السيل،     │  مش بيتغطى · «ملء الشاشة» يقلب اللوحة 100% مؤقتًا)     │
+│  w-64، يطوى    │                                                        │
+│  لشريط رفيع —  │                                                        │
+│  localStorage) │                                                        │
+└───────────────┴────────────────────────────────────────────────────────┘
+│  Mini Player (زي ما هو) + Bottom Action Bar (الموبايل بس)              │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
 قواعد التخطيط:
 
-- **RTL:** التطبيق كله `dir="rtl"`.
-- **⚠️ محدَّث — جولة UX (إعادة هيكلة مساحة العمل):** قرار المستخدم: «لما أضغط على أي عنصر يبقى مال الشاشة، وأفتح جنبه عنصر تاني». الـ **عمود الجانبي الأيمن للـ TutorPanel اتشال تمامًا من الـ grid على الـ xl** — منطقة المحتوى `flex-1 w-full` بتاخد كامل العرض، والـ TutorPanel بقى **نافذة عائمة** (نفس نمط النوتة). الـ Navigator بقى **overlay** ثابت عائم على الديسكتوب (`fixed` z-62) — مش عمود في الـ grid، مبيحجزش عرض.
-- **النوافذ العائمة:** تفاصيل المكوّن المشترك في §1.1-b — سحب لأي مكان، resize، تصغير pill، إخفاء/استعادة، focus stack، ووضع محفوظ لكل نافذة لكل درس.
+- **RTL:** التطبيق كله `dir="rtl"` — عمود التنقّل على **يمين** المحتوى.
+- **⚠️ محدَّث — «شاشة واحدة، طبقة واحدة» (قرار مقفول):** الـ Navigator رجع **عمود `aside` حقيقي في السيل** على الديسكتوب (w-64، `sticky`، بياخد عرضًا من الصفحة مش فوقها) مع **زر طي** بيحوله لشريط رفيع (الحالة في `localStorage: lesson-navigator-collapsed`) — الـ overlay العائم `fixed z-62` القديم اتشال. على الموبايل (< lg): drawer بـ overlay زي ما هو. المساعد والنوتة **لوحة Dock مقسومة** (`studio/DockPanel.tsx` — §1.1-b): المحتوى 60% / اللوحة 40% بـ flex — المحتوى مايتغطيش، بيتقلص بس. النوافذ العائمة (FloatingWindow) **اتشالت تمامًا**.
+- **اللوحات المقسومة:** تفاصيل المكوّن المشترك في §1.1-b — 60/40، ملء شاشة، إغلاق، والموبايل bottom sheet.
 - **الفيديو:** مش قالب ثابت — داخل تاب Video Center، أو Mini Player floating (نفس الـ iframe embed، بحجم مصغّر) لما الطالب يتنقل لتاب تاني وهو بيتفرج. **بدون `enablejsapi`** (شوف §7 قرار 1). Mini Player فاضل زي ما هو (نافذة صغيرة ثابتة الموضع — كافية لدورها).
-- **Notebook:** نافذة عائمة فوق منطقة المحتوى (iframe same-origin زي `NotesSplitPanel`) — مش صفحة منفصلة.
+- **Notebook:** لوحة Dock مقسومة جنب المحتوى (iframe same-origin زي `NotesSplitPanel`) — مش صفحة منفصلة.
 
-### 1.1-b FloatingWindow — النافذة العائمة المشتركة (جولة UX — منفَّذ)
+### 1.1-b DockPanel — اللوحة المقسومة المشتركة («شاشة واحدة، طبقة واحدة» — منفَّذ)
 
-مكوّن واحد قابل لإعادة الاستخدام: `studio/FloatingWindow.tsx` — تعميم نمط النوتة العائمة على كل أدوات الـ Studio:
+> **⚠️ محدَّث — بديل FloatingWindow:** النوافذ العائمة (سحب/resize/pill/focus stack) اتشالت
+> تمامًا من TutorPanel وNotebookPanel — والمكوّن `studio/FloatingWindow.tsx` اتمسح.
+> مفتاح `lesson-float:*` في localStorage بقى يتيم — مش مشكلة (مفيش قارئ له).
+
+مكوّن واحد قابل لإعادة الاستخدام: `studio/DockPanel.tsx` — لوحة مقسومة ثابتة جوه سيل الصفحة:
 
 | القدرة | التفصيل |
 |---|---|
-| **سحب** | من الهيدر لأي مكان (pointer events + clamping داخل الشاشة). |
-| **resize** | مقابض على الحافة السفلية/اليسرى والزاوية (`data-edge`). |
-| **تصغير** | لـ pill عائم بيرجّع النافذة. |
-| **إخفاء + استعادة** | ✕ بيقفل وبيتحفظ الحالة — زر استعادة بيرجّعها. |
-| **إحضار للأمام** | focus stack — آخر ضغطة بتاخد أعلى z-index بين النوافذ. |
-| **الوضوح** | هيدر لكل نافذة: اسمها + أزرار (تصغير/تكبير/إغلاق). |
-| **الاستمرارية** | الموضع والحجم والحالة في localStorage لكل نافذة لكل درس: `lesson-float:<dayId>:<id>` — مواضع النوتة القديمة بتتقرا من `lesson-notes-float:<dayId>` كـ fallback. |
-| **الموبايل (< lg)** | `mobile="sheet"` ⇒ bottom sheet زي ما هي · `mobile="desktop-only"` ⇒ مخفية تحت الـ xl والتاب هو السطح (سلوتة الشات بتفضل mounted). |
+| **التقسيم 60/40** | لما اللوحة تفتح، منطقة المحتوى تنقسم flex: المحتوى يمين (60%) / اللوحة شمال (40%) — المحتوى **مايتغطيش، بيتقلص بس** (transition سلس على الـ width). |
+| **ملء الشاشة** | زر ⤢ في هيدر اللوحة يقلبها 100% — المحتوى مخفي مؤقتًا بـ CSS `hidden` (بيفضل mounted — صفر فقدان state)، وزر ⧉ يرجّع التقسيم. |
+| **الفتح والإغلاق** | زران في شريط رأس الـ Studio («💬 المساعد» / «📝 النوتة») — الزر النشط highlight، وضغطة تانية بتقفل. لوحة واحدة مفتوحة في نفس الوقت (`dockId` في الـ provider: `tutor \| notebook \| null`). |
+| **الوضوح** | هيدر لكل لوحة: اسمها + أزرار (ملء الشاشة/إغلاق + headerExtra — زي ↩️ تراجع للنوتة). |
+| **الاستمرارية** | الحالة في الـ provider (مش localStorage) — كل زيارة بتبدأ باللوحتين مقفولتين. |
+| **الموبايل (< lg)** | bottom sheet ثابت (`fixed inset-x-0 bottom-0 h-[72dvh]`) — نفس سلوك النوافذ القديمة. |
 
-**النوافذ الحالية:** Notebook (`mobile="sheet"`) + Tutor (`mobile="desktop-only"` — الموبايل ليه تاب كامل عبر الزر العائم). Mini Player فاضل زي ما هو.
+**اللوحات الحالية:** Tutor (`UnifiedChat` — خانة الكتابة ظاهرة دايمًا لأن ارتفاع اللوحة = كامل منطقة المحتوى) + Notebook (iframe نفس الأوريجين — عقد الـ postMessage §4.3 ما اتلمسش). Mini Player فاضل زي ما هو.
+
+**مسار الشات الواحد (§4.1):** تاب «مساعد الدرس» المنفصل اتشال من `StudioTabs` — `TutorChatHost` بيركّب UnifiedChat مرة واحدة وينقل الـ DOM لسلوتة اللوحة (`studio-tutor-dock-slot`)؛ `sendTutorPrompt`/«اسأل عن ده» بيفتحوا اللوحة (`setDockId("tutor")`)، و`setActiveTab("tutor")` من state قديم بيتحوّل لفتح اللوحة برضه — نفس المحادثة ونفس الحالة في الـ provider.
 
 ### 1.2 موبايل (< lg)
 
@@ -104,22 +114,22 @@ app/lesson/[dayId]/
 │                                    + يركّب <LessonStudioProvider> و <StudioShell>
 ├── layout.tsx                    ← زي ما هو
 ├── components/                   ← زي ما هي (LessonChrome / LessonHero / … — هتتقالاد)
-└── studio/                       ← ★ جديد — كل الـ Studio هنا
-    ├── LessonStudioProvider.tsx      ← Context الوحيد (§2)
-    ├── FloatingWindow.tsx            ← ★ النافذة العائمة المشتركة (§1.1-b — جولة UX)
-    ├── StudioShell.tsx               ← التخطيط: Header + Tabs + منطقة محتوى كاملة العرض + نوافذ عائمة
-    ├── StudioTabs.tsx                ← شريط التابات (علوي Desktop / موبايل) + Bottom Action Bar
+└── studio/                       ← ★ كل الـ Studio هنا
+    ├── LessonStudioProvider.tsx      ← Context الوحيد (§2) + حالة الـ Dock (dockId/dockFull)
+    ├── DockPanel.tsx                 ← ★ اللوحة المقسومة المشتركة (§1.1-b — بديل FloatingWindow الممسوح)
+    ├── StudioShell.tsx               ← التخطيط: Header + Tabs + [عمود تنقّل حقيقي يطوى | محتوى + Dock]
+    ├── StudioTabs.tsx                ← شريط التابات (التابات الخمسة) + Bottom Action Bar
     ├── navigator/
     │   └── StudyNavigator.tsx        ← أقسام الدرس + التقدم + Smart Resume + نقاط الدخول
     ├── tabs/
-    │   ├── LearnTab.tsx              ← يلفّ SmartContentViewer المنقول من page.tsx (§6 م1)
+    │   ├── LearnTab.tsx              ← يلفّ SmartContentViewer المنقول من page.tsx (§6 م1) — ثلاث مناطق (§3.2-f)
     │   ├── VideoCenterTab.tsx        ← VideoCenter + VideoRecommendations
-    │   ├── NotesTab.tsx              ← بوابة النوتة المرتبطة بالدرس (يفتح الـ Panel)
+    │   ├── NotesTab.tsx              ← بوابة النوتة المرتبطة بالدرس (يفتح لوحة الـ Dock)
     │   ├── PracticeLabTab.tsx        ← يلفّ قسم الاختبار الحالي (inline في page.tsx:1318-1462)
-    │   └── TutorTab.tsx              ← UnifiedChat بحجم كامل
+    │   └── (تاب Tutor اتشال — المساعد لوحة Dock: §1.1-b)
     ├── tools/
-    │   ├── TutorPanel.tsx            ← UnifiedChat بحجم مصغّر — **نافذة عائمة (FloatingWindow) على xl+** (جولة UX)
-    │   ├── NotebookPanel.tsx         ← panel الـ Notebook على FloatingWindow المشترك (iframe نفس الأوريجين زي NotesSplitPanel)
+    │   ├── TutorPanel.tsx            ← UnifiedChat جوه لوحة Dock — TutorChatHost بنقل DOM (§4.1)
+    │   ├── NotebookPanel.tsx         ← panel الـ Notebook على لوحة Dock المشتركة (iframe نفس الأوريجين زي NotesSplitPanel)
     │   └── AddToNotebookMenu.tsx     ← قائمة «حوّل لـ»: Note / Flashcard / MCQ (P4/P5 stubs في P1)
     ├── video/
     │   ├── VideoCenter.tsx           ← يستضيف LessonVideoPlayer الموجود + اختيار candidates
@@ -468,7 +478,7 @@ alter table public.lesson_content
 | **الواجهة** | `studio/tools/UnitSlideExplorer.tsx` في تاب Learn: شريط تنقّل «‹ السابق / التالي ›» + قائمة منسدلة بأرقام الوحدات مع ✅ (مشرورة) / ⚪ (لسه) / ⚠️ (stale) — الطالب يختار أي شريحة أو موضوع. «اشرح الكل» = سلسلة نداءات صغيرة واحدة ورا التانية (وحدة ناقصة بس) مع progress وزر إيقاف — كل نداء تحت مهلة السيرفر. آخر مكان محفوظ في `localStorage` لكل درس. |
 | **المصادر** | كل وحدة معروضة بـ `LessonCitedExplanationView` بمراجعها «صفحة/شريحة X» — نفس نظام الاقتباسات، بدون أي مسار موازٍ. |
 | **اللغة** | شرح الوحدات بيورّث لغة الشرح المختارة (`set_language` ⇒ `reloadNonce` ⇒ إعادة شرح الوحدة الحالية force). |
-| **النافذة العائمة** | إصلاح مرفق: `clampSize`/حدود أدنى في `FloatingWindow` (النوتة والمساعد) + الـ TutorPanel افتراضي 440×640 وحد أدنى 360×480 — حقل الإدخال بقى ظاهر دايمًا بدل شاشة مقطوعة. |
+| **الموبايل** | bottom sheets زي ما هي (§1.1-b) — حقل الإدخال ظاهر دايمًا في لوحة المساعد (ارتفاعها = كامل منطقة المحتوى، مش شاشة صغيرة). |
 
 ```sql
 -- db/135-lesson-unit-explanations.sql (المنفَّذة والتحقق منها على القاعدة الحية — additive فقط)
@@ -484,10 +494,24 @@ alter table public.lesson_content
 |---|---|
 | **فشل التحقق مش 502** | في `explain_unit` (المسارين: عام/تفصيلي وتوليد الـ general لوضع التلخيصي): رفض `parseCitedExplanation` ⇒ إعادة محاولة **واحدة** بنفس الرسائل + رسالة تصحيحية (`unitCitedCorrectionMessage` — التزم بالاقتباس الحرفي). فشلت التانية ⇒ **fallback نصي** (`buildUnitTextMessages` — نفس البرومبت بدون قيد citations، `kind: "text"` + `fallback: true` مخزَّنة والراجعة) بدل خطأ 502 — الوحدات الصغيرة/الجداول/المعادلات ما تكسّرش الشاشة. المسار: `generateUnitEntry` في الراوت. |
 | **«اشرح الكل» مايقفش** | `runExplainAll` في `UnitSlideExplorer`: كل وحدة فاشلة بتعيد المحاولة مرة بعد مهلة 2.5s، ولو فشلت تتسجّل في قائمة فشل **والباقي بيكمل** (ممنوع break). في النهاية: «اتشرح X من Y — فشل: أ، ب» + زر **أعد الفاشل** (نفس اللوب على الفاشلة بس). الـ progress (`explainAll.at/total`) وزر الإيقاف زي ما هما. |
-| **عارض المحاضرة (split)** | `UnitSlideExplorer` بيعرض صفحة الـ PDF الأصلية جنب الشرح: رابط قراءة موقّع من POST `/api/files` بنفس عقد `openWorkspaceFile` — الـ `fileId` من `source_material.fileId` (بيتخزَّن في `set_source_material`) أو fallback مطابقة `material.fileName` مع `workspaceFiles` في LearnTab. عرض 3 حالات (شرح بس / مقسوم / صفحة بس) + تكبير ±25% — الـ iframe بـ `key={unit.number}` عشان `#page=N` يطبّق أكيد (تغيير hash على iframe قائم مش بيتطبق دايمًا). مفيش fileId ⇒ اللوحة تختفي بدون أخطاء. ممنوع أي مكتبة PDF. |
+| **عارض المحاضرة (split)** | `UnitSlideExplorer` بيعرض صفحة الـ PDF الأصلية جنب الشرح: رابط قراءة موقّع من POST `/api/files` بنفس عقد `openWorkspaceFile` — الـ `fileId` من `source_material.fileId` (بيتخزَّن في `set_source_material`) أو **fallback سيرفري** (`materialFileId` من GET — §3.2-e-3) أو مطابقة `material.fileName` مع `workspaceFiles` في LearnTab (الكلاينتية — آخر طبقة). عرض 3 حالات (شرح بس / مقسوم / صفحة بس) + تكبير ±25% — الـ iframe بـ `key={unit.number}` عشان `#page=N` يطبّق أكيد (تغيير hash على iframe قائم مش بيتطبق دايمًا). مفيش fileId ⇒ اللوحة تختفي بدون أخطاء. ممنوع أي مكتبة PDF. |
 | **طرق الشرح (style)** | 5 أساليب فوق الأوضاع الثلاثة: `plain` (افتراضي) / `simple` (مبسّط جدًا) / `academic` (أكاديمي دقيق) / `examples` (أمثلة واقعية) / `qa` (سؤال وجواب) — تعليمات كل أسلوب سطر في هيدر `buildUnitMessages` (`unitExplanationStyleLine`). **المفتاح المركّب الموثَّق:** `mode__style__langSuffix` **مع حذف الأجزاء الافتراضية** — `general` (قديم/جديد نفس المفتاح ⇒ توافق خلفي) · `general__simple` · `general__bilingual` (plain+عربي+EN) · `detailed__academic__bilingual`. القراءة/التفكيك: `parseUnitExplanationStoreKey`. |
 | **عربي + EN** | toggle «عربي + EN» في المستكشف بس (مش selector لغة الدرس — `explanation_lang`/CHECK مش متلمس): `langOverride: "bilingual"` في body ⇒ `UNIT_BILINGUAL_INSTRUCTION` — «اشرح بالعربية، واحتفظ بالمصطلحات العلمية والتعريفات الأساسية بالإنجليزية كما وردت في النص الأصلي». تخزينها لاحقة `__bilingual` في نفس المفتاح المركّب. |
 | **fileId في المادة** | `source_material.fileId` (اختياري، jsonb متسامح) — بيتخزَّن في `set_source_material` لما المادة ملف، و`readSourceMaterial`/`buildSourceMaterial` بيرجّعوه. نص ملصوق ملوش (اللوحة تختفي). |
+
+#### 3.2-e-3 إصلاح عرض المحاضرة — fallback سيرفري لـ fileId (المنفَّذ)
+
+> **المشكلة الإنتاجية:** مواد مرفوعة **قبل** تحديث `set_source_material` بـ `fileId` ملهاش معرّف مخزَّن،
+> والـ fallback الكلاينتي (مطابقة `material.fileName` مع `workspaceFiles` المفلترة بالمادة) بيفشل صامت
+> ⇒ عارض المحاضرة (split) مبيظهرش أصلًا.
+
+| البند | التنفيذ |
+|---|---|
+| **السيرفر (GET)** | في GET `/api/lesson-content` (بدون endpoint جديد): لو `source_material` موجود بدون `fileId` ⇒ بحث في جدول `files` (نفس الـ supabase client) على ملف للطالب `stage='ready'` بـ `file_name = material.fileName` ثم `original_name = material.fileName` (أعمدة GET /api/files الفعلية) — أول تطابق (الأحدث) بيكفي. |
+| **الرد** | حقل جديد `materialFileId` في GET (إضافة بس — عقود الـ actions ما اتلمست). |
+| **التحديث best-effort** | لو اتلقي معرّف: تحديث `source_material.fileId` **مرة واحدة، صامت عند الفشل** — عبر helper نقي `materialWithFileId` (`lib/lesson/source-material.ts` — بيدمج المعرّف في الـ raw jsonb بدون تغيير الأصل، مقصوص 64 حرف). |
+| **الكلاينت** | `LearnTab` بيدمج `data.materialFileId` في نسخة `sourceMaterial` عند الـ boot (قبل أي استخدام) — والمطابقة الكلاينتية (`workspaceFiles` بالاسم) بقت **fallback تاني بعده**. اللوحة بتظهر فورًا مع أي ملف يتلقي. |
+| **الاختبار** | `materialWithFileId` — unit tests في `lib/lesson/__tests__/source-material.test.ts` (دمج بدون mutation · رفض raw تالف/معرّف فاضي · round-trip مع `readSourceMaterial` · قص 64 حرف). |
 
 ### 3.2-f رحلة الدرس — بوابة المصدر + تجربة السلايدز + إنهاء الدرس (المنفَّذ)
 
@@ -535,7 +559,7 @@ alter table public.lesson_content
 
 | البند | العقد |
 |---|---|
-| **المكوّن** | `UnifiedChat` واحد — في مكانين بحجمين (تاب كامل + Panel مصغّر)، **نفس الحالة نفس المحادثة** (المحادثة بتعيش في الـ provider، مش في المكوّن — التفصيل في §6 م4). **جولة UX:** الـ Panel الجانبي الثابت تحوّل لنافذة عائمة (`FloatingWindow` `mobile="desktop-only"` — تفتح بجانب/فوق المحتوى وتاخد أي مكان وحجم) — والـ DOM بتاع الشات بيفضل mounted وبيتنقل بين سلوتة التاب وسلوتة النافذة بدون فقدان state. |
+| **المكوّن** | `UnifiedChat` واحد، **نفس الحالة نفس المحادثة** (المحادثة بتعيش في الـ provider، مش في المكوّن — التفصيل في §6 م4). **⚠️ محدَّث — «شاشة واحدة، طبقة واحدة»:** المساعد بقى **لوحة Dock مقسومة** (`DockPanel` §1.1-b — بديل النافذة العائمة) + تاب Tutor المنفصل اتشال من `StudioTabs` — والـ DOM بتاع الشات بيفضل mounted وبيتنقل لسلوتة اللوحة (`studio-tutor-dock-slot`) بدون فقدان state. |
 | **G4** | ✅ متصلّح (`lib/magicly-ai.ts:54-76` بيقرا object الدرس). إلزامي في P1: regression test يثبت إن `shortText({title, subject, content})` بيرجّع العنوان مش `""`. |
 | **G5** | ✅ متصلّح (شات «سؤال وجواب» اتشال). إلزامي في P1: إن الصفحة ما تعملش أي استدعاء تاني لـ `/api/chat`. |
 | **الإدخال** | نفس الـ props الحالية + `studioContext` (§2.4). السيرفر `/api/unified-ai` مايتغيرش في P1. **جولة UX (M2):** `initialContext` بيحمل `language: "ar" \| "en"` + سطر اللغة — الـ Tutor يرد بلغة الشرح المختارة (بدون تعديل عقد السيرفر). |
@@ -586,7 +610,7 @@ alter table public.lesson_content
 
 ### 4.3 Notebook — إضافة محتوى بـ Preview + Undo
 
-> **⚠️ محدَّث — جولة UX:** `NotebookPanel` بقى يعيش على **المكوّن المشترك `FloatingWindow`** (§1.1-b) بدل تنفيذه المستقل: نفس قدرات السحب/التصغير/الإخفاء/الاستعادة + **resize** + focus stack مع نافذة الـ Tutor (تفتح فوق بعض أو جنب بعض). **الموبايل (< lg):** bottom sheet زي ما هي. **الاستمرارية:** الموضع والحجم والحالة في `lesson-float:<dayId>:notebook` (مواضع النوتة القديمة من `lesson-notes-float:<dayId>` بتتقرا كـ fallback فما بتضيعش).
+> **⚠️ محدَّث — «شاشة واحدة، طبقة واحدة»:** `NotebookPanel` بقى يعيش على **اللوحة المقسومة المشتركة `DockPanel`** (§1.1-b) بدل النافذة العائمة الممسوحة: تقسيم 60/40 جنب المحتوى + **ملء الشاشة** (⤢) + إغلاق. **الموبايل (< lg):** bottom sheet زي ما هي. **الاستمرارية:** الحالة في الـ provider (لوحة واحدة مفتوحة في نفس الوقت) — مفتاح `lesson-float:*` القديم بقى يتيم (مفيش قارئ).
 > - وظيفة الـ postMessage (append/undo) **زي ما هي بالظبط** — القرار المقفول §7.1-2 ما اتلمسش.
 
 | البند | العقد |
@@ -781,7 +805,8 @@ P1-9 (Cleanup) في الآخر
 - **P6 — Subject Labs (✅ أول Lab منفَّذ):** extension point الرسمي هو `SpecializationRegistry` (فوق `SpecializationTools` — وصلنا `id: "quantitative"`) + **Lab فعلي واحد: مختبر حل المشكلات خطوة بخطوة** (`ProblemSolvingLab`) للمواد الحسابية/البرمجية — AI يقسّم المسألة لخطوات توجيهية والطالب يحاول خطوة خطوة بتقييم (correct/partial/wrong + فيدباك)، الجلسة محفوظة في `lesson_content.labs` (آخر ٣). Labs تانية (طب/لغات…) scaffolding جاهز بنفس العقود.
 - **P2+ — Content Pipeline + Checkpoints + SRS (✅ منفَّذ — §3.2-c):** **مادة الطالب كمصدر أساسي** (رفع PDF نصي/لصق نص عبر `/api/files` الموجود → استخراج → `source_material` jsonb من `db/120` → شرح cited من المادة بمراجع «صفحة/شريحة/فقرة» — الأولوية: مادة > تفريغ > description، مع stale notice عند تغيير المادة وbadge «من مادة الطالب»؛ OCR مؤجل برسالة واضحة للـ PDF الممسوح). **Checkpoints:** أسئلة الأقسام بنداء مجمّع واحد (اختيارية مش بوابة) تغذّي نقاط الضعف في الـ Navigator. **SRS (Leitner):** ٥ صناديق بفترات 1/3/7/16/35 يوم في `srs` jsonb — تبويب «مراجعة متباعدة» يعرض الكروت المستحقة النهاردة بس + عداد في الـ Navigator.
 - **P2++ — دفعة الميزات العشر (✅ منفَّذ — §3.2-d):** «اسأل عن ده» (تحديد ⇒ Tutor بنفس قناة externalPrompt) · Bookmarks (`db/121`) · Knowledge Map + الخطوة المقترحة (نقّي client-side) · Compare Mode (مخزّن + تحويل لنوتة) · Exam Mode (من المخزّن + اختبار 10 بمؤقت) · Study with Me (بومودورو + هدف + عداد فعلي — localStorage) · Export PDF (print stylesheet بدون مكتبات) · Mind Map (SVG من outline بدون AI) · Voice Tutor (Web Speech API أصلي — بدون خدمة خارجية) · Labs تحليلية (نوع مسألة تاني في نفس البنية).
-- **جولة UX — مساحة العمل واللغة وإعادة التسمية (✅ منفَّذة):** (1) **إعادة هيكلة مساحة العمل** — منطقة المحتوى كاملة العرض (اتشال عمود الـ Tutor الجانبي من الـ grid)، ونمط النافذة العائمة تعمّم على `FloatingWindow` مشترك (سحب/resize/تصغير pill/إخفاء/استعادة/focus stack/حفظ لكل نافذة لكل درس في `lesson-float:<dayId>:<id>`) — النوتة والمساعد يعيشوا جنب بعض فوق المحتوى، والـ Navigator بقى overlay، والموبايل bottom sheets زي ما هي. (2) **شرح واعي بلغة المادة** — اكتشاف لغة المحتوى (`lib/lesson/language.ts`) — **عيّنة الكشف بترتيب Content Pipeline: مادة الطرف (source_material.text) → التفريغ → الوصف → الموضوع** — + selector «نفس المادة/العربية/English» + سؤال صريح للطالب + تعليمات اللغة في كل برومبتات `/api/lesson-content` (بما فيها توليد من المادة المرفوعة عبر `buildMaterialMessages` بـ `languageHint`) والـ Tutor (migration `db/134`: `explanation_lang`). (3) **إعادة تسمية الدرس** — زر ✏️ جنب العنوان، تعديل inline، التعديل مباشر على `study_days.title/topic` (per-user — بدون migration).
+- **جولة UX — إعادة تصميم الـ Studio («شاشة واحدة، طبقة واحدة» ✅ منفَّذة):** (1) **إلغاء التراكب** — الـ Navigator رجع عمود `aside` حقيقي يطوى (`lesson-navigator-collapsed` في localStorage)، والنوافذ العائمة (`FloatingWindow`) استُبدلت بلوحة Dock مقسومة 60/40 (`DockPanel` — §1.1-b) — مفيش أي fixed فوق منطقة المحتوى ديسكتوب. (2) **إعادة تنظيم تاب Learn لثلاث مناطق** — شريط خيارات واحد مطوي («خيارات العرض ▾») + منطقة الشرح الرئيسية (البطل البصري) + شريط الشرائح أسفل، والأدوات الإضافية (خريطة/تحقق/ملخصات/مقارنة/مصادر) في قسم مطوي واحد — كل الوظائف القائمة (الجيت · stale · إعادة التوليد · التصدير) فضلت زي ما هي. (3) **إصلاح عرض المحاضرة سيرفريًا** — §3.2-e-3.
+- **جولة UX — مساحة العمل واللغة وإعادة التسمية (✅ منفَّذة — مستبدلة جزئيًا بالجولة الأحدث):** (1) **شرح واعي بلغة المادة** — اكتشاف لغة المحتوى (`lib/lesson/language.ts`) — **عيّنة الكشف بترتيب Content Pipeline: مادة الطرف (source_material.text) → التفريغ → الوصف → الموضوع** — + selector «نفس المادة/العربية/English» + سؤال صريح للطالب + تعليمات اللغة في كل برومبتات `/api/lesson-content` (بما فيها توليد من المادة المرفوعة عبر `buildMaterialMessages` بـ `languageHint`) والـ Tutor (migration `db/134`: `explanation_lang`). (2) **إعادة تسمية الدرس** — زر ✏️ جنب العنوان، تعديل inline، التعديل مباشر على `study_days.title/topic` (per-user — بدون migration). (ملاحظة: نمط النافذة العائمة في البند (1) القديم استُبدل باللوحة المقسومة — الجولة الأحدث فوق.)
 
 ---
 
@@ -800,7 +825,7 @@ P1-9 (Cleanup) في الآخر
 | `db/46-lesson-content.sql` · `db/47-lesson-content-citations.sql` | الجدول الحالي + عمود citations |
 | `db/134-lesson-content-lang.sql` | migration جولة UX — `explanation_lang` (لغة الشرح المختارة) |
 | `lib/lesson/language.ts` | اكتشاف لغة المحتوى + تعليمات اللغة للبرومبتات (جولة UX M2) |
-| `app/lesson/[dayId]/studio/FloatingWindow.tsx` | النافذة العائمة المشتركة (جولة UX M1) |
+| `app/lesson/[dayId]/studio/DockPanel.tsx` | اللوحة المقسومة المشتركة (بديل FloatingWindow — «شاشة واحدة، طبقة واحدة») |
 | `db/lesson-quiz-cache.sql` | جدول الكاش الجاهز (غير مستخدم — G7) |
 | `app/api/lesson-quiz/route.ts` + `submit/` | الاختبار الحالي (attempts سيرفري — db/118:50) |
 | `components/unified-ai/UnifiedChat.tsx` (1069 سطر) | الشات — `LessonContext` سطر 75-79، بناء ctx.lesson سطر 401-420 |

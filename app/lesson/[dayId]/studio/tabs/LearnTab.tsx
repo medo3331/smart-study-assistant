@@ -213,6 +213,8 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   const [gateAiChosen, setGateAiChosen] = useState(false);
   // شاشة مسار «اشرح من محاضرة/مصدر» الجوّه الجيت (الرفع/اللصق/المكتبة/المحاضرة).
   const [gateMaterialView, setGateMaterialView] = useState(false);
+  // ⚙️ شريط الخيارات المطوي (إعادة التنظيم: ثلاث مناطق) — مطوي افتراضيًا.
+  const [optionsOpen, setOptionsOpen] = useState(false);
   // الفتح اليدوي بيتجاوز شرط «مفيش مادة» — عشان الطالب يغيّر مصدر قائم برضه.
   const showSourceGate =
     sourceGateOpen || (gateNoStoredExplanation && !sourceMaterial && !link && !gateAiChosen);
@@ -748,9 +750,15 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         }
         // مادة الدرس المرفوعة + أسئلة الأقسام + توقيت آخر توليد (للكشف عن stale).
         if (data.sourceMaterial && typeof data.sourceMaterial === "object") {
-          setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+          // 📄 fallback سيرفري (بند «المحاضرة مش بتظهر»): المواد المرفوعة قبل تحديث
+          //    fileId بترجع من السيرفر بـ materialFileId (بحث في جدول files) —
+          //    بندمجه في نسخة المادة هنا قبل أي استخدام.
+          const mat = data.sourceMaterial as LessonSourceMaterial;
+          const serverFileId = typeof data.materialFileId === "string" && data.materialFileId ? data.materialFileId : null;
+          const effective = serverFileId && !mat.fileId ? { ...mat, fileId: serverFileId } : mat;
+          setSourceMaterial(effective);
           // 🧩 كتالوج الوحدات للـ Provider — أزرار «اشرح Slide» في الـ Tutor.
-          studio.setStudioSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+          studio.setStudioSourceMaterial(effective);
         }
         if (data.unitStatuses && typeof data.unitStatuses === "object") {
           setUnitStatuses(data.unitStatuses as UnitStatusMap);
@@ -863,8 +871,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     sourceMaterial && generatedAt && new Date(generatedAt).getTime() < new Date(sourceMaterial.uploadedAt).getTime()
   );
 
-  // 📄 ملف المادة لعارض المحاضرة (split view): أولاً المعرّف المخزَّن جوّه source_material،
-  // وإلا مطابقة اسم الملف مع ملفات مساحة العمل — مفيش تطابق ⇒ null (اللوحة تختفي).
+  // 📄 ملف المادة لعارض المحاضرة (split view) — سلسلة الاشتقاق:
+  //    1) source_material.fileId المخزَّن (المواد الجديدة + دمج الـ fallback
+  //    السيرفري في الـ boot) · 2) مطابقة اسم الملف مع ملفات مساحة العمل
+  //    (الكلاينتية — آخر طبقة أمان). مفيش تطابق ⇒ null (اللوحة تختفي).
   const materialFileId =
     sourceMaterial?.fileId ??
     (sourceMaterial
@@ -1236,125 +1246,122 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         </div>
       )}
 
-      {hasCitedSource ? (
-        /* 📄 مصدر أساسي — مادة الطالب المرفوعة (الأولوية) و/أو المحاضرة المرتبطة */
-        <div className="space-y-2">
+      {/* ─── زون أ — بانر المادة/المصدر: سطر واحد صغير (مش كارت كبير) ─── */}
+      {(sourceMaterial || link) && (
+        <div className="flex flex-wrap items-center gap-1.5 bg-paper border border-rule px-3 py-1.5 rounded-[var(--r-sm)] text-[11.5px]">
           {sourceMaterial && (
-            <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
-              <span className="tag tag-quiet inline-flex items-center gap-1.5 min-w-0">
-                <span aria-hidden>📄</span>
-                <span className="truncate max-w-[14rem]">
-                  مبني على مادتك: {sourceMaterial.fileName} ({sourceMaterial.pageCount}{" "}
-                  {sourceMaterial.kind === "pptx" ? "شريحة" : sourceMaterial.kind === "docx" ? "فقرة" : "صفحة"})
-                </span>
+            <span className="inline-flex items-center gap-1.5 min-w-0" title={sourceMaterial.fileName}>
+              <span aria-hidden>📄</span>
+              <span className="truncate max-w-[16rem] font-bold text-ink">
+                {sourceMaterial.fileName} ({sourceMaterial.pageCount}{" "}
+                {sourceMaterial.kind === "pptx" ? "شريحة" : sourceMaterial.kind === "docx" ? "فقرة" : "صفحة"})
               </span>
-              {sourceMaterial.unread.length > 0 && (
-                <span className="tag tag-quiet" title="صفحات PDF ممسوحة ضوئيًا ومتقراتش">
-                  صفحات متقراتش: {sourceMaterial.unread.join("، ")}
-                </span>
-              )}
-              <div className="flex items-center gap-1.5 ms-auto">
+            </span>
+          )}
+          {sourceMaterial && sourceMaterial.unread.length > 0 && (
+            <span className="tag tag-quiet" title="صفحات PDF ممسوحة ضوئيًا ومتقراتش">
+              صفحات متقراتش: {sourceMaterial.unread.join("، ")}
+            </span>
+          )}
+          {link && (
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <span aria-hidden>🎙️</span>
+              <span className="truncate max-w-[14rem] font-bold text-ink">{link.lectureTitle}</span>
+            </span>
+          )}
+          {materialStale && (
+            <span className="text-ink" title="أعد التوليد عشان يلتزم بالنسخة الجديدة">
+              ⚠️ الشرح من نسخة قديمة من المادة
+            </span>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 ms-auto">
+            {sourceMaterial && (
+              <>
                 <button
                   onClick={() => void generateCited(true)}
                   disabled={loading || materialBusy}
-                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                  className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
                 >
                   أعد التوليد من المادة
                 </button>
                 <button
                   onClick={() => void removeSourceMaterial()}
                   disabled={loading || materialBusy}
-                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                  className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
                 >
                   أزل المادة
                 </button>
-              </div>
-            </div>
-          )}
-          {materialStale && (
-            <div className="flex flex-wrap items-center gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--redpen)_35%,transparent)] bg-[color-mix(in_srgb,var(--redpen)_6%,transparent)] px-3 py-2">
-              <span className="text-[11.5px] text-ink">⚠️ الشرح الحالي من نسخة قديمة من المادة — أعد التوليد عشان يلتزم بالنسخة الجديدة.</span>
-              <button
-                onClick={() => void generateCited(true)}
-                disabled={loading || materialBusy}
-                className="btn btn-quiet text-[11px] px-2.5 py-1 ms-auto shrink-0"
-              >
-                أعد التوليد
-              </button>
-            </div>
-          )}
-          {sourceMaterial && (
-            <UnitSlideExplorer
-              dayId={dayId}
-              material={sourceMaterial}
-              mode={(isExplanationMode(activeMode) ? activeMode : "general") as ExplanationMode}
-              onModeChange={(m) => void handleModeClick(m)}
-              initialStatuses={unitStatuses}
-              reloadNonce={langNonce}
-              fileId={materialFileId}
-            />
-          )}
-          {link && (
-            <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
-              <span className="tag tag-quiet inline-flex items-center gap-1.5 min-w-0">
-                <span aria-hidden>🎙️</span>
-                <span className="truncate max-w-[14rem]">مبني على: {link.lectureTitle}</span>
-              </span>
-              <div className="flex items-center gap-1.5 ms-auto">
+              </>
+            )}
+            {link && (
+              <>
                 <button
                   onClick={() => setLinkModalOpen(true)}
                   disabled={loading || linkBusy}
-                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                  className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
                 >
                   غيّر المحاضرة
                 </button>
                 <button
                   onClick={() => void handleUnlink()}
                   disabled={loading || linkBusy}
-                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                  className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
                 >
                   افصل
                 </button>
-              </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ─── زون 1 — شريط خيارات واحد مطوي («خيارات العرض ▾»): وضع الشرح + اللغة +
+          الطريقة + تغيير مصدر الشرح — صف واحد صغير بدل 5 صفوف دايمًا ظاهرة.
+          🚪 الجيت مفتوح ⇒ مخفي عشان ما تتعدّيش البوابة. ─── */}
+      {!showSourceGate && (
+        <div className="rounded-[var(--r-sm)] border border-rule bg-paper">
+          <button
+            onClick={() => setOptionsOpen((v) => !v)}
+            aria-expanded={optionsOpen}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[11.5px] font-bold text-ink"
+          >
+            <span>⚙️ خيارات العرض</span>
+            <span aria-hidden className="text-ink-soft">{optionsOpen ? "▴" : "▾"}</span>
+          </button>
+          {optionsOpen && (
+            <div className="px-3 pb-3 pt-2.5 border-t border-rule space-y-2.5">
+              {explanationModeControls}
+              {/* الطريقة (الأوضاع الأربعة) — في مسار غير المربوط/المادة بس */}
+              {!hasCitedSource && (
+                <div className="flex items-center gap-1.5">
+                  {/* التاب المفتوح بيتعلّم بالحبر: bg-ink — الأصفر مش لون "المختار" */}
+                  <div className="flex items-center gap-1 bg-paper-2 border border-rule p-1 rounded-[var(--r-sm)] flex-1">
+                    {tabs.map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => handleModeClick(tab.id)}
+                        aria-pressed={activeMode === tab.id}
+                        className={`mono flex-1 px-2 py-2 rounded-[6px] transition ${
+                          activeMode === tab.id ? "bg-ink text-paper-2" : "text-ink-soft hover:text-ink hover:bg-paper-3"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => setLinkModalOpen(true)}
+                    disabled={loading}
+                    className="btn btn-quiet text-xs px-3 py-2 shrink-0"
+                    title="اربط المحاضرة بالدرس"
+                  >
+                    🔗 اربط بمحاضرة
+                  </button>
+                </div>
+              )}
             </div>
           )}
-          {explanationModeControls}
         </div>
-      ) : (
-        <>
-        {/* 🎚️ طريقة الشرح (P2) — شرح عام / تلخيصي / تفصيلي: نفس المحرك اللي بيستدعيه الـ Tutor.
-            🚪 والجيت مفتوح ⇒ بنخفي أدوات الأوضاع عشان ما تتعدّيش البوابة. */}
-        {!showSourceGate && (
-        <>
-        {explanationModeControls}
-        {/* التاب المفتوح بيتعلّم بالحبر: bg-ink — الأصفر مش لون "المختار" */}
-        <div className="flex items-center gap-1.5 mt-2">
-          <div className="flex items-center gap-1 bg-paper border border-rule p-1 rounded-[var(--r-sm)] flex-1">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => handleModeClick(tab.id)}
-                aria-pressed={activeMode === tab.id}
-                className={`mono flex-1 px-2 py-2 rounded-[6px] transition ${
-                  activeMode === tab.id ? "bg-ink text-paper-2" : "text-ink-soft hover:text-ink hover:bg-paper-3"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          <button
-            onClick={() => setLinkModalOpen(true)}
-            disabled={loading}
-            className="btn btn-quiet text-xs px-3 py-2 shrink-0"
-            title="اربط المحاضرة بالدرس"
-          >
-            🔗 اربط بمحاضرة
-          </button>
-        </div>
-        </>
-        )}
-        </>
       )}
 
       <AnimatePresence mode="wait">
@@ -1491,6 +1498,26 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         )}
       </AnimatePresence>
 
+      {/* ─── زون 3 — شريط الشرائح أسفل: اشرح جنب كل شريحة · فهمتها · اشرح الكل · تقدم
+          + لوحة PDF الـ split جنب الشرح (لما ملف المادة يتبقى موجود — fileId). ─── */}
+      {sourceMaterial && (
+        <UnitSlideExplorer
+          dayId={dayId}
+          material={sourceMaterial}
+          mode={(isExplanationMode(activeMode) ? activeMode : "general") as ExplanationMode}
+          onModeChange={(m) => void handleModeClick(m)}
+          initialStatuses={unitStatuses}
+          reloadNonce={langNonce}
+          fileId={materialFileId}
+        />
+      )}
+
+      {/* 🧰 أدوات إضافية — مطوية: خريطة المفاهيم · تحقق الأقسام · الملخصات · المقارنة · مصادر الدرس */}
+      <details className="sheet-card p-5 sm:p-6">
+        <summary className="text-[12.5px] font-bold text-ink cursor-pointer select-none">
+          🧰 أدوات إضافية — خريطة مفاهيم · تحقق سريع · ملخصات · مقارنة · مصادر
+        </summary>
+        <div className="mt-4 space-y-4">
       {/* 🗺️ خريطة المفاهيم (Mind Map) — من الشرح المعروض، بدون AI */}
       <div className="sheet-card p-5 sm:p-6">
         <MindMapView topic={topic} markdown={displayText} />
@@ -1710,6 +1737,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           </ul>
         )}
       </div>
+
+        {/* نهاية الأدوات الإضافية المطوية */}
+        </div>
+      </details>
 
       <LectureLinkModal
         open={linkModalOpen}
