@@ -60,8 +60,11 @@ function clampSize(size: FloatSize, min: FloatSize): FloatSize {
   };
 }
 
-/** قراءة الحالة المحفوظة — best-effort: أي شكل تالف ⇒ الافتراضي. */
-function readFloatState(dayId: string, id: string): FloatingWindowState {
+/** قراءة الحالة المحفوظة — best-effort: أي شكل تالف ⇒ الافتراضي.
+ *  ⚠️ الحجم المحفوظ بيتصلّح ضد الحد الأدنى **بتاع النافذة دي** (مش حد عام):
+ *  حجم قديم أصغر من الأرضية (كان بيسبب انضغاط الـ Tutor وطيران مكان
+ *  الكتابة) بيرجع لحجم صالح عند التحميل. */
+function readFloatState(dayId: string, id: string, min: FloatSize): FloatingWindowState {
   const fallback: FloatingWindowState = { pos: null, size: null, minimized: false, hidden: false };
   if (typeof window === "undefined") return fallback;
   try {
@@ -78,7 +81,7 @@ function readFloatState(dayId: string, id: string): FloatingWindowState {
           : null,
       size:
         parsed.size && typeof parsed.size.w === "number" && typeof parsed.size.h === "number"
-          ? clampSize(parsed.size, { w: 280, h: 200 })
+          ? clampSize(parsed.size, min)
           : null,
       minimized: parsed.minimized === true,
       hidden: parsed.hidden === true,
@@ -143,13 +146,13 @@ export default function FloatingWindow({
   const [z, setZ] = useState(() => ++topFloatZ);
   const [smallViewport, setSmallViewport] = useState(false);
 
-  // ── الاستمرارية: قراءة الحالة المحفوظة لكل درس ──
+  // ── الاستمرارية: قراءة الحالة المحفوظة لكل درس (بتصلّح الحجم الأصغر من الأرضية) ──
   useEffect(() => {
     // مزامنة مع نظام خارجي (localStorage) — نفس نمط LessonProgressPanel المعتمد.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setState(readFloatState(dayId, id));
+    setState(readFloatState(dayId, id, { w: minWidth, h: minHeight }));
     setHydrated(true);
-  }, [dayId, id]);
+  }, [dayId, id, minWidth, minHeight]);
 
   const persist = useCallback(
     (next: FloatingWindowState) => {

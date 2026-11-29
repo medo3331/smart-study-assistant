@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
+import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
 import FloatingWindow from "../FloatingWindow";
@@ -18,22 +19,72 @@ import FloatingWindow from "../FloatingWindow";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة التاب وسلوتة النافذة. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection, tutorPanelShown } = useLessonStudio();
+  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection, tutorPanelShown, studioSourceMaterial, lastUnitNumber } =
+    useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inTab = activeTab === "tutor";
 
+  // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
+  // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
+  const augmentContext = useCallback(
+    (prompt: string, ctx: Record<string, unknown>): Record<string, unknown> => {
+      const material = studioSourceMaterial;
+      if (!material) return ctx;
+      const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
+      if (!unitNumber) return ctx;
+      const unit = material.units.find((u) => u.number === unitNumber);
+      if (!unit) return ctx;
+      const unitLine = [
+        `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
+        `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
+        "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
+      ].join("\n");
+      return {
+        ...ctx,
+        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", unitLine]
+          .filter(Boolean)
+          .join("\n\n"),
+      };
+    },
+    [studioSourceMaterial]
+  );
+
   // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
+  const tcNow = tutorContext();
+  const unitCount = studioSourceMaterial?.units.length ?? 0;
+  // 📄 «اشرح Slide رقم…» — آخر وحدة فتحها الطالب (أو الأولى) + اللي بعدها.
+  const focusUnit = lastUnitNumber && lastUnitNumber >= 1 && lastUnitNumber <= unitCount ? lastUnitNumber : 1;
+  const unitQuickPrompts =
+    studioSourceMaterial && unitCount > 0
+      ? [
+          {
+            label: `📄 اشرح Slide ${focusUnit}`,
+            prompt: `اشرح slide ${focusUnit} من مادة الدرس`,
+            onClick: () => {},
+          },
+          ...(focusUnit < unitCount
+            ? [
+                {
+                  label: `📄 اشرح Slide ${focusUnit + 1}`,
+                  prompt: `اشرح slide ${focusUnit + 1} من مادة الدرس`,
+                  onClick: () => {},
+                },
+              ]
+            : []),
+        ]
+      : [];
   const quickPrompts = [
+    ...unitQuickPrompts,
     ...EXPLANATION_MODES.map((mode) => ({
       label: EXPLANATION_MODE_LABELS[mode],
-      prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
+      prompt: `اشرح لي درس «${tcNow.lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
       onClick: () => setExplanationMode(mode),
     })),
     // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
     {
       label: "⚖️ قارن مفهومين",
-      prompt: `اقترح أهم مفهومين في درس «${tutorContext().lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
+      prompt: `اقترح أهم مفهومين في درس «${tcNow.lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
       onClick: () => {},
     },
   ];
@@ -58,6 +109,7 @@ export function TutorChatHost() {
         <UnifiedChat
           compact={!inTab}
           quickPrompts={quickPrompts}
+          augmentContext={augmentContext}
           initialContext={{
             language: tc.language === "en" ? "en" : "ar",
             preferences: { language: tc.language === "en" ? "en" : "ar", field: tc.lesson.subject || "study" },
@@ -89,10 +141,12 @@ export default function TutorPanel() {
       icon="✨"
       open
       onVisibleChange={setTutorPanelShown}
-      width={420}
+      /* 📐 مقاس مريح للشات كامل (إصلاح «مكان الكتابة مش بيظهر»): الأرضية
+         العالية بتمنع انضغاط النافذة، ومكان الإدخال ثابت باين دايمًا. */
+      width={440}
       height={640}
-      minWidth={340}
-      minHeight={380}
+      minWidth={360}
+      minHeight={480}
       mobile="desktop-only"
       ariaLabel="مساعد Magic AI — نافذة عائمة"
     >

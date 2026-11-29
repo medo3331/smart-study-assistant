@@ -35,6 +35,8 @@ import {
 import { citedToText } from "@/lib/lesson/cited-derive";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
+import type { UnitStatusMap } from "@/lib/lesson/unit-explanations";
+import UnitSlideExplorer from "../tools/UnitSlideExplorer";
 import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
 import CheckpointCard from "../practice/CheckpointCard";
 import AskSelection from "../tools/AskSelection";
@@ -187,6 +189,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   const [summariesError, setSummariesError] = useState<string | null>(null);
   // 📄 مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
   const [sourceMaterial, setSourceMaterial] = useState<LessonSourceMaterial | null>(null);
+  // 🧩 حالات شرح الوحدات (✅/⚪ + stale لكل وحدة) — من GET (unit_explanations jsonb).
+  const [unitStatuses, setUnitStatuses] = useState<UnitStatusMap | null>(null);
+  // 🌐 عدّاد تغيير لغة الشرح — بيطلّب إعادة شرح الوحدة الحالية force.
+  const [langNonce, setLangNonce] = useState(0);
   const [generatedAt, setGeneratedAt] = useState<string | null>(null);
   const [materialBusy, setMaterialBusy] = useState(false);
   const [materialError, setMaterialError] = useState<string | null>(null);
@@ -435,6 +441,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   const handleLanguageChange = (choice: ExplanationLanguageChoice) => {
     if (choice === explanationLangChoice) return;
     setExplanationLangChoice(choice);
+    setLangNonce((n) => n + 1); // 🧩 إعادة شرح الوحدة الحالية في مستكشف الشرائح force.
     setModeContent({});
     setLinkedModes({});
     if (link) {
@@ -709,6 +716,11 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         // مادة الدرس المرفوعة + أسئلة الأقسام + توقيت آخر توليد (للكشف عن stale).
         if (data.sourceMaterial && typeof data.sourceMaterial === "object") {
           setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+          // 🧩 كتالوج الوحدات للـ Provider — أزرار «اشرح Slide» في الـ Tutor.
+          studio.setStudioSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+        }
+        if (data.unitStatuses && typeof data.unitStatuses === "object") {
+          setUnitStatuses(data.unitStatuses as UnitStatusMap);
         }
         if (Array.isArray(data.checkpoints)) setCheckpoints(data.checkpoints as StoredCheckpoint[]);
         if (typeof data.generatedAt === "string") setGeneratedAt(data.generatedAt);
@@ -721,7 +733,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           setAllVersions(data.explanationVersions as Partial<Record<ExplanationMode, ExplanationVersion[]>>);
         }
         const stored = data.content ?? {};
-        if (data.link || data.sourceMaterial) {
+        if (data.sourceMaterial) {
+          // 🧩 شرح الوحدات لوحدها (lazy per-unit) — مفيش توليد كلي للمادة
+          //    (النداء الواحد الضخم هو اللي كان بيجيب الـ 500/504).
+          // الشرح الكلي القديم لو موجود بيفضل للـ outline/الطباعة بس.
+          if (stored.cited) {
+            setCited(stored.cited);
+            setSummary(typeof stored.summary === "string" ? stored.summary : null);
+          }
+          setActiveMode("general");
+        } else if (data.link) {
           if (stored.cited) {
             setCited(stored.cited);
             setSummary(typeof stored.summary === "string" ? stored.summary : null);
@@ -1062,6 +1083,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                 أعد التوليد
               </button>
             </div>
+          )}
+          {sourceMaterial && (
+            <UnitSlideExplorer
+              dayId={dayId}
+              material={sourceMaterial}
+              mode={(isExplanationMode(activeMode) ? activeMode : "general") as ExplanationMode}
+              onModeChange={(m) => void handleModeClick(m)}
+              initialStatuses={unitStatuses}
+              reloadNonce={langNonce}
+            />
           )}
           {link && (
             <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
