@@ -13,15 +13,17 @@
 //    بيتحسب من السيرفر زي الشات بالظبط.
 
 import { usePathname, useRouter } from "next/navigation";
-import { X, SendHorizontal, MessageCircle } from "lucide-react";
+import { X, SendHorizontal, MessageCircle, Mic } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
 import type { AgentArtifact } from "@/lib/agent/actions";
 
-/* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول ما الفقاعة تفتح
-   من نفس API ترحيب الداشبورد (stats/tasks/nudge) — بدون AI. */
+/* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول تحميل (stats/tasks/nudge)
+   من نفس API ترحيب الداشبورد — بدون AI. بيتجاب من الأول عشان اسم الطالب
+   يكون جاهز للترحيب الصوتي أول ما يفتح الفقاعة. */
 interface QuickStats {
+  name: string | null;
   streak: number;
   level: number;
   openTasks: number;
@@ -71,10 +73,13 @@ function useQuickStats(enabled: boolean): QuickStats | null {
         const res = await fetch("/api/magic/greeting");
         const data = await res.json();
         const g = data?.greeting;
-        if (alive && g?.stats) {
+        if (alive && g) {
+          // الاسم جاي جوه جملة الترحيب («صباح الخير يا فلان! ⚡»)
+          const name = typeof g.greeting === "string" ? (g.greeting.match(/يا ([^!]+)!/)?.[1] ?? null) : null;
           setStats({
-            streak: g.stats.streak ?? 0,
-            level: g.stats.level ?? 1,
+            name,
+            streak: g.stats?.streak ?? 0,
+            level: g.stats?.level ?? 1,
             openTasks: Array.isArray(g.tasks) ? g.tasks.length : 0,
             nudge: typeof g.nudge === "string" ? g.nudge : null,
           });
@@ -98,8 +103,27 @@ const pageHint = (pathname: string): string => {
   if (pathname.startsWith("/exams")) return "محتاج مساعدة في الامتحانات؟";
   if (pathname.startsWith("/notes")) return "مساعدة في نوتاتك؟";
   if (pathname.startsWith("/missions")) return "نرتب مهامك النهارده؟";
+  if (pathname.startsWith("/games")) return "لعبة تقدّمك؟ ولا نذاكر شوية الأول؟ 🎮";
   if (pathname.startsWith("/store")) return "سؤال عن الباقات أو الرصيد؟";
   return "محتاج مساعدة في مذاكرتك؟";
+};
+
+/* 🎙️ التعرف على الصوت — Web Speech API (مجاني، في المتصفح، بدون كلفة سيرفر). */
+interface SpeechResultLike {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((e: SpeechResultLike) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
 };
 
 interface QuickMsg {
@@ -107,6 +131,26 @@ interface QuickMsg {
   content: string;
   creditsUsed?: number;
   artifacts?: AgentArtifact[];
+}
+
+/** موضع الفقاعة القابل للسحب — localStorage عشان تفضل في مكانها. */
+const MAGIC_POS_KEY = "magic-float-pos";
+function loadMagicPos(): { x: number; y: number } | null {
+  try {
+    const raw = window.localStorage.getItem(MAGIC_POS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as { x: number; y: number };
+    return Number.isFinite(p.x) && Number.isFinite(p.y) ? p : null;
+  } catch {
+    return null;
+  }
+}
+/** تثبيت الموضع جوه حدود الشاشة (الفقاعة 56px + هامش). */
+function clampMagicPos(x: number, y: number): { x: number; y: number } {
+  const m = 8;
+  const maxX = Math.max(m, window.innerWidth - 64 - m);
+  const maxY = Math.max(m, window.innerHeight - 64 - m);
+  return { x: Math.min(Math.max(m, x), maxX), y: Math.min(Math.max(m, y), maxY) };
 }
 
 export function FloatingAssistant() {
@@ -117,11 +161,26 @@ export function FloatingAssistant() {
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<QuickMsg[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
-  const quickStats = useQuickStats(open);
+  // 🏅 الإحصائيات بتتجاب من التحميل الأول (مش مع الفتح) — عشان اسم الطالب
+  //    يكون جاهز للترحيب الصوتي.
+  const quickStats = useQuickStats(true);
   const proactiveNudges = useProactiveNudges(true);
   const [dismissedNudges, setDismissedNudges] = useState<Set<string>>(new Set());
   const activeNudges = proactiveNudges.filter((n) => !dismissedNudges.has(n.kind));
   const dismissNudge = (kind: string) => setDismissedNudges((s) => new Set(s).add(kind));
+
+  // ── 🖐️ سحب الفقاعة في أي مكان على الشاشة (كل الـ hooks قبل أي early return) ──
+  // الموضع المحفوظ من جلسة سابقة (localStorage) بيبدأ بيه على طول.
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(() =>
+    typeof window === "undefined" ? null : loadMagicPos()
+  );
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  // ── 🔊 الترحيب الصوتي — مرة واحدة في الجلسة، أول فتح (بعد تفاعل المستخدم
+  //     فالمتصفح بيسمح بالصوت). TTS من المتصفح — صفر كلفة.
+  const welcomedRef = useRef(false);
+  // ── 🎙️ الإدخال الصوتي — Web Speech API (مجاني) ──
+  const [listening, setListening] = useState(false);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
 
   if (pathname === "/chat") return null;
 
@@ -159,8 +218,94 @@ export function FloatingAssistant() {
     }
   }
 
+  const handleDragStart = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const base = pos ?? { x: rect.left, y: rect.top };
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: base.x, origY: base.y, moved: false };
+  };
+  const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.moved && Math.abs(dx) < 6 && Math.abs(dy) < 6) return; // كليك مش سحب
+    d.moved = true;
+    setPos(clampMagicPos(d.origX + dx, d.origY + dy));
+  };
+  const handleDragEnd = () => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d) return;
+    if (d.moved) {
+      setPos((p) => {
+        if (p) {
+          try { window.localStorage.setItem(MAGIC_POS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
+        }
+        return p;
+      });
+      return;
+    }
+    // مش سحب ⇒ كليك عادي: فتح/قفل + الترحيب الصوتي أول مرة.
+    setOpen((v) => {
+      if (!v) speakWelcome();
+      return !v;
+    });
+  };
+
+  // ── 🔊 الترحيب الصوتي — مرة واحدة في الجلسة، أول فتح (بعد تفاعل المستخدم
+  //     فالمتصفح بيسمح بالصوت). TTS من المتصفح — صفر كلفة.
+  const speakWelcome = () => {
+    if (welcomedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    welcomedRef.current = true;
+    try {
+      const name = quickStats?.name;
+      const u = new SpeechSynthesisUtterance(
+        `أهلاً بيك${name ? ` يا ${name}` : ""}! أنا مساعدك الشخصي Magic. هتحب أساعدك إزاي النهاردة؟`
+      );
+      u.lang = "ar-EG";
+      u.rate = 1;
+      window.speechSynthesis.speak(u);
+    } catch {
+      // الصوت اختياري — فشله ما يوقفش الفقاعة
+    }
+  };
+
+  // ── 🎙️ الإدخال الصوتي — Web Speech API (مجاني) ──
+  const speechSupported = typeof window !== "undefined" && Boolean((window as SpeechWindow).SpeechRecognition || (window as SpeechWindow).webkitSpeechRecognition);
+  const toggleListening = () => {
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as SpeechWindow;
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    try {
+      const rec = new Ctor();
+      rec.lang = "ar-EG";
+      rec.interimResults = false;
+      rec.onresult = (e) => {
+        const transcript = e.results?.[0]?.[0]?.transcript ?? "";
+        if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      };
+      rec.onend = () => setListening(false);
+      rec.onerror = () => setListening(false);
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
+  };
+
   return (
-    <div className="fixed start-4 bottom-4 z-40 sm:start-6" dir="rtl">
+    <div
+      dir="rtl"
+      className={pos ? "fixed z-40" : "fixed start-4 bottom-4 z-40 sm:start-6"}
+      style={pos ? { left: pos.x, top: pos.y } : undefined}
+    >
       {open && (
         <section
           className="sheet-card card-lift mb-3 flex w-[min(92vw,340px)] flex-col overflow-hidden rounded-2xl border border-rule bg-paper shadow-xl"
@@ -268,10 +413,20 @@ export function FloatingAssistant() {
                   void send();
                 }
               }}
-              placeholder="اكتب سؤالك السريع..."
+              placeholder={listening ? "بيقول... اتكلم 🎙️" : "اكتب سؤالك السريع..."}
               className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-3 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
               aria-label="سؤال سريع لماجيك"
             />
+            {speechSupported && (
+              <button
+                type="button"
+                onClick={toggleListening}
+                className={`grid h-8 w-8 shrink-0 place-items-center rounded-full border transition ${listening ? "border-transparent bg-rose-500 text-white animate-pulse" : "border-rule bg-paper text-ink-soft hover:text-ink"}`}
+                aria-label={listening ? "إيقاف التسجيل" : "اتكلم لماجيك"}
+              >
+                <Mic size={14} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void send()}
@@ -325,12 +480,15 @@ export function FloatingAssistant() {
         </div>
       )}
 
-      {/* الزر العائم — شخصية Magic نفسها */}
+      {/* الزر العائم — شخصية Magic نفسها (قابلة للسحب في أي مكان) */}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="relative grid h-14 w-14 place-items-center rounded-full bg-paper shadow-[0_8px_26px_rgba(124,58,237,0.45)] ring-2 ring-[#7C3AED]/40 transition hover:scale-105 motion-safe:animate-[pulse_4s_ease-in-out_infinite]"
-        aria-label="افتح ماجيك — المساعد السريع"
+        onPointerDown={handleDragStart}
+        onPointerMove={handleDragMove}
+        onPointerUp={handleDragEnd}
+        onPointerCancel={handleDragEnd}
+        className={`relative grid h-14 w-14 place-items-center rounded-full bg-paper shadow-[0_8px_26px_rgba(124,58,237,0.45)] ring-2 ring-[#7C3AED]/40 transition hover:scale-105 motion-safe:animate-[pulse_4s_ease-in-out_infinite] cursor-grab touch-none active:cursor-grabbing`}
+        aria-label="افتح ماجيك — المساعد السريع (اسحبه في أي مكان)"
         aria-expanded={open}
       >
         <MagicAvatar state={open ? "speaking" : "idle"} size="md" />
