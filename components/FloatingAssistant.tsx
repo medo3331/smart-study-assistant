@@ -174,7 +174,10 @@ export function FloatingAssistant() {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(() =>
     typeof window === "undefined" ? null : loadMagicPos()
   );
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean; cur: { x: number; y: number } } | null>(null);
+  // 🪶 أثناء السحب بنحدّث الـ DOM مباشرة (ref) من غير re-render — الـ setState
+  //    على كل حركة موس كان بيرسم المكون كله كل بكسل وبيخلي الحركة تقيلة.
+  const rootRef = useRef<HTMLDivElement>(null);
   // ── 🔊 الترحيب الصوتي — مرة واحدة في الجلسة، أول فتح (بعد تفاعل المستخدم
   //     فالمتصفح بيسمح بالصوت). TTS من السيرفر مع بديل المتصفح.
   const welcomedRef = useRef(false);
@@ -184,6 +187,8 @@ export function FloatingAssistant() {
   const [transcribing, setTranscribing] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const mediaRef = useRef<{ recorder: MediaRecorder; chunks: Blob[] } | null>(null);
+  // 🎙️ رسالة واضحة لما المايك يفشل — بدل الصمت اللي يخلي المستخدم يفتكره مكسور.
+  const [micNote, setMicNote] = useState<string | null>(null);
 
   if (pathname === "/chat") return null;
 
@@ -225,7 +230,7 @@ export function FloatingAssistant() {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const rect = e.currentTarget.getBoundingClientRect();
     const base = pos ?? { x: rect.left, y: rect.top };
-    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: base.x, origY: base.y, moved: false };
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: base.x, origY: base.y, moved: false, cur: base };
   };
   const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const d = dragRef.current;
@@ -234,19 +239,22 @@ export function FloatingAssistant() {
     const dy = e.clientY - d.startY;
     if (!d.moved && Math.abs(dx) < 6 && Math.abs(dy) < 6) return; // كليك مش سحب
     d.moved = true;
-    setPos(clampMagicPos(d.origX + dx, d.origY + dy));
+    d.cur = clampMagicPos(d.origX + dx, d.origY + dy);
+    // 🪶 تحديث مباشر — صفر re-render أثناء السحب
+    const el = rootRef.current;
+    if (el) {
+      el.style.left = `${d.cur.x}px`;
+      el.style.top = `${d.cur.y}px`;
+    }
   };
   const handleDragEnd = () => {
     const d = dragRef.current;
     dragRef.current = null;
     if (!d) return;
     if (d.moved) {
-      setPos((p) => {
-        if (p) {
-          try { window.localStorage.setItem(MAGIC_POS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
-        }
-        return p;
-      });
+      // الالتزام النهائي بموضع واحد + حفظه — مرة واحدة مش كل حركة
+      setPos(d.cur);
+      try { window.localStorage.setItem(MAGIC_POS_KEY, JSON.stringify(d.cur)); } catch { /* ignore */ }
       return;
     }
     // مش سحب ⇒ كليك عادي: فتح/قفل + الترحيب الصوتي أول مرة.
@@ -328,14 +336,23 @@ export function FloatingAssistant() {
     setTranscribing(true);
     try {
       const blob = new Blob(media.chunks, { type: media.recorder.mimeType || "audio/webm" });
-      if (blob.size < 1000) return; // تسجيل فاضي/قصر أوي
+      if (blob.size < 1000) {
+        setMicNote("التسجيل كان قصير أوي — دوس على المايك وقول سؤالك وبعدها دوس تاني.");
+        return; // تسجيل فاضي/قصر أوي
+      }
       const form = new FormData();
       form.append("audio", new File([blob], "speech.webm", { type: blob.type || "audio/webm" }));
       const res = await fetch("/api/voice/transcribe", { method: "POST", body: form });
       const data = await res.json().catch(() => null);
       const text = typeof data?.text === "string" ? data.text.trim() : "";
-      if (text) await send(text); // 🗣️ اتكلم ← اتبعت على طول (سريع)
+      if (text) {
+        setMicNote(null);
+        await send(text); // 🗣️ اتكلم ← اتبعت على طول (سريع)
+      } else {
+        setMicNote("معرفتش أفهم التسجيل — قرّب المايك واتكلم أوضح، أو اكتب سؤالك.");
+      }
     } catch {
+      setMicNote("حصلت مشكلة في إرسال التسجيل — جرب تاني أو اكتب سؤالك.");
       // فشل الفهم — نسيب الطالب يكتب عادي
     } finally {
       setTranscribing(false);
@@ -350,10 +367,17 @@ export function FloatingAssistant() {
       return;
     }
     stopWelcomeAudio(); // إيقاف الترحيب لو لسه شغال — المايك له الأولوية
+    if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+      // المايك محتاج اتصال آمن (https أو localhost) — غير كده المتصفح بيرفضه صامت
+      setMicNote("المايك بيشتغل بس على اتصال آمن (https) — افتح الموقع بـ https أو على localhost.");
+      startBrowserRecognition();
+      return;
+    }
     if (mediaSupported) {
       navigator.mediaDevices
         .getUserMedia({ audio: true })
         .then((stream) => {
+          setMicNote(null);
           const recorder = new MediaRecorder(stream);
           const chunks: Blob[] = [];
           recorder.ondataavailable = (e) => {
@@ -364,7 +388,8 @@ export function FloatingAssistant() {
           setListening(true);
         })
         .catch(() => {
-          // رفض إذن المايك — نرجع للتعرف المدمج
+          // رفض إذن المايك — نوضح السبب ونرجع للتعرف المدمج
+          setMicNote("اتصال المايك متمنع — اسمح للمايك من أيقونة القفل 🔒 جنب رابط الموقع وبعدها جرب تاني.");
           startBrowserRecognition();
         });
       return;
@@ -375,7 +400,10 @@ export function FloatingAssistant() {
   const startBrowserRecognition = () => {
     const w = window as SpeechWindow;
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Ctor) return;
+    if (!Ctor) {
+      setMicNote("متصفحك مش بيدعم التعرف الصوتي المدمج — الأفضل كروم أو إيدج، أو اكتب سؤالك.");
+      return;
+    }
     try {
       const rec = new Ctor();
       rec.lang = "ar-EG";
@@ -388,7 +416,10 @@ export function FloatingAssistant() {
         }
       };
       rec.onend = () => setListening(false);
-      rec.onerror = () => setListening(false);
+      rec.onerror = () => {
+        setListening(false);
+        setMicNote("التعرف الصوتي المدمج فشل — جرّب تاني أو اكتب سؤالك.");
+      };
       recRef.current = rec;
       rec.start();
       setListening(true);
@@ -399,6 +430,7 @@ export function FloatingAssistant() {
 
   return (
     <div
+      ref={rootRef}
       dir="rtl"
       className={pos ? "fixed z-40" : "fixed start-4 bottom-4 z-40 sm:start-6"}
       style={pos ? { left: pos.x, top: pos.y } : undefined}
@@ -514,7 +546,7 @@ export function FloatingAssistant() {
               className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-3 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
               aria-label="سؤال سريع لماجيك"
             />
-            {speechSupported && (
+            {(mediaSupported || speechSupported) && (
               <button
                 type="button"
                 onClick={toggleListening}
@@ -535,6 +567,13 @@ export function FloatingAssistant() {
               <SendHorizontal size={14} />
             </button>
           </div>
+
+          {/* 🎙️ ملاحظة المايك — سبب واضح بدل فشل صامت */}
+          {micNote && (
+            <p className="border-t border-rule bg-rose-50 px-3 py-1.5 text-[10px] font-bold leading-relaxed text-rose-700">
+              {micNote}
+            </p>
+          )}
 
           {/* التحويل للشات الكامل */}
           <button

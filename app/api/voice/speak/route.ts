@@ -14,7 +14,7 @@ import { cleanTextForSpeech } from "@/lib/voice/clean";
 //    يشغّلهم بالترتيب (JSON {segments} بدل ملف صوتي واحد).
 
 export async function POST(req: Request) {
-  const { user, response: authError } = await requireUser("message");
+  const { response: authError } = await requireUser("message");
   if (authError) return authError;
 
   let body: { text?: unknown } = {};
@@ -117,6 +117,40 @@ function chunkForOrpheus(text: string): string[] {
   return chunks.slice(0, GROQ_TTS_MAX_CHUNKS);
 }
 
+/**
+ * 🎧 دمج مقاطع WAV بنفس الفورمات (نفس الموديل والصوت ⇒ نفس sample rate)
+ *    في ملف واحد سلس — التشغيل المتسلسل لمقاطع منفصلة كان بيحشر فجوات
+ *    تحميل بين كل مقطع = صوت متقطع «متكسر».
+ * بنمسك أول ملف كأساس للهيدر، نلزق كل بيانات الـ data ورا بعض، ونظبط المقاسات.
+ */
+export function mergeWavSegments(base64Wavs: string[]): string[] {
+  if (base64Wavs.length <= 1) return base64Wavs;
+  const bufs = base64Wavs.map((b) => Buffer.from(b, "base64"));
+  const findDataChunk = (buf: Buffer): { offset: number; size: number } | null => {
+    let off = 12; // RIFF....WAVE
+    while (off + 8 <= buf.length) {
+      const id = buf.toString("ascii", off, off + 4);
+      const size = buf.readUInt32LE(off + 4);
+      if (id === "data") return { offset: off + 8, size };
+      off += 8 + size + (size % 2);
+    }
+    return null;
+  };
+  const first = bufs[0];
+  const d0 = findDataChunk(first);
+  if (!d0) return base64Wavs; // فورمات غير متوقع — نسيب المقاطع زي ما هي
+  const parts: Buffer[] = [];
+  for (const buf of bufs) {
+    const d = findDataChunk(buf);
+    if (d && d.size > 0) parts.push(buf.subarray(d.offset, d.offset + d.size));
+  }
+  const dataSize = parts.reduce((n, p) => n + p.length, 0);
+  const header = Buffer.from(first.subarray(0, d0.offset));
+  header.writeUInt32LE(d0.offset + dataSize - 8, 4); // RIFF chunk size = (حجم الملف − 8)
+  header.writeUInt32LE(dataSize, d0.offset - 4); // مقاس الـ data chunk الفعلي
+  return [Buffer.concat([header, ...parts]).toString("base64")];
+}
+
 async function speakWithGroq(text: string): Promise<Response> {
   const key = process.env.GROQ_API_KEY;
   if (!key) {
@@ -150,8 +184,10 @@ async function speakWithGroq(text: string): Promise<Response> {
         return buf.toString("base64");
       })
     );
+    // 🎧 ملف واحد سلس بدل مقاطع متفرقة بفجوات = بدون تقطيع
+    const segments = mergeWavSegments(results);
     return NextResponse.json(
-      { ok: true, segments: results, format: "wav" },
+      { ok: true, segments, format: "wav" },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e) {
