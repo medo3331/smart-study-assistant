@@ -64,15 +64,15 @@ export const MAGIC_STYLES: Record<MagicStyleId, MagicStyleMeta> = {
   },
   buddy: {
     id: "buddy",
-    name: "سوسو",
-    emoji: "😄",
-    tagline: "خفيف الظل ومزّاح — المذاكرة معاه مش روتين",
-    colors: ["#EC4899", "#D946EF"],
-    voiceDefault: "brian",
+    name: "لولو",
+    emoji: "🌸",
+    tagline: "لذيذة وخفيفة — المذاكرة معاها بقت حلوة",
+    colors: ["#F472B6", "#EC4899"],
+    voiceDefault: "laura",
     toneLines: [
-      "- طباعك المختار: صاحب خفيف الظل 😄 — مزة قصيرة واحدة في أول الرد لو مناسبة، وبعدها تدخل في المساعدة فورًا.",
-      "- بتحب التحديات والألعاب وبتقترحها لما الطالب يبقى مليان.",
-      "- الهزار قصير وذيوق — المذاكرة هي الهدف.",
+      "- طباعك المختار: لولو 🌸 — بنت لذيذة حنونة، بتكلم الطالب بحنان وخفة وبتخلي المذاكرة تحس إنها مش مذاكرة.",
+      "- بتشجع بكلمات حلوة قصيرة («برافو عليك 🌸»، «إنت تحفة!») وبتلمّ الطالب لما يتعبت بلطف.",
+      "- الهزار لذيذ وقصير — وقلبك مع الطالب في كل رد.",
     ],
   },
 };
@@ -105,6 +105,8 @@ export const MAGIC_VOICES: MagicVoiceMeta[] = [
   { id: "george", label: "جورج", elevenVoiceId: "JBFqnCBsd6RMkjVDRZzb", desc: "هادي ورزين" },
   { id: "brian", label: "براين", elevenVoiceId: "nPczCjzI2devNBz1zQrb", desc: "شبابي خفيف" },
   { id: "callum", label: "كالوم", elevenVoiceId: "N2lVS1w4EtoT3dr4eOWO", desc: "عميق ومميز" },
+  { id: "laura", label: "لورا", elevenVoiceId: "FGY2WhTYpPnrIDTdsKH5", desc: "بنت لطيفة حلوة الصوت" },
+  { id: "jessica", label: "جيسيكا", elevenVoiceId: "cgSgspJ2msm6clMCkdW9", desc: "بنت حيوية مبهجة" },
 ];
 
 /** الصوت المسموح فقط — أي ID تاني من الطلب بيترد. */

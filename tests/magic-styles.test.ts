@@ -36,7 +36,7 @@ describe("magic-styles (طباع ماجيك)", () => {
   it("بلوك النبرة: الافتراضي فاضي، والباقي فيه سطور الطباع", () => {
     expect(buildStyleDirective("magic")).toBe("");
     expect(buildStyleDirective("prof")).toContain("أستاذ هادي");
-    expect(buildStyleDirective("buddy")).toContain("خفيف الظل");
+    expect(buildStyleDirective("buddy")).toContain("لولو");
   });
 
   it("صوت الطباع الافتراضي دايمًا ID صالح من القائمة", () => {
