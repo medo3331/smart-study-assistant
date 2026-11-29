@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
+import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
-import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
+import { resolveUsageRequestContext, type AiUsageContext } from "@/lib/ai/usage-context";
 import {
   buildCitedMessages,
   CITED_MODE_HINTS,
@@ -53,18 +53,24 @@ import type { SavedLessonVideo } from "@/lib/lesson/video-server";
 import {
   buildSourceMaterial,
   readSourceMaterial,
+  type SourceMaterialUnit,
 } from "@/lib/lesson/source-material";
 import {
   attachSingleUnitLabel,
   buildUnitMessages,
+  buildUnitTextMessages,
+  firstLinesSummary,
   isUnitEntryStale,
+  isUnitExplanationStyle,
   previousUnitSummaryLine,
   readUnitExplanations,
+  unitCitedCorrectionMessage,
   unitEntry,
   unitStatusesForClient,
   unitToSegment,
   withUnitExplanation,
   type StoredUnitExplanation,
+  type UnitExplanationStyle,
 } from "@/lib/lesson/unit-explanations";
 import {
   parseCheckpoints,
@@ -613,6 +619,10 @@ type LessonContentBody = {
   fileName?: unknown;
   /** شرح وحدة واحدة (action: "explain_unit") — رقم الوحدة 1-based. */
   unitNumber?: unknown;
+  /** أسلوب شرح الوحدة (explain_unit) — plain الافتراضي. */
+  style?: unknown;
+  /** «عربي + EN» لشرح الوحدة (explain_unit) — "bilingual" لتفعيلها. */
+  langOverride?: unknown;
   /* Checkpoints */
   checkpointId?: unknown;
   chosenIndex?: unknown;
@@ -650,20 +660,67 @@ function providerErrorResponse(error: AiProviderError) {
   );
 }
 
-/** رد Citations مرفوضة لشرح وحدة — نص الرسالة على مستوى الوحدة (مش الدرس). */
-function unitCitedInvalidResponse(reason: string | null) {
-  return NextResponse.json(
-    {
-      error: {
-        message:
-          reason === "BAD_HONESTY"
-            ? "الرد جه بأكثر من ثلث المراجع مش متطابقة مع نص الوحدة. جرّب تاني."
-            : "الرد جه بدون مراجع صالحة من نص الوحدة. جرّب تاني.",
-        code: "CITED_INVALID",
+/** نوع نداء الـ AI لشرح الوحدة — للـ helper (بدون تكرار التوقيع). */
+type UnitChatCompletion = Awaited<ReturnType<typeof aiRouter.completeChat>>;
+
+/**
+ * توليد شرح وحدة واحدة مع تسامح مدمج (فشل التحقق مش نهاية الدنيا):
+ *   1) محاولة cited — لو `parseCitedExplanation` رفض الرد ⇒ إعادة محاولة **واحدة**
+ *      بنفس الرسائل + رسالة تصحيحية (الالتزام بالاقتباس الحرفي من نص الوحدة).
+ *   2) فشلت المحاولة التانية ⇒ **fallback نصي** بدل خطأ 502: نفس البرومبت بدون
+ *      قيد الـ citations (`kind: "text"` + `fallback: true`) — العرض بيدعمه بالفعل.
+ * أخطاء المزوّد (429/5xx) بترمي `AiProviderError` — الكالر بيردّها providerErrorResponse.
+ */
+async function generateUnitEntry(params: {
+  messages: AiChatMessage[];
+  fallbackMessages: AiChatMessage[];
+  unit: SourceMaterialUnit;
+  usage: AiUsageContext;
+}): Promise<{ entry: StoredUnitExplanation; completion: UnitChatCompletion }> {
+  const { messages, fallbackMessages, unit, usage } = params;
+  let completion = await aiRouter.completeChat("chat", { messages, temperature: 0.3, maxTokens: 1600, usage });
+  let parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
+  if (!parsed.ok) {
+    console.warn("lesson-content: unit cited rejected:", parsed.reason, "— إعادة محاولة واحدة برسالة تصحيحية.");
+    const retry = await aiRouter.completeChat("chat", {
+      messages: [...messages, { role: "assistant", content: completion.content ?? "" }, { role: "user", content: unitCitedCorrectionMessage(parsed.reason) }],
+      temperature: 0.3,
+      maxTokens: 1600,
+      usage,
+    });
+    parsed = parseCitedExplanation(retry.content ?? "", [unitToSegment(unit)]);
+    if (parsed.ok) completion = retry;
+  }
+  if (parsed.ok) {
+    const finalCited = attachSingleUnitLabel(parsed.cited, unit);
+    return {
+      entry: {
+        kind: "cited",
+        cited: finalCited,
+        text: null,
+        summaryLine: parsed.summary?.slice(0, 400) ?? "",
+        generatedAt: new Date().toISOString(),
+        model: completion.model ?? null,
       },
+      completion,
+    };
+  }
+  // فشل التحقق مرتين ⇒ fallback نصي — وحدة صغيرة/جدول/معادلات ما تكسّرش الشاشة.
+  console.warn("lesson-content: unit cited rejected مرة تانية — fallback نصي:", parsed.reason);
+  const textCompletion = await aiRouter.completeChat("chat", { messages: fallbackMessages, temperature: 0.3, maxTokens: 1600, usage });
+  const text = (textCompletion.content ?? "").trim();
+  return {
+    entry: {
+      kind: "text",
+      cited: null,
+      text,
+      summaryLine: firstLinesSummary(text),
+      generatedAt: new Date().toISOString(),
+      model: textCompletion.model ?? null,
+      fallback: true,
     },
-    { status: 502 }
-  );
+    completion: textCompletion,
+  };
 }
 
 export async function GET(req: Request) {
@@ -1057,6 +1114,8 @@ export async function POST(req: Request) {
             .map((page) => ({ number: page.number, text: page.text })),
           unread: doc.unread,
           uploadedAt,
+          // 📄 معرّف الملف الأصلي — عارض المحاضرة بيطلع بيه رابط قراءة موقّع (#page=N).
+          fileId,
         });
       } else {
         return badRequest("ارفع ملف PDF نصي أو الصق نص المادة.", "NO_SOURCE");
@@ -1143,16 +1202,20 @@ export async function POST(req: Request) {
         return badRequest(`الوحدة رقم ${unitNumber} مش موجودة في المادة (${material.units.length} وحدة).`, "BAD_UNIT");
       }
       const unitMode: ExplanationMode = isExplanationMode(body.mode) ? body.mode : "general";
+      // أسلوب الشرح + «عربي + EN» — اختيارات المستكشف (مالهاش علاقة بـ explanation_lang/CHECK).
+      const unitStyle: UnitExplanationStyle = isUnitExplanationStyle(body.style) ? body.style : "plain";
+      const unitBilingual = body.langOverride === "bilingual";
       const forceUnit = body.force === true;
       const store = readUnitExplanations(row?.unit_explanations);
-      const existing = unitEntry(store, unitNumber, unitMode);
+      // المفتاح مركّب (mode__style__langSuffix مع حذف الافتراضي — موثَّق في unit-explanations).
+      const existing = unitEntry(store, unitNumber, unitMode, unitStyle, unitBilingual);
       const stale = existing ? isUnitEntryStale(existing, material.uploadedAt) : false;
 
       // وضع التلخيصي: derivation نصي من الشرح العام للوحدة (بدون AI لو متخزَّن).
       if (unitMode === "summary") {
-        const baseEntry = unitEntry(store, unitNumber, "general");
+        const baseEntry = unitEntry(store, unitNumber, "general", unitStyle, unitBilingual);
         if (baseEntry && !isUnitEntryStale(baseEntry, material.uploadedAt)) {
-          const text = deriveSummaryFromCited(baseEntry.cited!);
+          const text = baseEntry.cited ? deriveSummaryFromCited(baseEntry.cited) : baseEntry.text ?? "";
           if (text.trim()) {
             return NextResponse.json({
               ok: true,
@@ -1160,6 +1223,7 @@ export async function POST(req: Request) {
               mode: unitMode,
               kind: "text",
               text,
+              fallback: baseEntry.fallback === true,
               cached: !forceUnit,
               stale,
               saved: true,
@@ -1168,71 +1232,62 @@ export async function POST(req: Request) {
         }
         // مفيش عام متخزَّن (أو قديم) — نولّده الأول (نداء صغير واحد) ونشتق منه.
         const prevSummary = previousUnitSummaryLine(store, unitNumber);
-          let completion;
-          try {
-            completion = await aiRouter.completeChat("chat", {
-              messages: buildUnitMessages({
-                topic,
-                subject: subjectName,
-                material,
-                unit,
-                mode: "general",
-                prevSummaryLine: prevSummary,
-                languageHint: explanationLanguageInstruction(lang),
-                description,
-              }),
-              temperature: 0.3,
-              maxTokens: 1600,
-              usage,
-            });
-          } catch (error) {
-            if (!(error instanceof AiProviderError)) throw error;
-            return providerErrorResponse(error);
-          }
-          const parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
-          if (!parsed.ok) {
-            console.warn("lesson-content: unit cited rejected:", parsed.reason);
-            return unitCitedInvalidResponse(parsed.reason);
-          }
-          const finalCited = attachSingleUnitLabel(parsed.cited, unit);
-          void recordAiOperation(supabase, {
-            userId: user.id,
-            provider: completion.provider,
-            model: completion.model,
-            taskType: "chat",
-            status: "completed",
-            usage: completion.usage,
-            contentLength: (completion.content ?? "").length,
+        const summaryInput = {
+          topic,
+          subject: subjectName,
+          material,
+          unit,
+          mode: "general" as ExplanationMode,
+          prevSummaryLine: prevSummary,
+          languageHint: explanationLanguageInstruction(lang),
+          description,
+          style: unitStyle,
+          bilingual: unitBilingual,
+        };
+        let result: Awaited<ReturnType<typeof generateUnitEntry>>;
+        try {
+          result = await generateUnitEntry({
+            messages: buildUnitMessages(summaryInput),
+            fallbackMessages: buildUnitTextMessages(summaryInput),
+            unit,
+            usage,
           });
-          const summaryText = deriveSummaryFromCited(finalCited);
-          const entry: StoredUnitExplanation = {
-            kind: "cited",
-            cited: finalCited,
-            text: null,
-            summaryLine: parsed.summary?.slice(0, 400) ?? "",
-            generatedAt: new Date().toISOString(),
-            model: completion.model ?? null,
-          };
-          const nextStore = withUnitExplanation(store, unitNumber, "general", entry);
-          const now = new Date().toISOString();
-          const saved = await supabase
-            .from("lesson_content")
-            .upsert(
-              { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
-              { onConflict: "user_id,day_id" }
-            )
-            .then((r: { error: unknown }) => !r.error)
-            .catch(() => false);
-          return NextResponse.json({
-            ok: true,
-            unit: { number: unit.number, label: unit.label },
-            mode: unitMode,
-            kind: "text",
-            text: summaryText,
-            cached: false,
-            stale: false,
-            saved,
-          });
+        } catch (error) {
+          if (!(error instanceof AiProviderError)) throw error;
+          return providerErrorResponse(error);
+        }
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: result.completion.provider,
+          model: result.completion.model,
+          taskType: "chat",
+          status: "completed",
+          usage: result.completion.usage,
+          contentLength: (result.completion.content ?? "").length,
+        });
+        const nextStore = withUnitExplanation(store, unitNumber, "general", result.entry, unitStyle, unitBilingual);
+        const now = new Date().toISOString();
+        const saved = await supabase
+          .from("lesson_content")
+          .upsert(
+            { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
+            { onConflict: "user_id,day_id" }
+          )
+          .then((r: { error: unknown }) => !r.error)
+          .catch(() => false);
+        // fallback نصي ⇒ نص الوحدة نفسه هو التلخيصي (مفيش cited نشتق منه).
+        const summaryText = result.entry.cited ? deriveSummaryFromCited(result.entry.cited) : result.entry.text ?? "";
+        return NextResponse.json({
+          ok: true,
+          unit: { number: unit.number, label: unit.label },
+          mode: unitMode,
+          kind: "text",
+          text: summaryText,
+          fallback: result.entry.fallback === true,
+          cached: false,
+          stale: false,
+          saved,
+        });
       }
 
       // عام / تفصيلي — توليد cited صغير متحقَّق منه لنص الوحدة نفسها.
@@ -1245,6 +1300,7 @@ export async function POST(req: Request) {
           cited: existing.cited,
           text: existing.text,
           summaryLine: existing.summaryLine,
+          fallback: existing.fallback === true,
           cached: true,
           stale: false,
           saved: true,
@@ -1252,21 +1308,24 @@ export async function POST(req: Request) {
       }
 
       const prevSummary = previousUnitSummaryLine(store, unitNumber);
-      let completion;
+      const unitInput = {
+        topic,
+        subject: subjectName,
+        material,
+        unit,
+        mode: unitMode,
+        prevSummaryLine: prevSummary,
+        languageHint: explanationLanguageInstruction(lang),
+        description,
+        style: unitStyle,
+        bilingual: unitBilingual,
+      };
+      let result: Awaited<ReturnType<typeof generateUnitEntry>>;
       try {
-        completion = await aiRouter.completeChat("chat", {
-          messages: buildUnitMessages({
-            topic,
-            subject: subjectName,
-            material,
-            unit,
-            mode: unitMode,
-            prevSummaryLine: prevSummary,
-            languageHint: explanationLanguageInstruction(lang),
-            description,
-          }),
-          temperature: 0.3,
-          maxTokens: 1600,
+        result = await generateUnitEntry({
+          messages: buildUnitMessages(unitInput),
+          fallbackMessages: buildUnitTextMessages(unitInput),
+          unit,
           usage,
         });
       } catch (error) {
@@ -1274,32 +1333,18 @@ export async function POST(req: Request) {
         return providerErrorResponse(error);
       }
 
-      const parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
-      if (!parsed.ok) {
-        console.warn("lesson-content: unit cited rejected:", parsed.reason);
-        return unitCitedInvalidResponse(parsed.reason);
-      }
-      const finalCited = attachSingleUnitLabel(parsed.cited, unit);
-
       void recordAiOperation(supabase, {
         userId: user.id,
-        provider: completion.provider,
-        model: completion.model,
+        provider: result.completion.provider,
+        model: result.completion.model,
         taskType: "chat",
         status: "completed",
-        usage: completion.usage,
-        contentLength: (completion.content ?? "").length,
+        usage: result.completion.usage,
+        contentLength: (result.completion.content ?? "").length,
       });
 
-      const entry: StoredUnitExplanation = {
-        kind: "cited",
-        cited: finalCited,
-        text: null,
-        summaryLine: parsed.summary?.slice(0, 400) ?? "",
-        generatedAt: new Date().toISOString(),
-        model: completion.model ?? null,
-      };
-      const nextStore = withUnitExplanation(store, unitNumber, unitMode, entry);
+      const entry = result.entry;
+      const nextStore = withUnitExplanation(store, unitNumber, unitMode, entry, unitStyle, unitBilingual);
       const now = new Date().toISOString();
       let saved = false;
       try {
@@ -1317,14 +1362,15 @@ export async function POST(req: Request) {
         ok: true,
         unit: { number: unit.number, label: unit.label },
         mode: unitMode,
-        kind: "cited",
-        cited: finalCited,
-        text: null,
+        kind: entry.kind,
+        cited: entry.cited,
+        text: entry.text,
         summaryLine: entry.summaryLine,
+        fallback: entry.fallback === true,
         cached: false,
         stale: false,
         saved,
-        model: completion.model ?? null,
+        model: entry.model,
         generatedAt: entry.generatedAt,
       });
     }

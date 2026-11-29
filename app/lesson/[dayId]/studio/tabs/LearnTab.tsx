@@ -824,6 +824,14 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     sourceMaterial && generatedAt && new Date(generatedAt).getTime() < new Date(sourceMaterial.uploadedAt).getTime()
   );
 
+  // 📄 ملف المادة لعارض المحاضرة (split view): أولاً المعرّف المخزَّن جوّه source_material،
+  // وإلا مطابقة اسم الملف مع ملفات مساحة العمل — مفيش تطابق ⇒ null (اللوحة تختفي).
+  const materialFileId =
+    sourceMaterial?.fileId ??
+    (sourceMaterial
+      ? (workspaceFiles.find((f) => f.originalName === sourceMaterial.fileName)?.id ?? null)
+      : null);
+
   // 🗺️ P1-4 — تغذية الـ Navigator: الأقسام من الشرح المخزّن (cited أو markdown)
   // + توقيت الفيديو المحاذاة من التفريغ (P3).
   useEffect(() => {
@@ -1092,6 +1100,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
               onModeChange={(m) => void handleModeClick(m)}
               initialStatuses={unitStatuses}
               reloadNonce={langNonce}
+              fileId={materialFileId}
             />
           )}
           {link && (

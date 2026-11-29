@@ -18,8 +18,8 @@ describe("buildSourceMaterial", () => {
       fileName: "محاضرة 1.pdf",
       kind: "pdf",
       units: [
-        { number: 1, text: longText(2) },
-        { number: 2, text: longText(2) },
+        { number: 1, text: longText(3) },
+        { number: 2, text: longText(3) },
       ],
       uploadedAt: "2026-11-16T10:00:00.000Z",
     });
@@ -128,5 +128,44 @@ describe("materialToSegments + attachUnitLabels", () => {
     // المرجع المرفوض زي ما هو — من غير وسم.
     expect(labeled.sections[0].claims[1].unitLabel).toBeUndefined();
     expect(labeled.sections[0].claims[1].start).toBeNull();
+  });
+});
+
+describe("fileId جوّه source_material (عارض المحاضرة)", () => {
+  it("buildSourceMaterial بيخزّن fileId الاختياري", () => {
+    const material = buildSourceMaterial({
+      fileName: "محاضرة.pdf",
+      kind: "pdf",
+      units: [{ number: 1, text: longText(3) }],
+      uploadedAt: "2026-11-16T10:00:00.000Z",
+      fileId: "file-abc-123",
+    });
+    expect(material!.fileId).toBe("file-abc-123");
+  });
+
+  it("بدون fileId المفتاح مش موجود — ونص ملصوق ملوش ملف", () => {
+    const material = buildSourceMaterial({
+      fileName: "نص ملصوق",
+      kind: "text",
+      units: [{ number: 1, text: longText(3) }],
+      uploadedAt: "2026-11-16T10:00:00.000Z",
+    });
+    expect(material!.fileId).toBeUndefined();
+  });
+
+  it("readSourceMaterial بيرجّع fileId المخزَّن (jsonb متسامح)", () => {
+    const material = buildSourceMaterial({
+      fileName: "محاضرة.pdf",
+      kind: "pdf",
+      units: [{ number: 1, text: longText(3) }],
+      uploadedAt: "2026-11-16T10:00:00.000Z",
+      fileId: "file-abc-123",
+    });
+    const round = readSourceMaterial(JSON.parse(JSON.stringify(material)));
+    expect(round!.fileId).toBe("file-abc-123");
+    // شكل قديم بدون fileId ⇒ يفضل يقرا عادي.
+    const legacy = readSourceMaterial({ units: [{ number: 1, text: longText(3) }], fileName: "قديم.pdf", kind: "pdf" });
+    expect(legacy!.fileId).toBeUndefined();
+    expect(legacy!.units.length).toBe(1);
   });
 });

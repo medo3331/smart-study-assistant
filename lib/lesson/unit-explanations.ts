@@ -9,8 +9,10 @@
 // شريحة، ومفيش نداء ضخم أصلًا.
 //
 // التخزين: `lesson_content.unit_explanations` jsonb (db/135 — additive):
-//   { [unitNumber: string]: { [mode: string]: StoredUnitExplanation } }
-// «ولّد مرة وخزّن» لكل (وحدة × وضع) — stale لكل وحدة بمقارنة
+//   { [unitNumber: string]: { [storeKey: string]: StoredUnitExplanation } }
+// المفتاح مركّب: `mode__style__langSuffix` مع حذف الأجزاء الافتراضية (انظر
+// الموثَّق عند unitExplanationStoreKey) — القديم (`mode` فقط) شغال زي ما هو.
+// «ولّد مرة وخزّن» لكل (وحدة × وضع × أسلوب × عربي+EN) — stale لكل وحدة بمقارنة
 // generatedAt < uploadedAt بتاع المادة.
 //
 // الملف **نقي** (pure) — مافيش fetch ولا process.env — قابل للاختبار بـ vitest.
@@ -45,12 +47,14 @@ export type StoredUnitExplanation = {
   kind: "cited" | "text";
   /** الشرح الم citied المتحقَّق منه (cited modes) — المرجع unitLabel للوحدة نفسها. */
   cited: LessonCitedExplanation | null;
-  /** النص المشتق (وضع التلخيصي). */
+  /** النص المشتق (وضع التلخيصي) — أو الـ fallback النصي لما فشل تحقق الـ citations مرتين. */
   text: string | null;
   /** سطرين ملخص للوحدة — بيغذّي شرح الوحدة اللي بعدها (استمرارية بدون حمول). */
   summaryLine: string;
   generatedAt: string;
   model: string | null;
+  /** true لو الشرح نصي احتياطي (فشل تحقق المراجع مرتين) — الكلاينت يوضّح ده للطالب. */
+  fallback?: boolean;
 };
 
 /** الشكل المخزَّن في `lesson_content.unit_explanations`. */
@@ -63,9 +67,101 @@ export type UnitExplanationStatus = {
   generatedAt: string;
   stale: boolean;
   kind: "cited" | "text";
+  /** true لو الشرح نصي احتياطي (fallback) — لعرض تنبيه خفيف في الـ UI. */
+  fallback?: boolean;
 };
 
 export type UnitStatusMap = { [unitNumber: string]: { [mode: string]: UnitExplanationStatus } };
+
+/* ═══════════════════ طرق الشرح + المفتاح المركّب ═══════════════════ */
+
+/** طرق شرح الوحدة (فوق الأوضاع الثلاثة) — plain هو الافتراضي (الحالي). */
+export const UNIT_EXPLANATION_STYLES = ["plain", "simple", "academic", "examples", "qa"] as const;
+export type UnitExplanationStyle = (typeof UNIT_EXPLANATION_STYLES)[number];
+
+export function isUnitExplanationStyle(value: unknown): value is UnitExplanationStyle {
+  return typeof value === "string" && (UNIT_EXPLANATION_STYLES as readonly string[]).includes(value);
+}
+
+/** الاسم المعروض لكل أسلوب — لأزرار المستكشف. */
+export const UNIT_EXPLANATION_STYLE_LABELS: Record<UnitExplanationStyle, string> = {
+  plain: "عادي",
+  simple: "مبسّط",
+  academic: "أكاديمي",
+  examples: "بأمثلة",
+  qa: "سؤال وجواب",
+};
+
+/**
+ * 🔑 مفتاح التخزين المركّب (موثَّق — الشكل الوحيد المعتمد):
+ *   `${mode}__${style}__${langSuffix}` **مع حذف الأجزاء الافتراضية** —
+ *   style=plain بيتحذف، وبدون bilingual مفيش لاحقة. أمثلة:
+ *     general                        — عام عادي (نفس المفتاح القديم ⇒ توافق خلفي كامل)
+ *     general__simple                — عام مبسّط
+ *     general__bilingual             — عام عربي+EN (plain مع bilingual بياخد اللاحقة)
+ *     detailed__academic__bilingual  — تفصيلي أكاديمي عربي+EN
+ */
+export const UNIT_BILINGUAL_SUFFIX = "bilingual";
+
+export function unitExplanationStoreKey(
+  mode: ExplanationMode,
+  style: UnitExplanationStyle = "plain",
+  bilingual = false
+): string {
+  const parts = [mode, style !== "plain" ? style : null, bilingual ? UNIT_BILINGUAL_SUFFIX : null];
+  return parts.filter(Boolean).join("__");
+}
+
+/** تفكيك المفتاح المركّب — بيرجّع null لأي مفتاح تالف (بما فيها المفاتيح القديمة غير المعروفة). */
+export function parseUnitExplanationStoreKey(
+  key: string
+): { mode: ExplanationMode; style: UnitExplanationStyle; bilingual: boolean } | null {
+  const parts = key.split("__");
+  if (parts.length === 0 || parts.length > 3) return null;
+  const [mode, stylePart, langPart] = parts;
+  if (!isExplanationMode(mode)) return null;
+  if (stylePart === undefined) return { mode, style: "plain", bilingual: false };
+  // «mode__bilingual» — plain مع عربي+EN (الجزء الافتراضي بتاع الأسلوب محذوف).
+  if (stylePart === UNIT_BILINGUAL_SUFFIX) return { mode, style: "plain", bilingual: true };
+  if (!isUnitExplanationStyle(stylePart)) return null;
+  if (langPart === undefined) return { mode, style: stylePart, bilingual: false };
+  if (langPart === UNIT_BILINGUAL_SUFFIX) return { mode, style: stylePart, bilingual: true };
+  return null;
+}
+
+/** تعليمة الأسلوب — سطر إضافي في هيدر برومبت الوحدة (plain = الافتراضي بدون سطر). */
+export function unitExplanationStyleLine(style: UnitExplanationStyle): string {
+  switch (style) {
+    case "simple":
+      return "الأسلوب: **مبسّط جدًا** — اشرح كأنك بتكلم طالب فاهم الأساسيات بس، بكلمات سهلة وتشبيهات قريبة، ومن غير مصطلحات من غير شرحها.";
+    case "academic":
+      return "الأسلوب: **أكاديمي** — مصطلحات دقيقة، تعريفات رسمية، وربط بالمفاهيم النظرية زي ما وردت في المادة.";
+    case "examples":
+      return "الأسلوب: **بأمثلة واقعية** — لكل فكرة رئيسية مثال عملي من الحياة أو تطبيق حقيقي يساعده على التخيّل (الأرقام والتعريفات من الوحدة نفسها).";
+    case "qa":
+      return "الأسلوب: **سؤال وجواب** — قدّم الشرح كسلسلة أسئلة قصيرة وإجاباتها (سؤال يطرح الفكرة، والإجابة تشرحها من نص الوحدة).";
+    default:
+      return "";
+  }
+}
+
+/** تعليمة «عربي + EN» — اختيار المستكشف بس (مش selector لغة الدرس): عربي والمصطلحات/التعريفات الأساسية إنجليزي. */
+export const UNIT_BILINGUAL_INSTRUCTION =
+  "⚠️ قاعدة اللغة (عربي + EN): اشرح بالعربية الفصحى المبسطة، واحتفظ بالمصطلحات العلمية والتعريفات الأساسية " +
+  "بالإنجليزية كما وردت في النص الأصلي (اسم المصطلح بالإنجليزي بين قوسين عند أول ذكر).";
+
+/** رسالة التصحيح لإعادة المحاولة بعد رفض الـ citations — نفس الرسائل + توجيه صريح. */
+export function unitCitedCorrectionMessage(reason: "BAD_SHAPE" | "EMPTY" | "BAD_HONESTY"): string {
+  const why =
+    reason === "BAD_HONESTY"
+      ? "أكثر من ثلث المراجع كانت مش متطابقة مع نص الوحدة."
+      : "الرد مش في الشكل المطلوب أو المراجع ناقصة/غير صالحة.";
+  return (
+    `ردك السابق اتُرفض: ${why} ` +
+    "أعد التوليد والتزم حرفيًا بـ: كل جملة معها `seg` برقم الوحدة المطلوب و`quote` اقتباس حرفي من نص الوحدة نفسه " +
+    "(من ٨ لـ ٢٠ كلمة بدون أي تعديل) — ممنوع أي جملة بدون مرجع صالح."
+  );
+}
 
 /* ═══════════════════════════ القراءة والكتابة ═══════════════════════════ */
 
@@ -79,8 +175,9 @@ export function readUnitExplanations(raw: unknown): UnitExplanationStore {
     const unitNumber = Number(key);
     if (!Number.isInteger(unitNumber) || unitNumber < 1) continue;
     const modes: { [mode: string]: StoredUnitExplanation } = {};
-    for (const [mode, value] of Object.entries(perMode as Record<string, unknown>).slice(0, 8)) {
-      if (!isExplanationMode(mode)) continue;
+    // ⚠️ المفاتيح هنا مركّبة (mode__style__langSuffix — انظر الموثَّق فوق) — بنتحقق بالتفكيك.
+    for (const [mode, value] of Object.entries(perMode as Record<string, unknown>).slice(0, 16)) {
+      if (!parseUnitExplanationStoreKey(mode)) continue;
       const entry = readEntry(value);
       if (entry) modes[mode] = entry;
     }
@@ -110,14 +207,21 @@ function readEntry(value: unknown): StoredUnitExplanation | null {
     summaryLine: typeof record.summaryLine === "string" ? record.summaryLine.slice(0, MAX_UNIT_SUMMARY_LINE_CHARS) : "",
     generatedAt,
     model: typeof record.model === "string" ? record.model.slice(0, 120) : null,
+    ...(record.fallback === true ? { fallback: true } : {}),
   };
 }
 
-/** شرح مخزَّن لوحدة × وضع — أو null. */
-export function unitEntry(store: UnitExplanationStore, unitNumber: number, mode: ExplanationMode): StoredUnitExplanation | null {
+/** شرح مخزَّن لوحدة × وضع × أسلوب (× عربي+EN) — أو null. المفاتيح مركّبة (انظر الموثَّق فوق). */
+export function unitEntry(
+  store: UnitExplanationStore,
+  unitNumber: number,
+  mode: ExplanationMode,
+  style: UnitExplanationStyle = "plain",
+  bilingual = false
+): StoredUnitExplanation | null {
   const perMode = store[String(unitNumber)];
   if (!perMode) return null;
-  return perMode[mode] ?? null;
+  return perMode[unitExplanationStoreKey(mode, style, bilingual)] ?? null;
 }
 
 /** هل الشرح المخزَّن أقدم من المادة الحالية (stale لكل وحدة)؟ */
@@ -137,7 +241,9 @@ export function withUnitExplanation(
   store: UnitExplanationStore,
   unitNumber: number,
   mode: ExplanationMode,
-  entry: StoredUnitExplanation
+  entry: StoredUnitExplanation,
+  style: UnitExplanationStyle = "plain",
+  bilingual = false
 ): UnitExplanationStore {
   const next: UnitExplanationStore = {};
   const flat: { unit: number; mode: string; entry: StoredUnitExplanation }[] = [];
@@ -149,26 +255,28 @@ export function withUnitExplanation(
     }
   }
   flat.sort((a, b) => a.entry.generatedAt.localeCompare(b.entry.generatedAt));
-  // مكان للوحدة الجديدة (سقف 3 أوضاع × 120 وحدة).
-  const kept = flat.slice(Math.max(0, flat.length - (MAX_UNIT_EXPLANATION_UNITS * 3 - 1)));
+  // مكان للوحدة الجديدة — السقف بيسمح بالمفاتيح المركّبة (أوضاع × أساليب × عربي+EN).
+  const kept = flat.slice(Math.max(0, flat.length - (MAX_UNIT_EXPLANATION_UNITS * 6 - 1)));
   for (const item of kept) {
     const key = String(item.unit);
     (next[key] ??= {})[item.mode] = item.entry;
   }
-  next[String(unitNumber)] = { ...(next[String(unitNumber)] ?? {}), [mode]: entry };
+  next[String(unitNumber)] = { ...(next[String(unitNumber)] ?? {}), [unitExplanationStoreKey(mode, style, bilingual)]: entry };
   return next;
 }
 
-/** حالات الوحدات للكلاينت — خفيفة (بدون محتوى): ✅/⚪ + stale. */
+/** حالات الوحدات للكلاينت — خفيفة (بدون محتوى): ✅/⚪ + stale + fallback. المفاتيح مركّبة. */
 export function unitStatusesForClient(store: UnitExplanationStore, materialUploadedAt: string): UnitStatusMap {
   const map: UnitStatusMap = {};
   for (const [key, perMode] of Object.entries(store)) {
-    for (const [mode, entry] of Object.entries(perMode)) {
-      if (!isExplanationMode(mode)) continue;
-      (map[key] ??= {})[mode] = {
+    for (const [storeKey, entry] of Object.entries(perMode)) {
+      // المفتاح المركّب (mode__style__langSuffix) — غير الصالح بيتجاهل.
+      if (!parseUnitExplanationStoreKey(storeKey)) continue;
+      (map[key] ??= {})[storeKey] = {
         generatedAt: entry.generatedAt,
         stale: isUnitEntryStale(entry, materialUploadedAt),
         kind: entry.kind,
+        ...(entry.fallback === true ? { fallback: true } : {}),
       };
     }
   }
@@ -229,9 +337,50 @@ const UNIT_SYSTEM = [
   `الحدود: أقسام=${Math.min(MAX_SECTIONS, 4)} بحد أقصى، جمل=${MAX_CLAIMS_PER_SECTION} بحد أقصى للقسم.`,
 ].join("\n");
 
+/** الهيدر المشترك لبرومبت الوحدة (cited والنصي) — تلميح الوضع والأسلوب واللغة + نص الوحدة. */
+function unitPromptHeader(input: {
+  topic: string;
+  subject: string;
+  material: LessonSourceMaterial;
+  unit: SourceMaterialUnit;
+  mode: ExplanationMode;
+  prevSummaryLine?: string | null;
+  languageHint?: string;
+  description?: string;
+  style?: UnitExplanationStyle;
+  bilingual?: boolean;
+}): string {
+  const { topic, subject, material, unit, mode, prevSummaryLine, languageHint, description, style = "plain", bilingual = false } = input;
+
+  const modeLine =
+    mode === "detailed"
+      ? "الوضع: شرح تفصيلي كامل لهذه الوحدة."
+      : mode === "summary"
+        ? "الوضع: ركّز على أهم النقاط في الوحدة دي (الشرح التلخيصي بيتشتق من الشرح عام)."
+        : "الوضع: شرح عام واضح للوحدة دي.";
+
+  const text = unit.text.length > MAX_UNIT_PROMPT_CHARS ? unit.text.slice(0, MAX_UNIT_PROMPT_CHARS) : unit.text;
+
+  return [
+    `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
+    description ? `وصف الدرس: ${description.slice(0, 300)}` : "",
+    bilingual ? UNIT_BILINGUAL_INSTRUCTION : "",
+    languageHint ?? "",
+    modeLine,
+    unitExplanationStyleLine(style),
+    `هذه وحدة رقم ${unit.number} (${unit.label}) من مادة الدرس "${material.fileName}" (${material.units.length} وحدة).`,
+    prevSummaryLine ? `ملخص الوحدة السابقة (رقم ${unit.number - 1}) — عشان الاستمرارية، متكررش شرحها:\n${prevSummaryLine}` : "",
+    "نص الوحدة المطلوب شرحها:",
+    `[U${unit.number}] ${text}`,
+    "استخدم الرقم ده بالظبط في `seg` لكل جملة.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 /**
  * رسائل توليد شرح **وحدة واحدة** — نداء صغير سريع (بدل نداء المادة كلها):
- * نص الوحدة بس `[U<رقم>]` + سطر ملخص الوحدة اللي قبلها + تلميح الوضع واللغة.
+ * نص الوحدة بس `[U<رقم>]` + سطر ملخص الوحدة اللي قبلها + تلميح الوضع والأسلوب واللغة.
  * `seg` = رقم الوحدة بالظبط (يتم التحقق منه ضد نص نفس الوحدة).
  */
 export function buildUnitMessages(input: {
@@ -246,36 +395,61 @@ export function buildUnitMessages(input: {
   languageHint?: string;
   /** وصف الدرس — سياق إضافي (اختياري). */
   description?: string;
+  /** أسلوب الشرح (plain = الافتراضي). */
+  style?: UnitExplanationStyle;
+  /** عربي + EN (مصطلحات/تعريفات إنجليزي) — اختيار المستكشف بس. */
+  bilingual?: boolean;
 }): AiChatMessage[] {
-  const { topic, subject, material, unit, mode, prevSummaryLine, languageHint, description } = input;
-
-  const modeLine =
-    mode === "detailed"
-      ? "الوضع: شرح تفصيلي كامل لهذه الوحدة."
-      : mode === "summary"
-        ? "الوضع: ركّز على أهم النقاط في الوحدة دي (الشرح التلخيصي بيتشتق من الشرح عام)."
-        : "الوضع: شرح عام واضح للوحدة دي.";
-
-  const text = unit.text.length > MAX_UNIT_PROMPT_CHARS ? unit.text.slice(0, MAX_UNIT_PROMPT_CHARS) : unit.text;
-
-  const header = [
-    `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
-    description ? `وصف الدرس: ${description.slice(0, 300)}` : "",
-    languageHint ?? "",
-    modeLine,
-    `هذه وحدة رقم ${unit.number} (${unit.label}) من مادة الدرس "${material.fileName}" (${material.units.length} وحدة).`,
-    prevSummaryLine ? `ملخص الوحدة السابقة (رقم ${unit.number - 1}) — عشان الاستمرارية، متكررش شرحها:\n${prevSummaryLine}` : "",
-    "نص الوحدة المطلوب شرحها:",
-    `[U${unit.number}] ${text}`,
-    "استخدم الرقم ده بالظبط في `seg` لكل جملة.",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
   return [
     { role: "system", content: UNIT_SYSTEM },
-    { role: "user", content: header },
+    { role: "user", content: unitPromptHeader(input) },
   ];
+}
+
+/** النظام لبرومبت الـ fallback النصي — نفس روح شرح الوحدة بدون قيد الـ citations (نص markdown عادي). */
+const UNIT_TEXT_SYSTEM = [
+  "أنت «ماجيكلي»، مدرّس جامعي. مهمتك تشرح **وحدة واحدة** من مادة الدرس المرفوعة (صفحة/شريحة) لطالب.",
+  "",
+  "المطلوب:",
+  "• اشرح محتوى الوحدة دي بس — متمددش لوحدات تانية.",
+  "• قسّم الشرح لأقسام قليلة بعناوين `##` بترتيب الأفكار زي ما وردت في الوحدة.",
+  "• في كل قسم جمل قصيرة واضحة — استخدم تعريفات وأرقام الوحدة نفسها، متملاش من عندك.",
+  "• ابدأ بسطر `## الملخص` فيه سطرين ملخص للوحدة (للاستمرارية مع الوحدات اللي بعدها).",
+  "",
+  GROUNDING_RULES,
+  "",
+  "أرجع نص markdown عادي فقط — ممنوع JSON وممنوع أرقام مقاطع أو اقتباسات.",
+].join("\n");
+
+/**
+ * رسائل الـ **fallback النصي** — نفس برومبت الوحدة بدون قيد الـ citations:
+ * بيتولد لما تحقق المراجع يفشل مرتين، بدل ما نرجّع 502 للطالب.
+ */
+export function buildUnitTextMessages(input: {
+  topic: string;
+  subject: string;
+  material: LessonSourceMaterial;
+  unit: SourceMaterialUnit;
+  mode: ExplanationMode;
+  prevSummaryLine?: string | null;
+  languageHint?: string;
+  description?: string;
+  style?: UnitExplanationStyle;
+  bilingual?: boolean;
+}): AiChatMessage[] {
+  return [
+    { role: "system", content: UNIT_TEXT_SYSTEM },
+    { role: "user", content: unitPromptHeader(input) },
+  ];
+}
+
+/** سطران أولان من النص — كملخص احتياطي للـ fallback (الاستمرارية بين الوحدات). */
+export function firstLinesSummary(text: string): string {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim().replace(/^##\s*/, ""))
+    .filter((l) => l && l !== "الملخص");
+  return lines.slice(0, 2).join(" ").slice(0, MAX_UNIT_SUMMARY_LINE_CHARS);
 }
 
 /* ═══════════════════════════ كشف «اشرح slide N» ═══════════════════════════ */

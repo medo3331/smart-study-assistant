@@ -478,6 +478,17 @@ alter table public.lesson_content
 
 > **ملاحظة:** migration بتورّث RLS الجدول تلقائيًا — مفيش policies إضافية.
 
+#### 3.2-e-2 موثوقية شرح الوحدات + عارض المحاضرة + طرق شرح (تحديث لاحق — المنفَّذ)
+
+| البند | التنفيذ |
+|---|---|
+| **فشل التحقق مش 502** | في `explain_unit` (المسارين: عام/تفصيلي وتوليد الـ general لوضع التلخيصي): رفض `parseCitedExplanation` ⇒ إعادة محاولة **واحدة** بنفس الرسائل + رسالة تصحيحية (`unitCitedCorrectionMessage` — التزم بالاقتباس الحرفي). فشلت التانية ⇒ **fallback نصي** (`buildUnitTextMessages` — نفس البرومبت بدون قيد citations، `kind: "text"` + `fallback: true` مخزَّنة والراجعة) بدل خطأ 502 — الوحدات الصغيرة/الجداول/المعادلات ما تكسّرش الشاشة. المسار: `generateUnitEntry` في الراوت. |
+| **«اشرح الكل» مايقفش** | `runExplainAll` في `UnitSlideExplorer`: كل وحدة فاشلة بتعيد المحاولة مرة بعد مهلة 2.5s، ولو فشلت تتسجّل في قائمة فشل **والباقي بيكمل** (ممنوع break). في النهاية: «اتشرح X من Y — فشل: أ، ب» + زر **أعد الفاشل** (نفس اللوب على الفاشلة بس). الـ progress (`explainAll.at/total`) وزر الإيقاف زي ما هما. |
+| **عارض المحاضرة (split)** | `UnitSlideExplorer` بيعرض صفحة الـ PDF الأصلية جنب الشرح: رابط قراءة موقّع من POST `/api/files` بنفس عقد `openWorkspaceFile` — الـ `fileId` من `source_material.fileId` (بيتخزَّن في `set_source_material`) أو fallback مطابقة `material.fileName` مع `workspaceFiles` في LearnTab. عرض 3 حالات (شرح بس / مقسوم / صفحة بس) + تكبير ±25% — الـ iframe بـ `key={unit.number}` عشان `#page=N` يطبّق أكيد (تغيير hash على iframe قائم مش بيتطبق دايمًا). مفيش fileId ⇒ اللوحة تختفي بدون أخطاء. ممنوع أي مكتبة PDF. |
+| **طرق الشرح (style)** | 5 أساليب فوق الأوضاع الثلاثة: `plain` (افتراضي) / `simple` (مبسّط جدًا) / `academic` (أكاديمي دقيق) / `examples` (أمثلة واقعية) / `qa` (سؤال وجواب) — تعليمات كل أسلوب سطر في هيدر `buildUnitMessages` (`unitExplanationStyleLine`). **المفتاح المركّب الموثَّق:** `mode__style__langSuffix` **مع حذف الأجزاء الافتراضية** — `general` (قديم/جديد نفس المفتاح ⇒ توافق خلفي) · `general__simple` · `general__bilingual` (plain+عربي+EN) · `detailed__academic__bilingual`. القراءة/التفكيك: `parseUnitExplanationStoreKey`. |
+| **عربي + EN** | toggle «عربي + EN» في المستكشف بس (مش selector لغة الدرس — `explanation_lang`/CHECK مش متلمس): `langOverride: "bilingual"` في body ⇒ `UNIT_BILINGUAL_INSTRUCTION` — «اشرح بالعربية، واحتفظ بالمصطلحات العلمية والتعريفات الأساسية بالإنجليزية كما وردت في النص الأصلي». تخزينها لاحقة `__bilingual` في نفس المفتاح المركّب. |
+| **fileId في المادة** | `source_material.fileId` (اختياري، jsonb متسامح) — بيتخزَّن في `set_source_material` لما المادة ملف، و`readSourceMaterial`/`buildSourceMaterial` بيرجّعوه. نص ملصوق ملوش (اللوحة تختفي). |
+
 ### 3.3 سياسة التوليد والتخزين
 
 | المبدأ | التفصيل |
