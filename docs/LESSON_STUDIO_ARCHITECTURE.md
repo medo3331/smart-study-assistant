@@ -337,6 +337,82 @@ alter table public.lesson_content
 
 **ربط اختياري بـ lecture_id:** موجود فعلًا (`source_lecture_id`) — التدقيق اسمه T2 وهو **أضمن مصدر transcript** (٣٣ محاضرة عندها `transcript_data`). مسار الربط UI جاهز (`LectureLinkModal`).
 
+### 3.2-c Content Pipeline + Checkpoints + SRS (migration مجمّع واحد: `db/120-lesson-source-material.sql`)
+
+> **Content Pipeline — مادة الطالب كمصدر أساسي (الأولوية الأعلى):** الطالب يرفع مادة الدرس
+> (PDF نصي) أو يلصق نص من تاب Learn («ارفع مادة الدرس») — الرفع عبر `POST /api/files`
+> الموجود (upload-ticket → PUT → complete) والاستخراج عبر `extractDocument`
+> (`lib/extract-text.ts` — حدود: 30MB ملف / 1MB صورة / 200k حرف). النص المستخرج بيتخزّن في
+> `lesson_content.source_material` jsonb (عمود من `db/120`) بصيغة موحّدة من
+> `lib/lesson/source-material.ts`:
+> `{ kind: "pdf" | "text", units: [{ label, text, unitLabel, index }], uploadedAt, name }`
+> — `materialToSegments` بيحوّل الوحدات لـ segments بنفس عقد citations، و`buildMaterialMessages`
+> بيولّد شرح **cited من المادة نفسها** (اقتباس متحقَّق نصيًا ≥ 0.6 عبر `parseCitedExplanation` +
+> وسم المرجع بـ `unitLabel`: «صفحة X» / «شريحة X» / «فقرة X»).
+>   • **الأولوية:** المادة المرفوعة فوق التفريغ فوق description — ومسار التوليد شغال جوّه
+>     `/api/lesson-content` بنفس الـ block المشترك مع `source: "material"`، والمراجع بتتخزّن في
+>     نفس `cited_explanation` (متجر واحد). الإزالة (`remove_source_material`) بتمسح المادة +
+>     cited + مفاتيح cited-mode من `explanation`.
+>   • **badge المصدر:** «من مادة الطالب» — والمعلومات الخارجية الإضافية (لو اطلبتها من الـ Tutor)
+>     بتتوسم «معلومة إضافية — مش من مادتك».
+>   • **stale:** لو المادة اتغيّرت، الشرح بيبقى قديم (مقارنة `generatedAt < uploadedAt` على مستوى
+>     الدرس) — تنبيه + زر إعادة توليد. **OCR مش في المرحلة:** لو النص المستخرج فاضي/قصير
+>     (PDF ممسوح) تظهر رسالة واضحة.
+
+> **Checkpoints (أسئلة الأقسام — اختيارية مش بوابة، قرار مقفول):** توليد **اقتصادي بنداء مجمّع
+> واحد** لكل أقسام `outline` (`MAX_CHECKPOINTS = 8`) عبر `action: "checkpoints"` جوّه
+> `/api/lesson-content` — التخزين في `lesson_content.checkpoints` jsonb (عمود من `db/119`)،
+> العقود في `lib/lesson/checkpoints.ts`. UI: `CheckpointCard` بعد كل قسم في LearnTab
+> (اختياري — اختياري الإجابة مش بوابة إكمال) + التصحيح محلي فوري مع تسجيل best-effort عبر
+> `action: "checkpoint_answer"`، والإجابات بتغذّي نقاط الضعف الموجودة (`extractWeakFromCheckpoints`
+> + `mergeWeakPoints` في `lib/lesson/weaknesses.ts` → StudyNavigator). إعادة التوليد بتصفّر الإجابات.
+
+> **SRS — المراجعة المتباعدة (Leitner):** حالة بسيطة لكل طالب+درس في `lesson_content.srs` jsonb
+> (عمود من **نفس** `db/120` — قرار موثّق: عمود واحد إضافي بدل جدول، بيتورّث RLS تلقائيًا):
+>   • **٥ صناديق** بفترات **1/3/7/16/35 يوم** — «عرفتها» يطلّع الصندوق، «معرفتهاش» يرجّعه للصندوق 1
+>     (`lib/lesson/srs.ts` — عقود نقية ومختبرة، ٩ اختبارات).
+>   • **مفتاح الكارت = `normalizeForMatch(front)`** — ثابت عبر إعادة توليد الفلاش كاردز (مؤشرات
+>     الصفيف بتتغير، المفتاح النصي لأ).
+>   • UI: `SrsReview.tsx` في تاب Practice (تبويب «مراجعة متباعدة») — الكروت **المستحقة النهاردة
+>     بس**، وعداد المستحقات في StudyNavigator مع CTA لتاب التطبيق.
+>   • فشل حفظ SRS لا يوقف المراجعة (تحديث محلي فوري — best-effort زي باقي الراوت).
+
+```sql
+-- db/120-lesson-source-material.sql (المنفَّذ فعليًا — additive فقط، نفس نمط db/119)
+alter table public.lesson_content
+  add column if not exists source_material jsonb,
+  -- مادة الدرس المرفوعة: { kind, name, units: [{ label, text, unitLabel, index }], uploadedAt }
+  add column if not exists srs jsonb;
+  -- { cards: { [key: normalizeForMatch(front)]: { box, due, reviewedAt } }, updatedAt }
+```
+
+> الأعمدة بتورّث RLS الجدول تلقائيًا (owner-only من db/46) — مفيش policies إضافية.
+> **ملاحظة تشغيلية:** `db/119` و`db/120` محتاجين تشغيل يدوي في Supabase (نفس طريقة باقي الـ migrations).
+
+### 3.2-d دفعة الميزات العشر (المنفَّذة — آخر دفعة P2)
+
+| الميزة | التنفيذ |
+|---|---|
+| **«اسأل عن ده»** | تحديد أي نص في الشرح/الملخص (≥8 حروف) ⇒ زر عائم (`AskSelection`) يفتح الـ Tutor والنص مرسل كسياق — قناة `tutorSelection/tutorAsk` (externalPrompt) — بدون تعديل سيرفر. |
+| **Bookmarks** | ماركرات على الأقسام (`lesson_content.bookmarks` jsonb — عمود من `db/121-lesson-bookmarks.sql`): 🔖 على كل قسم في الـ Navigator + قائمة ماركرات بالقفز/الحذف (`lib/lesson/bookmarks.ts`). |
+| **Knowledge Map** | `lib/lesson/knowledge-map.ts` نقّي: 🟢 فاهم / 🟡 محتاج مراجعة / ⚪ لسه لكل قسم (checkpoints + أسئلة الاختبار) + «الخطوة المقترحة» — حساب client-side من بيانات weaknesses بدون نداءات. |
+| **Compare Mode** | «قارن بين X وY»: `lib/lesson/compare.ts` + action `compare` (كاش in-memory) + جدول تشابه/اختلاف/متى تستخدم قابل للتحويل لنوتة — في LearnTab وزر سريع في الـ Tutor. |
+| **Exam Mode** | `practice/ExamMode.tsx`: مراجعة امتحانية من `exam_revision` المخزّن + نقاط الضعف + اختبار 10 أسئلة بمؤقت 15 دقيقة اختياري (`LessonQuiz` بـ props اختيارية — السلوك الأصلي محفوظ). |
+| **Study with Me** | `lib/lesson/study-session.ts` + `tools/StudyWithMe.tsx`: بومودورو 25/5 أو وضع حر + هدف جلسة (أقسام) + عداد وقت فعلي بالـ visibility + ملخص نهاية — الحالة localStorage، بدون سيرفر. |
+| **Export PDF** | `components/lesson/LessonPrintExport.tsx`: زرّا «تصدير الشرح / تصدير الملخص» ⇒ print root مخفي (`#lesson-print-root` في globals.css) + `window.print()` — بدون مكتبات. الشرح الم citied يتطبع بمراجعه واقتباساته. |
+| **Mind Map** | `lib/lesson/mindmap.ts` (نقّي — الجذر = الموضوع، الأقسام على دائرة، أوراق ≤3 مصطلحات bold) + `tools/MindMap.tsx` SVG تفاعلي (تكبير/سحب/ضغطة قسم ⇒ قفز) — بدون AI ولا مكتبات. |
+| **Voice Tutor** | `tools/VoiceTutorBar.tsx`: ميكروفون Web Speech API أصلي (SpeechRecognition/webkit، `ar-EG`) ⇒ النص النهائي يتبعت للـ Tutor عبر نفس قناة externalPrompt + سماعة قراءة الشرح عبر `useVoice` الموجود. غير مدعوم ⇒ الميكروفون يختفي برسالة. |
+| **Labs تحليلية** | `LabKind` (problem/analytical) في `lib/lesson/lab.ts` + برومبت خطة تحليل وتقييم بمعايير الحجة في route `problem_lab` + اختيار النوع في `ProblemSolvingLab` — نفس البنية، بدون محاكيات. |
+
+```sql
+-- db/121-lesson-bookmarks.sql (المنفَّذ فعليًا — additive فقط، نفس نمط db/119 و db/120)
+alter table public.lesson_content
+  add column if not exists bookmarks jsonb;
+-- [{ id, sectionId, heading, note?, createdAt }] — أقصى ٥٠ ماركر للدرس.
+```
+
+> **ملاحظة تشغيلية:** `db/121` برضه محتاج تشغيل يدوي في Supabase. الأعمدة بتورّث RLS الجدول تلقائيًا (owner-only من db/46).
+
 ### 3.3 سياسة التوليد والتخزين
 
 | المبدأ | التفصيل |
@@ -602,8 +678,10 @@ P1-9 (Cleanup) في الآخر
 - **P2 — AI Teaching Engine (✅ منفَّذ بالكامل):** طريقة الشرح الجديدة — **الـ Tutor هو واجهة الشرح** بـ ٣ أوضاع (شرح عام / تلخيصي / تفصيلي) + أزرار سريعة في الـ Tutor وتاب Learn (نفس المحرك — مصدر واحد) + إعادة توليد بإصدارات محفوظة + badge شفافية المصدر على كل شرح. **والأوضاع الثلاثة بتشتغل فوق التفريغ** للدرس المربوط (تلخيصي derivation نصي — عام/تفصيلي توليد محكم بالاقتباس). النوتة العائمة (سحب/تصغير/إخفاء/استعادة). الفيديوهات: بحث يدوي + اقتراح واعي + بوابة صلة صارمة + «ليه اتيرشح» + «مش مناسب». مصادر الدرس (ملفات مساحة العمل المطابقة للمادة في تاب Learn).
 - **P3 — YouTube Intelligence (✅ منفَّذ):** حفظ الفيديو المختار (`action: set_video` → `lesson_content.video` — الجلسات الجاية من غير بحث) + محاذاة الأقسام بتوقيت التفريغ (`alignHeadingsToTranscript` — عتبة 0.5 بعد التطبيع العربي، الفشل = null بصدق) + تنقل قسم↔فيديو (Navigator ⏱ يفتح `watchUrl + &t=` — مركز الفيديو يقفز للقسم في الشرح — بدون enablejsapi).
 - **P4 — Summaries & Notebook (✅ منفَّذ):** ملخصات الأشكال الأربعة (نداء AI واحد مجمّع → `summaries` jsonb) + ربط النوتة بالدرس في الداتابيز (`notes` jsonb بدل localStorage) + «حوّل لـ Flashcard/MCQ» كامل (نص منسق عبر نفس postMessage — بدون لمس NotebookEditor).
-- **P5 — Practice & Assessment (✅ منفَّذ):** flashcards من الشرح المخزّن (`questions` jsonb — عرض/قلب/للنوتة) + تحويل أي جزء (شغّال من P4) + تحليل نتايج الاختبار (`extractWeakQuestions` من `lesson_quiz_attempts` — نقاط تحسين في الـ Navigator). Mind Map فضلت مؤجلة.
+- **P5 — Practice & Assessment (✅ منفَّذ):** flashcards من الشرح المخزّن (`questions` jsonb — عرض/قلب/للنوتة) + تحويل أي جزء (شغّال من P4) + تحليل نتايج الاختبار (`extractWeakQuestions` من `lesson_quiz_attempts` — نقاط تحسين في الـ Navigator). Mind Map اتنفّذت لاحقًا (§3.2-d).
 - **P6 — Subject Labs (✅ أول Lab منفَّذ):** extension point الرسمي هو `SpecializationRegistry` (فوق `SpecializationTools` — وصلنا `id: "quantitative"`) + **Lab فعلي واحد: مختبر حل المشكلات خطوة بخطوة** (`ProblemSolvingLab`) للمواد الحسابية/البرمجية — AI يقسّم المسألة لخطوات توجيهية والطالب يحاول خطوة خطوة بتقييم (correct/partial/wrong + فيدباك)، الجلسة محفوظة في `lesson_content.labs` (آخر ٣). Labs تانية (طب/لغات…) scaffolding جاهز بنفس العقود.
+- **P2+ — Content Pipeline + Checkpoints + SRS (✅ منفَّذ — §3.2-c):** **مادة الطالب كمصدر أساسي** (رفع PDF نصي/لصق نص عبر `/api/files` الموجود → استخراج → `source_material` jsonb من `db/120` → شرح cited من المادة بمراجع «صفحة/شريحة/فقرة» — الأولوية: مادة > تفريغ > description، مع stale notice عند تغيير المادة وbadge «من مادة الطالب»؛ OCR مؤجل برسالة واضحة للـ PDF الممسوح). **Checkpoints:** أسئلة الأقسام بنداء مجمّع واحد (اختيارية مش بوابة) تغذّي نقاط الضعف في الـ Navigator. **SRS (Leitner):** ٥ صناديق بفترات 1/3/7/16/35 يوم في `srs` jsonb — تبويب «مراجعة متباعدة» يعرض الكروت المستحقة النهاردة بس + عداد في الـ Navigator.
+- **P2++ — دفعة الميزات العشر (✅ منفَّذ — §3.2-d):** «اسأل عن ده» (تحديد ⇒ Tutor بنفس قناة externalPrompt) · Bookmarks (`db/121`) · Knowledge Map + الخطوة المقترحة (نقّي client-side) · Compare Mode (مخزّن + تحويل لنوتة) · Exam Mode (من المخزّن + اختبار 10 بمؤقت) · Study with Me (بومودورو + هدف + عداد فعلي — localStorage) · Export PDF (print stylesheet بدون مكتبات) · Mind Map (SVG من outline بدون AI) · Voice Tutor (Web Speech API أصلي — بدون خدمة خارجية) · Labs تحليلية (نوع مسألة تاني في نفس البنية).
 
 ---
 

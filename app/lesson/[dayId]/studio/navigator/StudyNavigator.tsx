@@ -1,9 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { LessonProgressPanel } from "../../components/LessonProgressPanel";
-import { extractWeakQuestions, MAX_WEAK_POINTS, type QuizAttemptLite } from "@/lib/lesson/weaknesses";
+import {
+  extractWeakFromCheckpoints,
+  extractWeakQuestions,
+  mergeWeakPoints,
+  MAX_WEAK_POINTS,
+  type QuizAttemptLite,
+} from "@/lib/lesson/weaknesses";
+import { readCheckpoints } from "@/lib/lesson/checkpoints";
+import { dueCount, readSrsState, cardKey } from "@/lib/lesson/srs";
+import { readFlashcards } from "@/lib/lesson/flashcards";
+import {
+  isSectionBookmarked,
+  readBookmarks,
+  type LessonBookmark,
+} from "@/lib/lesson/bookmarks";
+import {
+  buildKnowledgeMap,
+  suggestStep,
+  type KnowledgeMapSection,
+  type SuggestedStep,
+} from "@/lib/lesson/knowledge-map";
 import { useLessonStudio, type StudioTab } from "../LessonStudioProvider";
 
 /* ==========================================================================
@@ -28,7 +48,7 @@ export default function StudyNavigator({
 }: {
   planProgress: { completed: number; total: number } | null;
 }) {
-  const { lesson, outline, currentSectionId, setCurrentSectionId, setActiveTab, progress, savedVideo } = useLessonStudio();
+  const { lesson, outline, currentSectionId, setCurrentSectionId, setActiveTab, progress, savedVideo, requestExamMode, toggleNavigator } = useLessonStudio();
 
   const overallPercent =
     planProgress && planProgress.total > 0
@@ -62,24 +82,139 @@ export default function StudyNavigator({
     window.open(`${savedVideo.watchUrl}&t=${videoT}s`, "_blank", "noopener,noreferrer");
   };
 
+  /** 🔖 toggle ماركر القسم — تحديث محلي فوري + حفظ best-effort عبر /api/lesson-content. */
+  const toggleSectionBookmark = (section: { id: string; heading: string; videoT?: number | null }) => {
+    const existing = bookmarks.find((bookmark) => bookmark.sectionId === section.id);
+    if (existing) {
+      setBookmarks((prev) => prev.filter((bookmark) => bookmark.id !== existing.id));
+      void fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayId: lesson.dayId, action: "remove_bookmark", bookmarkId: existing.id }),
+      }).catch(() => {
+        /* best-effort */
+      });
+      return;
+    }
+    const optimistic: LessonBookmark = {
+      id: `bm-local-${++bookmarkLocalSeqRef.current}`,
+      kind: section.videoT != null ? "video" : "section",
+      sectionId: section.id,
+      heading: section.heading,
+      videoT: section.videoT ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    setBookmarks((prev) => [...prev, optimistic]);
+    void fetch("/api/lesson-content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dayId: lesson.dayId,
+        action: "add_bookmark",
+        bookmark: { sectionId: section.id, heading: section.heading, videoT: section.videoT ?? null },
+      }),
+    })
+      .then((r) => r.json().catch(() => null))
+      .then((d) => {
+        // السيرفر هو مصدر الحقيقة (معرّفات نهائية) — القائمة المصدّقة بتتفوّق.
+        if (d?.ok && Array.isArray(d.bookmarks)) setBookmarks(d.bookmarks as LessonBookmark[]);
+      })
+      .catch(() => {
+        /* best-effort */
+      });
+  };
+
+  /** حذف ماركر من القائمة. */
+  const deleteBookmark = (id: string) => {
+    setBookmarks((prev) => prev.filter((bookmark) => bookmark.id !== id));
+    void fetch("/api/lesson-content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dayId: lesson.dayId, action: "remove_bookmark", bookmarkId: id }),
+    }).catch(() => {
+      /* best-effort */
+    });
+  };
+
   const hasResume = Boolean(progress.updatedAt && (progress.lastTab || progress.lastSectionId));
 
-  // ── 📉 نقاط التحسين (P5): آخر محاولات اختبار الدرس — الأسئلة الغلط بترجع نقاط ──
+  // ── 📉 نقاط التحسين (P5 + Checkpoints): أسئلة غلطت في آخر محاولات الاختبار
+  //    + أسئلة الأقسام اللي إجابتها غلط — مدموجين من غير تكرار.
   const [weakPoints, setWeakPoints] = useState<string[]>([]);
+  // 🔁 عداد المراجعة المتباعدة (SRS): كروت مستحقة النهاردة.
+  const [srsDue, setSrsDue] = useState(0);
+  // 🔖 ماركرات الطالب (Bookmarks) — من GET الدرس (صف واحد مع الباقي).
+  const [bookmarks, setBookmarks] = useState<LessonBookmark[]>([]);
+  // مُعرّفات الماركرات المحلية المؤقتة (السيرفر بيرجّع المعرّف النهائي بعد الحفظ).
+  const bookmarkLocalSeqRef = useRef(0);
+  // 🗺️ خريطة المعرفة — إجابات أسئلة الأقسام + هل فيه ضعف اختبار.
+  const [mapCheckpoints, setMapCheckpoints] = useState<{ sectionId: string; answer: number | null; correctIndex: number }[]>([]);
+  const [hasQuizWeakness, setHasQuizWeakness] = useState(false);
+
+  /** 🗺️ خريطة الأقسام بحالتها + الخطوة المقترحة — حساب نقّي (بدون نداءات). */
+  const knowledgeMap = useMemo<{ sections: KnowledgeMapSection[]; suggested: SuggestedStep }>(
+    () =>
+      buildKnowledgeMap(
+        outline.map((s) => ({ id: s.id, heading: s.heading })),
+        mapCheckpoints
+      ),
+    [outline, mapCheckpoints]
+  );
+  const knowledgeMapWithQuiz = useMemo<{ sections: KnowledgeMapSection[]; suggested: SuggestedStep }>(
+    () => ({
+      sections: knowledgeMap.sections,
+      suggested: suggestStep(knowledgeMap.sections, hasQuizWeakness),
+    }),
+    [knowledgeMap, hasQuizWeakness]
+  );
+  const statusBySectionId = useMemo(() => {
+    const map = new Map<string, KnowledgeMapSection["status"]>();
+    for (const item of knowledgeMapWithQuiz.sections) map.set(item.sectionId, item.status);
+    return map;
+  }, [knowledgeMapWithQuiz]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
         const supabase = createClient();
-        const { data } = await supabase
-          .from("lesson_quiz_attempts")
-          .select("questions, answers")
-          .eq("day_id", lesson.dayId)
-          .not("answers", "is", null)
-          .order("created_at", { ascending: false })
-          .limit(5);
-        if (cancelled || !data) return;
-        setWeakPoints(extractWeakQuestions(data as unknown as QuizAttemptLite[], MAX_WEAK_POINTS));
+        const [attemptsResult, contentResult] = await Promise.all([
+          supabase
+            .from("lesson_quiz_attempts")
+            .select("questions, answers")
+            .eq("day_id", lesson.dayId)
+            .not("answers", "is", null)
+            .order("created_at", { ascending: false })
+            .limit(5),
+          // checkpoints (أسئلة الأقسام وإجاباتها) + srs (حالة المراجعة) + bookmarks + الكروت — صف واحد.
+          supabase
+            .from("lesson_content")
+            .select("checkpoints, srs, questions, bookmarks")
+            .eq("user_id", (await supabase.auth.getUser()).data.user?.id ?? "")
+            .eq("day_id", lesson.dayId)
+            .maybeSingle(),
+        ]);
+        if (cancelled) return;
+
+        const quizWeak = extractWeakQuestions((attemptsResult.data ?? []) as unknown as QuizAttemptLite[], MAX_WEAK_POINTS);
+        const contentRow = contentResult.data;
+        const cpItems = readCheckpoints(contentRow?.checkpoints);
+        const checkpointWeak = extractWeakFromCheckpoints(cpItems, MAX_WEAK_POINTS);
+        setWeakPoints(mergeWeakPoints([quizWeak, checkpointWeak], MAX_WEAK_POINTS));
+        setHasQuizWeakness(quizWeak.length > 0);
+        // 🗺️ بيانات خريطة المعرفة — إجابات أسئلة الأقسام (آخر إجابة تحكم).
+        setMapCheckpoints(cpItems.map((cp) => ({ sectionId: cp.sectionId, answer: cp.answer, correctIndex: cp.correctIndex })));
+
+        // 🔁 عداد المستحقات — من الكروت المخزّنة + حالة SRS (حساب نقّي على الكلاينت).
+        const cards = readFlashcards(contentRow?.questions);
+        if (cards.length > 0) {
+          const srsState = readSrsState(contentRow?.srs);
+          setSrsDue(dueCount(cards.map((card) => cardKey(card.front)), srsState, new Date()));
+        } else {
+          setSrsDue(0);
+        }
+
+        // 🔖 ماركرات الطالب — من نفس الصف (بدون نداء إضافي).
+        setBookmarks(readBookmarks(contentRow?.bookmarks));
       } catch {
         // التحليل ميزة إضافية — فشله صامت.
       }
@@ -107,6 +242,38 @@ export default function StudyNavigator({
         </div>
       )}
 
+      {/* ─── 🗺️ الخطوة المقترحة (Personal Learning Path) — من إجابات الأقسام ونقاط الاختبار ─── */}
+      {outline.length > 0 && (() => {
+        const suggested = knowledgeMapWithQuiz.suggested;
+        return (
+          <div className="rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3.5 space-y-2">
+            <p className="eyebrow eyebrow-flush mb-0">الخطوة المقترحة</p>
+            <p className="text-[12px] text-ink leading-relaxed">
+              {suggested.type === "section" ? (
+                <>
+                  <span className="font-bold">{suggested.heading}</span> — {suggested.reason}
+                </>
+              ) : (
+                suggested.reason
+              )}
+            </p>
+            {suggested.type === "section" && (
+              <button
+                onClick={() => jumpToSection(suggested.sectionId)}
+                className="btn btn-marker text-xs px-3.5 py-2 w-full"
+              >
+                ابدأ من القسم ده
+              </button>
+            )}
+            {suggested.type === "practice" && (
+              <button onClick={() => setActiveTab("practice")} className="btn btn-marker text-xs px-3.5 py-2 w-full">
+                افتح تاب التطبيق
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
       {/* ─── نقاط الدرس — لوحة التقدّم الموجودة (الـ Navigator ورثتها) ─── */}
       <LessonProgressPanel
         percent={overallPercent}
@@ -122,10 +289,10 @@ export default function StudyNavigator({
         ]}
       />
 
-      {/* ── 📉 نقاط التحسين (P5) — أسئلة غلطت في آخر المحاولات ── */}
+      {/* ── 📉 نقاط التحسين (P5 + Checkpoints) — أسئلة غلطت في الاختبار أو أسئلة الأقسام ── */}
       {weakPoints.length > 0 && (
         <div className="rounded-2xl border border-[color-mix(in_srgb,var(--redpen)_35%,transparent)] bg-[color-mix(in_srgb,var(--redpen)_6%,transparent)] p-3.5 space-y-2">
-          <p className="eyebrow eyebrow-flush mb-0">نقاط تحسين من اختباراتك</p>
+          <p className="eyebrow eyebrow-flush mb-0">نقاط تحسين — من اختباراتك وأسئلة الأقسام</p>
           <ul className="space-y-1.5">
             {weakPoints.map((point, i) => (
               <li key={i} className="text-[11.5px] text-ink leading-relaxed flex gap-1.5">
@@ -139,6 +306,19 @@ export default function StudyNavigator({
             className="btn btn-quiet text-[11px] px-2.5 py-1.5 w-full"
           >
             راجعها في تاب التطبيق
+          </button>
+        </div>
+      )}
+
+      {/* ── 🔁 المراجعة المتباعدة (SRS) — عداد الكروت المستحقة النهاردة ── */}
+      {srsDue > 0 && (
+        <div className="rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3.5 space-y-2">
+          <p className="eyebrow eyebrow-flush mb-0">مراجعة متباعدة</p>
+          <p className="text-[12px] text-ink leading-relaxed">
+            عندك <span className="font-bold">{srsDue}</span> كارت مستحقين النهاردة.
+          </p>
+          <button onClick={() => setActiveTab("practice")} className="btn btn-marker text-xs px-3.5 py-2 w-full">
+            ابدأ المراجعة
           </button>
         </div>
       )}
@@ -169,6 +349,14 @@ export default function StudyNavigator({
                       aria-hidden
                       className={`h-1.5 w-1.5 rounded-full shrink-0 ${current ? "bg-[var(--accent)]" : "bg-[var(--border)]"}`}
                     />
+                    {/* 🗺️ حالة القسم: 🟢 فاهم · 🟡 محتاج مراجعة · ⚪ لسه */}
+                    <span aria-hidden className="shrink-0 text-[10px] leading-none">
+                      {statusBySectionId.get(section.id) === "mastered"
+                        ? "🟢"
+                        : statusBySectionId.get(section.id) === "review"
+                          ? "🟡"
+                          : "⚪"}
+                    </span>
                     <span className="truncate">{section.heading}</span>
                     {/* ⏱️ من القسم للفيديو (P3) — لو القسم متحاذى مع توقيت في الفيديو المحفوظ */}
                     {savedVideo && typeof section.videoT === "number" && section.videoT != null && (
@@ -183,6 +371,22 @@ export default function StudyNavigator({
                         ⏱ {Math.floor(section.videoT / 60)}:{String(section.videoT % 60).padStart(2, "0")}
                       </button>
                     )}
+                    {/* 🔖 علّم/شيل علّمة القسم — الحفظ في lesson_content.bookmarks */}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSectionBookmark(section);
+                      }}
+                      title={isSectionBookmarked(bookmarks, section.id) ? "شيل العلّمة" : "علّم القسم ده (Bookmark)"}
+                      aria-pressed={isSectionBookmarked(bookmarks, section.id)}
+                      className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-[5px] border transition ${
+                        isSectionBookmarked(bookmarks, section.id)
+                          ? "border-[var(--accent)] text-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
+                          : "border-[var(--border)] text-ink-soft hover:text-ink"
+                      } ${savedVideo && typeof section.videoT === "number" && section.videoT != null ? "" : "ms-auto"}`}
+                    >
+                      🔖
+                    </button>
                   </button>
                 </li>
               );
@@ -190,6 +394,52 @@ export default function StudyNavigator({
           </ul>
         )}
       </div>
+
+      {/* ─── 🎓 وضع الامتحان — مراجعة امتحانية من المحتوى المخزّن ─── */}
+      <button
+        onClick={() => {
+          requestExamMode();
+          toggleNavigator();
+        }}
+        className="btn btn-quiet text-xs px-3.5 py-2 w-full"
+        title="ملخص مراجعة الامتحان + نقاط ضعفك + اختبار تجريبي (10 أسئلة) بمؤقت"
+      >
+        🎓 وضع الامتحان
+      </button>
+
+      {/* ─── 🔖 الماركرات المحفوظة — أقسام ونقاط فيديو علّمها الطالب ─── */}
+      {bookmarks.length > 0 && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/70 p-3.5 space-y-1.5">
+          <p className="eyebrow eyebrow-flush mb-1">🔖 الماركرات ({bookmarks.length})</p>
+          <ul className="space-y-0.5">
+            {bookmarks.map((bookmark) => (
+              <li key={bookmark.id} className="flex items-center gap-1.5 rounded-lg px-2 py-1 hover:bg-[var(--card-secondary)] transition">
+                <button
+                  onClick={() => {
+                    if (bookmark.videoT != null && savedVideo) {
+                      watchSectionInVideo(bookmark.videoT);
+                    } else {
+                      jumpToSection(bookmark.sectionId);
+                    }
+                  }}
+                  className="flex-1 min-w-0 text-right text-[12px] text-ink truncate"
+                  title={bookmark.videoT != null && savedVideo ? "افتح الفيديو عند الماركر" : "روح للقسم"}
+                >
+                  {bookmark.videoT != null && savedVideo ? "▶ " : "§ "}
+                  {bookmark.heading}
+                </button>
+                <button
+                  onClick={() => deleteBookmark(bookmark.id)}
+                  aria-label={`شيل ماركر ${bookmark.heading}`}
+                  className="shrink-0 text-[10px] text-ink-soft hover:text-redpen px-1.5 py-0.5 rounded-[5px] transition"
+                >
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

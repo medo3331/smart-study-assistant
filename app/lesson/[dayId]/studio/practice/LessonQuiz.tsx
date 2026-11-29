@@ -1,7 +1,7 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any -- نقل محايد من page.tsx (نفس إعدادات التايبينج) */
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
@@ -25,6 +25,12 @@ export default function LessonQuiz({
   /** رقم يوم الدرس — يظهر في مودال الاحتفال (نفس الأصل). */
   dayNumber,
   onCelebrationToggle,
+  /** 🎓 وضع الامتحان: عدد أسئلة أكبر (افتراضي 4 زي الأصل). */
+  questionCount = 4,
+  /** 🎓 مؤقت اختياري (ثواني) — انتهاه ⇒ تسليم تلقائي. null = بدون مؤقت. */
+  timerSeconds = null,
+  /** 🎓 مراجعة بس — من غير زر إكمال الدرس (الوضع الامتحاني التدريبي). */
+  practiceOnly = false,
 }: {
   dayId: string;
   topic: string;
@@ -40,6 +46,12 @@ export default function LessonQuiz({
   dayNumber?: number;
   /** إظهار/إخفاء مودال الاحتفال — الـ FeedbackWidget بيتعطّل وقتها. */
   onCelebrationToggle?: (open: boolean) => void;
+  /** 🎓 وضع الامتحان: عدد أسئلة أكبر (افتراضي 4 زي الأصل). */
+  questionCount?: number;
+  /** 🎓 مؤقت اختياري (ثواني) — انتهاه ⇒ تسليم تلقائي. null = بدون مؤقت. */
+  timerSeconds?: number | null;
+  /** 🎓 مراجعة بس — من غير زر إكمال الدرس (الوضع الامتحاني التدريبي). */
+  practiceOnly?: boolean;
 }) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
@@ -56,6 +68,10 @@ export default function LessonQuiz({
   const [quizAttemptId, setQuizAttemptId] = useState<string | null>(null);
   const [completing, setCompleting] = useState(false);
   const [justCompleted, setJustCompleted] = useState(false);
+
+  // 🎓 مؤقت الاختبار (وضع الامتحان): عدّاد تنازلي — الانتهاء ⇒ تسليم تلقائي.
+  //    القيمة بتتفعل من handleStartQuiz (event handler) — الـ effect بيعتّت بس.
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
 
   // ✅ مودال الاحتفال بعد إنهاء الدرس بنجاح
   const [showCelebration, setShowCelebration] = useState(false);
@@ -75,6 +91,7 @@ export default function LessonQuiz({
     setQuizScore(0);
     setQuizAttemptId(null);
     setSelectedAnswers([]);
+    setRemainingSeconds(timerSeconds);
 
     try {
       const response = await fetch("/api/lesson-quiz", {
@@ -85,7 +102,7 @@ export default function LessonQuiz({
           topic,
           subject,
           description,
-          count: 4,
+          count: questionCount,
         }),
       });
       const data = await response.json();
@@ -146,6 +163,18 @@ export default function LessonQuiz({
 
   const passThreshold = Math.ceil(quizQuestions.length * 0.6);
   const quizPassed = quizSubmitted && quizScore >= passThreshold;
+
+  // 🎓 عدّاد المؤقت — بيعتّت مرة كل ثانية وهو شغّال، والانتهاء ⇒ تسليم تلقائي.
+  useEffect(() => {
+    if (!quizStarted || quizSubmitted || remainingSeconds == null) return;
+    if (remainingSeconds <= 0) {
+      const autoSubmit = setTimeout(() => handleSubmitQuiz(), 0);
+      return () => clearTimeout(autoSubmit);
+    }
+    const timer = setTimeout(() => setRemainingSeconds((s) => (s == null ? null : s - 1)), 1000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleSubmitQuiz بيقفل الـ state الحالي وقت الاستدعاء.
+  }, [quizStarted, quizSubmitted, remainingSeconds]);
 
   // 🏁 إنهاء الدرس رسميًا بعد نجاح الاختبار: يعلّم الدرس كمكتمل + يضيف XP + يسجل نشاط اليوم
   // بعد النجاح بيظهر مودال احتفال (🎉 أحسنت! + XP + زر الدرس التالي).
@@ -232,14 +261,16 @@ export default function LessonQuiz({
     <>
       <Reveal delay={0.16}>
         <div className="sheet-card p-5 sm:p-6 space-y-4">
-          {!quizStarted && !justCompleted && !isCompleted && (
+          {(practiceOnly ? !quizStarted && !justCompleted : !quizStarted && !justCompleted && !isCompleted) && (
             <div className="space-y-4">
               <div>
                 <p className="eyebrow eyebrow-flush mb-1.5">اختبار</p>
-                <h2 className="h3">جرّب نفسك في الدرس</h2>
+                <h2 className="h3">{practiceOnly ? "وضع الامتحان — اختبار تجريبي" : "جرّب نفسك في الدرس"}</h2>
               </div>
               <p className="text-xs text-ink-soft leading-relaxed">
-                أسئلة سريعة على «{topic}». لازم تعدّيها عشان الدرس يتحسب مكتمل.
+                {practiceOnly
+                  ? `${questionCount} أسئلة على «${topic}» من المحتوى المخزّن — مراجعة امتحانية: النتيجة بتتسجل في نقاط التحسين، من غير إكمال رسمي للدرس.`
+                  : `أسئلة سريعة على «${topic}». لازم تعدّيها عشان الدرس يتحسب مكتمل.`}
               </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="tag tag-quiet">
@@ -259,7 +290,7 @@ export default function LessonQuiz({
             </div>
           )}
 
-          {(isCompleted || justCompleted) && !showCelebration && (
+          {!practiceOnly && (isCompleted || justCompleted) && !showCelebration && (
             <div className="flex items-center gap-4">
               <div className="stamp bg-emerald-500 text-onmarker" aria-hidden>
                 <span className="font-display font-extrabold text-xl leading-none">✓</span>
@@ -271,7 +302,7 @@ export default function LessonQuiz({
             </div>
           )}
 
-          {quizStarted && !isCompleted && !justCompleted && (
+          {quizStarted && (practiceOnly || !isCompleted) && !justCompleted && (
             <div className="space-y-4">
               <div>
                 <p className="eyebrow eyebrow-flush mb-1.5">اختبار</p>
@@ -279,6 +310,17 @@ export default function LessonQuiz({
                   <span className="ltr-num tnum">{quizQuestions.length}</span> أسئلة
                 </h2>
               </div>
+
+              {/* 🎓 مؤقت وضع الامتحان — تحذير لما الوقت يقل */}
+              {timerSeconds != null && !quizSubmitted && remainingSeconds != null && (
+                <p
+                  className={`text-[12px] font-bold tnum ${remainingSeconds <= 60 ? "text-redpen" : "text-ink-soft"}`}
+                  role="timer"
+                  aria-live="off"
+                >
+                  ⏳ الوقت المتبقي: {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, "0")}
+                </p>
+              )}
 
               {quizQuestions.map((q, qIndex) => (
                 <div key={qIndex} className="bg-paper border border-rule rounded-[var(--r-sm)] p-4 space-y-2.5">
@@ -334,13 +376,20 @@ export default function LessonQuiz({
                   </div>
 
                   {quizPassed ? (
-                    <button
-                      onClick={handleCompleteLesson}
-                      disabled={completing}
-                      className="btn btn-marker btn-block text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      {completing ? "بيحفظ" : `خلّص الدرس واستلم ${xpReward} XP`}
-                    </button>
+                    practiceOnly ? (
+                      /* 🎓 وضع الامتحان التدريبي — مراجعة بس، من غير إكمال رسمي للدرس */
+                      <p className="text-[12px] text-ink-soft leading-relaxed">
+                        خلصت الاختبار التجريبي — النتيجة اتسجلت في نقاط التحسين. راجع الغلط في الكروت أو ابدأ محاولة تانية.
+                      </p>
+                    ) : (
+                      <button
+                        onClick={handleCompleteLesson}
+                        disabled={completing}
+                        className="btn btn-marker btn-block text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {completing ? "بيحفظ" : `خلّص الدرس واستلم ${xpReward} XP`}
+                      </button>
+                    )
                   ) : (
                     <button onClick={handleStartQuiz} className="btn btn-quiet btn-block text-sm">
                       جرّب تاني بأسئلة جديدة

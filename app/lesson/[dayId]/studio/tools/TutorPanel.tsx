@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
+import VoiceTutorBar from "./VoiceTutorBar";
 
 /* ==========================================================================
    TutorPanel (§4.1) — UnifiedChat واحد بحجمين: Panel مصغّر (docked على xl+)
@@ -14,17 +15,25 @@ import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوة التاب وسلوة الـ Panel. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode } = useLessonStudio();
+  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection } = useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inTab = activeTab === "tutor";
 
   // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
-  const quickPrompts = EXPLANATION_MODES.map((mode) => ({
-    label: EXPLANATION_MODE_LABELS[mode],
-    prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
-    onClick: () => setExplanationMode(mode),
-  }));
+  const quickPrompts = [
+    ...EXPLANATION_MODES.map((mode) => ({
+      label: EXPLANATION_MODE_LABELS[mode],
+      prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
+      onClick: () => setExplanationMode(mode),
+    })),
+    // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
+    {
+      label: "⚖️ قارن مفهومين",
+      prompt: `اقترح أهم مفهومين في درس «${tutorContext().lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
+      onClick: () => {},
+    },
+  ];
 
   useEffect(() => {
     const holder = holderRef.current;
@@ -53,6 +62,9 @@ export function TutorChatHost() {
             studioContext: tc.extraContext,
           }}
           lesson={tc.lesson}
+          /* 📌 «اسأل عن ده» / الصوت — البرومبت الخارجي بيتابع من الـ provider وبيتبعت مرة. */
+          externalPrompt={tutorAsk}
+          onExternalPromptConsumed={clearTutorSelection}
         />
       </div>
     </div>
@@ -74,6 +86,8 @@ export default function TutorPanel() {
         <span className="text-[12.5px] font-bold text-ink">✨ مساعد Magic — واعي بالدرس</span>
         {chatInTab && <span className="tag tag-quiet text-[9px]">مفتوح في تاب الدرس</span>}
       </div>
+      {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) */}
+      <VoiceTutorBar />
       {/* سلوة الـ panel — الـ holder بيجي هنا لما التاب النشط مش tutor */}
       <div id="studio-tutor-panel-slot" className="flex-1 min-h-0">
         {chatInTab && (
