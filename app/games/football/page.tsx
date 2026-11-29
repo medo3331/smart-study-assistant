@@ -19,7 +19,6 @@ import {
  */
 
 const COMING_SOON = [
-  { emoji: "📈", title: "مواسم وصعود/هبوط", desc: "ترقية بين درجات الدوريات — موسم جديد كل فترة" },
   { emoji: "🎓", title: "مسابقات جامعية", desc: "بطولات بين طلاب نفس الجامعة" },
 ];
 
@@ -208,6 +207,12 @@ export default function FootballPage() {
               desc="دوري ١٠ فرق ضد مديرين حقيقيين — جدول وجولات وترتيب" />
             <NavCard href="/games/football/cup" emoji="🥇" title="Magic Cup"
               desc="بطولة خروج المغلوب ٨ فرق — ربع ونصف ونهائي" />
+            <NavCard href="/games/football/season" emoji="📈" title="المواسم والصعود"
+              desc="دوري النيل الممتاز ودوري القارات — ١٧ جولة وترقية وهبوط كل موسم" />
+            <NavCard href="/games/football/transfers" emoji="🤝" title="سوق الفاوضات"
+              desc="فاوض على لاعبين العالم، واعرض لاعبيك للبيع واستقبل العروض" />
+            <NavCard href="/games/football/manager" emoji="🎖️" title="ملف المدير"
+              desc="مستواك وخبرتك وخزانة الكؤوس — وتحدَّ أصحابك في ودّيات" />
             <NavCard href="/games/football/stadium" emoji="🏟️" title="الملعب والمنشآت"
               desc="طوّر الملعب والتدريب والأكاديمية والطبي — ٦ منشآت بمستويات" />
             <NavCard href="/games/football/store" emoji="🏪" title="Football Store"
