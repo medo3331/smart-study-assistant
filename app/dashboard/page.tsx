@@ -57,6 +57,7 @@ const BossFight = dynamic(() => import("@/components/BossFight").then((m) => m.B
 import { useAudio } from "@/components/audio/AudioProvider";
 import { QuranSection } from "./components/QuranSection";
 import { NavRail } from "./components/NavRail";
+import { DashboardModeToggle } from "@/components/DashboardModeToggle";
 import { railAccountFromUser, takeNavIntent, type NavSignal } from "./components/nav-config";
 import { WeeklyProgress } from "./components/WeeklyProgress";
 import { AchievementsStrip } from "./components/AchievementsStrip";
@@ -1493,6 +1494,9 @@ export default function DashboardPage() {
       }}
       dir="rtl"
     >
+      {/* 🌗 زرار تبديل المود (فاتح/غامق) — مثبت أعلى الصفحة ويفضل ظاهر مع السكرول */}
+      <DashboardModeToggle />
+
       {/* ًںژ§ عنصر الـ <audio> والمشغّل العائم بقوا في `AudioProvider` جوه
           app/layout.tsx — عشان الصوت يفضل شغّال لما تنتقل لأي صفحة. */}
 
