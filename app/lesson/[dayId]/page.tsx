@@ -17,12 +17,6 @@ import { LessonLoadingScreen, LessonLockedScreen, LessonNotFoundScreen } from ".
 import type { LearningStyle, ResourceLink } from "./studio/tabs/LearnTab";
 import type { SpecializationContext } from "@/lib/education/specialization";
 
-/** صفّ مبسّط لأيام الخطة — من استعلام study_days الموجود أصلًا. */
-interface UnitDayLite {
-  day_number: number;
-  is_completed: boolean;
-}
-
 type CategoryType = "عمل ومشاريع" | "تعلم مهارة" | "دراسة أكاديمية" | "تطوير شخصي";
 
 interface DayRow {
@@ -55,16 +49,11 @@ export default function LessonDetailPage() {
   const [dayRow, setDayRow] = useState<DayRow | null>(null);
   const [config, setConfig] = useState<ConfigRow | null>(null);
 
-  // تقدم الخطة الكلي + أيام الخطة (لشريط الوحدة) + روابط الدرس التالي/السابق
+  // تقدم الخطة الكلي + روابط الدرس التالي/السابق
   const [planProgress, setPlanProgress] = useState<{ completed: number; total: number } | null>(null);
-  const [planDays, setPlanDays] = useState<UnitDayLite[]>([]);
   const [nextDayId, setNextDayId] = useState<string | null>(null);
   const [previousDayId, setPreviousDayId] = useState<string | null>(null);
   const [isLockedBySequence, setIsLockedBySequence] = useState(false);
-
-  // حالة أزرار الإجراءات السريعة (حفظ/مفضلة) - بصرية بحتة
-  const [isSaved, setIsSaved] = useState(false);
-  const [isBookmarked, setIsBookmarked] = useState(false);
 
   // سياق التعليم (stage/grade/track/faculty) — لبحث الفيديو lazy
   const [eduVideoCtx, setEduVideoCtx] = useState<{ stage?: string; grade?: string; track?: string; faculty?: string }>({});
@@ -144,12 +133,6 @@ export default function LessonDetailPage() {
       if (allDays) {
         const completed = allDays.filter((d: { is_completed: boolean }) => d.is_completed).length;
         setPlanProgress({ completed, total: allDays.length });
-        setPlanDays(
-          allDays.map((d: { day_number: number; is_completed: boolean }) => ({
-            day_number: d.day_number,
-            is_completed: d.is_completed,
-          }))
-        );
         const next = allDays.find((d: { day_number: number }) => d.day_number === typedDay.day_number + 1);
         setNextDayId(next ? (next as any).id : null);
         const previous = allDays.find((d: { day_number: number }) => d.day_number === typedDay.day_number - 1);
@@ -202,24 +185,6 @@ export default function LessonDetailPage() {
     return true;
   };
 
-  const handleShareLesson = async () => {
-    const text = `📚 بذاكر "${dayRow?.topic}" في ${config?.subject}! 🔥`;
-    if (typeof navigator !== "undefined" && (navigator as any).share) {
-      try {
-        await (navigator as any).share({ text });
-      } catch {
-        /* المستخدم لغى المشاركة */
-      }
-    } else if (typeof navigator !== "undefined" && navigator.clipboard) {
-      try {
-        await navigator.clipboard.writeText(text);
-        alert("تم النسخ.");
-      } catch {
-        alert(text);
-      }
-    }
-  };
-
   if (loading) return <LessonLoadingScreen />;
 
   if (notFound || !dayRow) return <LessonNotFoundScreen />;
@@ -227,15 +192,6 @@ export default function LessonDetailPage() {
   if (isLockedBySequence) {
     return <LessonLockedScreen previousDayId={previousDayId} configId={dayRow.config_id} />;
   }
-
-  const unitDays: UnitDayLite[] = (planDays ?? []).slice().sort((a, b) => a.day_number - b.day_number);
-  /* 🎯 حالة الـ CTA من الحالة الفعلية فقط:
-     مكتمل → راجع · متُرك بدون إكمال وفيه أيام أبعد فُتحت → تابع · غير ده → ابدأ */
-  const ctaState: "start" | "continue" | "review" = dayRow.is_completed
-    ? "review"
-    : unitDays.some((d) => !d.is_completed && d.day_number > dayRow.day_number)
-      ? "continue"
-      : "start";
 
   const lesson: LessonStudioLesson = {
     dayId,
@@ -279,15 +235,8 @@ export default function LessonDetailPage() {
           xpReward={dayRow.xp_reward}
           dayNumber={dayRow.day_number}
           isCompleted={dayRow.is_completed}
-          ctaState={ctaState}
-          isSaved={isSaved}
-          onToggleSave={() => setIsSaved((v) => !v)}
-          isFavorite={isBookmarked}
-          onToggleFavorite={() => setIsBookmarked((v) => !v)}
-          onShare={handleShareLesson}
           onRename={renameLesson}
           examHref={`/exams?gen=1${config?.subject ? `&subject=${encodeURIComponent(config.subject)}` : ""}&dayId=${encodeURIComponent(dayId)}`}
-          unitDays={unitDays}
           planProgress={planProgress}
           dayId={dayId}
           topic={dayRow.topic}
@@ -301,8 +250,6 @@ export default function LessonDetailPage() {
           edu={eduVideoCtx}
           learningStyle={dayRow.learning_style}
           onLearningStyleChange={(style) => void changeLearningStyle(style)}
-          resourceLinks={dayRow.resource_links}
-          onResourceLinksChange={(links) => setDayRow((prev) => (prev ? { ...prev, resource_links: links } : prev))}
           specToolsCtx={specToolsCtx}
           feedback={<FeedbackWidget page="lesson" featureLabel="صفحة الدرس" enabled={!celebrationOpen} />}
         />
