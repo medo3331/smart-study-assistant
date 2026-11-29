@@ -76,7 +76,7 @@ export default function OnboardingPage() {
 
   /* ---- Load university taxonomy (once, when university student) ---- */
   useEffect(() => {
-    if (studentType !== 'university' || universityId) return;
+    if (studentType !== 'university' || uniData.universities.length > 0) return;
     void (async () => {
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
@@ -90,12 +90,13 @@ export default function OnboardingPage() {
         ]);
         const uData = { universities: univ || [], faculties: fac || [], departments: dept || [], levels: lvl || [], semesters: sem || [] };
         setUniData(uData);
-        // If there's a pre-selected university from localStorage, use it; else default to first
+        // If there's a pre-selected university (resume / localStorage), keep it; else default to first
         const preUni = typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null;
         const firstUniId = (univ && univ[0]) ? univ[0].id : null;
-        setUniversityId(preUni || firstUniId);
+        setUniversityId((prev) => prev ?? preUni ?? firstUniId);
       } catch { /* silent */ }
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentType]);
 
   /* ---- Auth guard + existing profile read ---- */
@@ -129,7 +130,7 @@ export default function OnboardingPage() {
       if (!cancelled && user) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("persona, onboarded_at, education_stage_id, education_grade_id, education_track_id")
+          .select("persona, onboarded_at, education_stage_id, education_grade_id, education_track_id, university_id")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -145,7 +146,12 @@ export default function OnboardingPage() {
             /* If previous onboarding partial (e.g., role saved but stage not), resume from stage for students */
             const stageSet = !!profile?.education_stage_id;
             const gradeSet = !!profile?.education_grade_id;
-            if (existing === "student" && stageSet && !gradeSet) {
+            if (existing === "student" && profile?.university_id) {
+              /* جامعي متوقف في نص التدفّق — الجامعة محفوظة، مكانه بيانات الجامعة مش الصف */
+              setStudentType("university");
+              setUniversityId(profile.university_id);
+              setStep("stage");
+            } else if (existing === "student" && stageSet && !gradeSet) {
               setStageId(profile.education_stage_id || null);
               setStep("grade");
             } else if (existing === "student" && stageSet && gradeSet) {
@@ -366,29 +372,33 @@ export default function OnboardingPage() {
 
   async function finish(): Promise<void> {
     setSaving(true); setError(null);
+    /* studentType بيتحدد جوّه الأونبوردنج نفسه (أو من PersonaPicker عن طريق التخزين) — الحالة أولاً */
     const studentTypeFromStorage = typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
-    const studentTypeParam = studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null);
+    const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
     if (role === "student" && studentTypeParam !== 'university' && !stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
     if (role === "student" && studentTypeParam !== 'university' && stageId && !gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam === 'university' && !(universityId || (studentTypeFromStorage === 'university' ? (typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null) : null))) { setError(locale === "ar" ? "اختر الجامعة." : "Select university."); setSaving(false); return; }
+    if (role === "student" && studentTypeParam === 'university' && !universityId) { setError(locale === "ar" ? "اختر الجامعة." : "Select university."); setSaving(false); return; }
+    if (role === "student" && studentTypeParam === 'university' && !(facultyId && departmentId && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة." : "Complete university details."); setSaving(false); return; }
     const iso = new Date().toISOString();
     const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
-    const universityIdFromStorage = studentTypeParam === 'university' ? (typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null) : null;
-    const facultyIdFromStorage = studentTypeParam === 'university' ? (window.localStorage.getItem('pendingFacultyId') || null) : null;
-    const departmentIdFromStorage = studentTypeParam === 'university' ? (window.localStorage.getItem('pendingDepartmentId') || null) : null;
-    const academicLevelIdFromStorage = studentTypeParam === 'university' ? (window.localStorage.getItem('pendingAcademicLevelId') || null) : null;
-    const semesterIdFromStorage = studentTypeParam === 'university' ? (window.localStorage.getItem('pendingSemesterId') || null) : null;
+    /* بيانات الجامعة من الحالة مباشرة — التخزين fallback للتوافق مع PersonaPicker */
+    const storageUni = (key: string): string | null => (typeof window !== 'undefined' ? window.localStorage.getItem(key) || null : null);
+    const universityIdFinal = universityId || (studentTypeParam === 'university' ? storageUni('pendingUniversityId') : null);
+    const facultyIdFinal = facultyId || (studentTypeParam === 'university' ? storageUni('pendingFacultyId') : null);
+    const departmentIdFinal = departmentId || (studentTypeParam === 'university' ? storageUni('pendingDepartmentId') : null);
+    const academicLevelIdFinal = academicLevelId || (studentTypeParam === 'university' ? storageUni('pendingAcademicLevelId') : null);
+    const semesterIdFinal = semesterId || (studentTypeParam === 'university' ? storageUni('pendingSemesterId') : null);
     const { ok, error: err } = await persist({
       persona,
       studentType: studentTypeParam,
       stageId: (role === "student" && studentTypeParam !== 'university') ? stageId : null,
       gradeId: (role === "student" && studentTypeParam !== 'university') ? gradeId : null,
       trackId: (role === "student" && studentTypeParam !== 'university' && stageId && stages.find(s => s.id === stageId)?.code === "BACCALAUREATE") ? trackId : null,
-      universityId: studentTypeParam === 'university' ? universityIdFromStorage : null,
-      facultyId: studentTypeParam === 'university' ? facultyIdFromStorage : null,
-      departmentId: studentTypeParam === 'university' ? departmentIdFromStorage : null,
-      academicLevelId: studentTypeParam === 'university' ? academicLevelIdFromStorage : null,
-      semesterId: studentTypeParam === 'university' ? semesterIdFromStorage : null,
+      universityId: studentTypeParam === 'university' ? universityIdFinal : null,
+      facultyId: studentTypeParam === 'university' ? facultyIdFinal : null,
+      departmentId: studentTypeParam === 'university' ? departmentIdFinal : null,
+      academicLevelId: studentTypeParam === 'university' ? academicLevelIdFinal : null,
+      semesterId: studentTypeParam === 'university' ? semesterIdFinal : null,
       onboardedAtIso: iso,
     });
     if (!ok) {
@@ -624,8 +634,32 @@ export default function OnboardingPage() {
             </>
           )}
 
+          {/* STEP 2A — نوع الدراسة (مدرسة ولا جامعة؟) — جوّه الأونبوردنج نفسه عشان مش بيتحدد من PersonaPicker بس */}
+          {step === "stage" && isStudent && !studentType && (
+            <>
+              <h2 className="h3" style={{ margin: 0 }}>
+                {locale === "ar" ? "بتدرس إيه؟" : "What do you study?"}
+              </h2>
+              <p className="small muted" style={{ margin: 0 }}>
+                {locale === "ar" ? "اختار نوع دراستك عشان نظهر لك البيانات المناسبة." : "Pick your study type so we show the right details."}
+              </p>
+              <div className="row" style={{ gap: "10px", flexWrap: "wrap" }} role="radiogroup" aria-label={locale === "ar" ? "نوع الدراسة" : "Study type"}>
+                <button type="button" className="chip" aria-pressed={false} onClick={() => setStudentType("school")} style={{ padding: "12px 22px", borderRadius: "999px", border: "1.5px solid var(--rule-strong)", background: "var(--paper)", color: "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
+                  🏫 {locale === "ar" ? "مدرسة" : "School"}
+                </button>
+                <button type="button" className="chip" aria-pressed={false} onClick={() => setStudentType("university")} style={{ padding: "12px 22px", borderRadius: "999px", border: "1.5px solid var(--rule-strong)", background: "var(--paper)", color: "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
+                  🎓 {locale === "ar" ? "جامعة" : "University"}
+                </button>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
+            </>
+          )}
+
           {/* STEP 2 — STAGE (school student only — الجامعي له شاشة بيانات الجامعة لوحده) */}
-          {step === "stage" && isStudent && studentType !== 'university' && (
+          {step === "stage" && isStudent && studentType === 'school' && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
                 {locale === "ar" ? "إيه مرحلتك الدراسية؟" : "What is your education stage?"}
@@ -745,7 +779,8 @@ export default function OnboardingPage() {
           )}
 
           {/* STEP 3 — GRADE */}
-          {step === "grade" && isStudent && (
+          {/* STEP 3 — GRADE (school student only — الجامعي ملوش صف) */}
+          {step === "grade" && isStudent && studentType !== 'university' && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
                 {locale === "ar" ? "الصف" : "Grade"}

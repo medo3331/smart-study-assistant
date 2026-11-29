@@ -49,7 +49,7 @@ function mapSignupError(t: { login_err_send_email: string; login_err_exists: str
 export default function RegisterPage() {
   const router = useRouter();
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -69,14 +69,16 @@ export default function RegisterPage() {
     return () => clearTimeout(id);
   }, []);
 
-  /* حساب حقيقي داخل بالفعل؟ ملوش شغل هنا (تأكيد إضافي فوق شغل الـproxy). */
+  /** حساب حقيقي داخل بالفعل؟ منسيبوش نعمل redirect صامت — المستخدم يقرر: يكمّل على حسابه أو يعمل خروج ويبدأ جديد. */
+  const [existingAccount, setExistingAccount] = useState<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       if (!supabaseRef.current) supabaseRef.current = createClient();
       const { data } = await supabaseRef.current.auth.getUser();
       if (!cancelled && data.user && !data.user.is_anonymous) {
-        router.replace(currentNext());
+        setExistingAccount(data.user.email ?? " ");
       }
     })();
     return () => {
@@ -334,6 +336,41 @@ export default function RegisterPage() {
           {message && (
             <div className={`notice ${message.type === "error" ? "notice-error" : "notice-ok"}`} role={message.type === "error" ? "alert" : "status"}>
               {message.text}
+            </div>
+          )}
+
+          {existingAccount && (
+            <div className="notice notice-ok stack" style={{ gap: "10px" }} role="status">
+              <b className="small">
+                {locale === "ar"
+                  ? `إنت مسجّل دخول بالفعل${existingAccount.trim() ? ` بـ ${existingAccount}` : ""}.`
+                  : "You are already signed in."}
+              </b>
+              <span className="small muted">
+                {locale === "ar"
+                  ? "عايز تعمل حساب جديد؟ سجّل خروج الأول وابدأ من جديد، أو كمّل على حسابك الحالي."
+                  : "Want a new account? Sign out first, or continue with your current one."}
+              </span>
+              <div className="row" style={{ gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    await supabaseRef.current?.auth.signOut();
+                    setExistingAccount(null);
+                    setMessage(null);
+                  }}
+                >
+                  {locale === "ar" ? "إنشاء حساب جديد — سجّل خروج" : "New account — sign out"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-marker"
+                  onClick={() => { window.location.href = currentNext(); }}
+                >
+                  {locale === "ar" ? "كمّل على حسابي" : "Continue with my account"}
+                </button>
+              </div>
             </div>
           )}
 
