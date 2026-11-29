@@ -12,6 +12,7 @@ export const STUDIO_TABS: { id: StudioTab; label: string; icon: string }[] = [
   { id: "video", label: "الفيديو", icon: "🎬" },
   { id: "notes", label: "النوتة", icon: "📝" },
   { id: "practice", label: "التطبيق", icon: "🧪" },
+  { id: "finish", label: "إنهاء الدرس", icon: "🏁" },
   { id: "tutor", label: "مساعد الدرس", icon: "✨" },
 ];
 

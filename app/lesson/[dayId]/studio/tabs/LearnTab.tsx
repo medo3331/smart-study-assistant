@@ -202,6 +202,21 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   const [checkpoints, setCheckpoints] = useState<StoredCheckpoint[]>([]);
   const [checkpointsLoading, setCheckpointsLoading] = useState(false);
 
+  // 🚪 بوابة مصدر الشرح (رحلة الدرس — محطة 1):
+  //   • gateNoStoredExplanation — من الـ boot: مفيش شرح متولد ولا مادة مرفوعة
+  //     ⇒ الجيت يظهر بدل التوليد التلقائي (اختيار الطالب هو اللي بيبدأ الرحلة).
+  //   • sourceGateOpen — فتح يدوي بزر «تغيير مصدر الشرح» (بيحافظ على كل الحالة).
+  //   • الاختيار بيتحفظ ضمنيًا (بدون عمود جديد): source_material موجود = مسار
+  //     المادة/المحاضرة · شرح متولد بدون مادة = مسار AI.
+  const [gateNoStoredExplanation, setGateNoStoredExplanation] = useState(false);
+  const [sourceGateOpen, setSourceGateOpen] = useState(false);
+  const [gateAiChosen, setGateAiChosen] = useState(false);
+  // شاشة مسار «اشرح من محاضرة/مصدر» الجوّه الجيت (الرفع/اللصق/المكتبة/المحاضرة).
+  const [gateMaterialView, setGateMaterialView] = useState(false);
+  // الفتح اليدوي بيتجاوز شرط «مفيش مادة» — عشان الطالب يغيّر مصدر قائم برضه.
+  const showSourceGate =
+    sourceGateOpen || (gateNoStoredExplanation && !sourceMaterial && !link && !gateAiChosen);
+
   /** تطبيق حالة الربط من رد الراوت (GET أو فعل الربط/الفصل). */
   const applyLinkState = (data: any) => {
     setLink(data?.link ?? null);
@@ -341,6 +356,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     }
   };
 
+  /** 🤖 اختيار مسار الذكاء الاصطناعي من الجيت — التوليد الحالي من الموضوع/الوصف،
+   *  والجيت يختفي فورًا (التحفظ ضمني: شرح متولد بدون مادة = مسار AI). */
+  const chooseAiSource = () => {
+    setGateAiChosen(true);
+    setSourceGateOpen(false);
+    setGateNoStoredExplanation(false);
+    setGateMaterialView(false);
+    void fetchContent("simple");
+  };
+
   /** ربط المحاضرة بالدرس — الراوت بيحفظ التفريغ وينفي أي محتوى قديم. */
   const handleLink = async (lectureId: string) => {
     setLinkBusy(true);
@@ -360,6 +385,9 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       setSummary(null);
       setLinkedModes({});
       setLinkModalOpen(false);
+      // ربط محاضرة من الجيت ⇒ الجيت يقفل (التحفظ ضمني: source_lecture_id = مسار المحاضرة).
+      setSourceGateOpen(false);
+      setGateNoStoredExplanation(false);
       // توليد فوري للشرح الجديد من التفريغ المرتبط.
       void generateCited();
     } catch (error) {
@@ -514,6 +542,9 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       throw new Error(data?.error?.message || "مقدرنش نعتمد الملف كمادة للدرس. جرّب تاني.");
     }
     setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+    // اعتماد مصدر من الجيت ⇒ الجيت يقفل (التحفظ ضمني: source_material = مسار المادة).
+    setSourceGateOpen(false);
+    setGateNoStoredExplanation(false);
     // أول اعتماد: توليد فوري للشرح من المادة (زي الربط بمحاضرة).
     void generateCited();
   };
@@ -573,6 +604,8 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       setPasteText("");
       setShowPasteInput(false);
       setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+      setSourceGateOpen(false);
+      setGateNoStoredExplanation(false);
       void generateCited();
     } catch (error) {
       setMaterialError(error instanceof Error ? error.message : "حصل خطأ أثناء اعتماد النص. حاول تاني.");
@@ -724,6 +757,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         }
         if (Array.isArray(data.checkpoints)) setCheckpoints(data.checkpoints as StoredCheckpoint[]);
         if (typeof data.generatedAt === "string") setGeneratedAt(data.generatedAt);
+        // 🏁 إكمال الدرس المخزَّن سيرفريًا — مصدر شارة «درس مكتمل 🎉» في تاب Learn.
+        if (data.completion && typeof data.completion === "object") {
+          studio.setLessonCompletion(data.completion);
+        }
         // الملخصات المخزّنة (P4).
         if (data.summaries && typeof data.summaries === "object") {
           setSummaries(data.summaries as LessonSummaries);
@@ -791,7 +828,9 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
             setActiveMode("general");
             setSourceMeta({ cached: true, version: null });
           } else {
-            void fetchContent("simple");
+            // 🚪 بوابة مصدر الشرح: مفيش شرح متولد ولا مادة — نسأل الطالب الأول
+            //    بدل التوليد التلقائي (رحلة الدرس — محطة 1).
+            setGateNoStoredExplanation(true);
           }
         }
       } catch {
@@ -995,6 +1034,19 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       {/* 🏷️ شفافية المصدر — الطالب عارف الشرح جاي منين دايمًا */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="tag tag-quiet">المصدر: {sourceLabel}</span>
+        {/* 🏁 رحلة الدرس: شارة الإكمال السيرفري + زر إعادة فتح بوابة المصدر (بدون مسح حالة). */}
+        {studio.lessonCompletion && <span className="tag tag-quiet">درس مكتمل 🎉</span>}
+        <button
+          onClick={() => {
+            setSourceGateOpen(true);
+            setGateMaterialView(false);
+          }}
+          disabled={loading || materialBusy}
+          className="btn btn-quiet text-[10.5px] px-2 py-1 ms-auto"
+          title="إعادة فتح بوابة مصدر الشرح — كل الحالة القديمة بتفضل محفوظة"
+        >
+          تغيير مصدر الشرح
+        </button>
         {activeIsExplanationMode && sourceMeta.version != null && (
           <span className="tag tag-quiet">إصدار {sourceMeta.version}</span>
         )}
@@ -1045,6 +1097,145 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           label="📝 نوت في نافذة"
         />
       </div>
+
+      {/* 🚪 بوابة مصدر الشرح (رحلة الدرس — محطة 1) — تظهر أول فتح بدون شرح متولد
+          ولا مادة، أو يدويًا من زر «تغيير مصدر الشرح» (بيحافظ على كل الحالة). */}
+      {showSourceGate && (
+        <div className="mb-3 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="eyebrow eyebrow-flush mb-1">مصدر الشرح</p>
+              <p className="text-[13px] font-bold text-ink">منين عايز نشرح لك الدرس ده؟</p>
+            </div>
+            {/* إغلاق يدوي — الحالة القديمة بتفضل زي ما هي (مفيش مسح). */}
+            {sourceGateOpen && (
+              <button
+                onClick={() => {
+                  setSourceGateOpen(false);
+                  setGateMaterialView(false);
+                }}
+                className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
+              >
+                إلغاء
+              </button>
+            )}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              onClick={chooseAiSource}
+              disabled={loading || materialBusy}
+              className="btn btn-marker text-xs px-4 py-2.5 flex-1"
+              title="شرح من الموضوع والوصف — يبدأ فورًا"
+            >
+              🤖 اشرحني بالذكاء الاصطناعي
+            </button>
+            <button
+              onClick={() => setGateMaterialView((v) => !v)}
+              disabled={loading || materialBusy}
+              aria-expanded={gateMaterialView}
+              className="btn btn-quiet text-xs px-4 py-2.5 flex-1"
+            >
+              📚 اشرح من محاضرة/مصدر
+            </button>
+          </div>
+          {/* 📚 مسار المصدر: رفع/لصق · مكتبة مساحة العمل · المحاضرة المرتبطة */}
+          {gateMaterialView && (
+            <div className="space-y-2.5 rounded-[var(--r-sm)] border border-rule bg-paper p-3">
+              <p className="text-[11.5px] font-bold text-ink">١) ارفع ملف PDF نصي أو الصق نص المادة</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="btn btn-marker text-xs px-3.5 py-2 cursor-pointer">
+                  {materialBusy ? "بيشتغل…" : "📄 ارفع ملف"}
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,.docx,.pptx,application/pdf,text/plain,text/markdown"
+                    className="hidden"
+                    disabled={materialBusy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadSourceMaterial(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  onClick={() => setShowPasteInput((v) => !v)}
+                  disabled={materialBusy}
+                  className="btn btn-quiet text-xs px-3 py-2"
+                >
+                  {showPasteInput ? "إخفاء اللصق" : "📋 الصق نص"}
+                </button>
+              </div>
+              {showPasteInput && (
+                <div className="space-y-2">
+                  <textarea
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    rows={5}
+                    placeholder="الصق نص المادة هنا (فاصل بين الفقرات = سطر فاضي)…"
+                    className="w-full rounded-[var(--r-sm)] border border-rule bg-paper-2 p-2.5 text-[12px] text-ink leading-relaxed"
+                  />
+                  <button
+                    onClick={() => void setMaterialFromPaste()}
+                    disabled={materialBusy || !pasteText.trim()}
+                    className="btn btn-marker text-xs px-3.5 py-2"
+                  >
+                    اعتمد النص كمادة الدرس
+                  </button>
+                </div>
+              )}
+              {materialError && <p className="text-[11.5px] text-ink-soft">{materialError}</p>}
+
+              {workspaceFiles.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11.5px] font-bold text-ink">٢) أو اختار من مكتبة مساحة العمل</p>
+                  <ul className="space-y-1">
+                    {workspaceFiles.map((file) => (
+                      <li
+                        key={file.id}
+                        className="flex flex-wrap items-center gap-2 rounded-[var(--r-sm)] border border-rule bg-paper px-3 py-1.5"
+                      >
+                        <span className="tag tag-quiet shrink-0">{file.fileType}</span>
+                        <span className="text-[11.5px] font-bold text-ink truncate flex-1 min-w-[8rem]">{file.originalName}</span>
+                        <button
+                          onClick={() => {
+                            setMaterialBusy(true);
+                            setMaterialError(null);
+                            setMaterialFromFileId(file.id)
+                              .catch((error: unknown) =>
+                                setMaterialError(error instanceof Error ? error.message : "مقدرنش نعتمد الملف. جرّب تاني.")
+                              )
+                              .finally(() => setMaterialBusy(false));
+                          }}
+                          disabled={materialBusy}
+                          className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
+                          title="اعتماد الملف كمادة الدرس — بنفس مسار الرفع/الاستخراج"
+                        >
+                          استخدم كمصدر
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <p className="text-[11.5px] font-bold text-ink">
+                  {workspaceFiles.length > 0 ? "٣) أو اربط محاضرة" : "٢) أو اربط محاضرة"}
+                </p>
+                <button
+                  onClick={() => setLinkModalOpen(true)}
+                  disabled={loading || linkBusy}
+                  className="btn btn-quiet text-xs px-3.5 py-2"
+                  title="اربط محاضرة عندها تفريغ — الشرح هيبني على التفريغ"
+                >
+                  🔗 اربط بمحاضرة
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {hasCitedSource ? (
         /* 📄 مصدر أساسي — مادة الطالب المرفوعة (الأولوية) و/أو المحاضرة المرتبطة */
         <div className="space-y-2">
@@ -1131,7 +1322,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         </div>
       ) : (
         <>
-        {/* 🎚️ طريقة الشرح (P2) — شرح عام / تلخيصي / تفصيلي: نفس المحرك اللي بيستدعيه الـ Tutor */}
+        {/* 🎚️ طريقة الشرح (P2) — شرح عام / تلخيصي / تفصيلي: نفس المحرك اللي بيستدعيه الـ Tutor.
+            🚪 والجيت مفتوح ⇒ بنخفي أدوات الأوضاع عشان ما تتعدّيش البوابة. */}
+        {!showSourceGate && (
+        <>
         {explanationModeControls}
         {/* التاب المفتوح بيتعلّم بالحبر: bg-ink — الأصفر مش لون "المختار" */}
         <div className="flex items-center gap-1.5 mt-2">
@@ -1158,6 +1352,8 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
             🔗 اربط بمحاضرة
           </button>
         </div>
+        </>
+        )}
         </>
       )}
 

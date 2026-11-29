@@ -17,6 +17,7 @@ import {
 } from "@/lib/lesson/unit-explanations";
 import type { ExplanationMode } from "@/lib/lesson/explanations";
 import { EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
+import { readUnitsDone, setUnitDone } from "@/lib/lesson/units-done";
 import { useLessonStudio } from "../LessonStudioProvider";
 
 /* ==========================================================================
@@ -37,6 +38,10 @@ import { useLessonStudio } from "../LessonStudioProvider";
      قراءة موقّع من /api/files بنفس نمط openWorkspaceFile، و`#page=N` بيتحدث
      مع اختيار الوحدة (remount بـ key لضمان تطبيق الـ hash).
    • عنوان الوحدة (label / أول سطر) في الـ tooltip — الطالب يختار بالموضوع.
+   • 🏁 رحلة الدرس: زر «اشرح» منفصل جنب كل شريحة (ولمشرورة: ♻ إعادة) +
+     «فهمتها ✓» لكل شريحة (localStorage `lesson-units-done:<dayId>` — بدون
+     سيرفر) + شريط تقدم (X/Y) — وبعد إكمال الفهم ⇒ CTA «أنهي الدرس» يفتح
+     تاب الإنهاء (جسر الإنهاء).
    ========================================================================== */
 
 /** عنوان تقريبي للوحدة — أول سطر غير فاضي (للـ tooltip). */
@@ -126,7 +131,7 @@ export default function UnitSlideExplorer({
   /** 📄 معرّف ملف المادة في مكتبة الطالب (source_material.fileId أو مطابقة الاسم) — لو موجود: عارض الصفحات split. */
   fileId?: string | null;
 }) {
-  const { setLastUnitNumber } = useLessonStudio();
+  const { setLastUnitNumber, setActiveTab } = useLessonStudio();
   const [statuses, setStatuses] = useState<UnitStatusMap>(initialStatuses ?? {});
   // آخر مكان للطالب — localStorage لكل درس (مقفول بعدد الوحدات) — قراءة متزامنة أول مرة.
   const [current, setCurrent] = useState(() => {
@@ -148,6 +153,8 @@ export default function UnitSlideExplorer({
   // أسلوب الشرح + «عربي+EN» — اختيارات المستكشف بس (مش selector لغة الدرس).
   const [style, setStyle] = useState<UnitExplanationStyle>("plain");
   const [bilingual, setBilingual] = useState(false);
+  // 🏁 رحلة الدرس: علامات «فهمتها» لكل شريحة — localStorage فقط (بدون سيرفر).
+  const [unitsDone, setUnitsDone] = useState<number[]>(() => readUnitsDone(dayId));
   // 📄 عارض المحاضرة: رابط موقّع + عرض (شرح/مقسوم/صفحة) + تكبير.
   // الرابط متخزَّن مع fileId بتاعه — لو الملف اتغير قبل وصول الرابط القديم بيتشال (اشتقاق آمن).
   const [pageUrlByFile, setPageUrlByFile] = useState<{ fileId: string; url: string } | null>(null);
@@ -277,7 +284,7 @@ export default function UnitSlideExplorer({
   });
 
   const selectUnit = useCallback(
-    (unitNumber: number) => {
+    (unitNumber: number, opts?: { force?: boolean }) => {
       const clamped = Math.min(Math.max(1, unitNumber), material.units.length);
       setCurrent(clamped);
       try {
@@ -286,11 +293,36 @@ export default function UnitSlideExplorer({
       setLastUnitNumber(clamped);
       const shown = payloadRef.current;
       const shownKey = shown ? unitExplanationStoreKey(shown.mode, styleRef.current, bilingualRef.current) : null;
-      if (shown?.unitNumber !== clamped || shownKey !== unitExplanationStoreKey(modeRef.current, styleRef.current, bilingualRef.current)) {
-        void loadUnit(clamped, modeRef.current);
+      // force = «إعادة شرح» صريحة — غير كده بنحمّل لو المعروض مش نفس الوحدة/المفتاح.
+      if (opts?.force || shown?.unitNumber !== clamped || shownKey !== unitExplanationStoreKey(modeRef.current, styleRef.current, bilingualRef.current)) {
+        void loadUnit(clamped, modeRef.current, opts?.force ? { force: true } : undefined);
       }
     },
     [material.units.length, lastKey, loadUnit, setLastUnitNumber]
+  );
+
+  /** 🏁 زر «اشرح» المنفصل جنب كل شريحة — مشرحّة ⇒ ♻ إعادة، غير مشرحّة ⇒ شرح. */
+  const explainUnit = useCallback(
+    (unitNumber: number, explainedAlready: boolean) => {
+      if (explainedAlready) {
+        selectUnit(unitNumber, { force: true });
+      } else if (unitNumber === current) {
+        // الوحدة الحالية اللي فشل تحميلها — نداء صريح (selectUnit مش بيحمّلها).
+        void loadUnit(unitNumber, modeRef.current);
+      } else {
+        selectUnit(unitNumber); // بتحمّلها لأن المعروض مختلف.
+      }
+    },
+    [current, selectUnit, loadUnit]
+  );
+
+  /** 🏁 «فهمتها ✓» — تعليم/إلغاء للشريحة الحالية (localStorage فقط). */
+  const toggleUnitDone = useCallback(
+    (unitNumber: number) => {
+      // setUnitDone بيكتب التخزين ويرجّع القائمة المحدَّثة — مزامنة معًا.
+      setUnitsDone(setUnitDone(dayId, unitNumber, !unitsDone.includes(unitNumber)));
+    },
+    [dayId, unitsDone]
   );
 
   // أول تركيب: لوحدة الحالية مالهاش شرح مخزَّن (أو قديم) → ولّدها فورًا.
@@ -378,6 +410,11 @@ export default function UnitSlideExplorer({
   const generatedCount = material.units.filter(
     (u) => statuses[String(u.number)]?.[currentStoreKey] && !statuses[String(u.number)]?.[currentStoreKey]!.stale
   ).length;
+  // 🏁 تقدم «فهمتها» (X/Y) + جسر الإنهاء: كل الشرائح مفهومة (أو آخر شريحة مفهومة).
+  const doneCount = unitsDone.filter((n) => n >= 1 && n <= material.units.length).length;
+  const allDone = material.units.length > 0 && doneCount >= material.units.length;
+  const currentDone = unitsDone.includes(current);
+  const finishBridgeVisible = allDone || (current === material.units.length && currentDone);
   const currentUnit = material.units.find((u) => u.number === current) ?? null;
   // 📄 لوحة الصفحة بتظهر بس لما نعرف ملف الـ PDF (مفيش fileId ⇒ تختفي بدون أخطاء).
   const showPagePanel = Boolean(fileId && material.kind === "pdf" && pageUrl);
@@ -400,6 +437,19 @@ export default function UnitSlideExplorer({
               ⚠️ الشرح من نسخة قديمة من المادة — أعد شرح الوحدة عشان يلتزم بالنسخة الجديدة.
             </span>
           )}
+          {/* 🏁 «فهمتها ✓» للشريحة الحالية — localStorage بدون سيرفر */}
+          <button
+            onClick={() => toggleUnitDone(current)}
+            aria-pressed={currentDone}
+            title={currentDone ? "إلغاء علامة «فهمتها» لهذه الشريحة" : "علّم الشريحة دي كأنك فهمتها"}
+            className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition shrink-0 ${
+              currentDone
+                ? "bg-emerald-600 text-paper-2 border-emerald-600"
+                : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+            }`}
+          >
+            {currentDone ? "✓ فهمتها" : "فهمتها ✓"}
+          </button>
           <button
             onClick={() => void loadUnit(current, mode, { force: true })}
             disabled={loadingUnit !== null}
@@ -481,6 +531,18 @@ export default function UnitSlideExplorer({
           <span className="text-[11px] text-ink-soft">
             ✅ {generatedCount} متولدة · ⚪ {material.units.length - generatedCount} لسه
           </span>
+          {/* 🏁 تقدم «فهمتها» — localStorage بدون سيرفر */}
+          <span className="flex items-center gap-1.5" title="الشرائح المعلَّمة «فهمتها»">
+            <span className="text-[11px] text-ink-soft ltr-num">
+              فهمتها {doneCount}/{material.units.length}
+            </span>
+            <span className="h-1.5 w-16 overflow-hidden rounded-full bg-paper-3" aria-hidden>
+              <span
+                className="block h-full bg-emerald-500 transition-all"
+                style={{ width: `${material.units.length > 0 ? Math.round((doneCount / material.units.length) * 100) : 0}%` }}
+              />
+            </span>
+          </span>
           {explainAll ? (
             <div className="flex items-center gap-2 ms-auto">
               <span className="text-[11px] text-ink-soft">
@@ -507,28 +569,53 @@ export default function UnitSlideExplorer({
             const isCurrent = unit.number === current;
             const isLoading = loadingUnit === unit.number || (explainAll !== null && explainAll.at === unit.number);
             const stateIcon = isLoading ? "⏳" : st ? (st.stale ? "⚠️" : "✅") : "⚪";
+            const unitDone = unitsDone.includes(unit.number);
             return (
-              <button
-                key={unit.number}
-                onClick={() => selectUnit(unit.number)}
-                aria-current={isCurrent}
-                role="option"
-                aria-selected={isCurrent}
-                title={`${unit.label}${unitTopicHint(unit.text) ? ` — ${unitTopicHint(unit.text)}` : ""}${st?.stale ? " (شرح قديم عن نسخة المادة)" : ""}`}
-                className={`shrink-0 px-2 py-1 rounded-[6px] border text-[11px] font-bold transition ${
-                  isCurrent
-                    ? "bg-ink text-paper-2 border-ink"
-                    : st
-                      ? "bg-paper border-rule text-ink hover:bg-paper-3"
-                      : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
-                }`}
-              >
-                <span aria-hidden className="me-1">{stateIcon}</span>
-                {unit.number}
-              </button>
+              <div key={unit.number} className="flex items-center gap-0.5 shrink-0">
+                <button
+                  onClick={() => selectUnit(unit.number)}
+                  aria-current={isCurrent}
+                  role="option"
+                  aria-selected={isCurrent}
+                  title={`${unit.label}${unitTopicHint(unit.text) ? ` — ${unitTopicHint(unit.text)}` : ""}${st?.stale ? " (شرح قديم عن نسخة المادة)" : ""}${unitDone ? " — فهمتها ✓" : ""}`}
+                  className={`shrink-0 px-2 py-1 rounded-[6px] border text-[11px] font-bold transition ${
+                    isCurrent
+                      ? "bg-ink text-paper-2 border-ink"
+                      : st
+                        ? "bg-paper border-rule text-ink hover:bg-paper-3"
+                        : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+                  }`}
+                >
+                  <span aria-hidden className="me-1">{stateIcon}</span>
+                  {unit.number}
+                  {unitDone && <span aria-hidden className="ms-1 text-emerald-600" title="فهمتها ✓">✓</span>}
+                </button>
+                {/* 🏁 زر «اشرح» المنفصل — للشريحة غير المشرورة بوضوح، ولمشرورة: ♻ إعادة */}
+                <button
+                  onClick={() => explainUnit(unit.number, Boolean(st && !st.stale))}
+                  disabled={loadingUnit !== null || explainAll !== null}
+                  title={st && !st.stale ? `إعادة شرح الوحدة ${unit.number}` : `اشرح ${unit.label}`}
+                  aria-label={st && !st.stale ? `إعادة شرح الوحدة ${unit.number}` : `اشرح الوحدة ${unit.number}`}
+                  className="shrink-0 px-1.5 py-1 rounded-[6px] border border-rule bg-paper text-[10px] font-bold text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40"
+                >
+                  {st && !st.stale ? "♻️" : <span className="ltr-num">اشرح</span>}
+                </button>
+              </div>
             );
           })}
         </div>
+        {/* 🏁 جسر الإنهاء: كل الشرائح مفهومة (أو وصلت لآخر شريحة وفهمتها) */}
+        {finishBridgeVisible && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setActiveTab("finish")}
+              className="btn btn-marker text-xs px-4 py-2"
+              title="افتح تاب إنهاء الدرس — ملخص الرحلة + الاختبار والجوائز"
+            >
+              خلصت؟ أنهي الدرس ✅
+            </button>
+          </div>
+        )}
       </div>
 
       {/* ── شريط التنقّل: سابق/تالي + وسم الوحدة الحالية + الأوضاع الثلاثة ── */}

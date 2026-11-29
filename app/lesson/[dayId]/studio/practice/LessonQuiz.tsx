@@ -31,6 +31,8 @@ export default function LessonQuiz({
   timerSeconds = null,
   /** 🎓 مراجعة بس — من غير زر إكمال الدرس (الوضع الامتحاني التدريبي). */
   practiceOnly = false,
+  /** 🏁 رحلة الدرس — يتنادى مرة لما السيرفر يأكد النجاح (بعد التصحيح السيرفري) — لتسجيل الإكمال. */
+  onPassed,
 }: {
   dayId: string;
   topic: string;
@@ -52,6 +54,8 @@ export default function LessonQuiz({
   timerSeconds?: number | null;
   /** 🎓 مراجعة بس — من غير زر إكمال الدرس (الوضع الامتحاني التدريبي). */
   practiceOnly?: boolean;
+  /** 🏁 رحلة الدرس — إشعار نجاح سيرفري (attemptId/score من رد التصحيح). */
+  onPassed?: (info: { attemptId: string | null; score: number; total: number }) => void;
 }) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
@@ -155,6 +159,14 @@ export default function LessonQuiz({
         if (!res.ok || !data) return;
         if (typeof data.score === "number") setQuizScore(data.score);
         if (typeof data.awarded === "number" && data.awarded > 0) setCoinsWon(data.awarded);
+        // 🏁 رحلة الدرس: النجاح مؤكد من التصحيح السيرفري — تاب الإنهاء بيسجّل الإكمال بيه.
+        if (data.passed === true) {
+          onPassed?.({
+            attemptId: quizAttemptId,
+            score: typeof data.score === "number" ? data.score : quizScore,
+            total: quizQuestions.length,
+          });
+        }
       } catch (err) {
         console.warn("lesson-quiz submit failed (متجاهَل):", err);
       }
