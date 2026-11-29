@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import type { FootballClubRow } from "@/lib/games/football";
 import {
@@ -805,18 +805,18 @@ export default function MagicPenaltyPage() {
 
   // ------------------------------ الواجهة ------------------------------
   return (
-    <PageShell
+    <FootballShell
       eyebrow="Magic Football Universe"
       title="🎯 Magic Penalty"
       lede="إحساس ضربة جزاء حقيقي — تصويب وقوة ومنحنى وتوقيت، وكمان وضع الحارس."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
-      {note && <p className="rounded-xl border border-rule bg-paper-2/60 px-4 py-2 text-sm text-ink">{note}</p>}
+      {note && <p className="fb-card px-4 py-2 text-sm text-red-300">{note}</p>}
 
       {/* تبويبات أعلى الصفحة: اللعبة / التحديات */}
       <div className="flex justify-center gap-2">
-        <button onClick={() => setTab("game")} className={tab === "game" ? "btn btn-marker" : "btn btn-quiet"}>⚽ اللعبة</button>
-        <button onClick={() => setTab("duels")} className={tab === "duels" ? "btn btn-marker" : "btn btn-quiet"}>🥊 التحديات</button>
+        <button onClick={() => setTab("game")} className="fb-chip px-5 py-2 text-sm" data-active={tab === "game"}>⚽ اللعبة</button>
+        <button onClick={() => setTab("duels")} className="fb-chip px-5 py-2 text-sm" data-active={tab === "duels"}>🥊 التحديات</button>
       </div>
 
       {tab === "game" && (
@@ -824,17 +824,17 @@ export default function MagicPenaltyPage() {
       {screen === "menu" && (
         <section className="grid gap-4 sm:grid-cols-2">
           {MODES.map((m) => (
-            <button key={m.id} onClick={() => start(m.id)} className="sheet-card cursor-pointer p-5 text-start transition hover:border-marker">
+            <button key={m.id} onClick={() => start(m.id)} className="fb-card fb-card-hover cursor-pointer p-5 text-start">
               <div className="flex items-center gap-3">
                 <span className="text-4xl">{m.emoji}</span>
                 <div>
-                  <h2 className="h4 font-extrabold">{m.title}</h2>
-                  <p className="text-sm text-ink-soft">{m.desc}</p>
+                  <h2 className="text-base font-black">{m.title}</h2>
+                  <p className="fb-muted text-sm">{m.desc}</p>
                 </div>
               </div>
             </button>
           ))}
-          <p className="text-xs text-ink-soft sm:col-span-2">
+          <p className="fb-muted text-xs sm:col-span-2">
             🎮 التحكم: صوّب بالماوس/اللمس · دوس مطوّل لشحن القوة (السويت سبوت الأخضر هو الأدق) ·
             اسحب جانبيًا وأنت شايل للمنحنى. في وضع الحارس: دوس على المكان اللي هتنط له أثناء الجري.
           </p>
@@ -843,15 +843,17 @@ export default function MagicPenaltyPage() {
 
       {screen === "play" && (
         <div className="mx-auto w-full max-w-[480px]">
-          <canvas
-            ref={canvasRef}
-            style={{ width: "100%", aspectRatio: `${W}/${H}`, touchAction: "none" }}
-            className="rounded-2xl border border-rule shadow-lg"
-            onPointerMove={onPointerMove}
-            onPointerDown={onPointerDown}
-            onPointerUp={onPointerUp}
-            onPointerLeave={onPointerUp}
-          />
+          <div className="fb-card overflow-hidden p-1.5">
+            <canvas
+              ref={canvasRef}
+              style={{ width: "100%", aspectRatio: `${W}/${H}`, touchAction: "none" }}
+              className="block rounded-xl"
+              onPointerMove={onPointerMove}
+              onPointerDown={onPointerDown}
+              onPointerUp={onPointerUp}
+              onPointerLeave={onPointerUp}
+            />
+          </div>
         </div>
       )}
         </>
@@ -866,53 +868,53 @@ export default function MagicPenaltyPage() {
       )}
 
       {screen === "over" && mode === "duel" && duelChallenge && (
-        <section className="sheet-card mx-auto max-w-md space-y-4 p-6 text-center">
+        <section className="fb-card mx-auto max-w-md space-y-4 p-6 text-center">
           <span className="text-5xl">🥊</span>
           {duelResult ? (
             <>
-              <h2 className="h3">{duelOutcomeText(duelResult.outcome, duelResult.you_won)}</h2>
-              <p className="text-sm text-ink-soft">
+              <h2 className="text-xl font-black">{duelOutcomeText(duelResult.outcome, duelResult.you_won)}</h2>
+              <p className="fb-muted text-sm">
                 تحدي {duelChallenge.challenger_name ?? "الخصم"}: {duelResult.challenger_goals} × {duelResult.challenged_goals} انت
               </p>
               {duelResult.outcome === "coin_flip" && (
-                <p className="text-xs text-ink-soft">التعادل اتحسم بقرعة عشوائية على السيرفر</p>
+                <p className="fb-muted text-xs">التعادل اتحسم بقرعة عشوائية على السيرفر</p>
               )}
             </>
           ) : (
-            <h2 className="h3">جاري حسم التحدي…</h2>
+            <h2 className="text-xl font-black">جاري حسم التحدي…</h2>
           )}
           <div className="flex justify-center gap-3">
-            <button onClick={backToDuels} className="btn btn-marker">🥊 التحديات</button>
-            <button onClick={() => setScreen("menu")} className="btn btn-quiet">الأوضاع</button>
+            <button onClick={backToDuels} className="fb-btn fb-btn-gold">🥊 التحديات</button>
+            <button onClick={() => setScreen("menu")} className="fb-btn fb-btn-ghost">الأوضاع</button>
           </div>
         </section>
       )}
 
       {screen === "over" && !(mode === "duel" && duelChallenge) && (
-        <section className="sheet-card mx-auto max-w-md space-y-4 p-6 text-center">
+        <section className="fb-card mx-auto max-w-md space-y-4 p-6 text-center">
           <span className="text-5xl">{result?.is_record ? "🏆" : "⚽"}</span>
           {result ? (
             <>
-              <h2 className="h3">{result.message}</h2>
+              <h2 className="text-xl font-black">{result.message}</h2>
               <div className="grid grid-cols-3 gap-2">
                 <Stat label="XP" value={`+${result.xp}`} />
                 <Stat label="المستوى" value={String(result.level)} />
                 <Stat label="الكوينز" value={`+${result.coins} 🪙`} />
               </div>
-              <p className="text-sm text-ink-soft">أفضل نتيجة ليك: {result.best}</p>
+              <p className="fb-muted text-sm">أفضل نتيجة ليك: <span className="fb-score fb-gold">{result.best}</span></p>
             </>
           ) : (
-            <h2 className="h3">خلصت الجولة — النتيجة اتسجلت</h2>
+            <h2 className="text-xl font-black">خلصت الجولة — النتيجة اتسجلت</h2>
           )}
 
           {/* نشر التحدي — بعد Shootout ضد AI بنتيجة مسجّلة (db/145) */}
           {mode === "shootout" && supabase && session.status === "ready" && (
-            <div className="space-y-3 rounded-xl bg-paper-2 px-4 py-4">
-              <p className="text-sm font-bold text-ink">نتيجتك: {finalGoals}/{PENALTY_DUEL_SHOTS} — تحّدي صاحبك يغلبها 🥊</p>
+            <div className="space-y-3 rounded-xl border border-[var(--fb-line)] bg-black/25 px-4 py-4">
+              <p className="text-sm font-bold">نتيجتك: <span className="fb-gold">{finalGoals}/{PENALTY_DUEL_SHOTS}</span> — تحّدي صاحبك يغلبها 🥊</p>
               <select
                 value={friendTarget}
                 onChange={(ev) => setFriendTarget(ev.target.value)}
-                className="field w-full"
+                className="fb-input w-full"
                 aria-label="اختيار الخصم"
               >
                 <option value="">🌍 تحدٍّ مفتوح — أي حد يقدر يرد عليه</option>
@@ -921,9 +923,9 @@ export default function MagicPenaltyPage() {
                 ))}
               </select>
               {publishedId ? (
-                <p className="tag">✅ التحدي انشر — هتلاقيه في تبويب التحديات</p>
+                <p className="fb-chip mx-auto" data-active="true">✅ التحدي انشر — هتلاقيه في تبويب التحديات</p>
               ) : (
-                <button onClick={() => void publishChallenge()} disabled={publishing} className="btn btn-marker w-full">
+                <button onClick={() => void publishChallenge()} disabled={publishing} className="fb-btn fb-btn-gold w-full">
                   {publishing ? "جاري النشر…" : "🥊 انشر التحدي"}
                 </button>
               )}
@@ -931,20 +933,20 @@ export default function MagicPenaltyPage() {
           )}
 
           <div className="flex justify-center gap-3">
-            <button onClick={() => start(mode)} className="btn btn-marker">🎮 تاني</button>
-            <button onClick={() => setScreen("menu")} className="btn btn-quiet">الأوضاع</button>
+            <button onClick={() => start(mode)} className="fb-btn fb-btn-gold">🎮 تاني</button>
+            <button onClick={() => setScreen("menu")} className="fb-btn fb-btn-ghost">الأوضاع</button>
           </div>
         </section>
       )}
-    </PageShell>
+    </FootballShell>
   );
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl bg-paper-2 px-3 py-2">
-      <p className="text-xs text-ink-soft">{label}</p>
-      <p className="text-lg font-extrabold text-ink">{value}</p>
+    <div className="rounded-xl border border-[var(--fb-line)] bg-black/25 px-3 py-2">
+      <p className="fb-muted text-xs">{label}</p>
+      <p className="fb-score text-lg">{value}</p>
     </div>
   );
 }
@@ -981,41 +983,42 @@ function DuelsPanel({
 
   if (!authed) {
     return (
-      <section className="sheet-card mx-auto max-w-md space-y-2 p-6 text-center">
+      <section className="fb-card mx-auto max-w-md space-y-2 p-6 text-center">
         <span className="text-4xl">🥊</span>
-        <h2 className="h4 font-extrabold">تحدّى أصحابك في ركلات الجزاء</h2>
-        <p className="text-sm text-ink-soft">سجّل حساب — النشر والرد بيتسجلوا باسمك عشان التحديات تبقى حقيقية.</p>
+        <h2 className="text-base font-black">تحدّى أصحابك في ركلات الجزاء</h2>
+        <p className="fb-muted text-sm">سجّل حساب — النشر والرد بيتسجلوا باسمك عشان التحديات تبقى حقيقية.</p>
       </section>
     );
   }
 
   return (
     <section className="mx-auto max-w-md space-y-3">
-      <p className="text-sm text-ink-soft">
+      <p className="fb-muted text-sm">
         كل تحدٍّ = ٥ تسديدات ضد الحارس — غلب أهداف المتحدّي تكسب. التعادل بيتحسم بقرعة على السيرفر.
         عندك سقف ٣ تحديات مفتوحة في نفس الوقت.
       </p>
-      {loading && <p className="text-center text-sm text-ink-soft">جاري التحميل…</p>}
-      {err && <p className="rounded-xl border border-rule bg-paper-2/60 px-4 py-2 text-sm text-ink">{err}</p>}
+      {loading && <p className="fb-muted text-center text-sm">جاري التحميل…</p>}
+      {err && <p className="fb-card px-4 py-2 text-sm text-red-300">{err}</p>}
       {!loading && !err && rows && rows.length === 0 && (
-        <div className="sheet-card p-6 text-center">
+        <div className="fb-card p-6 text-center">
           <span className="text-4xl">⚽</span>
-          <p className="text-sm text-ink-soft">مفيش تحديات مفتوحة دلوقتي — العب Shootout وانشر نتيجتك الأول.</p>
+          <p className="fb-muted text-sm">مفيش تحديات مفتوحة دلوقتي — العب Shootout وانشر نتيجتك الأول.</p>
         </div>
       )}
       {rows?.map((row) => (
-        <article key={row.id} className="sheet-card flex items-center justify-between gap-3 p-4">
+        <article key={row.id} className="fb-card fb-card-hover flex items-center justify-between gap-3 p-4">
           <div className="min-w-0">
-            <p className="font-extrabold text-ink">
+            <p className="font-black">
               {row.challenger_name ?? "متحدّي مجهول"}{" "}
-              <span className="text-ink-soft">— {row.challenger_goals}/{row.challenger_shots} أهداف</span>
+              <span className="fb-gold fb-score">{row.challenger_goals}/{row.challenger_shots}</span>
+              <span className="fb-muted"> أهداف</span>
             </p>
-            <p className="text-xs text-ink-soft">
-              {row.is_targeted ? <span className="tag">موجّه ليك</span> : "تحدٍّ مفتوح"} ·{" "}
+            <p className="fb-muted mt-0.5 text-xs">
+              {row.is_targeted ? <span className="fb-chip" data-active="true">موجّه ليك</span> : "تحدٍّ مفتوح"} ·{" "}
               {new Date(row.created_at).toLocaleDateString("ar-EG")}
             </p>
           </div>
-          <button onClick={() => onAnswer(row)} className="btn btn-marker shrink-0">العب ورد ⚽</button>
+          <button onClick={() => onAnswer(row)} className="fb-btn fb-btn-gold shrink-0 text-sm">العب ورد ⚽</button>
         </article>
       ))}
     </section>

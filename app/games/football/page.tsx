@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   FORMATIONS, POSITION_LABELS, teamRating,
@@ -10,11 +10,12 @@ import {
 } from "@/lib/games/football";
 
 /**
- * ⚽ Magic Football — Dashboard النادي (Phase 1 — Football Core).
+ * ⚽ Magic Football — Dashboard النادي.
  *
  * أول ما المدير يدخل ومالوش نادي → نموذج إنشاء النادي (اسم/اختصار/ألوان/
  * موتّو/ملعب). أول ما يعمل نادي، السيرفر بيولّد له تشكيلة بداية ١٦ لاعب.
  * كل الكتابة عبر RPCs (db/137) — الواجهة للعرض والقرار بس.
+ * الهوية: Magic Football Night (football.css + FootballShell).
  */
 
 const COMING_SOON = [
@@ -76,210 +77,157 @@ export default function FootballPage() {
   }, {});
 
   return (
-    <PageShell
+    <FootballShell
       eyebrow="Magic Football Universe"
       title="⚽ Magic Football"
       lede="ابنِ ناديك. اشترِ لاعبيك. واضبط تشكيلتك — رحلة المدير بتبدأ من هنا."
-      action={<Link href="/games" className="btn btn-quiet text-sm">🕹️ Arcade</Link>}
+      action={<Link href="/games" className="fb-btn fb-btn-ghost text-sm">🕹️ Arcade</Link>}
     >
-      {note && <p className="rounded-xl border border-rule bg-paper-2/60 px-4 py-2 text-sm text-ink">{note}</p>}
+      {note && <p className="fb-card px-4 py-2 text-sm">{note}</p>}
 
       {!ready ? (
-        <p className="text-sm text-ink-soft">جاري التحميل…</p>
+        <p className="fb-muted text-sm">جاري التحميل…</p>
       ) : !club ? (
         /* ---------------------------------- إنشاء النادي ---------------------------------- */
-        <section className="sheet-card mx-auto max-w-xl space-y-4 p-6">
+        <section className="fb-card mx-auto max-w-xl space-y-4 p-6">
           <div className="text-center">
             <span className="text-5xl">🏟️</span>
-            <h2 className="h3 mt-2">اعمل ناديك</h2>
-            <p className="text-sm text-ink-soft">
+            <h2 className="mt-2 text-2xl font-black">اعمل ناديك</h2>
+            <p className="fb-muted text-sm">
               نادي واحد لكل مدير — هتيجي بتشكيلة بداية ١٦ لاعب، وتطورها بالشرا والتدريب.
             </p>
           </div>
           <div className="space-y-3">
             <label className="block space-y-1">
-              <span className="text-sm font-bold text-ink">اسم النادي *</span>
+              <span className="text-sm font-bold">اسم النادي *</span>
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={24}
-                placeholder="مثال: Magic FC" className="field w-full" />
+                placeholder="مثال: Magic FC" className="fb-input" />
             </label>
             <div className="flex flex-wrap gap-1.5">
               {PRESET_NAMES.map((n) => (
                 <button key={n} type="button" onClick={() => { setName(n); setShortName(n.slice(0, 3).toUpperCase()); }}
-                  className="tag cursor-pointer hover:border-marker">{n}</button>
+                  className="fb-chip">{n}</button>
               ))}
             </div>
             <label className="block space-y-1">
-              <span className="text-sm font-bold text-ink">الاختصار * (٢–٤ حروف)</span>
+              <span className="text-sm font-bold">الاختصار * (٢–٤ حروف)</span>
               <input value={shortName} onChange={(e) => setShortName(e.target.value.toUpperCase())} maxLength={4}
-                placeholder="MFC" className="field w-full" />
+                placeholder="MFC" className="fb-input" />
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
-                <span className="text-sm font-bold text-ink">اللون الأساسي</span>
-                <input type="color" value={primary} onChange={(e) => setPrimary(e.target.value)} className="h-10 w-full rounded-lg border border-rule" />
+                <span className="text-sm font-bold">اللون الأساسي</span>
+                <input type="color" value={primary} onChange={(e) => setPrimary(e.target.value)}
+                  className="h-10 w-full cursor-pointer rounded-lg border border-white/20 bg-transparent" />
               </label>
               <label className="space-y-1">
-                <span className="text-sm font-bold text-ink">اللون الثانوي</span>
-                <input type="color" value={secondary} onChange={(e) => setSecondary(e.target.value)} className="h-10 w-full rounded-lg border border-rule" />
+                <span className="text-sm font-bold">اللون الثانوي</span>
+                <input type="color" value={secondary} onChange={(e) => setSecondary(e.target.value)}
+                  className="h-10 w-full cursor-pointer rounded-lg border border-white/20 bg-transparent" />
               </label>
             </div>
             <label className="block space-y-1">
-              <span className="text-sm font-bold text-ink">موتّو النادي</span>
+              <span className="text-sm font-bold">موتّو النادي</span>
               <input value={motto} onChange={(e) => setMotto(e.target.value)} maxLength={80}
-                placeholder="ابنِ فريقك. اصنع إرثك." className="field w-full" />
+                placeholder="ابنِ فريقك. اصنع إرثك." className="fb-input" />
             </label>
             <label className="block space-y-1">
-              <span className="text-sm font-bold text-ink">اسم الملعب</span>
+              <span className="text-sm font-bold">اسم الملعب</span>
               <input value={stadium} onChange={(e) => setStadium(e.target.value)} maxLength={40}
-                placeholder="ملعب ماجِك" className="field w-full" />
+                placeholder="ملعب ماجِك" className="fb-input" />
             </label>
           </div>
           <button onClick={createClub} disabled={busy || name.trim().length < 2 || shortName.trim().length < 2}
-            className="btn btn-marker w-full">
+            className="fb-btn fb-btn-gold w-full">
             {busy ? "جاري الإنشاء…" : "🏟️ أنشئ النادي وابدأ"}
           </button>
         </section>
       ) : (
         /* ---------------------------------- Dashboard ---------------------------------- */
         <>
-          {/* هوية النادي */}
-          <section className="sheet-card overflow-hidden p-0">
-            <div className="p-6 text-paper" style={{ background: `linear-gradient(135deg, ${club.primary_color}, ${club.secondary_color})` }}>
-              <div className="flex items-center gap-4">
-                <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-paper/90 text-xl font-black text-ink">
+          {/* هوية النادي — بانر بألوان النادي */}
+          <section className="fb-card overflow-hidden p-0">
+            <div
+              className="relative p-6"
+              style={{ background: `linear-gradient(120deg, ${club.primary_color} 0%, ${club.primary_color}cc 45%, ${club.secondary_color} 130%)` }}
+            >
+              {/* أضواء الملعب */}
+              <div className="pointer-events-none absolute inset-0 opacity-40"
+                style={{ background: "radial-gradient(400px 180px at 80% -20%, rgba(255,255,255,0.35), transparent 70%)" }} />
+              <div className="relative flex items-center gap-4">
+                <span
+                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-xl font-black text-white shadow-lg"
+                  style={{ background: "rgba(0,0,0,0.35)", border: "2px solid rgba(255,255,255,0.4)" }}
+                >
                   {club.short_name}
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-2xl font-black">{club.name}</h2>
-                  <p className="text-sm opacity-90">{club.motto || "ابنِ فريقك. اصنع إرثك."}</p>
+                  <h2 className="text-2xl font-black text-white drop-shadow">{club.name}</h2>
+                  <p className="text-sm text-white/85">{club.motto || "ابنِ فريقك. اصنع إرثك."}</p>
+                </div>
+                <div className="ms-auto text-center shrink-0">
+                  <p className="text-[10px] font-extrabold tracking-widest text-white/70">TEAM RATING</p>
+                  <p className="text-4xl font-black text-white drop-shadow">{rating}</p>
                 </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-px bg-rule/40 sm:grid-cols-4">
-              <Stat label="Team Rating" value={String(rating)} />
+            <div className="grid grid-cols-2 gap-px sm:grid-cols-3" style={{ background: "rgba(255,255,255,0.08)" }}>
               <Stat label="الرصيد" value={balance != null ? `🪙 ${balance.toLocaleString("en")}` : "—"} />
-              <Stat label="التشكيلة" value={`${players.length} لاعب`} />
-              <Stat label="الأساسيون" value={`${xiCount}/11`} />
+              <Stat label="القائمة" value={`${players.length} لاعب`} />
+              <Stat label="التشكيلة" value={`${xiCount}/11 أساسي`} />
             </div>
           </section>
 
-          {/* إجراءات سريعة */}
+          {/* Magic Penalty — البوابة الأبرز */}
           <Link href="/games/football/penalty" className="block">
-            <section className="sheet-card flex flex-col gap-3 border-marker/50 bg-gradient-to-l from-marker/10 to-transparent p-6 transition hover:border-marker">
-              <span className="tag w-fit">جديدة — Phase 2</span>
+            <section className="fb-card fb-card-hover flex flex-col gap-3 p-6">
+              <span className="fb-pill w-fit" style={{ background: "rgba(245,197,24,0.15)", color: "var(--fb-gold)" }}>
+                مهارة حية — Penalty
+              </span>
               <div className="flex items-center gap-4">
                 <span className="text-5xl">🎯</span>
                 <div>
-                  <h2 className="h2 font-extrabold">Magic Penalty</h2>
-                  <p className="text-sm text-ink-soft">Shootout · موت مفاجئ · وضع الحارس · تحدي يومي — إحساس ضربة جزاء حقيقي</p>
+                  <h2 className="text-2xl font-black">Magic Penalty</h2>
+                  <p className="fb-muted text-sm">Shootout · موت مفاجئ · وضع الحارس · تحديات الأصدقاء — إحساس ضربة جزاء حقيقي</p>
                 </div>
               </div>
             </section>
           </Link>
+
+          {/* أنشطة النادي */}
           <section className="grid gap-4 md:grid-cols-2">
-            <Link href="/games/football/squad" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">👥</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">التشكيلة والتكتيك</h3>
-                    <p className="text-sm text-ink-soft">
-                      التشكيل الحالي: {FORMATIONS[club.formation] ? club.formation : "4-3-3"} — وزّع لاعبيك على الملعب
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/market" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">🛒</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Transfer Market</h3>
-                    <p className="text-sm text-ink-soft">سوق سريع — اشترِ لاعبين جدد بالكوينز وبِع اللي مش محتاجه</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/training" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">📈</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Training & Academy</h3>
-                    <p className="text-sm text-ink-soft">درّب لاعبيك لحد الـ Potential — واكتشف مواهب شباب جديدة</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/match" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">⚔️</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Match Center</h3>
-                    <p className="text-sm text-ink-soft">ظبط التكتيك والعب — محاكاة ٩٠ دقيقة بأحداث حية ومكافأة فوز</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/stadium" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">🏟️</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">الملعب والمنشآت</h3>
-                    <p className="text-sm text-ink-soft">طوّر الملعب والتدريب والأكاديمية والطبي — ٦ منشآت بمستويات</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/league" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">🏆</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Magic League</h3>
-                    <p className="text-sm text-ink-soft">دوري ١٠ فرق ضد مديرين حقيقيين — جدول وجولات وترتيب</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/cup" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">🥇</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Magic Cup</h3>
-                    <p className="text-sm text-ink-soft">بطولة خروج المغلوب ٨ فرق — ربع ونصف ونهائي</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
-            <Link href="/games/football/store" className="block">
-              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl">🏪</span>
-                  <div>
-                    <h3 className="h4 font-extrabold">Football Store</h3>
-                    <p className="text-sm text-ink-soft">أطقم وشعارات واحتفالات — و Legend Pack للاعب أسطوري</p>
-                  </div>
-                </div>
-              </div>
-            </Link>
+            <NavCard href="/games/football/squad" emoji="👥" title="التشكيلة والتكتيك"
+              desc={`التشكيل الحالي: ${FORMATIONS[club.formation] ? club.formation : "4-3-3"} — وزّع لاعبيك على الملعب`} />
+            <NavCard href="/games/football/match" emoji="⚔️" title="Match Center"
+              desc="محاكاة ٩٠ دقيقة بعرض حي متحرك — سكوربورد وكرة بتتحرك وفلاش أهداف" />
+            <NavCard href="/games/football/market" emoji="🛒" title="Transfer Market"
+              desc="سوق سريع — اشترِ لاعبين جدد بالكوينز وبِع اللي مش محتاجه" />
+            <NavCard href="/games/football/training" emoji="📈" title="Training & Academy"
+              desc="درّب لاعبيك لحد الـ Potential — واكتشف مواهب شباب جديدة" />
+            <NavCard href="/games/football/league" emoji="🏆" title="Magic League"
+              desc="دوري ١٠ فرق ضد مديرين حقيقيين — جدول وجولات وترتيب" />
+            <NavCard href="/games/football/cup" emoji="🥇" title="Magic Cup"
+              desc="بطولة خروج المغلوب ٨ فرق — ربع ونصف ونهائي" />
+            <NavCard href="/games/football/stadium" emoji="🏟️" title="الملعب والمنشآت"
+              desc="طوّر الملعب والتدريب والأكاديمية والطبي — ٦ منشآت بمستويات" />
+            <NavCard href="/games/football/store" emoji="🏪" title="Football Store"
+              desc="أطقم وشعارات واحتفالات — و Legend Pack للاعب أسطوري" />
           </section>
 
           {/* أفضل اللاعبين */}
           {players.length > 0 && (
-            <section className="sheet-card space-y-3 p-5">
-              <h3 className="h3">⭐ نجوم النادي</h3>
-              <div className="divide-y divide-rule/60">
+            <section className="fb-card space-y-3 p-5">
+              <h3 className="text-lg font-black">⭐ نجوم النادي</h3>
+              <div className="divide-y divide-white/10">
                 {players.slice(0, 5).map((p) => (
                   <div key={p.id} className="flex items-center gap-3 py-2 text-sm">
-                    <span className="rounded-md bg-paper-2 px-2 py-0.5 text-xs font-extrabold text-ink">{p.overall}</span>
-                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{p.name}</span>
-                    <span className="text-xs text-ink-soft">{POSITION_LABELS[p.position]}</span>
-                    {p.squad_slot && <span className="tag text-[10px]">أساسي</span>}
+                    <span className="rounded-md px-2 py-0.5 text-xs font-black text-white"
+                      style={{ background: "rgba(255,255,255,0.12)" }}>{p.overall}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+                    <span className="fb-muted text-xs">{POSITION_LABELS[p.position]}</span>
+                    {p.squad_slot && (
+                      <span className="fb-pill" style={{ background: "rgba(245,197,24,0.15)", color: "var(--fb-gold)" }}>أساسي</span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -290,38 +238,54 @@ export default function FootballPage() {
           {Object.keys(byRarity).length > 0 && (
             <section className="flex flex-wrap gap-2">
               {Object.entries(byRarity).map(([r, n]) => (
-                <span key={r} className="tag text-sm">{r}: {n}</span>
+                <span key={r} className="fb-chip">{r}: {n}</span>
               ))}
             </section>
           )}
 
           {/* قادم */}
           <section className="space-y-3">
-            <h2 className="text-sm font-bold text-ink-soft">على الطريق — Football Universe</h2>
+            <h2 className="text-sm font-extrabold fb-muted">على الطريق — Football Universe</h2>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {COMING_SOON.map((g) => (
-                <div key={g.title} className="sheet-card flex h-full cursor-default flex-col gap-2 p-5 opacity-60">
+                <div key={g.title} className="fb-card flex h-full cursor-default flex-col gap-2 p-5 opacity-55">
                   <div className="flex items-center justify-between">
                     <span className="text-3xl">{g.emoji}</span>
-                    <span className="tag opacity-70">قريب ✨</span>
+                    <span className="fb-pill" style={{ background: "rgba(255,255,255,0.08)", color: "var(--fb-muted)" }}>قريب ✨</span>
                   </div>
-                  <h3 className="h4 font-extrabold">{g.title}</h3>
-                  <p className="text-sm text-ink-soft">{g.desc}</p>
+                  <h3 className="font-black">{g.title}</h3>
+                  <p className="fb-muted text-sm">{g.desc}</p>
                 </div>
               ))}
             </div>
           </section>
         </>
       )}
-    </PageShell>
+    </FootballShell>
+  );
+}
+
+function NavCard({ href, emoji, title, desc }: { href: string; emoji: string; title: string; desc: string }) {
+  return (
+    <Link href={href} className="block">
+      <div className="fb-card fb-card-hover flex h-full flex-col gap-2 p-5">
+        <div className="flex items-center gap-3">
+          <span className="text-4xl">{emoji}</span>
+          <div>
+            <h3 className="font-black">{title}</h3>
+            <p className="fb-muted text-sm">{desc}</p>
+          </div>
+        </div>
+      </div>
+    </Link>
   );
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-paper px-4 py-3 text-center">
-      <p className="text-xs text-ink-soft">{label}</p>
-      <p className="text-lg font-extrabold text-ink">{value}</p>
+    <div className="px-4 py-3 text-center" style={{ background: "rgba(255,255,255,0.04)" }}>
+      <p className="fb-muted text-xs">{label}</p>
+      <p className="text-lg font-black">{value}</p>
     </div>
   );
 }

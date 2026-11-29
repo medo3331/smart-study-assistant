@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   ATTR_META, RARITY_META, rarityColor,
@@ -10,7 +10,8 @@ import {
 } from "@/lib/games/football";
 
 /**
- * 📈 Training Center + أكاديمية الناشئين (Phase 3 — Club Management).
+ * 📈 Training Center + أكاديمية الناشئين (Phase 3 — Club Management)
+ * — هوية Magic Football Night.
  *
  * التدريب: تختار سمّة — السيرفر بيخصم التكلفة (١٠٠ + ٥×(Overall-٥٠)) وبيزود
  * السمّة ١–٣ والـ Overall ١ لحد الـ Potential (db/139).
@@ -67,73 +68,113 @@ export default function TrainingPage() {
     await load();
   };
 
-  if (!ready) return <PageShell eyebrow="Magic Football" title="📈 التدريب"><p className="text-sm text-ink-soft">جاري التحميل…</p></PageShell>;
+  if (!ready) return <FootballShell eyebrow="Magic Football" title="📈 التدريب"><p className="fb-muted text-sm">جاري التحميل…</p></FootballShell>;
   if (!players.length && balance === null) {
     return (
-      <PageShell eyebrow="Magic Football" title="📈 التدريب" lede="محتاج نادي الأول.">
-        <Link href="/games/football" className="btn btn-marker w-fit">🏟️ اعمل ناديك</Link>
-      </PageShell>
+      <FootballShell eyebrow="Magic Football" title="📈 التدريب" lede="محتاج نادي الأول.">
+        <Link href="/games/football" className="fb-btn fb-btn-gold w-fit">🏟️ اعمل ناديك</Link>
+      </FootballShell>
     );
   }
 
   return (
-    <PageShell
+    <FootballShell
       eyebrow="Magic Football — Club Management"
       title="📈 التدريب والأكاديمية"
       lede="طوّر لاعبيك لحد الـ Potential — أو اكتشف موهبة شباب تبني بيها إرث ناديك."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
       {note && (
-        <p className={`rounded-xl border px-4 py-2 text-sm ${noteKind === "ok" ? "border-marker/60 bg-marker/10 text-ink" : "border-red-400/60 bg-red-500/10 text-ink"}`}>
+        <p className={`fb-card px-4 py-2 text-sm ${noteKind === "ok" ? "fb-gold" : "text-red-300"}`}>
           {note}
         </p>
       )}
 
-      <section className="sheet-card flex flex-wrap items-center gap-3 p-4">
-        <span className="text-lg font-extrabold text-ink">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
-        <span className="text-xs text-ink-soft">رصيدك</span>
-        <button onClick={scout} disabled={busyId !== null} className="btn btn-marker ms-auto text-sm">
+      {/* شريط الرصيد + كشاف الأكاديمية */}
+      <section className="fb-card flex flex-wrap items-center gap-4 p-4">
+        <span className="fb-score fb-gold text-2xl">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
+        <span className="text-xs font-bold fb-muted">رصيدك</span>
+        <button onClick={scout} disabled={busyId !== null} className="fb-btn fb-btn-gold text-sm ms-auto">
           {busyId === "scout" ? "…" : "🔍 اكتشف موهبة — 🪙 150"}
         </button>
       </section>
 
       {academy.length > 0 && (
-        <section className="sheet-card space-y-2 p-4">
-          <h3 className="h4">🎓 آخر مواهب الأكاديمية</h3>
+        <section className="fb-card space-y-3 p-4">
+          <h3 className="text-base font-black">🎓 آخر مواهب الأكاديمية</h3>
           <div className="flex flex-wrap gap-2">
-            {academy.map((n, i) => <span key={i} className="tag text-sm">⭐ {n}</span>)}
+            {academy.map((n, i) => (
+              <span
+                key={i}
+                className="fb-pill"
+                style={{
+                  background: "rgba(245,197,24,0.14)",
+                  color: "var(--fb-gold)",
+                  boxShadow: "0 0 16px rgba(245,197,24,0.3)",
+                }}
+              >
+                ⭐ {n}
+              </span>
+            ))}
           </div>
         </section>
       )}
 
+      {/* كروت التدريب */}
       <section className="space-y-3">
-        <h2 className="text-sm font-bold text-ink-soft">🏋️ الفريق ({players.length})</h2>
-        <div className="grid gap-3 lg:grid-cols-2">
+        <h2 className="text-sm font-extrabold fb-muted">🏋️ الفريق ({players.length})</h2>
+        <div className="grid gap-4 lg:grid-cols-2">
           {players.map((p) => {
             const maxed = p.overall >= p.potential;
             const cost = 100 + Math.max(0, p.overall - 50) * 5;
             const meta = RARITY_META[p.rarity];
             return (
-              <div key={p.id} className="sheet-card space-y-2 p-4" style={{ borderInlineStart: `4px solid ${rarityColor(p.rarity)}` }}>
+              <div
+                key={p.id}
+                className="fb-card fb-card-hover space-y-2.5 p-4"
+                style={{ borderInlineStart: `3px solid ${rarityColor(p.rarity)}` }}
+              >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-md px-2 py-0.5 text-xs font-extrabold text-paper" style={{ background: rarityColor(p.rarity) }}>{p.overall}</span>
-                  <span className="font-extrabold text-ink">{p.name}</span>
-                  <span className="text-xs text-ink-soft">{p.position} · {p.age} سنة · Pot. {p.potential}</span>
-                  {p.squad_slot && <span className="tag text-[10px]">أساسي</span>}
-                  <span className="ms-auto text-[11px] font-bold" style={{ color: meta.color }}>{meta.label}</span>
+                  <span
+                    className="fb-score rounded-lg px-2 py-0.5 text-sm text-white"
+                    style={{ background: rarityColor(p.rarity), boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }}
+                  >
+                    {p.overall}
+                  </span>
+                  <span className="font-black">{p.name}</span>
+                  <span className="text-xs fb-muted">{p.position} · {p.age} سنة · Pot. {p.potential}</span>
+                  {p.squad_slot && (
+                    <span className="fb-pill" style={{ background: "rgba(245,197,24,0.15)", color: "var(--fb-gold)" }}>
+                      أساسي
+                    </span>
+                  )}
+                  <span className="fb-pill ms-auto" style={{ background: `${meta.color}2e`, color: meta.color }}>
+                    {meta.label}
+                  </span>
                 </div>
+
                 {/* شريط التقدم نحو الـ Potential */}
-                <div className="h-2 w-full overflow-hidden rounded-full bg-paper-3">
-                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, (p.overall / Math.max(1, p.potential)) * 100)}%`, background: rarityColor(p.rarity) }} />
+                <div className="fb-meter">
+                  <div
+                    style={{
+                      width: `${Math.min(100, (p.overall / Math.max(1, p.potential)) * 100)}%`,
+                      background: rarityColor(p.rarity),
+                    }}
+                  />
                 </div>
+
                 {maxed ? (
-                  <p className="text-xs text-ink-soft">وصل إمكانياته القصوى 💫</p>
+                  <p className="text-xs fb-muted">وصل إمكانياته القصوى 💫</p>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {TRAIN_STATS.filter((s) => s === "gk" ? p.position === "GK" : p.position !== "GK").map((s) => (
-                      <button key={s} onClick={() => train(p, s)} disabled={busyId !== null}
-                        className="tag cursor-pointer text-xs hover:border-marker disabled:opacity-40"
-                        title={`تدريب ${ATTR_META[s].label} — 🪙 ${cost}`}>
+                      <button
+                        key={s}
+                        onClick={() => train(p, s)}
+                        disabled={busyId !== null}
+                        className="fb-chip text-xs disabled:opacity-40"
+                        title={`تدريب ${ATTR_META[s].label} — 🪙 ${cost}`}
+                      >
                         {ATTR_META[s].short} {p.attrs[s] ?? "—"} · 🪙{cost}
                       </button>
                     ))}
@@ -143,10 +184,10 @@ export default function TrainingPage() {
             );
           })}
         </div>
-        <p className="text-xs text-ink-soft">
+        <p className="text-xs fb-muted">
           التدريب بيزود السمّة المختارة ١–٣ والـ Overall ١ لكل جلسة — التكلفة بتزيد مع مستوى اللاعب، والتطوير بيقف عند الـ Potential.
         </p>
       </section>
-    </PageShell>
+    </FootballShell>
   );
 }

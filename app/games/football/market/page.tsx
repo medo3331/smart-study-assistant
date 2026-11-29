@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import PlayerCard from "../components/PlayerCard";
 import {
@@ -10,12 +10,21 @@ import {
 } from "@/lib/games/football";
 
 /**
- * 🛒 Transfer Market — السوق السريع (Phase 1).
+ * 🛒 Transfer Market — السوق السريع (Phase 1) — هوية Magic Football Night.
  *
  * القوائم مولّدة سيرفر-سايد (`football_market_refresh` — ١٢ قائمة بندرة
  * موزونة وصلاحية ٣٠ دقيقة)، والشرا عبر `football_market_buy` — الخصم
  * والنقل كله معاملة واحدة على السيرفر (db/137).
+ * العرض: كروت FUT في grid + فلترة/ترتيب بالكروت + عداد صلاحية القوائم.
  */
+
+type SortKey = "ovr" | "price_asc" | "price_desc";
+
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "ovr", label: "⭐ الأعلى تقييمًا" },
+  { key: "price_asc", label: "🪙 الأرخص" },
+  { key: "price_desc", label: "💰 الأغلى" },
+];
 
 export default function MarketPage() {
   const { supabase, session } = useAuthUser();
@@ -23,10 +32,12 @@ export default function MarketPage() {
   const [listings, setListings] = useState<FootballMarketRow[]>([]);
   const [balance, setBalance] = useState<number | null>(null);
   const [filter, setFilter] = useState<string>("ALL");
+  const [sort, setSort] = useState<SortKey>("ovr");
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [noteKind, setNoteKind] = useState<"ok" | "err">("ok");
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async (refresh: boolean) => {
     if (!supabase || session.status !== "ready") return;
@@ -46,6 +57,12 @@ export default function MarketPage() {
 
   useEffect(() => { void load(true); }, [load]);
 
+  // عداد صلاحية القوائم (عرض فقط)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
   const buy = async (l: FootballMarketRow) => {
     if (!supabase) return;
     setBusy(true); setNote("");
@@ -57,59 +74,99 @@ export default function MarketPage() {
     await load(false);
   };
 
-  const shown = filter === "ALL" ? listings : listings.filter((l) => l.position === filter);
+  const soonestExpiry = useMemo(() => {
+    let min: number | null = null;
+    for (const l of listings) {
+      const t = new Date(l.expires_at).getTime();
+      if (Number.isFinite(t) && (min === null || t < min)) min = t;
+    }
+    return min;
+  }, [listings]);
 
-  if (!ready) return <PageShell eyebrow="Magic Football" title="🛒 Transfer Market"><p className="text-sm text-ink-soft">جاري التحميل…</p></PageShell>;
+  const secsLeft = soonestExpiry == null ? null : Math.max(0, Math.floor((soonestExpiry - now) / 1000));
+  const countdown = secsLeft == null
+    ? "—:—"
+    : `${String(Math.floor(secsLeft / 60)).padStart(2, "0")}:${String(secsLeft % 60).padStart(2, "0")}`;
+
+  const shown = useMemo(() => {
+    const base = filter === "ALL" ? listings : listings.filter((l) => l.position === filter);
+    const sorted = [...base];
+    if (sort === "ovr") sorted.sort((a, b) => b.overall - a.overall);
+    if (sort === "price_asc") sorted.sort((a, b) => a.price - b.price);
+    if (sort === "price_desc") sorted.sort((a, b) => b.price - a.price);
+    return sorted;
+  }, [listings, filter, sort]);
+
+  if (!ready) return <FootballShell eyebrow="Magic Football" title="🛒 Transfer Market"><p className="fb-muted text-sm">جاري التحميل…</p></FootballShell>;
   if (!club) {
     return (
-      <PageShell eyebrow="Magic Football" title="🛒 Transfer Market" lede="محتاج نادي الأول.">
-        <Link href="/games/football" className="btn btn-marker w-fit">🏟️ اعمل ناديك</Link>
-      </PageShell>
+      <FootballShell eyebrow="Magic Football" title="🛒 Transfer Market" lede="محتاج نادي الأول.">
+        <Link href="/games/football" className="fb-btn fb-btn-gold w-fit">🏟️ اعمل ناديك</Link>
+      </FootballShell>
     );
   }
 
   return (
-    <PageShell
+    <FootballShell
       eyebrow={`${club.name} — Transfer Market`}
       title="🛒 سوق الانتقالات"
       lede="قوائم جديدة كل ٣٠ دقيقة — الندرة النادرة أغلى. الشرا من السيرفر مباشرة بالكوينز."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
       {note && (
-        <p className={`rounded-xl border px-4 py-2 text-sm ${noteKind === "ok" ? "border-marker/60 bg-marker/10 text-ink" : "border-red-400/60 bg-red-500/10 text-ink"}`}>
+        <p className={`fb-card px-4 py-2 text-sm ${noteKind === "ok" ? "fb-gold" : "text-red-300"}`}>
           {note}
         </p>
       )}
 
-      <section className="sheet-card flex flex-wrap items-center gap-2 p-4">
-        <span className="text-lg font-extrabold text-ink">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
-        <span className="text-xs text-ink-soft">رصيدك</span>
-        <button onClick={() => load(true)} disabled={busy} className="btn btn-quiet ms-auto text-sm">
+      {/* شريط الرصيد + عداد الصلاحية */}
+      <section className="fb-card flex flex-wrap items-center gap-4 p-4">
+        <span className="fb-score fb-gold text-2xl">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
+        <span className="text-xs font-bold fb-muted">رصيدك</span>
+        <span className="fb-clock text-xs ms-auto" title="الوقت المتبقي قبل انتهاء أقرب قائمة">
+          ⏳ {countdown}
+        </span>
+        <button onClick={() => load(true)} disabled={busy} className="fb-btn fb-btn-ghost text-sm">
           🔄 قوائم جديدة
         </button>
       </section>
 
-      {/* فلتر المركز */}
-      <section className="flex flex-wrap gap-1.5">
-        <button onClick={() => setFilter("ALL")} className={`tag cursor-pointer ${filter === "ALL" ? "border-marker bg-marker/10 font-extrabold" : ""}`}>
-          الكل
-        </button>
-        {FOOTBALL_POSITIONS.map((pos) => (
-          <button key={pos} onClick={() => setFilter(pos)} className={`tag cursor-pointer ${filter === pos ? "border-marker bg-marker/10 font-extrabold" : ""}`}>
-            {POSITION_LABELS[pos]}
+      {/* فلترة المركز + الترتيب */}
+      <section className="fb-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-black fb-muted">المركز:</span>
+          <button onClick={() => setFilter("ALL")} className="fb-chip" data-active={filter === "ALL"}>
+            الكل
           </button>
-        ))}
+          {FOOTBALL_POSITIONS.map((pos) => (
+            <button key={pos} onClick={() => setFilter(pos)} className="fb-chip" data-active={filter === pos}>
+              {POSITION_LABELS[pos]}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-3">
+          <span className="text-xs font-black fb-muted">الترتيب:</span>
+          {SORTS.map((s) => (
+            <button key={s.key} onClick={() => setSort(s.key)} className="fb-chip" data-active={sort === s.key}>
+              {s.label}
+            </button>
+          ))}
+        </div>
       </section>
 
       {shown.length === 0 ? (
-        <p className="text-sm text-ink-soft">مفيش قوائم متاحة حاليًا — جرّب «قوائم جديدة».</p>
+        <p className="fb-card px-4 py-3 text-sm fb-muted">مفيش قوائم متاحة حاليًا — جرّب «قوائم جديدة».</p>
       ) : (
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {shown.map((l) => (
             <div key={l.id} className="flex flex-col gap-2">
               <PlayerCard player={l} />
-              <button onClick={() => buy(l)} disabled={busy || (balance ?? 0) < l.price}
-                className="btn btn-marker text-sm disabled:opacity-50">
+              <button
+                onClick={() => buy(l)}
+                disabled={busy || (balance ?? 0) < l.price}
+                className="fb-btn fb-btn-gold text-sm disabled:opacity-50"
+                title={(balance ?? 0) < l.price ? "رصيدك مش كفاية" : undefined}
+              >
                 اشترِ بـ 🪙 {l.price.toLocaleString("en")}
               </button>
             </div>
@@ -117,9 +174,9 @@ export default function MarketPage() {
         </section>
       )}
 
-      <p className="text-xs text-ink-soft">
+      <p className="text-xs fb-muted">
         البيع مش من هنا — من صفحة التشكيلة (نص القيمة). المزايدات والكشاف والأكاديمية جايين في Phase 3.
       </p>
-    </PageShell>
+    </FootballShell>
   );
 }

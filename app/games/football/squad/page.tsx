@@ -2,19 +2,22 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PlayerCard from "../components/PlayerCard";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
-  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup,
-  rarityColor, type FootballClubRow, type FootballPlayerRow,
+  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, rarityColor, teamRating,
+  type FootballClubRow, type FootballPlayerRow,
 } from "@/lib/games/football";
 
 /**
- * 👥 Squad & Tactics — الملعب البصري (Phase 1).
+ * 👥 Squad & Tactics — الملعب البصري (Phase 1) — هوية Magic Football Night.
  *
  * اختيار التشكيل + توزيع اللاعبين على الـ slots (كل slot بيقبل لاعبين من
  * نفس المجموعة: GK/DEF/MID/ATT — نفس تحقق السيرفر في db/137)، والاحتياطي
  * تحت الملعب مع زر بيع (نص القيمة — السيرفر هو اللي بيحسب ويكتب السجل).
+ * اللاعبون على الملعب قمصان fb-jersey: الرقم = Overall وتحته الاسم، والضغط
+ * يفتح قائمة اختيار (select شفاف فوق القميص).
  */
 
 export default function SquadPage() {
@@ -108,99 +111,133 @@ export default function SquadPage() {
     await load();
   };
 
-  if (!ready) return <PageShell eyebrow="Magic Football" title="👥 التشكيلة"><p className="text-sm text-ink-soft">جاري التحميل…</p></PageShell>;
+  const rating = teamRating(players);
+  const xiCount = players.filter((p) => p.squad_slot).length;
+  const filledCount = slots.filter((s) => assign[s.slot]).length;
+
+  if (!ready) return <FootballShell eyebrow="Magic Football" title="👥 التشكيلة"><p className="fb-muted text-sm">جاري التحميل…</p></FootballShell>;
   if (!club) {
     return (
-      <PageShell eyebrow="Magic Football" title="👥 التشكيلة" lede="محتاج نادي الأول.">
-        <Link href="/games/football" className="btn btn-marker w-fit">🏟️ اعمل ناديك</Link>
-      </PageShell>
+      <FootballShell eyebrow="Magic Football" title="👥 التشكيلة" lede="محتاج نادي الأول.">
+        <Link href="/games/football" className="fb-btn fb-btn-gold w-fit">🏟️ اعمل ناديك</Link>
+      </FootballShell>
     );
   }
 
   return (
-    <PageShell
+    <FootballShell
       eyebrow={`${club.name} — Squad & Tactics`}
       title="👥 التشكيلة والتكتيك"
       lede="اختار التشكيل، وزّع اللاعبين على المراكز، واحفظ. المراكز المرنة جوه نفس الخط مقبولة."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
       {note && (
-        <p className={`rounded-xl border px-4 py-2 text-sm ${noteKind === "ok" ? "border-marker/60 bg-marker/10 text-ink" : "border-red-400/60 bg-red-500/10 text-ink"}`}>
+        <p className={`fb-card px-4 py-2 text-sm ${noteKind === "ok" ? "fb-gold" : "text-red-300"}`}>
           {note}
         </p>
       )}
 
-      {/* اختيار التشكيل + حفظ */}
-      <section className="sheet-card flex flex-wrap items-center gap-3 p-4">
-        <span className="text-sm font-bold text-ink">التشكيل:</span>
-        {FORMATION_IDS.map((f) => (
-          <button key={f} onClick={() => changeFormation(f)}
-            className={`tag cursor-pointer ${f === formation ? "border-marker bg-marker/10 font-extrabold" : ""}`}>
-            {f}
+      {/* ترويسة الفريق — Team Rating + شريط التشكيلات + الحفظ */}
+      <section className="fb-card space-y-4 p-5">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="min-w-[180px] flex-1 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-extrabold tracking-widest fb-muted">TEAM RATING</span>
+              <span className="fb-score fb-gold text-2xl">{rating}</span>
+            </div>
+            <div className="fb-meter">
+              <div style={{ width: `${Math.min(100, (rating / 99) * 100)}%` }} />
+            </div>
+            <p className="fb-muted text-[11px]">
+              {filledCount}/11 على الملعب · {xiCount} أساسي محفوظ · {players.length} لاعب في القائمة
+            </p>
+          </div>
+          <button onClick={save} disabled={busy} className="fb-btn fb-btn-gold text-sm ms-auto">
+            {busy ? "…" : "💾 احفظ التشكيلة"}
           </button>
-        ))}
-        <button onClick={save} disabled={busy} className="btn btn-marker ms-auto text-sm">
-          {busy ? "…" : "💾 احفظ التشكيلة"}
-        </button>
-      </section>
-
-      {/* الملعب */}
-      <section className="sheet-card relative overflow-hidden p-0" style={{ background: "linear-gradient(180deg, #166534, #15803d)" }}>
-        <div className="relative mx-auto aspect-[3/4] w-full max-w-2xl">
-          {/* خطوط الملعب */}
-          <div className="absolute inset-3 rounded-lg border-2 border-paper/30" />
-          <div className="absolute inset-x-3 top-1/2 h-0 border-t-2 border-paper/30" />
-          <div className="absolute left-1/2 top-1/2 h-20 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-paper/30" />
-          {/* اللاعبون */}
-          {slots.map((s) => {
-            const p = bySlot[s.slot];
-            return (
-              <div key={s.slot} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${s.x}%`, top: `${s.y}%` }}>
-                <select
-                  value={p?.id ?? ""}
-                  onChange={(e) => setAssign((prev) => ({ ...prev, [s.slot]: e.target.value }))}
-                  className="w-24 cursor-pointer appearance-none rounded-lg border-2 bg-paper/95 px-1.5 py-1 text-center text-[11px] font-extrabold text-ink shadow"
-                  style={{ borderColor: p ? rarityColor(p.rarity) : "#ffffff66" }}
-                  aria-label={`${POSITION_LABELS[s.position]} — ${s.slot}`}
-                >
-                  <option value="">({POSITION_LABELS[s.position]}) فاضي</option>
-                  {compatible(s.position).map((c) => (
-                    <option key={c.id} value={c.id} disabled={assignedIds.has(c.id) && c.id !== p?.id}>
-                      {c.overall} {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            );
-          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-4">
+          <span className="text-sm font-black fb-muted">التشكيل:</span>
+          {FORMATION_IDS.map((f) => (
+            <button key={f} onClick={() => changeFormation(f)} className="fb-chip" data-active={f === formation}>
+              {f}
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* بنك الاحتياط */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-bold text-ink-soft">🪑 الاحتياط والبيع ({bench.length})</h2>
-        {bench.length === 0 ? (
-          <p className="text-sm text-ink-soft">مفيش لاعبين احتياطي — كل اللي عندك في الملعب 👀</p>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {bench.map((p) => (
-              <div key={p.id} className="sheet-card flex items-center gap-3 p-3">
-                <span className="rounded-md px-2 py-1 text-xs font-extrabold text-paper" style={{ background: rarityColor(p.rarity) }}>
-                  {p.overall}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold text-ink">{p.name}</p>
-                  <p className="text-xs text-ink-soft">{POSITION_LABELS[p.position]} · القيمة 🪙 {p.value}</p>
+      {/* الملعب — قمصان اللاعبين فوق العشب الليلي */}
+      <section className="fb-card overflow-hidden p-2 sm:p-3">
+        <div className="fb-pitch">
+          <div className="relative mx-auto aspect-[3/4] w-full max-w-2xl">
+            {/* خطوط و مناطق الملعب */}
+            <div className="fb-pitch-line" style={{ inset: "3%" }} />
+            <div className="fb-pitch-line" style={{ left: "3%", right: "3%", top: "50%", borderLeft: 0, borderRight: 0, borderBottom: 0, borderRadius: 0 }} />
+            <div className="fb-pitch-line" style={{ left: "50%", top: "50%", width: 64, height: 64, transform: "translate(-50%, -50%)", borderRadius: "50%" }} />
+            <div className="fb-pitch-line" style={{ left: "24%", right: "24%", top: "3%", height: "13%", borderTop: 0, borderRadius: 0 }} />
+            <div className="fb-pitch-line" style={{ left: "24%", right: "24%", bottom: "3%", height: "13%", borderBottom: 0, borderRadius: 0 }} />
+
+            {/* القمصان — select شفاف فوق القميص */}
+            {slots.map((s) => {
+              const p = bySlot[s.slot];
+              return (
+                <div
+                  key={s.slot}
+                  className="fb-jersey absolute -translate-x-1/2 -translate-y-1/2"
+                  style={{ left: `${s.x}%`, top: `${s.y}%` }}
+                >
+                  {p ? (
+                    <>
+                      <div className="fb-jersey-num" style={{ background: rarityColor(p.rarity) }}>{p.overall}</div>
+                      <div className="fb-jersey-name">{p.name}</div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="fb-jersey-num" style={{ background: "rgba(0,0,0,0.55)", borderStyle: "dashed" }}>+</div>
+                      <div className="fb-jersey-name">{POSITION_LABELS[s.position]}</div>
+                    </>
+                  )}
+                  <select
+                    value={p?.id ?? ""}
+                    onChange={(e) => setAssign((prev) => ({ ...prev, [s.slot]: e.target.value }))}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    aria-label={`${POSITION_LABELS[s.position]} — ${s.slot}`}
+                  >
+                    <option value="">({POSITION_LABELS[s.position]}) فاضي</option>
+                    {compatible(s.position).map((c) => (
+                      <option key={c.id} value={c.id} disabled={assignedIds.has(c.id) && c.id !== p?.id}>
+                        {c.overall} {c.name}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <button onClick={() => sell(p)} disabled={busy} className="btn btn-quiet text-xs">بيع</button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* بنك الاحتياط — كروت FUT صغيرة */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-extrabold fb-muted">🪑 الاحتياط والبيع ({bench.length})</h2>
+        {bench.length === 0 ? (
+          <p className="fb-card px-4 py-3 text-sm fb-muted">مفيش لاعبين احتياطي — كل اللي عندك في الملعب 👀</p>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {bench.map((p) => (
+              <div key={p.id} className="flex flex-col gap-2">
+                <PlayerCard player={p} compact />
+                <button onClick={() => sell(p)} disabled={busy} className="fb-btn fb-btn-danger text-sm">
+                  بيع — 🪙 {Math.max(10, Math.round(p.value / 2))}
+                </button>
               </div>
             ))}
           </div>
         )}
-        <p className="text-xs text-ink-soft">
+        <p className="text-xs fb-muted">
           البيع بيرجع نص القيمة، والسيرفر بيمنع الفريق ينزل تحت ١٤ لاعبًا أو حارسين 💪
         </p>
       </section>
-    </PageShell>
+    </FootballShell>
   );
 }

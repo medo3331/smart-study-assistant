@@ -116,11 +116,12 @@ describe("db/140 — محرك المباريات", () => {
 });
 
 describe("الواجهة — صفحات المباريات والملعب", () => {
-  it("Match Center: الكتابة عبر RPCs بس، وعرض الأحداث من السيرفر", () => {
+  it("Match Center: الكتابة عبر RPCs بس، والأحداث بتتعرض حيًا عبر PitchLive", () => {
     expect(matchPage).toContain('rpc("football_match_play")');
     expect(matchPage).toContain('rpc("football_tactics_set"');
     expect(matchPage).not.toMatch(/\.update\(|\.insert\(|\.delete\(/);
-    expect(matchPage).toContain("last.events.map");
+    expect(matchPage).toContain("PitchLive");
+    expect(matchPage).toContain("events={last.events}");
   });
 
   it("Stadium: الترقية عبر RPC والسقف ٥ مستويات", () => {
