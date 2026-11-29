@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import LessonQuiz from "../practice/LessonQuiz";
 import { useLessonStudio } from "../LessonStudioProvider";
 import { readLessonCompletion } from "@/lib/lesson/completion";
 import { readSourceMaterial } from "@/lib/lesson/source-material";
@@ -18,13 +17,12 @@ import { readUnitsDone } from "@/lib/lesson/units-done";
    • بطاقة ملخص الرحلة: شرائح متشرحة X/Y · فهمتها Z · checkpoints صح/خطأ ·
      آخر نتيجة كويز · SRS مستحق — كلها قراءة نقية (lesson_content + localStorage
      + lesson_quiz_attempts) بدون أي endpoint جديد.
-   • CTA أساسي «🏆 اختبرني واكسب كوينز» ⇒ كويز الدرس الموجود (LessonQuiz بدون
-     تعديل عقود السيرفر) — النجاح (تصحيح سيرفري) ⇒ action: "complete_lesson".
-   • CTA ثانوي «إنهاء بدون جوائز» ⇒ إكمال مسجَّل بدون كوينز.
+   • الإنهاء بضغطة واحدة «🏁 أنهي الدرس» ⇒ action: "complete_lesson" (plain) —
+     بدون اختبار وبدون كوينز (قرار المستخدم: الاختبار اختياري في تاب التدريب
+     بس، ومكافآته من مسار الكويز الموجود).
    • منع التكرار سيرفريًا: complete_lesson بيرجّع الـ completion المخزَّنة
-     (cached) — «النجاح من غير كويز جديد ميحصلش غير أول مرة».
-   • بعد الإكمال: شارة «درس مكتمل 🎉 {التاريخ}» + إعادة اختبار للتمرين
-     (practiceOnly — بدون مكافأة جديدة من الإكمال).
+     (cached) — الإكمال بيتسجل مرة واحدة.
+   • بعد الإكمال: شارة «درس مكتمل 🎉 {التاريخ}».
    ========================================================================== */
 
 type LastQuizAttempt = {
@@ -48,25 +46,9 @@ function SummaryRow({ icon, label, value, hint }: { icon: string; label: string;
 export default function FinishTab({
   dayId,
   topic,
-  subject,
-  description,
-  xpReward,
-  dayNumber,
-  isCompleted,
-  onComplete,
-  nextDayId,
-  onCelebrationToggle,
 }: {
   dayId: string;
   topic: string;
-  subject: string;
-  description: string;
-  xpReward: number;
-  isCompleted: boolean;
-  onComplete: () => void;
-  nextDayId: string | null;
-  dayNumber: number;
-  onCelebrationToggle?: (open: boolean) => void;
 }) {
   const studio = useLessonStudio();
   const completion = studio.lessonCompletion;
@@ -82,7 +64,6 @@ export default function FinishTab({
   const [srsDue, setSrsDue] = useState(0);
 
   // ── الإنهاء ──
-  const [quizOpen, setQuizOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
 
@@ -161,9 +142,9 @@ export default function FinishTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- boot مرة واحدة لكل درس.
   }, [dayId]);
 
-  /** تسجيل الإكمال عبر action: complete_lesson (الراوت الموجود — بدون endpoint جديد). */
+  /** تسجيل الإكمال (plain — بدون اختبار/جوائز) عبر action: complete_lesson (الراوت الموجود). */
   const recordCompletion = useCallback(
-    async (kind: "quiz" | "plain", info?: { quizAttemptId: string | null; score: number | null }) => {
+    async () => {
       setRecording(true);
       setFinishError(null);
       try {
@@ -173,9 +154,7 @@ export default function FinishTab({
           body: JSON.stringify({
             dayId,
             action: "complete_lesson",
-            completionKind: kind,
-            ...(info?.quizAttemptId ? { quizAttemptId: info.quizAttemptId } : {}),
-            ...(info?.score != null ? { score: info.score } : {}),
+            completionKind: "plain",
           }),
         });
         const data = await response.json().catch(() => null);
@@ -234,76 +213,34 @@ export default function FinishTab({
         <SummaryRow icon="🔁" label="مراجعة متباعدة مستحقة" value={`${srsDue} كارت`} />
       </div>
 
-      {/* ── CTAs الإنهاء ── */}
+      {/* ── إنهاء الدرس — بضغطة واحدة بدون اختبار (قرار المستخدم) ── */}
       <div className="sheet-card p-5 sm:p-6 space-y-4">
         <div>
           <p className="eyebrow eyebrow-flush mb-1.5">إنهاء الدرس</p>
           <h2 className="h3">خلّص رحلة الدرس</h2>
         </div>
 
-        {!quizOpen && (
-          <div className="space-y-3">
+        {!completion && (
+          <div className="space-y-2">
             <button
-              onClick={() => setQuizOpen(true)}
+              onClick={() => void recordCompletion()}
               disabled={recording}
               className="btn btn-marker text-sm w-full sm:w-auto"
-              title="كويز الدرس الموجود — النجاح بيتصحح سيرفريًا وبيكسب كوينز من مسار الكويز"
+              title="تسجيل إكمال الدرس — بدون اختبار وبدون كوينز"
             >
-              🏆 اختبرني واكسب كوينز
+              {recording ? "بيسجّل…" : "🏁 أنهي الدرس"}
             </button>
-            {!completion && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => void recordCompletion("plain")}
-                  disabled={recording}
-                  className="btn btn-quiet text-xs px-3.5 py-2"
-                >
-                  {recording ? "بيسجّل…" : "إنهاء بدون جوائز"}
-                </button>
-                <span className="text-[11px] text-ink-soft">هتكمل الدرس من غير كوينز.</span>
-              </div>
-            )}
+            <p className="text-[11px] text-ink-soft">
+              الإنهاء بيسجّل الدرس كمكتمل بدون اختبار وبدون جوائز — عايز تختبر نفسك؟ كويز الدرس اختياري في تاب «التدريب».
+            </p>
             {finishError && <p className="text-[11.5px] text-redpen">{finishError}</p>}
           </div>
         )}
 
-        {quizOpen && (
-          <>
-            <button onClick={() => setQuizOpen(false)} className="btn btn-quiet text-[11px] px-2.5 py-1">
-              ✕ إخفاء الاختبار
-            </button>
-            <LessonQuiz
-              dayId={dayId}
-              topic={topic}
-              subject={subject}
-              description={description}
-              xpReward={xpReward}
-              isCompleted={isCompleted}
-              onComplete={onComplete}
-              nextDayId={nextDayId}
-              dayNumber={dayNumber}
-              onCelebrationToggle={onCelebrationToggle}
-              onPassed={(info) => void recordCompletion("quiz", { quizAttemptId: info.attemptId, score: info.score })}
-            />
-          </>
-        )}
-
-        {/* إعادة الاختبار للتمرين — بعد الإكمال: practiceOnly بدون مكافأة جديدة من الإكمال
-            (كوينز الكويز نفسها متأمّنة بالسقف اليومي زي ما هي). */}
         {completion && (
-          <LessonQuiz
-            dayId={dayId}
-            topic={topic}
-            subject={subject}
-            description={description}
-            xpReward={xpReward}
-            isCompleted={isCompleted}
-            onComplete={onComplete}
-            nextDayId={nextDayId}
-            dayNumber={dayNumber}
-            onCelebrationToggle={onCelebrationToggle}
-            practiceOnly={true}
-          />
+          <p className="text-[11.5px] text-ink-soft">
+            الدرس مسجَّل كمكتمل — لو حبيت تتمرن أكتر، كويز الدرس والمراجعة المتباعدة اختياريين في تاب «التدريب».
+          </p>
         )}
       </div>
     </div>

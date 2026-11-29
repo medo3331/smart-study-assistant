@@ -184,14 +184,6 @@ export default function StudioShell(props: StudioShellProps) {
               <FinishTab
                 dayId={props.dayId}
                 topic={props.topic}
-                subject={props.quizSubject}
-                description={props.quizDescription}
-                xpReward={props.xpReward}
-                dayNumber={props.dayNumber}
-                isCompleted={props.isCompleted}
-                onComplete={props.onComplete}
-                nextDayId={props.nextDayId}
-                onCelebrationToggle={props.onCelebrationToggle}
               />
             </div>
             <div className={activeTab === "tutor" ? "" : "hidden lg:hidden"}>
