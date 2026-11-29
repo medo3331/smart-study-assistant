@@ -62,6 +62,11 @@ export type LessonSourceMaterial = {
   /** أرقام الوحدات اللي متقراتش (PDF ممسوح ضوئيًا) — الـ UI يصرّح بيها. */
   unread: number[];
   uploadedAt: string;
+  /**
+   * معرّف الملف الأصلي في مكتبة الطالب (مختياري — نص ملصوق ملوش) —
+   * عارض المحاضرة بيستخدمه لرابط قراءة موقّع (`#page=N`). jsonb متسامح.
+   */
+  fileId?: string;
 };
 
 /** وسم الوحدة حسب نوعها. */
@@ -83,6 +88,8 @@ export function buildSourceMaterial(input: {
   /** أرقام الوحدات اللي متقراتش (من extractDocument.unread). */
   unread?: number[];
   uploadedAt: string;
+  /** معرّف الملف الأصلي في مكتبة الطالب (مختياري — للعارض الجانبي). */
+  fileId?: string;
 }): LessonSourceMaterial | null {
   const kind = input.kind.trim().slice(0, 20) || "text";
   const units: SourceMaterialUnit[] = [];
@@ -112,6 +119,7 @@ export function buildSourceMaterial(input: {
       ? input.unread.filter((n) => Number.isInteger(n) && n > 0).slice(0, MAX_SOURCE_UNITS)
       : [],
     uploadedAt: input.uploadedAt,
+    ...(input.fileId ? { fileId: input.fileId } : {}),
   };
 }
 
@@ -148,6 +156,7 @@ export function readSourceMaterial(raw: unknown): LessonSourceMaterial | null {
       ? record.unread.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0).slice(0, MAX_SOURCE_UNITS)
       : [],
     uploadedAt: typeof record.uploadedAt === "string" ? record.uploadedAt : "",
+    ...(typeof record.fileId === "string" && record.fileId.trim() ? { fileId: record.fileId.trim().slice(0, 64) } : {}),
   };
 }
 
