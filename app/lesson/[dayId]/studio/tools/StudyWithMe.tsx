@@ -22,7 +22,7 @@ import { useLessonStudio } from "../LessonStudioProvider";
    ========================================================================== */
 
 export default function StudyWithMe() {
-  const { lesson, outline, currentSectionId } = useLessonStudio();
+  const { lesson, outline, currentSectionId, studySessionNonce } = useLessonStudio();
   // استرجاع جلسة شغّالة من localStorage عند أول رندر (lazy init — بدون effect).
   const [session, setSession] = useState<StudySession | null>(() => {
     if (typeof window === "undefined") return null;
@@ -43,6 +43,14 @@ export default function StudyWithMe() {
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
+
+  // 🧰 طلب فتح الجلسة من «أدوات المذاكرة» (studySessionNonce) ⇒ افتح اللوحة —
+  //    تتبّع الـ nonce بتعديل أثناء الرندر (نفس نمط examModeNonce المعتمد).
+  const [lastSessionNonce, setLastSessionNonce] = useState(studySessionNonce);
+  if (studySessionNonce !== lastSessionNonce) {
+    setLastSessionNonce(studySessionNonce);
+    if (studySessionNonce > 0) setPanelOpen(true);
+  }
 
   // تتبّع القسم الحالي أثناء الجلسة (بعد التطبيع — نفس معرّفات outline).
   useEffect(() => {
@@ -130,7 +138,7 @@ export default function StudyWithMe() {
           aria-label="جلسة المذاكرة"
         >
           <div className="flex items-center justify-between">
-            <p className="eyebrow eyebrow-flush mb-0">⏱️ مذاكرة معايا</p>
+            <p className="eyebrow eyebrow-flush mb-0">⏱️ جلسة مذاكرة</p>
             <button onClick={() => { setPanelOpen(false); setSummary(null); }} aria-label="إخفاء" className="text-ink-soft hover:text-ink text-xs px-1.5">
               ✕
             </button>

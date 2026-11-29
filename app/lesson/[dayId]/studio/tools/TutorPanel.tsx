@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
-import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
@@ -18,7 +17,7 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setExplanationMode, tutorAsk, clearTutorSelection, studioSourceMaterial, lastUnitNumber } =
+  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial } =
     useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
@@ -49,43 +48,14 @@ export function TutorChatHost() {
     [studioSourceMaterial]
   );
 
-  // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
+  // ⚡ 4 اقتراحات واضحة فوق الشات (Magic المبسّط) — «اختبر فهمي» بينقّل لخطوة الاختبار بس.
   const tcNow = tutorContext();
-  const unitCount = studioSourceMaterial?.units.length ?? 0;
-  // 📄 «اشرح Slide رقم…» — آخر وحدة فتحها الطالب (أو الأولى) + اللي بعدها.
-  const focusUnit = lastUnitNumber && lastUnitNumber >= 1 && lastUnitNumber <= unitCount ? lastUnitNumber : 1;
-  const unitQuickPrompts =
-    studioSourceMaterial && unitCount > 0
-      ? [
-          {
-            label: `📄 اشرح Slide ${focusUnit}`,
-            prompt: `اشرح slide ${focusUnit} من مادة الدرس`,
-            onClick: () => {},
-          },
-          ...(focusUnit < unitCount
-            ? [
-                {
-                  label: `📄 اشرح Slide ${focusUnit + 1}`,
-                  prompt: `اشرح slide ${focusUnit + 1} من مادة الدرس`,
-                  onClick: () => {},
-                },
-              ]
-            : []),
-        ]
-      : [];
-  const quickPrompts = [
-    ...unitQuickPrompts,
-    ...EXPLANATION_MODES.map((mode) => ({
-      label: EXPLANATION_MODE_LABELS[mode],
-      prompt: `اشرح لي درس «${tcNow.lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
-      onClick: () => setExplanationMode(mode),
-    })),
-    // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
-    {
-      label: "⚖️ قارن مفهومين",
-      prompt: `اقترح أهم مفهومين في درس «${tcNow.lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
-      onClick: () => {},
-    },
+  const lessonTitle = tcNow.lesson.title;
+  const quickPrompts: { label: string; prompt?: string; onClick?: () => void }[] = [
+    { label: "💡 اشرحلي ببساطة", prompt: `اشرحلي درس «${lessonTitle}» بطريقة بسيطة وسهلة.` },
+    { label: "🌰 اديني مثال", prompt: `اديني مثال عملي من الحياة يوضح درس «${lessonTitle}».` },
+    { label: "🔁 عيد الشرح بطريقة تانية", prompt: `عيد شرح درس «${lessonTitle}» بطريقة تانية مختلفة.` },
+    { label: "🎯 اختبر فهمي", onClick: () => setActiveTab("practice") },
   ];
 
   useEffect(() => {
@@ -106,6 +76,7 @@ export function TutorChatHost() {
         <UnifiedChat
           compact={inDock && !dockFull}
           quickPrompts={quickPrompts}
+          inputPlaceholder="اسأل Magic عن أي حاجة مش فاهمها…"
           augmentContext={augmentContext}
           initialContext={{
             language: tc.language === "en" ? "en" : "ar",
@@ -131,11 +102,11 @@ export default function TutorPanel() {
   return (
     <DockPanel
       id="tutor"
-      title="مساعد Magic — واعي بالدرس"
+      title="اسأل Magic — واعي بالدرس"
       icon="✨"
       open={dockId === "tutor"}
       onClose={closeDock}
-      ariaLabel="مساعد Magic AI — لوحة مقسومة"
+      ariaLabel="اسأل Magic — لوحة المساعد المقسومة"
     >
       <div dir="rtl" className="h-full flex flex-col overflow-hidden">
         {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}

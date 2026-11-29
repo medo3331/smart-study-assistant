@@ -97,6 +97,7 @@ export function UnifiedChat({
   initialDraft,
   compact = false,
   quickPrompts,
+  inputPlaceholder,
   externalPrompt,
   onExternalPromptConsumed,
   augmentContext,
@@ -112,7 +113,9 @@ export function UnifiedChat({
   /** ⚡ أزرار سريعة فوق شريط الكتابة (Lesson Studio P2: شرح عام/تلخيصي/تفصيلي) —
       الضغطة بتبعت البرومبت مباشرة عبر نفس مسار الإرسال، و`onClick` اختياري
       لحالة جانبية (زي تحديث وضع الشرح في الـ provider). */
-  quickPrompts?: { label: string; prompt: string; onClick?: () => void }[];
+  quickPrompts?: { label: string; prompt?: string; onClick?: () => void }[];
+  /** 💬 نص placeholder خانة الكتابة (Lesson Studio: «اسأل Magic…») — اختياري. */
+  inputPlaceholder?: string;
   /** 📌 برومبت خارجي جاهز (Lesson Studio: «اسأل عن ده» / الصوت) — بتتبعت مرة واحدة
       لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
   externalPrompt?: { text: string; nonce: number } | null;
@@ -1041,7 +1044,7 @@ export function UnifiedChat({
           <button
             key={q.label}
             type="button"
-            onClick={() => { q.onClick?.(); void send(q.prompt); }}
+            onClick={() => { q.onClick?.(); if (q.prompt) void send(q.prompt); }}
             disabled={loading || continuing}
             className="text-[11px] font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -1103,7 +1106,7 @@ export function UnifiedChat({
              وبيحسب ارتفاع غلط. */
           data-navsmoke="chat-composer"
           className="flex-1 bg-transparent text-sm font-body resize-none outline-none py-2 min-h-[36px] max-h-[120px]"
-          placeholder="اسأل أي حاجة.. أو ارفع ملف/صورة (PDF والصور بتتقري تلقائياً)"
+          placeholder={inputPlaceholder ?? "اسأل أي حاجة.. أو ارفع ملف/صورة (PDF والصور بتتقري تلقائياً)"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}

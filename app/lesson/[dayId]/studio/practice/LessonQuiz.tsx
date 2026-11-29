@@ -297,7 +297,7 @@ export default function LessonQuiz({
                 disabled={quizLoading}
                 className="btn bg-ink text-paper-2 border-ink hover:opacity-90 text-sm w-full sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {quizLoading ? "بيجهّز الأسئلة" : "ابدأ الاختبار"}
+                {quizLoading ? "بيجهّز الأسئلة" : "ابدأ اختبار الفهم"}
               </button>
             </div>
           )}
