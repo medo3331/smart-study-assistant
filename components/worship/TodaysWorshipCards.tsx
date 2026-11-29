@@ -50,13 +50,13 @@ export function WorshipCard({
           <div className="flex items-center gap-3">
             <IconBadge icon={Icon} color={iconColor} bg={iconBg} size={44} />
             <div>
-              <p className="text-xs text-[#9AA0C0]">{title}</p>
-              <p className="text-lg font-bold text-white">{arabicTitle}</p>
+              <p className="text-xs text-[var(--text-muted)]">{title}</p>
+              <p className="text-lg font-bold text-[var(--text)]">{arabicTitle}</p>
             </div>
           </div>
           {completed && (
             <div className="flex-shrink-0 flex items-center justify-center">
-              <IconBadge icon={CheckCircle} color="text-[#34D399]" bg="bg-[#34D399]/15" size={32} />
+              <IconBadge icon={CheckCircle} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]" size={32} />
             </div>
           )}
         </div>
@@ -77,10 +77,10 @@ export function WorshipCard({
               />
               <div className="flex-1 min-w-0 space-y-1">
                 <div className="flex justify-between text-sm">
-                  <span className="text-[#9AA0C0]">التقدم</span>
-                  <span className="font-mono font-bold text-white">{Math.round(progress)}%</span>
+                  <span className="text-[var(--text-muted)]">التقدم</span>
+                  <span className="font-mono font-bold text-[var(--text)]">{Math.round(progress)}%</span>
                 </div>
-                <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                <div className="h-1.5 bg-[color-mix(in_srgb,var(--text)_6%,transparent)] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-gradient-to-r rounded-full transition-all duration-500"
                     style={{
@@ -89,9 +89,9 @@ export function WorshipCard({
                     }}
                   />
                 </div>
-                <p className="text-xs text-[#9AA0C0]">
+                <p className="text-xs text-[var(--text-muted)]">
                   {current} / {target} {unit}
-                  {completed && <span className="ml-2 text-[#34D399] font-medium">✓ مكتمل</span>}
+                  {completed && <span className="ml-2 text-[var(--success-ink)] font-medium">✓ مكتمل</span>}
                 </p>
               </div>
             </div>
@@ -127,7 +127,7 @@ export function TodaysWorshipCards({
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-xl font-bold text-white">عباداتي اليوم</h2>
+        <h2 className="text-xl font-bold text-[var(--text)]">عباداتي اليوم</h2>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -137,8 +137,8 @@ export function TodaysWorshipCards({
           title="الصلاة"
           arabicTitle="الصلوات المفروضة"
           icon={Sun}
-          iconColor="text-[#FB923C]"
-          iconBg="bg-[#FB923C]/15"
+          iconColor="text-[var(--warning-ink)]"
+          iconBg="bg-[color-mix(in_srgb,var(--warning)_15%,transparent)]"
           progress={prayerProgress.target > 0 ? (prayerProgress.current / prayerProgress.target) * 100 : 0}
           target={prayerProgress.target}
           current={prayerProgress.current}
@@ -154,8 +154,8 @@ export function TodaysWorshipCards({
           title="الأذكار"
           arabicTitle="أذكار الصباح والمساء"
           icon={Sparkles}
-          iconColor="text-[#10B981]"
-          iconBg="bg-[#10B981]/15"
+          iconColor="text-[var(--success)]"
+          iconBg="bg-[color-mix(in_srgb,var(--success)_15%,transparent)]"
           progress={adhkarProgress.target > 0 ? (adhkarProgress.current / adhkarProgress.target) * 100 : 0}
           target={adhkarProgress.target}
           current={adhkarProgress.current}
@@ -171,8 +171,8 @@ export function TodaysWorshipCards({
           title="القرآن"
           arabicTitle={`ورد القرآن - ${quranProgress.surahName}`}
           icon={BookOpen}
-          iconColor="text-[#34D399]"
-          iconBg="bg-[#34D399]/15"
+          iconColor="text-[var(--success-ink)]"
+          iconBg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]"
           progress={quranProgress.target > 0 ? (quranProgress.current / quranProgress.target) * 100 : 0}
           target={quranProgress.target}
           current={quranProgress.current}

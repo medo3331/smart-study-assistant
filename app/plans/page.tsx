@@ -23,7 +23,7 @@ type PlanRow = {
 
 const PLAN_META: Record<string, { accent: string; border: string; badge?: string; icon: string }> = {
   free: { accent: "from-slate-400 to-slate-600", border: "border-slate-700", icon: "🌱" },
-  pro: { accent: "from-violet-500 to-fuchsia-500", border: "border-violet-500/50", badge: "الأكثر شعبية", icon: "⚡" },
+  pro: { accent: "from-[var(--interactive)] to-[var(--accent-highlight)]", border: "border-[var(--interactive)]/50", badge: "الأكثر شعبية", icon: "⚡" },
   ultra: { accent: "from-amber-400 to-orange-500", border: "border-amber-500/50", badge: "أقصى أداء", icon: "🚀" },
 };
 
@@ -70,19 +70,19 @@ export default async function PlansPageServer() {
   const displayPlans = plansData as PlanRow[];
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#0D1029] text-[#E7E9F5] px-4 sm:px-6 md:px-10 py-10 md:py-16">
+    <div dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 sm:px-6 md:px-10 py-10 md:py-16">
       <div className="max-w-6xl mx-auto">
         <header className="mb-10 md:mb-14 text-center">
-          <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight leading-tight mb-3 text-[#F0E6D2]">خطط Magiclly</h1>
-          <p className="text-base md:text-lg text-[#9AA0C0] leading-relaxed max-w-2xl mx-auto">اختر الباقة التي تناسبك. كل ميزة مبنية على ما موجود فعلاً في المنصة.</p>
+          <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight leading-tight mb-3 text-[var(--text)]">خطط Magiclly</h1>
+          <p className="text-base md:text-lg text-[var(--text-muted)] leading-relaxed max-w-2xl mx-auto">اختر الباقة التي تناسبك. كل ميزة مبنية على ما موجود فعلاً في المنصة.</p>
         </header>
 
         {s.freePeriodEnabled && (
-          <div className="rounded-2xl border bg-[#7C5CFF]/10 border-[#7C5CFF]/30 p-4 md:p-5 mb-10 flex items-start gap-3">
+          <div className="rounded-2xl border bg-[var(--interactive)]/10 border-[var(--interactive)]/30 p-4 md:p-5 mb-10 flex items-start gap-3">
             <span aria-hidden className="text-xl shrink-0">🎁</span>
             <div>
-              <h2 className="font-bold text-[#B69CFF] text-base mb-1">فترة تجريبية مجانية</h2>
-              <p className="text-sm text-[#9AA0C0]">حالياً جميع الميزات متاحة مجانًا. لا حاجة للدفع الآن — يمكنك الاستمتاع بكل ما في المنصة.</p>
+              <h2 className="font-bold text-[var(--interactive-ink)] text-base mb-1">فترة تجريبية مجانية</h2>
+              <p className="text-sm text-[var(--text-muted)]">حالياً جميع الميزات متاحة مجانًا. لا حاجة للدفع الآن — يمكنك الاستمتاع بكل ما في المنصة.</p>
             </div>
           </div>
         )}
@@ -91,39 +91,39 @@ export default async function PlansPageServer() {
             const meta = PLAN_META[p.plan_key] || PLAN_META.free;
             const isCurrent = (p.plan_key === "free" && userPlan === "free") || (p.plan_key !== "free" && userPlan === "premium");
             return (
-              <section key={p.plan_key} className={`relative rounded-3xl border ${meta.border} bg-[#13182E] p-6 md:p-8 shadow-xl overflow-hidden flex flex-col`}>
+              <section key={p.plan_key} className={`relative rounded-3xl border ${meta.border} bg-[var(--surface-1)] p-6 md:p-8 shadow-xl overflow-hidden flex flex-col`}>
                 <div className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r ${meta.accent} opacity-80`} />
                 {meta.badge && (
-                  <span className="absolute top-4 left-4 text-[10px] font-bold bg-white/10 text-white px-2.5 py-1 rounded-full">{meta.badge}</span>
+                  <span className="absolute top-4 left-4 text-[10px] font-bold bg-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--text)] px-2.5 py-1 rounded-full">{meta.badge}</span>
                 )}
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-2xl font-extrabold text-[#F0E6D2] flex items-center gap-2">
+                  <h2 className="text-2xl font-extrabold text-[var(--text)] flex items-center gap-2">
                     <span aria-hidden>{meta.icon}</span>
                     {p.display_name_ar || p.name || p.plan_key}
                   </h2>
-                  {isCurrent && <span className="text-xs font-bold bg-emerald-500/20 text-emerald-300 px-2.5 py-1 rounded-full">الحالي</span>}
+                  {isCurrent && <span className="text-xs font-bold bg-[var(--success)]/20 text-[var(--success-ink)] px-2.5 py-1 rounded-full">الحالي</span>}
                 </div>
-                <p className="text-2xl font-extrabold text-[#F0E6D2] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/شهر` : "مجاني"}</p>
-                <p className="text-[#9AA0C0] text-sm mb-6">
+                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/شهر` : "مجاني"}</p>
+                <p className="text-[var(--text-muted)] text-sm mb-6">
                   {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "كل مزايا المنصة — AI غير محدود — دعم مباشر — ميزات متقدمة." : "أقصى أداء وحدود أعلى للاستخدام 집중."}
                 </p>
                 <ul className="space-y-3 mb-8 flex-1">
                   {planFeatures(p).map((f) => (
                     <li key={f} className="flex items-center gap-3 text-sm">
-                      <span aria-hidden className="text-emerald-400 text-base">✓</span>
-                      <span className="text-[#E7E9F5] font-medium">{f}</span>
+                      <span aria-hidden className="text-[var(--success-ink)] text-base">✓</span>
+                      <span className="text-[var(--text)] font-medium">{f}</span>
                     </li>
                   ))}
                 </ul>
-                <div className="pt-4 border-t border-[#2A3050]">
+                <div className="pt-4 border-t border-[var(--border-strong)]">
                   {p.plan_key === "free" ? (
                     <a href="/dashboard" className="inline-block w-full text-center rounded-xl bg-slate-500/10 hover:bg-slate-500/20 text-slate-300 font-bold py-3.5 transition">متاح مجانًا</a>
                   ) : (
-                    <a href={`/checkout/${p.plan_key}`} className={`inline-block w-full text-center rounded-xl font-bold py-3.5 transition ${s.paymentsEnabled ? "bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white" : "bg-violet-500/15 text-violet-300 hover:bg-violet-500/25"}`}>
+                    <a href={`/checkout/${p.plan_key}`} className={`inline-block w-full text-center rounded-xl font-bold py-3.5 transition ${s.paymentsEnabled ? "bg-gradient-to-r from-[var(--interactive)] to-[var(--accent-highlight)] text-white" : "bg-[var(--interactive)]/15 text-[var(--interactive-ink)] hover:bg-[var(--interactive)]/25"}`}>
                       {s.paymentsEnabled ? "اشترك الآن" : "تواصل للاشتراك"}
                     </a>
                   )}
-                  <p className="text-[11px] text-[#7A8298] mt-2 text-center">
+                  <p className="text-[11px] text-[var(--text-muted)] mt-2 text-center">
                     {s.paymentsEnabled ? "الدفع مفعل — تواصل عبر WhatsApp للاشتراك." : "الدفع غير مفعل حالياً."}
                   </p>
                 </div>
@@ -132,11 +132,11 @@ export default async function PlansPageServer() {
           })}
         </div>
 
-        <div className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 mb-8">
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 mb-8">
           <h2 className="font-bold mb-3">تكلفة عمليات AI (credits)</h2>
           <ul className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
             {Object.entries(CREDIT_COSTS).map(([k, v]) => (
-              <li key={k} className="flex justify-between border-b border-[#2A3050] py-1">
+              <li key={k} className="flex justify-between border-b border-[var(--border-strong)] py-1">
                 <span>{k}</span>
                 <span className="font-bold">{v}</span>
               </li>
@@ -146,7 +146,7 @@ export default async function PlansPageServer() {
         <PremiumTrialCard />
         <PlansPaymentInfo />
 
-        <footer className="text-center text-xs text-[#7A8298] pt-6 border-t border-[#2A3050]">
+        <footer className="text-center text-xs text-[var(--text-muted)] pt-6 border-t border-[var(--border-strong)]">
           <p>Magiclly — Plans • {s.paymentsEnabled ? "الدفع مفعل" : "الدفع غير مفعل حالياً"} • لا يوجد Stripe • لا يوجد checkout</p>
         </footer>
       </div>

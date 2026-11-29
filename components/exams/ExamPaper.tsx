@@ -285,7 +285,7 @@ export function ExamPaper({
   if (loading) {
     return (
       <div className="py-16 text-center flex flex-col items-center gap-3">
-        <span className="w-5 h-5 border-2 border-[#2A3050] border-t-amber-300 rounded-full animate-spin" />
+        <span className="w-5 h-5 border-2 border-[var(--border-strong)] border-t-amber-300 rounded-full animate-spin" />
         <p className="text-sm text-slate-400">بنفتح الورقة…</p>
       </div>
     );
@@ -297,7 +297,7 @@ export function ExamPaper({
         <p className="text-sm text-red-400" role="alert">{loadError}</p>
         <button
           onClick={onExit}
-          className="rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-5 py-2 text-sm font-bold transition-colors"
+          className="rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-5 py-2 text-sm font-bold transition-colors"
         >
           رجوع لقائمتي
         </button>
@@ -326,7 +326,7 @@ export function ExamPaper({
         </span>
       </div>
 
-      <div className="rounded-2xl border border-[#2A3050] bg-[#13182E] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-extrabold">{title}</h2>
         <div className="flex items-center gap-3 text-xs text-slate-400">
           <span className="ltr-num">
@@ -348,10 +348,10 @@ export function ExamPaper({
               aria-current={index === current || undefined}
               className={`w-7 h-7 rounded-full text-[10px] font-bold border transition ${
                 index === current
-                  ? "border-amber-400 bg-amber-400 text-[#0D1029]"
+                  ? "border-amber-400 bg-amber-400 text-[var(--on-marker)]"
                   : done
                     ? "border-emerald-700 bg-emerald-950/60 text-emerald-300"
-                    : "border-[#2A3050] text-slate-500 hover:border-slate-500"
+                    : "border-[var(--border-strong)] text-slate-500 hover:border-slate-500"
               }`}
             >
               {index + 1}
@@ -361,14 +361,14 @@ export function ExamPaper({
       </div>
 
       {/* السؤال */}
-      <article className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-6 space-y-5">
+      <article className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-6 space-y-5">
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-extrabold px-2.5 py-1 rounded-full bg-amber-950/40 border border-amber-800/40 text-amber-300">
             {TYPE_LABELS[question.question.type]}
           </span>
         </div>
 
-        <p className="text-base font-bold leading-relaxed text-[#F0E6D2]">
+        <p className="text-base font-bold leading-relaxed text-[var(--text)]">
           {question.question.question}
         </p>
 
@@ -385,12 +385,12 @@ export function ExamPaper({
                     className={`w-full text-right rounded-xl border px-4 py-3 flex items-start gap-3 transition ${
                       active
                         ? "border-amber-400 bg-amber-400/10"
-                        : "border-[#2A3050] bg-[#0D1029] hover:border-slate-500"
+                        : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-slate-500"
                     }`}
                   >
                     <span
                       className={`mt-0.5 w-6 h-6 rounded-full border grid place-items-center text-xs font-extrabold shrink-0 ${
-                        active ? "border-amber-400 bg-amber-400 text-[#0D1029]" : "border-slate-600 text-slate-400"
+                        active ? "border-amber-400 bg-amber-400 text-[var(--on-marker)]" : "border-slate-600 text-slate-400"
                       }`}
                       aria-hidden
                     >
@@ -417,7 +417,7 @@ export function ExamPaper({
                   className={`rounded-xl border py-4 text-sm font-extrabold transition ${
                     active
                       ? "border-amber-400 bg-amber-400/15 text-amber-300"
-                      : "border-[#2A3050] bg-[#0D1029] text-slate-300 hover:border-slate-500"
+                      : "border-[var(--border-strong)] bg-[var(--surface-2)] text-slate-300 hover:border-slate-500"
                   }`}
                 >
                   {value ? "✔ صح" : "✘ خطأ"}
@@ -435,7 +435,7 @@ export function ExamPaper({
               onChange={(e) => patchAnswer(question.key, { text: e.target.value })}
               rows={7}
               placeholder="اكتب إجابتك هنا…"
-              className="w-full bg-[#0D1029] border border-[#2A3050] rounded-xl px-4 py-3 text-sm leading-relaxed text-[#F0E6D2] placeholder:text-slate-500 focus:outline-none focus:border-amber-300 resize-y"
+              className="w-full bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl px-4 py-3 text-sm leading-relaxed text-[var(--text)] placeholder:text-slate-500 focus:outline-none focus:border-amber-300 resize-y"
               aria-label="إجابة السؤال المقالي"
             />
 
@@ -443,13 +443,13 @@ export function ExamPaper({
               <button
                 onClick={() => setShowModel((prev) => ({ ...prev, [question.key]: true }))}
                 disabled={!draft?.text?.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#2A3050] px-4 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-4 py-2 text-xs font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Eye size={14} aria-hidden />
                 أظهر الإجابة النموذجية وقيّم نفسك
               </button>
             ) : (
-              <div className="rounded-xl border border-[#2A3050] bg-[#0D1029] p-4 space-y-3">
+              <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-2)] p-4 space-y-3">
                 <p className="text-[11px] font-extrabold text-amber-300">الإجابة النموذجية</p>
                 <p className="text-sm leading-relaxed text-slate-300 whitespace-pre-wrap">
                   {question.question.modelAnswer}
@@ -465,7 +465,7 @@ export function ExamPaper({
                     ))}
                   </ul>
                 </div>
-                <div className="pt-2 border-t border-[#2A3050] flex flex-wrap items-center gap-2">
+                <div className="pt-2 border-t border-[var(--border-strong)] flex flex-wrap items-center gap-2">
                   <span className="text-xs text-slate-400">قيّم إجابتك:</span>
                   {[1, 2, 3, 4, 5].map((score) => {
                     const active = draft?.self_score === score;
@@ -477,8 +477,8 @@ export function ExamPaper({
                         aria-label={`تقييم ${score} من5`}
                         className={`w-8 h-8 rounded-full border text-xs font-extrabold transition ${
                           active
-                            ? "border-amber-400 bg-amber-400 text-[#0D1029]"
-                            : "border-[#2A3050] text-slate-400 hover:border-slate-500"
+                            ? "border-amber-400 bg-amber-400 text-[var(--on-marker)]"
+                            : "border-[var(--border-strong)] text-slate-400 hover:border-slate-500"
                         }`}
                       >
                         {score}
@@ -504,7 +504,7 @@ export function ExamPaper({
         <button
           onClick={() => setCurrent((value) => Math.max(0, value - 1))}
           disabled={current === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[#2A3050] px-4 py-2.5 text-sm font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-4 py-2.5 text-sm font-bold text-slate-300 hover:border-slate-500 transition disabled:opacity-40"
         >
           <ArrowRight size={15} aria-hidden />
           السابق
@@ -514,7 +514,7 @@ export function ExamPaper({
           <button
             onClick={() => void handleSubmit()}
             disabled={submitting}
-            className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[#0D1029] px-6 py-2.5 text-sm font-extrabold transition-colors"
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[var(--on-marker)] px-6 py-2.5 text-sm font-extrabold transition-colors"
           >
             <Send size={15} aria-hidden />
             {submitting ? "بيتسجّل…" : "تسليم الامتحان"}
@@ -522,7 +522,7 @@ export function ExamPaper({
         ) : (
           <button
             onClick={() => setCurrent((value) => Math.min(questions.length - 1, value + 1))}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-5 py-2.5 text-sm font-extrabold transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-5 py-2.5 text-sm font-extrabold transition-colors"
           >
             التالي
             <ArrowLeft size={15} aria-hidden />

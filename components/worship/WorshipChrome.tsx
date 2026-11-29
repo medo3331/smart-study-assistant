@@ -66,7 +66,7 @@ export function WorshipChrome({
 
   return (
     <WorshipDataProvider data={data}>
-      <div className="flex min-h-screen bg-[#07091A]">
+      <div className="flex min-h-screen bg-[var(--bg)]">
         <WorshipSidebar
           items={navItems}
           profile={data.profile}
@@ -124,13 +124,13 @@ function WorshipSidebar({
         authStatus === "signed-in" ? (
           <Link
             href="/shop"
-            className="flex items-center justify-between gap-2 rounded-2xl border border-[#FFD54D]/20 bg-[#FFD54D]/[0.06] p-3 transition-colors hover:bg-[#FFD54D]/[0.1]"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_20%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)] p-3 transition-colors hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
             aria-label="الذهاب إلى المتجر"
           >
-            <span className="text-sm font-bold text-[#FFD54D]">
+            <span className="text-sm font-bold text-[var(--accent-ink)]">
               🪙 <bdi>{coins}</bdi>
             </span>
-            <span className="text-xs text-[#9AA0C0]">المتجر</span>
+            <span className="text-xs text-[var(--text-muted)]">المتجر</span>
           </Link>
         ) : null
       }

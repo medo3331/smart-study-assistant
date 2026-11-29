@@ -45,7 +45,7 @@ export function NextPrayerCard({ prayer, location }: NextPrayerCardProps) {
   if (!prayer) {
     return (
       <GlassCard className="p-6">
-        <div className="text-center text-[#9AA0C0]">
+        <div className="text-center text-[var(--text-muted)]">
           <p>جاري تحميل مواقيت الصلاة...</p>
         </div>
       </GlassCard>
@@ -60,21 +60,21 @@ export function NextPrayerCard({ prayer, location }: NextPrayerCardProps) {
   return (
     <GlassCard glow className="p-6 relative overflow-hidden">
       {/* Background subtle pattern */}
-      <div className="absolute inset-0 bg-gradient-to-br from-[#10B981]/5 via-transparent to-[#34D399]/5" aria-hidden />
+      <div className="absolute inset-0 bg-gradient-to-br from-[color-mix(in_srgb,var(--success)_5%,transparent)] via-transparent to-[color-mix(in_srgb,var(--success-ink)_5%,transparent)]" aria-hidden />
       
       <div className="relative z-10">
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
-            <IconBadge icon={Moon} color="text-[#10B981]" bg="bg-[#10B981]/15" size={44} />
+            <IconBadge icon={Moon} color="text-[var(--success)]" bg="bg-[color-mix(in_srgb,var(--success)_15%,transparent)]" size={44} />
             <div>
-              <p className="text-sm text-[#9AA0C0]">الصلاة القادمة</p>
-              <p className="text-lg font-bold text-white">{prayer.arabicName}</p>
+              <p className="text-sm text-[var(--text-muted)]">الصلاة القادمة</p>
+              <p className="text-lg font-bold text-[var(--text)]">{prayer.arabicName}</p>
             </div>
           </div>
           <div className="text-left">
-            <p className="text-xs text-[#9AA0C0]">{location}</p>
-            <p className="text-xs text-[#10B981] font-medium">متبقي {timeRemaining}</p>
+            <p className="text-xs text-[var(--text-muted)]">{location}</p>
+            <p className="text-xs text-[var(--success)] font-medium">متبقي {timeRemaining}</p>
           </div>
         </div>
 
@@ -94,32 +94,32 @@ export function NextPrayerCard({ prayer, location }: NextPrayerCardProps) {
 
           {/* Details */}
           <div className="flex-1 min-w-0 space-y-4">
-            <div className="flex items-center gap-3 text-[#C7CBE6]">
-              <IconBadge icon={Clock} color="text-[#6EE7B7]" bg="bg-[#10B981]/10" size={36} />
+            <div className="flex items-center gap-3 text-[var(--text)]">
+              <IconBadge icon={Clock} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success)_10%,transparent)]" size={36} />
               <div>
-                <p className="text-sm font-medium text-white">وقت الصلاة</p>
-                <p className="text-lg font-mono font-bold text-[#6EE7B7]">{prayer.time}</p>
+                <p className="text-sm font-medium text-[var(--text)]">وقت الصلاة</p>
+                <p className="text-lg font-mono font-bold text-[var(--success-ink)]">{prayer.time}</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-[#C7CBE6]">
-              <IconBadge icon={MapPin} color="text-[#34D399]" bg="bg-[#34D399]/10" size={36} />
+            <div className="flex items-center gap-3 text-[var(--text)]">
+              <IconBadge icon={MapPin} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success-ink)_10%,transparent)]" size={36} />
               <div>
-                <p className="text-sm font-medium text-white">الموقع</p>
-                <p className="text-sm text-[#9AA0C0] truncate">{location}</p>
+                <p className="text-sm font-medium text-[var(--text)]">الموقع</p>
+                <p className="text-sm text-[var(--text-muted)] truncate">{location}</p>
               </div>
             </div>
 
             {/* Progress bar for day */}
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-[#9AA0C0]">بداية اليوم</span>
-                <span className="text-[#9AA0C0]">{Math.round(dayProgress)}%</span>
-                <span className="text-[#9AA0C0]">نهاية اليوم</span>
+                <span className="text-[var(--text-muted)]">بداية اليوم</span>
+                <span className="text-[var(--text-muted)]">{Math.round(dayProgress)}%</span>
+                <span className="text-[var(--text-muted)]">نهاية اليوم</span>
               </div>
-              <div className="h-2 bg-white/[0.06] rounded-full overflow-hidden">
+              <div className="h-2 bg-[color-mix(in_srgb,var(--text)_6%,transparent)] rounded-full overflow-hidden">
                 <motion.div
-                  className="h-full bg-gradient-to-r from-[#10B981] to-[#34D399] rounded-full"
+                  className="h-full bg-gradient-to-r from-[var(--success)] to-[var(--success-ink)] rounded-full"
                   initial={{ width: 0 }}
                   animate={{ width: `${dayProgress}%` }}
                   transition={{ duration: 1.5, ease: "easeOut" }}
@@ -130,7 +130,7 @@ export function NextPrayerCard({ prayer, location }: NextPrayerCardProps) {
         </div>
 
         {/* CTA Button */}
-        <div className="mt-6 pt-4 border-t border-white/[0.06]">
+        <div className="mt-6 pt-4 border-t border-[var(--border)]">
           <Link href="/worship/prayer-times">
             <Button variant="ghost" icon={ChevronRight} iconPosition="end" className="w-full">
               عرض مواقيت الصلاة

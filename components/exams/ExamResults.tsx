@@ -148,7 +148,7 @@ export function ExamResults({
   if (loading) {
     return (
       <div className="py-16 text-center flex flex-col items-center gap-3">
-        <span className="w-5 h-5 border-2 border-[#2A3050] border-t-amber-300 rounded-full animate-spin" />
+        <span className="w-5 h-5 border-2 border-[var(--border-strong)] border-t-amber-300 rounded-full animate-spin" />
         <p className="text-sm text-slate-400">بنجهّز مراجعتك…</p>
       </div>
     );
@@ -158,7 +158,7 @@ export function ExamResults({
     return (
       <div className="py-16 text-center space-y-4">
         <p className="text-sm text-red-400" role="alert">{error}</p>
-        <button onClick={onBack} className="rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-5 py-2 text-sm font-bold transition-colors">
+        <button onClick={onBack} className="rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-5 py-2 text-sm font-bold transition-colors">
           رجوع لقائمتي
         </button>
       </div>
@@ -193,7 +193,7 @@ export function ExamResults({
       </button>
 
       {/* النتيجة */}
-      <div className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-6 text-center space-y-5">
+      <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-6 text-center space-y-5">
         <div className="text-3xl" aria-hidden>🎉</div>
         <div>
           <h2 className="text-xl font-extrabold">نتيجتك في {title}</h2>
@@ -231,14 +231,14 @@ export function ExamResults({
         <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
           <button
             onClick={() => onNewExam(subjectName)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
           >
             <RefreshCw size={14} aria-hidden />
             امتحان جديد{subjectName ? ` في ${subjectName}` : ""}
           </button>
           <button
             onClick={onBack}
-            className="rounded-xl border border-[#2A3050] px-4 py-2 text-sm font-bold text-slate-300 hover:border-slate-500 transition"
+            className="rounded-xl border border-[var(--border-strong)] px-4 py-2 text-sm font-bold text-slate-300 hover:border-slate-500 transition"
           >
             امتحاناتي
           </button>
@@ -249,7 +249,7 @@ export function ExamResults({
       {weaknesses.length > 0 && (
         <section
           aria-label="تقييم أجزاء المحاضرة"
-          className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 space-y-4"
+          className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-4"
         >
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-sm font-extrabold text-slate-200">تقييمك حسب أجزاء المحاضرة</h3>
@@ -290,7 +290,7 @@ export function ExamResults({
                     </span>
                   </div>
                   <div
-                    className="h-2 rounded-full bg-[#0D1029] overflow-hidden"
+                    className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden"
                     role="img"
                     aria-label={`${topic.topic}: ${topic.percent}%`}
                   >
@@ -329,7 +329,7 @@ function ScoreCard({
   tone: "emerald" | "amber";
 }) {
   return (
-    <div className="rounded-2xl border border-[#2A3050] bg-[#0D1029] px-6 py-4 min-w-[9.5rem]">
+    <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-2)] px-6 py-4 min-w-[9.5rem]">
       <p className={`text-2xl font-extrabold ltr-num ${tone === "emerald" ? "text-emerald-400" : "text-amber-300"}`}>
         {value}
       </p>
@@ -353,7 +353,7 @@ function ReviewCard({ row, index }: { row: ReviewRow; index: number }) {
           : "⭕";
 
   return (
-    <article className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5 space-y-3">
+    <article className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-3">
       <div className="flex items-start gap-2.5">
         <span className="text-base shrink-0 mt-0.5" aria-hidden>{statusIcon}</span>
         <div className="min-w-0 flex-1">
@@ -363,12 +363,12 @@ function ReviewCard({ row, index }: { row: ReviewRow; index: number }) {
               <span className="text-amber-300"> · تقييمك: {self_score}/5</span>
             )}
           </p>
-          <p className="text-sm font-bold leading-relaxed text-[#F0E6D2]">{question.question}</p>
+          <p className="text-sm font-bold leading-relaxed text-[var(--text)]">{question.question}</p>
         </div>
       </div>
 
       {/* إجابة الطالب */}
-      <div className="rounded-xl bg-[#0D1029] border border-[#2A3050] p-3 space-y-1">
+      <div className="rounded-xl bg-[var(--surface-2)] border border-[var(--border-strong)] p-3 space-y-1">
         <p className="text-[10px] font-extrabold text-slate-500">إجابتك</p>
         {question.type === "mcq" && (
           <p className="text-sm text-slate-300">
@@ -404,12 +404,12 @@ function ReviewCard({ row, index }: { row: ReviewRow; index: number }) {
       )}
       {question.type === "mcq" || question.type === "true_false" ? (
         question.explanation ? (
-          <p className="text-xs text-slate-400 leading-relaxed border-t border-[#2A3050] pt-2">
+          <p className="text-xs text-slate-400 leading-relaxed border-t border-[var(--border-strong)] pt-2">
             💡 {question.explanation}
           </p>
         ) : null
       ) : (
-        <div className="border-t border-[#2A3050] pt-2">
+        <div className="border-t border-[var(--border-strong)] pt-2">
           <button
             onClick={() => setOpenModel((value) => !value)}
             className="text-xs font-bold text-amber-300 hover:text-amber-200 transition"

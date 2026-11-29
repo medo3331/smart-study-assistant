@@ -79,21 +79,21 @@ export function QiblaCard({ index = 0 }: QiblaCardProps) {
         <div className="flex items-center gap-5">
           {/* Compass dial */}
           <div
-            className="relative h-24 w-24 shrink-0 rounded-full border border-white/[0.08] bg-white/[0.02]"
+            className="relative h-24 w-24 shrink-0 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)]"
             role="img"
             aria-label={`اتجاه القبلة ${Math.round(bearing)} درجة من الشمال`}
           >
             {/* Cardinal marks */}
-            <span className="absolute left-1/2 top-0.5 -translate-x-1/2 text-[10px] text-[#9AA0C0]" dir="rtl">
+            <span className="absolute left-1/2 top-0.5 -translate-x-1/2 text-[10px] text-[var(--text-muted)]" dir="rtl">
               ش
             </span>
-            <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 text-[10px] text-[#9AA0C0]" dir="rtl">
+            <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 text-[10px] text-[var(--text-muted)]" dir="rtl">
               ج
             </span>
-            <span className="absolute left-0.5 top-1/2 -translate-y-1/2 text-[10px] text-[#9AA0C0]" dir="rtl">
+            <span className="absolute left-0.5 top-1/2 -translate-y-1/2 text-[10px] text-[var(--text-muted)]" dir="rtl">
               ق
             </span>
-            <span className="absolute right-0.5 top-1/2 -translate-y-1/2 text-[10px] text-[#9AA0C0]" dir="rtl">
+            <span className="absolute right-0.5 top-1/2 -translate-y-1/2 text-[10px] text-[var(--text-muted)]" dir="rtl">
               ر
             </span>
 
@@ -111,7 +111,7 @@ export function QiblaCard({ index = 0 }: QiblaCardProps) {
                   style={{
                     borderLeftColor: "transparent",
                     borderRightColor: "transparent",
-                    borderBottomColor: "#34D399",
+                    borderBottomColor: "var(--success-ink)",
                   }}
                 />
                 <KaabaIcon />
@@ -119,25 +119,25 @@ export function QiblaCard({ index = 0 }: QiblaCardProps) {
             </div>
 
             {/* Center hub */}
-            <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/20" />
+            <span className="absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[color-mix(in_srgb,var(--text)_20%,transparent)]" />
           </div>
 
           <div className="min-w-0 flex-1">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-              <Compass size={18} className="text-[#34D399]" aria-hidden />
+            <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--text)]">
+              <Compass size={18} className="text-[var(--success-ink)]" aria-hidden />
               اتجاه القبلة
             </h2>
-            <p className="mt-1 text-sm text-[#9AA0C0]">
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
               من موقعك المحفوظ، القبلة تقع بزاوية{" "}
-              <span className="font-mono font-bold text-[#34D399]">
+              <span className="font-mono font-bold text-[var(--success-ink)]">
                 {Math.round(bearing)}°
               </span>{" "}
               من الشمال
             </p>
-            <p className="mt-0.5 flex items-center gap-1 text-xs text-[#9AA0C0]">
+            <p className="mt-0.5 flex items-center gap-1 text-xs text-[var(--text-muted)]">
               <Navigation size={12} aria-hidden />
               المسافة إلى الكعبة ≈{" "}
-              <span className="font-mono text-[#C7CBE6]">
+              <span className="font-mono text-[var(--text)]">
                 {distance.toLocaleString("ar-EG")}
               </span>{" "}
               كم

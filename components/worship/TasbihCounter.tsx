@@ -93,7 +93,7 @@ export function TasbihCounter({ index = 0 }: TasbihCounterProps) {
               <span className="text-lg" aria-hidden>
                 📿
               </span>
-              <h2 className="text-lg font-bold text-white">المسبحة</h2>
+              <h2 className="text-lg font-bold text-[var(--text)]">المسبحة</h2>
             </div>
 
             {/* Dhikr selector chips */}
@@ -106,8 +106,8 @@ export function TasbihCounter({ index = 0 }: TasbihCounterProps) {
                   className={cn(
                     "rounded-full px-3 py-1 text-xs font-medium transition-colors",
                     activeId === d.id
-                      ? "bg-[#34D399]/15 text-[#34D399]"
-                      : "bg-white/[0.04] text-[#9AA0C0] hover:bg-white/[0.08] hover:text-white"
+                      ? "bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)] text-[var(--success-ink)]"
+                      : "bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
                   )}
                 >
                   {d.text}
@@ -127,8 +127,8 @@ export function TasbihCounter({ index = 0 }: TasbihCounterProps) {
                 "relative flex h-44 w-44 select-none flex-col items-center justify-center rounded-full",
                 "border transition-colors duration-200",
                 done
-                  ? "border-[#34D399]/60 bg-[#34D399]/10"
-                  : "border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.05]",
+                  ? "border-[color-mix(in_srgb,var(--success-ink)_60%,transparent)] bg-[color-mix(in_srgb,var(--success-ink)_10%,transparent)]"
+                  : "border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)]",
                 done && "cursor-default"
               )}
             >
@@ -170,10 +170,10 @@ export function TasbihCounter({ index = 0 }: TasbihCounterProps) {
                 </span>
               ) : (
                 <>
-                  <span className="font-mono text-4xl font-bold tabular-nums text-white">
+                  <span className="font-mono text-4xl font-bold tabular-nums text-[var(--text)]">
                     {count}
                   </span>
-                  <span className="mt-1 text-xs text-[#9AA0C0]">
+                  <span className="mt-1 text-xs text-[var(--text-muted)]">
                     من {active.target}
                   </span>
                 </>
@@ -182,13 +182,13 @@ export function TasbihCounter({ index = 0 }: TasbihCounterProps) {
 
             {/* Current dhikr + reset */}
             <div className="flex items-center gap-3">
-              <p className="text-base font-bold text-[#34D399]" dir="rtl">
+              <p className="text-base font-bold text-[var(--success-ink)]" dir="rtl">
                 {active.text}
               </p>
               <button
                 onClick={reset}
                 aria-label={`تصفير عداد ${active.text}`}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.04] text-[#9AA0C0] transition-colors hover:bg-white/[0.08] hover:text-white"
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
               >
                 <RotateCcw size={14} aria-hidden />
               </button>

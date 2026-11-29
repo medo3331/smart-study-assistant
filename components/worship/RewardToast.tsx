@@ -47,14 +47,14 @@ export function RewardToast({
             animate={reduceMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
             exit={reduceMotion ? undefined : { opacity: 0, y: -16, scale: 0.95 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
-            className="flex items-center gap-3 rounded-2xl border border-[#FFD54D]/30 bg-[#141834]/95 px-5 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+            className="flex items-center gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[color-mix(in_srgb,var(--surface-1)_95%,transparent)] px-5 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-xl"
           >
             <span className="text-2xl" aria-hidden>
               🪙
             </span>
             <div className="text-right">
-              <p className="text-sm font-bold text-white">🎉 أحسنت!</p>
-              <p className="font-mono text-sm font-bold text-[#FFD54D]">
+              <p className="text-sm font-bold text-[var(--text)]">🎉 أحسنت!</p>
+              <p className="font-mono text-sm font-bold text-[var(--accent-ink)]">
                 +<bdi>{reward.coins}</bdi> Coins
               </p>
             </div>

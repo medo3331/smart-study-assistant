@@ -45,27 +45,27 @@ export function AdhkarCategoryCard({
       <Link href={href} className="block">
         <GlassCard className={cn(
           "p-5 h-full transition-all hover:shadow-[0_12px_40px_rgba(0,0,0,0.4)]",
-          completed ? "border-[#34D399]/30" : "border-white/[0.06]"
+          completed ? "border-[color-mix(in_srgb,var(--success-ink)_30%,transparent)]" : "border-[var(--border)]"
         )}>
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
               <IconBadge icon={Icon} color={color} bg={bg} size={48} />
               <div>
-                <p className="text-lg font-bold text-white">{label}</p>
-                <p className="text-sm text-[#9AA0C0]">{description}</p>
+                <p className="text-lg font-bold text-[var(--text)]">{label}</p>
+                <p className="text-sm text-[var(--text-muted)]">{description}</p>
               </div>
             </div>
             {completed && (
-              <IconBadge icon={CheckCircle} color="text-[#34D399]" bg="bg-[#34D399]/15" size={32} />
+              <IconBadge icon={CheckCircle} color="text-[var(--success-ink)]" bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]" size={32} />
             )}
           </div>
 
           <div className="mt-4 space-y-3">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-[#9AA0C0]">التقدم</span>
-              <span className="font-mono font-bold text-white">{Math.round(progress)}%</span>
+              <span className="text-[var(--text-muted)]">التقدم</span>
+              <span className="font-mono font-bold text-[var(--text)]">{Math.round(progress)}%</span>
             </div>
-            <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+            <div className="h-1.5 bg-[color-mix(in_srgb,var(--text)_6%,transparent)] rounded-full overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r rounded-full transition-all duration-500"
                 style={{
@@ -74,13 +74,13 @@ export function AdhkarCategoryCard({
                 }}
               />
             </div>
-            <div className="flex items-center justify-between text-xs text-[#9AA0C0]">
+            <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>{count} / {total} أذكار</span>
-              {completed && <span className="text-[#34D399] font-medium">مكتمل ✓</span>}
+              {completed && <span className="text-[var(--success-ink)] font-medium">مكتمل ✓</span>}
             </div>
           </div>
 
-          <div className="mt-4 pt-4 border-t border-white/[0.04]">
+          <div className="mt-4 pt-4 border-t border-[var(--border)]">
             <Button variant="ghost" className="w-full justify-center" aria-label={`فتح ${label}`}>
               {completed ? "مراجعة" : "بدء القراءة"}
               <ChevronLeft size={16} className="ml-1" aria-hidden />

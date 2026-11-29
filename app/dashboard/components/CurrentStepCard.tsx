@@ -137,8 +137,8 @@ export function CurrentStepCard({
               <span
                 className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium"
                 style={{
-                  backgroundColor: "color-mix(in srgb, #15803d 15%, transparent)",
-                  color: "#15803d",
+                  backgroundColor: "color-mix(in srgb, var(--success) 15%, transparent)",
+                  color: "var(--success-ink)",
                 }}
                 aria-label="مكتمل اليوم"
               >
