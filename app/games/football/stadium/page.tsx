@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   FACILITY_MAX_LEVEL,
@@ -17,6 +17,9 @@ import {
  * ٦ منشآت بمستويات ٠–٥ — الترقية عبر football_facility_upgrade (db/140)،
  * والسعر base × (level+1) بيحصله من السيرفر جوه coin_ledger
  * (source: football_facility) — نفس عقد الاقتصاد الموحد.
+ *
+ * الهوية: ملعب ليلي — معاينة ملعب مصغرة فوق بتكبر مع main_stadium،
+ * وكل منشأة كارت فيه رسمة كبيرة وعداد مستوى مقسوم ٦ خانات.
  */
 
 const FACILITY_IDS = Object.keys(FACILITY_META) as FootballFacility[];
@@ -24,6 +27,7 @@ const FACILITY_IDS = Object.keys(FACILITY_META) as FootballFacility[];
 export default function StadiumPage() {
   const { supabase, session } = useAuthUser();
   const [levels, setLevels] = useState<Record<string, number>>({});
+  const [clubName, setClubName] = useState<string>("");
   const [balance, setBalance] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -33,11 +37,12 @@ export default function StadiumPage() {
   const load = useCallback(async () => {
     if (!supabase || session.status !== "ready") return;
     const [c, b] = await Promise.all([
-      supabase.from("football_clubs").select("id").maybeSingle(),
+      supabase.from("football_clubs").select("id, name").maybeSingle(),
       supabase.rpc("coin_balance"),
     ]);
     if (c.error || !c.data) { setReady(true); return; }
-    const clubId = (c.data as { id: string }).id;
+    const clubId = (c.data as { id: string; name?: string }).id;
+    if ((c.data as { name?: string }).name) setClubName((c.data as { name: string }).name);
     const [f, bal] = await Promise.all([
       supabase.from("football_facilities").select("facility, level").eq("club_id", clubId),
       b,
@@ -61,33 +66,63 @@ export default function StadiumPage() {
     await load();
   };
 
-  if (!ready) return <PageShell eyebrow="Magic Football" title="🏟️ الملعب"><p className="text-sm text-ink-soft">جاري التحميل…</p></PageShell>;
+  if (!ready) return <FootballShell eyebrow="Magic Football" title="🏟️ الملعب"><p className="fb-muted text-sm">جاري التحميل…</p></FootballShell>;
   if (balance === null && Object.keys(levels).length === 0) {
     return (
-      <PageShell eyebrow="Magic Football" title="🏟️ الملعب" lede="محتاج نادي الأول.">
-        <Link href="/games/football" className="btn btn-marker w-fit">🏟️ اعمل ناديك</Link>
-      </PageShell>
+      <FootballShell eyebrow="Magic Football" title="🏟️ الملعب" lede="محتاج نادي الأول.">
+        <Link href="/games/football" className="fb-btn fb-btn-gold w-fit">🏟️ اعمل ناديك</Link>
+      </FootballShell>
     );
   }
 
+  const stadiumLevel = levels["main_stadium"] ?? 0;
+  const capacity = 5000 + stadiumLevel * 8000; // تقريبي للعرض فقط
+
   return (
-    <PageShell
+    <FootballShell
       eyebrow="Magic Football — Club Management"
       title="🏟️ الملعب والمنشآت"
       lede="طوّر ناديك حاجة حاجة — كل منشأة ليها دور حقيقي في أداء الفريق واقتصاده."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
       {note && (
-        <p className={`rounded-xl border px-4 py-2 text-sm ${noteKind === "ok" ? "border-marker/60 bg-marker/10 text-ink" : "border-red-400/60 bg-red-500/10 text-ink"}`}>
+        <p className={`fb-card px-4 py-2 text-sm ${noteKind === "ok" ? "fb-gold" : "text-red-300"}`}>
           {note}
         </p>
       )}
 
-      <section className="sheet-card flex flex-wrap items-center gap-3 p-4">
-        <span className="text-lg font-extrabold text-ink">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
-        <span className="text-xs text-ink-soft">رصيدك — سعر الترقية بيتضاعف مع كل مستوى</span>
+      {/* معاينة الملعب الرئيسي — بتكبر مع مستوى main_stadium */}
+      <section className="fb-card overflow-hidden p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-black">
+            🏟️ {clubName ? `ملعب ${clubName}` : "الملعب الرئيسي"}
+          </h3>
+          <span className="fb-chip" data-active={stadiumLevel > 0}>
+            مستوى {stadiumLevel}/{FACILITY_MAX_LEVEL} · سعة ≈ {capacity.toLocaleString("en")} متفرج
+          </span>
+        </div>
+        {/* عرض تقريبي — السعة الحقيقية بتتحسب على السيرفر */}
+        <div className="fb-pitch h-40 sm:h-48" style={{ opacity: 0.55 + stadiumLevel * 0.09 }}>
+          <span className="fb-pitch-line" style={{ left: "50%", top: "8%", bottom: "8%", width: 0 }} />
+          <span
+            className="fb-pitch-line rounded-full"
+            style={{ left: "50%", top: "50%", width: 64, height: 64, transform: "translate(-50%, -50%)" }}
+          />
+          <span className="fb-pitch-line" style={{ left: 0, top: "28%", bottom: "28%", width: 56, borderLeft: "none" }} />
+          <span className="fb-pitch-line" style={{ right: 0, top: "28%", bottom: "28%", width: 56, borderRight: "none" }} />
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-center bg-black/45 py-1.5">
+            <span className="fb-score text-xs text-white/90">سعة ≈ {capacity.toLocaleString("en")}</span>
+          </div>
+        </div>
       </section>
 
+      {/* شريط الرصيد */}
+      <section className="fb-card flex flex-wrap items-center gap-3 px-5 py-4">
+        <span className="fb-score fb-gold text-3xl">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
+        <span className="fb-muted text-xs">رصيدك — سعر الترقية بيتضاعف مع كل مستوى</span>
+      </section>
+
+      {/* منشآت النادي */}
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {FACILITY_IDS.map((f) => {
           const level = levels[f] ?? 0;
@@ -95,31 +130,67 @@ export default function StadiumPage() {
           const cost = facilityUpgradeCost(f, level);
           const meta = FACILITY_META[f];
           return (
-            <div key={f} className="sheet-card flex h-full flex-col gap-2 p-4">
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">{meta.emoji}</span>
-                <h3 className="h4 flex-1">{meta.label}</h3>
-                <span className="tag text-[10px]">مستوى {level}/{FACILITY_MAX_LEVEL}</span>
+            <div
+              key={f}
+              className="fb-card fb-card-hover flex h-full flex-col gap-3 p-4"
+              style={
+                maxed
+                  ? { borderColor: "rgba(245,197,24,0.55)", boxShadow: "0 0 18px rgba(245,197,24,0.18), 0 10px 30px rgba(0,0,0,0.35)" }
+                  : undefined
+              }
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-3xl"
+                  style={{
+                    background: maxed ? "rgba(245,197,24,0.12)" : "rgba(255,255,255,0.06)",
+                    border: `1px solid ${maxed ? "rgba(245,197,24,0.4)" : "var(--fb-line)"}`,
+                  }}
+                >
+                  {meta.emoji}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="truncate text-sm font-black">{meta.label}</h3>
+                  <span className="fb-pill mt-1" style={{ background: "rgba(255,255,255,0.08)", color: maxed ? "var(--fb-gold)" : "var(--fb-text)" }}>
+                    مستوى {level}/{FACILITY_MAX_LEVEL}{maxed ? " 💫" : ""}
+                  </span>
+                </div>
               </div>
-              <p className="flex-1 text-xs text-ink-soft">{meta.desc}</p>
-              {/* نقاط المستوى */}
-              <div className="flex gap-1">
-                {Array.from({ length: FACILITY_MAX_LEVEL }, (_, i) => (
-                  <span key={i} className={`h-2 flex-1 rounded-full ${i < level ? "bg-marker" : "bg-paper-3"}`} />
+
+              <p className="fb-muted flex-1 text-xs leading-relaxed">{meta.desc}</p>
+
+              {/* عداد المستوى — ٦ خانات (٠–٥) */}
+              <div className="fb-meter flex gap-1">
+                {Array.from({ length: FACILITY_MAX_LEVEL + 1 }, (_, i) => (
+                  <span
+                    key={i}
+                    className="h-full flex-1"
+                    style={{
+                      borderRadius: 4,
+                      background: i < level ? "linear-gradient(180deg, #f5c518, #f59e0b)" : "rgba(255,255,255,0.08)",
+                      transition: "background 0.3s ease",
+                    }}
+                  />
                 ))}
               </div>
-              {maxed ? (
-                <p className="text-center text-xs font-bold text-ink-soft">أقصى مستوى 💫</p>
-              ) : (
-                <button onClick={() => upgrade(f)} disabled={busyId !== null}
-                  className="btn btn-marker text-sm disabled:opacity-40">
-                  {busyId === f ? "…" : `طوّر — 🪙 ${cost.toLocaleString("en")}`}
-                </button>
-              )}
+
+              <div className="mt-auto">
+                {maxed ? (
+                  <p className="text-center text-xs font-black fb-gold">أقصى مستوى 💫</p>
+                ) : (
+                  <button
+                    onClick={() => upgrade(f)}
+                    disabled={busyId !== null}
+                    className="fb-btn fb-btn-gold w-full text-sm disabled:opacity-40"
+                  >
+                    {busyId === f ? "…" : `طوّر — 🪙 ${cost.toLocaleString("en")}`}
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}
       </section>
-    </PageShell>
+    </FootballShell>
   );
 }

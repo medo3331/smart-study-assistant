@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { PageShell } from "@/app/dashboard/components/PageShell";
+import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PitchLive from "@/app/games/football/components/PitchLive";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   TACTIC_OPTIONS,
@@ -17,6 +18,7 @@ import {
  * التكتيك (mentality/pressing/tempo) بيتحفظ على النادي عبر football_tactics_set
  * (db/140)، والمباراة بتتلعب عبر football_match_play — محاكاة ٩٠ دقيقة بأحداث
  * حية على السيرفر، ومكافأة الفوز بتترصص من award_coins (سقف ٢ فوز/يوم).
+ * النتيجة بتتعرض حية على الملعب بمكوّن PitchLive المتحرك.
  */
 
 const TACTIC_GROUPS = [
@@ -36,6 +38,7 @@ export default function MatchPage() {
   const [note, setNote] = useState("");
   const [noteKind, setNoteKind] = useState<"ok" | "err">("ok");
   const [last, setLast] = useState<MatchResultRow | null>(null);
+  const [liveDone, setLiveDone] = useState(false);
 
   const load = useCallback(async () => {
     if (!supabase || session.status !== "ready") return;
@@ -69,22 +72,21 @@ export default function MatchPage() {
 
   const play = async () => {
     if (!supabase) return;
-    setBusy(true); setNote(""); setLast(null);
+    setBusy(true); setNote(""); setLast(null); setLiveDone(false);
     const { data, error } = await supabase.rpc("football_match_play");
     setBusy(false);
     if (error) { setNoteKind("err"); setNote(error.message); return; }
     const r = (Array.isArray(data) ? data[0] : data) as MatchResultRow;
     setLast(r);
-    if (r.coins > 0) { setNoteKind("ok"); setNote(`فوز! 🏆 +${r.coins} 🪙`); }
     await load();
   };
 
-  if (!ready) return <PageShell eyebrow="Magic Football" title="⚔️ المباريات"><p className="text-sm text-ink-soft">جاري التحميل…</p></PageShell>;
+  if (!ready) return <FootballShell eyebrow="Magic Football" title="⚔️ المباريات"><p className="fb-muted text-sm">جاري التحميل…</p></FootballShell>;
   if (!club) {
     return (
-      <PageShell eyebrow="Magic Football" title="⚔️ المباريات" lede="محتاج نادي الأول.">
-        <Link href="/games/football" className="btn btn-marker w-fit">🏟️ اعمل ناديك</Link>
-      </PageShell>
+      <FootballShell eyebrow="Magic Football" title="⚔️ المباريات" lede="محتاج نادي الأول.">
+        <Link href="/games/football" className="fb-btn fb-btn-gold w-fit">🏟️ اعمل ناديك</Link>
+      </FootballShell>
     );
   }
 
@@ -92,32 +94,34 @@ export default function MatchPage() {
     TACTIC_OPTIONS[group].find((o) => o.id === id)?.label ?? id;
 
   return (
-    <PageShell
+    <FootballShell
       eyebrow="Magic Football — Match Engine"
       title="⚔️ مركز المباريات"
-      lede="ظبط تكتيكك، العب الماتش، وعيش الأحداث دقيقة بدقيقة."
-      action={<Link href="/games/football" className="btn btn-quiet text-sm">← النادي</Link>}
+      lede="ظبط تكتيكك، انزل الملعب، وعيش الماتش دقيقة بدقيقة."
+      action={<Link href="/games/football" className="fb-btn fb-btn-ghost text-sm">← النادي</Link>}
     >
-      {note && (
-        <p className={`rounded-xl border px-4 py-2 text-sm ${noteKind === "ok" ? "border-marker/60 bg-marker/10 text-ink" : "border-red-400/60 bg-red-500/10 text-ink"}`}>
+      {note && liveDone && (
+        <p className={`fb-card px-4 py-2 text-sm ${noteKind === "ok" ? "fb-gold" : "text-red-300"}`}>
           {note}
         </p>
       )}
 
-      {/* التكتيك */}
-      <section className="sheet-card space-y-4 p-4">
-        <h3 className="h4">🎛️ التكتيك</h3>
+      {/* التكتيك — لوحة تحكم المدرب */}
+      <section className="fb-card p-5 space-y-4">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="text-base font-black">🎛️ لوحة التكتيك</h3>
+          <span className="fb-muted text-xs">بيتأثر على الماتش الجاي فورًا</span>
+        </div>
         <div className="grid gap-4 sm:grid-cols-3">
           {TACTIC_GROUPS.map((g) => (
-            <div key={g.key} className="space-y-1.5">
-              <p className="text-xs font-bold text-ink-soft">{g.emoji} {g.label}</p>
+            <div key={g.key} className="space-y-2">
+              <p className="text-xs font-extrabold fb-muted">{g.emoji} {g.label}</p>
               <div className="flex gap-1.5">
                 {TACTIC_OPTIONS[g.key].map((o) => {
                   const current = club[g.key] ?? (g.key === "pressing" || g.key === "tempo" ? "medium" : "balanced");
-                  const active = current === o.id;
                   return (
                     <button key={o.id} onClick={() => setTactic(g.key, o.id)}
-                      className={`tag cursor-pointer text-xs ${active ? "border-marker bg-marker/15 font-extrabold" : "hover:border-marker"}`}>
+                      className="fb-chip" data-active={(club[g.key] ?? (g.key === "pressing" || g.key === "tempo" ? "medium" : "balanced")) === o.id}>
                       {o.label}
                     </button>
                   );
@@ -128,58 +132,61 @@ export default function MatchPage() {
         </div>
       </section>
 
-      {/* زر المباراة */}
-      <section className="sheet-card flex flex-wrap items-center gap-3 p-4">
-        <button onClick={play} disabled={busy} className="btn btn-marker text-base disabled:opacity-50">
-          {busy ? "⚽ الماتش بيلعب…" : "⚽ العب مباراة"}
-        </button>
-        <span className="text-xs text-ink-soft">
-          التكتيك وقوة لاعبيك بيحددوا النتيجة — مكافأة الفوز 🪙 15 (سقف فوزين/يوم)
-        </span>
-      </section>
-
-      {/* نتيجة آخر مباراة */}
-      {last && (
-        <section className="sheet-card space-y-3 p-5">
-          <div className="flex items-center justify-center gap-4">
-            <span className="font-extrabold text-ink">{club.name}</span>
-            <span className={`rounded-xl px-4 py-1 text-2xl font-black tracking-widest ${
-              last.result === "win" ? "bg-marker/20 text-ink" : last.result === "loss" ? "bg-red-500/15 text-ink" : "bg-paper-3 text-ink"
-            }`}>
-              {last.my_goals} – {last.opp_goals}
-            </span>
-            <span className="font-extrabold text-ink">{last.opponent}</span>
-          </div>
-          <p className="text-center text-xs text-ink-soft">
-            قوتك {last.team_rating} · قوة الخصم {last.opp_rating}
-            {last.coins > 0 && <> · 🪙 +{last.coins}</>}
+      {/* انزال المباراة */}
+      {!last && (
+        <section className="fb-card flex flex-col items-center gap-3 p-8 text-center">
+          <span className="text-5xl">{busy ? "⏳" : "🏟️"}</span>
+          <p className="font-extrabold text-lg">{busy ? "الفريق نازل الملعب…" : "جاهز تنزل الملعب؟"}</p>
+          <p className="fb-muted text-sm max-w-md">
+            التكتيك وقوة لاعبيك بتحدد النتيجة — مكافأة الفوز 🪙 15 (سقف فوزين في اليوم)
           </p>
-          <ol className="space-y-1 border-t border-paper-3 pt-3 text-sm">
-            {last.events.map((e, i) => (
-              <li key={i} className="flex items-baseline gap-2">
-                <span className="w-10 shrink-0 text-end font-bold text-ink-soft">{e.minute}&apos;</span>
-                <span>{e.text}</span>
-              </li>
-            ))}
-          </ol>
+          <button onClick={play} disabled={busy} className="fb-btn fb-btn-gold text-base fb-pulse disabled:opacity-50">
+            {busy ? "⚽ الماتش بيلعب…" : "⚽ انزل الملعب"}
+          </button>
+        </section>
+      )}
+
+      {/* العرض الحي */}
+      {last && (
+        <PitchLive
+          key={last.match_id}
+          events={last.events}
+          myGoals={last.my_goals}
+          oppGoals={last.opp_goals}
+          myName={club.name}
+          oppName={last.opponent}
+          myColor={club.primary_color}
+          onDone={() => {
+            setLiveDone(true);
+            if (last.coins > 0) { setNoteKind("ok"); setNote(`فوز! 🏆 +${last.coins} 🪙`); }
+          }}
+        />
+      )}
+
+      {/* بعد الماتش: زر إعادة */}
+      {last && liveDone && (
+        <section className="flex flex-wrap items-center justify-center gap-3">
+          <span className="fb-muted text-xs">قوتك {last.team_rating} · قوة الخصم {last.opp_rating}</span>
+          <button onClick={play} className="fb-btn fb-btn-gold text-sm">🔁 ماتش جديد</button>
         </section>
       )}
 
       {/* آخر ١٠ مباريات */}
       {history.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-sm font-bold text-ink-soft">📋 آخر المباريات</h2>
+          <h2 className="text-sm font-extrabold fb-muted">📋 آخر المباريات</h2>
           <div className="space-y-2">
             {history.map((m) => (
-              <div key={m.id} className="sheet-card flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
-                <span className={`rounded-md px-2 py-0.5 text-[11px] font-extrabold ${
-                  m.result === "win" ? "bg-marker/25 text-ink" : m.result === "loss" ? "bg-red-500/20 text-ink" : "bg-paper-3 text-ink"
-                }`}>
+              <div key={m.id} className="fb-card fb-card-hover flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm">
+                <span className="fb-pill" style={{
+                  background: m.result === "win" ? "rgba(245,197,24,0.18)" : m.result === "loss" ? "rgba(248,113,113,0.15)" : "rgba(255,255,255,0.08)",
+                  color: m.result === "win" ? "var(--fb-gold)" : m.result === "loss" ? "#fecaca" : "var(--fb-muted)",
+                }}>
                   {m.result === "win" ? "فوز" : m.result === "loss" ? "خسارة" : "تعادل"}
                 </span>
-                <span className="font-extrabold text-ink">{m.my_goals} – {m.opp_goals}</span>
-                <span className="text-ink-soft">ضد {m.opponent}</span>
-                <span className="ms-auto text-[11px] text-ink-soft">
+                <span className="fb-score text-base text-white">{m.my_goals} – {m.opp_goals}</span>
+                <span className="fb-muted">ضد {m.opponent}</span>
+                <span className="ms-auto text-[11px] fb-muted">
                   {label("mentality", m.tactics?.mentality ?? "balanced")} · {label("pressing", m.tactics?.pressing ?? "medium")} · {label("tempo", m.tactics?.tempo ?? "medium")}
                 </span>
               </div>
@@ -187,6 +194,6 @@ export default function MatchPage() {
           </div>
         </section>
       )}
-    </PageShell>
+    </FootballShell>
   );
 }

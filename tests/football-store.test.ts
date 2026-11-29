@@ -131,9 +131,9 @@ describe("كتالوج — الـ seed في SQL مطابق لـ lib", () => {
 });
 
 describe("الواجهة — صفحة المتجر", () => {
-  it("صفحة client بـ PageShell و useAuthUser", () => {
+  it("صفحة client بـ FootballShell و useAuthUser", () => {
     expect(storePage).toContain('"use client"');
-    expect(storePage).toContain("PageShell");
+    expect(storePage).toContain("FootballShell");
     expect(storePage).toContain("useAuthUser");
   });
 

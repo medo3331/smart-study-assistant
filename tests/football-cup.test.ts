@@ -158,9 +158,9 @@ describe("lib/games/football-cup.ts — العقد", () => {
 });
 
 describe("الواجهة — صفحة الكأس", () => {
-  it("use client + PageShell + useAuthUser", () => {
+  it("use client + FootballShell + useAuthUser", () => {
     expect(page).toContain('"use client"');
-    expect(page).toContain("PageShell");
+    expect(page).toContain("FootballShell");
     expect(page).toContain("useAuthUser");
   });
 
@@ -172,11 +172,10 @@ describe("الواجهة — صفحة الكأس", () => {
     expect(page).not.toMatch(/\.insert\(|\.update\(|\.delete\(/);
   });
 
-  it("كلاسات الواجهة الموحدة", () => {
-    expect(page).toContain("btn btn-marker");
-    expect(page).toContain("btn btn-quiet");
-    expect(page).toContain("sheet-card");
-    expect(page).toContain("tag");
+  it("كلاسات هوية Magic Football Night", () => {
+    expect(page).toContain("fb-btn-gold");
+    expect(page).toContain("fb-card");
+    expect(page).toContain("fb-bracket-match");
   });
 
   it("عرض الشجرة بالأدوار والبطل", () => {

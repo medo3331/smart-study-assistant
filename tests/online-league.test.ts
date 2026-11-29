@@ -152,9 +152,9 @@ describe("lib/games/football-league — العقد المشترك", () => {
 });
 
 describe("الواجهة — صفحة الدوري", () => {
-  it("صفحة عميل بـ PageShell وuseAuthUser", () => {
+  it("صفحة عميل بـ FootballShell وuseAuthUser", () => {
     expect(page).toContain('"use client"');
-    expect(page).toContain("PageShell");
+    expect(page).toContain("FootballShell");
     expect(page).toContain("useAuthUser");
   });
 
@@ -165,13 +165,12 @@ describe("الواجهة — صفحة الدوري", () => {
     expect(page).not.toMatch(/\.update\(|\.insert\(|\.delete\(/);
   });
 
-  it("كلاسات الواجهة المعتمدة (ممنوع btn-primary أو input)", () => {
-    expect(page).toContain("btn btn-marker");
-    expect(page).toContain("btn btn-quiet");
-    expect(page).toContain("sheet-card");
-    expect(page).toContain("tag");
+  it("كلاسات هوية Magic Football Night (ممنوع كلاسات الورق أو btn-primary)", () => {
+    expect(page).toContain("fb-btn-gold");
+    expect(page).toContain("fb-card");
     expect(page).not.toContain("btn-primary");
-    expect(page).not.toMatch(/className="[^"]*\binput\b/);
+    expect(page).not.toContain("sheet-card");
+    expect(page).not.toContain("btn btn-marker");
   });
 
   it("يعرض الترتيب والجولات وسجل الموسم ومكافأة الكوينز", () => {

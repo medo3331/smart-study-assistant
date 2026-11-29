@@ -41,7 +41,7 @@ describe("db/139 — قواعد التدريب", () => {
 
   it("التكلفة من السيرفر: ١٠٠ + ٥×(Overall-٥٠) — الواجهة للعرض بس", () => {
     expect(sql).toContain("v_cost := 100 + greatest(0, v_p.overall - 50) * 5");
-    expect(trainingPage).toContain("const cost = 100 + Math.max(0, p.overall - 50) * 5;");
+    expect(trainingPage).toContain("const baseCost = 100 + Math.max(0, p.overall - 50) * 5;");
   });
 
   it("الكسب ١–٣ والسمّة متعدّيش ٩٩", () => {

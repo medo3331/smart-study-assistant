@@ -1,0 +1,354 @@
+/* ============================================================
+   Magic Football Night — الهوية البصرية لعالم كرة القدم.
+   ملعب ليلي داكن بيميز صفحات football عن باقي التطبيق (الورق).
+   كل الكلاسات بـ بادئة fb- ومحصورة تحت .fb عشان ماتبقاش على
+   باقي صفحات Magicly.
+   ============================================================ */
+
+.fb {
+  --fb-bg: #0a0f1c;
+  --fb-bg-2: #0e1730;
+  --fb-card: rgba(255, 255, 255, 0.055);
+  --fb-card-strong: rgba(255, 255, 255, 0.09);
+  --fb-line: rgba(255, 255, 255, 0.12);
+  --fb-text: #eef2f8;
+  --fb-muted: #93a1b8;
+  --fb-gold: #f5c518;
+  --fb-grass-1: #17753a;
+  --fb-grass-2: #0f5c2b;
+  --fb-danger: #f87171;
+
+  color: var(--fb-text);
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(245, 197, 24, 0.08), transparent 60%),
+    radial-gradient(900px 600px at 85% 110%, rgba(34, 197, 94, 0.07), transparent 60%),
+    linear-gradient(180deg, var(--fb-bg) 0%, var(--fb-bg-2) 100%);
+  min-height: 100vh;
+}
+
+/* ---------------- كروت وزجاج ---------------- */
+
+.fb-card {
+  background: var(--fb-card);
+  border: 1px solid var(--fb-line);
+  border-radius: 18px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.fb-card-hover {
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.fb-card-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 197, 24, 0.45);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(245, 197, 24, 0.15);
+}
+
+.fb-muted { color: var(--fb-muted); }
+.fb-gold { color: var(--fb-gold); }
+
+/* ---------------- أزرار ---------------- */
+
+.fb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+  border: 1px solid transparent;
+}
+.fb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.fb-btn-gold {
+  background: linear-gradient(160deg, #ffd94d, #eab308 70%);
+  color: #1c1400;
+  padding: 0.6rem 1.3rem;
+  box-shadow: 0 6px 18px rgba(234, 179, 8, 0.35);
+}
+.fb-btn-gold:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 9px 24px rgba(234, 179, 8, 0.5); }
+
+.fb-btn-ghost {
+  background: var(--fb-card);
+  border-color: var(--fb-line);
+  color: var(--fb-text);
+  padding: 0.45rem 1rem;
+}
+.fb-btn-ghost:hover:not(:disabled) { border-color: rgba(245, 197, 24, 0.5); }
+
+.fb-btn-danger {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+  padding: 0.45rem 1rem;
+}
+.fb-btn-danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.2); }
+
+.fb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--fb-line);
+  background: var(--fb-card);
+  color: var(--fb-text);
+  border-radius: 999px;
+  padding: 0.25rem 0.8rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.fb-chip:hover { border-color: rgba(245, 197, 24, 0.5); }
+.fb-chip[data-active="true"] {
+  background: rgba(245, 197, 24, 0.16);
+  border-color: var(--fb-gold);
+  color: var(--fb-gold);
+  font-weight: 900;
+}
+
+.fb-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+/* ---------------- الملعب ---------------- */
+
+.fb-pitch {
+  position: relative;
+  background:
+    repeating-linear-gradient(90deg,
+      var(--fb-grass-1) 0px, var(--fb-grass-1) 34px,
+      var(--fb-grass-2) 34px, var(--fb-grass-2) 68px);
+  border: 1px solid var(--fb-line);
+  border-radius: 18px;
+  box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.fb-pitch-line {
+  position: absolute;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-radius: 2px;
+}
+
+.fb-jersey {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  user-select: none;
+}
+.fb-jersey-num {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  font-weight: 900;
+  font-size: 0.8rem;
+  color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+  transition: transform 0.12s ease;
+}
+.fb-jersey:hover .fb-jersey-num { transform: scale(1.12); }
+.fb-jersey-name {
+  font-size: 0.6rem;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 6px;
+  padding: 0 5px;
+  max-width: 76px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* الكرة المتحركة في العرض الحي */
+.fb-ball {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #cbd5e1 70%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 12px rgba(255, 255, 255, 0.5);
+  transform: translate(-50%, -50%);
+  transition: left 0.9s ease-in-out, top 0.9s ease-in-out;
+  z-index: 5;
+}
+
+/* ---------------- السكوربورد ---------------- */
+
+.fb-score {
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.fb-clock {
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--fb-line);
+  border-radius: 999px;
+  padding: 0.15rem 0.8rem;
+  font-weight: 800;
+  color: var(--fb-gold);
+}
+
+/* فلاش الهدف */
+@keyframes fb-goal-flash {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.fb-goal-flash {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(600px 300px at 50% 45%, rgba(245, 197, 24, 0.5), transparent 70%);
+  pointer-events: none;
+  animation: fb-goal-flash 1.6s ease-out forwards;
+  z-index: 20;
+}
+
+@keyframes fb-pulse-gold {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 197, 24, 0.5); }
+  50% { box-shadow: 0 0 0 8px rgba(245, 197, 24, 0); }
+}
+.fb-pulse { animation: fb-pulse-gold 1.8s ease-in-out infinite; }
+
+/* ---------------- جداول البث (ترتيب الدوري) ---------------- */
+
+.fb-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 6px;
+  font-size: 0.85rem;
+}
+.fb-table th {
+  text-align: right;
+  color: var(--fb-muted);
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0 0.75rem 0.25rem;
+}
+.fb-table td {
+  background: var(--fb-card);
+  border-top: 1px solid var(--fb-line);
+  border-bottom: 1px solid var(--fb-line);
+  padding: 0.55rem 0.75rem;
+}
+.fb-table tr td:first-child { border-right: 1px solid var(--fb-line); border-radius: 0 12px 12px 0; }
+.fb-table tr td:last-child { border-left: 1px solid var(--fb-line); border-radius: 12px 0 0 12px; }
+.fb-table tr[data-me="true"] td {
+  background: rgba(245, 197, 24, 0.1);
+  border-color: rgba(245, 197, 24, 0.35);
+}
+
+/* ---------------- بطاقة اللاعب FUT ---------------- */
+
+.fb-fut {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid;
+  min-height: 190px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.fb-fut:hover { transform: translateY(-3px) scale(1.015); box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5); }
+
+/* توهج حسب الندرة */
+.fb-fut[data-rarity="common"]    { background: linear-gradient(165deg, #3f4a5f, #1b2333 65%); border-color: #9ca3af; }
+.fb-fut[data-rarity="uncommon"]  { background: linear-gradient(165deg, #14532d, #0b2317 65%); border-color: #22c55e; }
+.fb-fut[data-rarity="rare"]      { background: linear-gradient(165deg, #1e3a8a, #101d3f 65%); border-color: #3b82f6; }
+.fb-fut[data-rarity="epic"]      { background: linear-gradient(165deg, #581c87, #22093a 65%); border-color: #a855f7; }
+.fb-fut[data-rarity="legendary"] { background: linear-gradient(165deg, #713f12, #291603 65%); border-color: #f59e0b; }
+.fb-fut[data-rarity="mythic"]    { background: linear-gradient(165deg, #831843, #2b0716 65%); border-color: #ec4899; }
+
+/* لمعة الأساطير */
+@keyframes fb-shine {
+  0% { transform: translateX(-120%) rotate(18deg); }
+  60%, 100% { transform: translateX(240%) rotate(18deg); }
+}
+.fb-fut-shine::after {
+  content: "";
+  position: absolute;
+  inset: -40% -20%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  animation: fb-shine 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.fb-fut-ovr {
+  font-size: 1.9rem;
+  font-weight: 900;
+  line-height: 1;
+  color: #fff;
+}
+.fb-fut-pos {
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+/* ---------------- شجرة البطولة ---------------- */
+
+.fb-bracket-line {
+  border-color: rgba(245, 197, 24, 0.4);
+}
+.fb-bracket-match {
+  background: var(--fb-card-strong);
+  border: 1px solid var(--fb-line);
+  border-radius: 12px;
+  transition: border-color 0.15s ease;
+}
+.fb-bracket-match[data-live="true"] {
+  border-color: var(--fb-gold);
+  box-shadow: 0 0 18px rgba(245, 197, 24, 0.25);
+}
+.fb-bracket-match[data-winner="home"] .fb-bracket-away,
+.fb-bracket-match[data-winner="away"] .fb-bracket-home { opacity: 0.42; }
+
+/* ---------------- شريط تقدم/مستويات ---------------- */
+
+.fb-meter {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+.fb-meter > div {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5c518, #f59e0b);
+  transition: width 0.3s ease;
+}
+
+/* إدخالات النماذج داخل الهوية الداكنة */
+.fb-input {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--fb-line);
+  border-radius: 12px;
+  color: var(--fb-text);
+  padding: 0.55rem 0.9rem;
+  font-size: 0.9rem;
+  width: 100%;
+}
+.fb-input:focus {
+  outline: none;
+  border-color: var(--fb-gold);
+  box-shadow: 0 0 0 3px rgba(245, 197, 24, 0.15);
+}
+.fb-input option { background: #0e1730; color: #eef2f8; }
