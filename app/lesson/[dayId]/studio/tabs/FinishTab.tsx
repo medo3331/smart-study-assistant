@@ -210,7 +210,7 @@ export default function FinishTab({
           label="آخر نتيجة كويز"
           value={lastAttempt?.score != null && lastAttempt.total != null ? `${lastAttempt.score} / ${lastAttempt.total}${lastAttempt.passed ? " — ناجح" : " — محتاج مراجعة"}` : "لسه مفيش"}
         />
-        <SummaryRow icon="🔁" label="مراجعة متباعدة مستحقة" value={`${srsDue} كارت`} />
+        <SummaryRow icon="🔁" label="مراجعة ذكية مستحقة" value={`${srsDue} كارت`} />
       </div>
 
       {/* ── إنهاء الدرس — بضغطة واحدة بدون اختبار (قرار المستخدم) ── */}
@@ -231,7 +231,7 @@ export default function FinishTab({
               {recording ? "بيسجّل…" : "🏁 أنهي الدرس"}
             </button>
             <p className="text-[11px] text-ink-soft">
-              الإنهاء بيسجّل الدرس كمكتمل بدون اختبار وبدون جوائز — عايز تختبر نفسك؟ كويز الدرس اختياري في تاب «التدريب».
+              الإنهاء بيسجّل الدرس كمكتمل بدون اختبار وبدون جوائز — عايز تختبر نفسك؟ كويز الدرس اختياري في خطوة «اختبر فهمك».
             </p>
             {finishError && <p className="text-[11.5px] text-redpen">{finishError}</p>}
           </div>
@@ -239,7 +239,7 @@ export default function FinishTab({
 
         {completion && (
           <p className="text-[11.5px] text-ink-soft">
-            الدرس مسجَّل كمكتمل — لو حبيت تتمرن أكتر، كويز الدرس والمراجعة المتباعدة اختياريين في تاب «التدريب».
+            الدرس مسجَّل كمكتمل — لو حبيت تتمرن أكتر، كويز الدرس والمراجعة الذكية اختياريين في خطوة «اختبر فهمك».
           </p>
         )}
       </div>
