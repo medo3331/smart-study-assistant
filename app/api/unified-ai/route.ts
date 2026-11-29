@@ -93,6 +93,7 @@ import {
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
 import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildPersonaIdentityPrompt } from "@/lib/magic/personas";
+import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { loadPersonaSession, savePersonaSession } from "@/lib/magic/persona-session";
 import {
   AGENT_ACTION_INSTRUCTIONS,
@@ -876,6 +877,21 @@ export async function POST(req: Request) {
         });
         if (personaDirective) {
           input.system = `${input.system}\n\n--- شخصية الرد ---\n${personaDirective}`;
+        }
+        // 🎭 طباع ماجيك اللي الطالب اختارها بنفسه (profiles.magic_style) —
+        //    نفس العقل الموحد بس النبرة بتتغير. best-effort: فشل = الافتراضي.
+        try {
+          const { data: styleRow } = await supabase
+            .from("profiles")
+            .select("magic_style")
+            .eq("id", userId)
+            .maybeSingle();
+          const styleDirective = buildStyleDirective(styleRow?.magic_style);
+          if (styleDirective) {
+            input.system = `${input.system}\n\n--- طباع الشخصية (اختيار الطالب) ---\n${styleDirective}`;
+          }
+        } catch (e) {
+          console.warn("[unified-ai] magic style load failed (non-blocking):", e);
         }
         // 📝 قواعد طلب الامتحان — الطلب الناقص (ناقصه العدد مثلاً) بيعدّي
         //    للموديل، والقواعد بتقولله اسأل سؤالًا واحدًا محددًا مش سلسلة.

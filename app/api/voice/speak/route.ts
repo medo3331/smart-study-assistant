@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { requireUser } from "@/lib/api-guard";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
+import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic-styles";
 
 // Phase 3: Text-to-Speech — ElevenLabs الأساسي (صوت بشري طبيعي بينطق المصري)
 // وGroq Orpheus مجانًا احتياطيًا.
@@ -54,10 +55,10 @@ function ttsCacheSet(key: string, entry: TtsCacheEntry): void {
 }
 
 export async function POST(req: Request) {
-  const { response: authError } = await requireUser("message");
+  const { user, supabase, response: authError } = await requireUser("message");
   if (authError) return authError;
 
-  let body: { text?: unknown } = {};
+  let body: { text?: unknown; voiceId?: unknown; style?: unknown } = {};
   try {
     body = await req.json();
   } catch {
@@ -72,7 +73,24 @@ export async function POST(req: Request) {
   // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) ----
   const elevenApiKey = process.env.ELEVENLABS_API_KEY;
   if (!elevenApiKey) return speakWithGroq(text);
-  const elevenVoiceId = process.env.ELEVENLABS_TTS_VOICE_ID || ELEVEN_DEFAULT_VOICE_ID;
+
+  // 🎭 صوت الطالب هو اللي بيتكلم — الأولوية: صوت من الطلب (allowlist) ←
+  //    صوت الطالب المحفوظ في profiles ← صوت طباعه المحفوظة ← الافتراضي.
+  let elevenVoiceId = magicVoiceElevenId(body.voiceId) || process.env.ELEVENLABS_TTS_VOICE_ID || "";
+  if (!elevenVoiceId) {
+    try {
+      const { data: pref } = await supabase
+        .from("profiles")
+        .select("magic_voice, magic_style")
+        .eq("id", user.id)
+        .maybeSingle();
+      elevenVoiceId =
+        magicVoiceElevenId(pref?.magic_voice) ||
+        styleDefaultVoiceElevenId(pref?.magic_style) ||
+        ELEVEN_DEFAULT_VOICE_ID;
+    } catch { /* بدون تفضيل — الافتراضي */ }
+  }
+  if (!elevenVoiceId) elevenVoiceId = ELEVEN_DEFAULT_VOICE_ID;
   const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
   const speed = Number(process.env.ELEVENLABS_TTS_SPEED) || ELEVEN_DEFAULT_SPEED;
 

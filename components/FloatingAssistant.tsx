@@ -13,7 +13,7 @@
 //    بيتحسب من السيرفر زي الشات بالظبط.
 
 import { usePathname, useRouter } from "next/navigation";
-import { X, SendHorizontal, MessageCircle, Mic } from "lucide-react";
+import { X, SendHorizontal, MessageCircle, Mic, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
@@ -24,6 +24,13 @@ import {
   onboardingProgress,
   type OnboardingSnapshot,
 } from "@/lib/magic/onboarding";
+import {
+  MAGIC_STYLES,
+  MAGIC_VOICES,
+  magicVoiceElevenId,
+  normalizeMagicStyleId,
+  type MagicStyleId,
+} from "@/lib/magic/magic-styles";
 
 /* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول تحميل (stats/tasks/nudge)
    من نفس API ترحيب الداشبورد — بدون AI. بيتجاب من الأول عشان اسم الطالب
@@ -226,7 +233,66 @@ export function FloatingAssistant() {
   // 🎙️ رسالة واضحة لما المايك يفشل — بدل الصمت اللي يخلي المستخدم يفتكره مكسور.
   const [micNote, setMicNote] = useState<string | null>(null);
 
+  // ── 🎭 طباع ماجيك + الصوت — اختيار الطالب نفسه (محفوظ في profiles) ──
+  const [personaStyle, setPersonaStyle] = useState<MagicStyleId>("magic");
+  const [personaVoice, setPersonaVoice] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/magic/persona");
+        const data = await res.json();
+        if (alive && data?.ok) {
+          setPersonaStyle(normalizeMagicStyleId(data.style));
+          setPersonaVoice(magicVoiceElevenId(data.voice) ? (data.voice as string) : null);
+        }
+      } catch { /* الافتراضي — الفقاعة تشتغل عادي */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+
   if (pathname === "/chat") return null;
+
+  // 🎭 حفظ اختيار الطالب (طباع/صوت) — تحديث فوري في الواجهة + حفظ في profiles
+  const savePersona = (patch: { style?: MagicStyleId; voice?: string }) => {
+    if (patch.style) setPersonaStyle(patch.style);
+    if (patch.voice !== undefined) setPersonaVoice(patch.voice || null);
+    void fetch("/api/magic/persona", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).catch(() => undefined);
+  };
+
+  // 🔊 عينة صوت — الطالب يسمع قبل ما يختار
+  const playVoiceSample = async (voiceId: string) => {
+    sampleAudioRef.current?.pause();
+    try {
+      const res = await fetch("/api/voice/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: `أهلاً بيك! أنا ${MAGIC_STYLES[personaStyle].name}، وده صوتي. عايز أساعدك تذاكر بقى؟`,
+          voiceId,
+        }),
+      });
+      if (!res.ok) return;
+      const ct = res.headers.get("content-type") || "";
+      let blob: Blob;
+      if (ct.includes("application/json")) {
+        const data = (await res.json()) as { segments?: string[] };
+        const seg = data.segments?.[0] ?? "";
+        blob = new Blob([Uint8Array.from(atob(seg), (c) => c.charCodeAt(0))], { type: "audio/wav" });
+      } else {
+        blob = await res.blob();
+      }
+      const audio = new Audio(URL.createObjectURL(blob));
+      sampleAudioRef.current = audio;
+      void audio.play().catch(() => undefined);
+    } catch { /* بدون عينة — الاختيار يشتغل عادي */ }
+  };
 
   async function send(overrideText?: string) {
     const text = (typeof overrideText === "string" ? overrideText : input).trim();
@@ -317,7 +383,8 @@ export function FloatingAssistant() {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text }),
+        // 🎭 صوت الطالب المختار — لو مفيش، السيرفر ياخد صوت الطباع
+        body: JSON.stringify(personaVoice ? { text, voiceId: personaVoice } : { text }),
       });
       if (!res.ok) throw new Error("tts-failed");
       const ct = res.headers.get("content-type") || "";
@@ -477,18 +544,28 @@ export function FloatingAssistant() {
           className="sheet-card card-lift mb-3 flex w-[min(92vw,340px)] flex-col overflow-hidden rounded-2xl border border-rule bg-paper shadow-xl"
           aria-labelledby="floating-assistant-title"
         >
-          {/* الهيدر — شخصية Magic */}
+          {/* الهيدر — شخصية Magic (طباعها اختيار الطالب) */}
           <div
             className="flex items-center gap-2 px-3 py-2.5 text-white"
-            style={{ background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+            style={{
+              background: `linear-gradient(90deg, ${MAGIC_STYLES[personaStyle].colors[0]}, ${MAGIC_STYLES[personaStyle].colors[1]})`,
+            }}
           >
             <MagicAvatar state={loading ? "thinking" : "speaking"} size="sm" />
             <div className="flex-1">
               <h2 id="floating-assistant-title" className="text-sm font-black leading-tight">
-                Magic 🤖
+                {MAGIC_STYLES[personaStyle].name} {MAGIC_STYLES[personaStyle].emoji}
               </h2>
               <p className="text-[10px] opacity-85">{loading ? "بيفكر..." : pageHint(pathname)}</p>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowSettings((v) => !v)}
+              className="rounded-full p-1 hover:bg-white/15"
+              aria-label="تغيير شخصية ماجيك والصوت"
+            >
+              <Settings2 size={15} />
+            </button>
             <button type="button" onClick={() => setOpen(false)} className="rounded-full p-1 hover:bg-white/15" aria-label="إغلاق ماجيك">
               <X size={15} />
             </button>
@@ -600,6 +677,67 @@ export function FloatingAssistant() {
             ))}
             {loading && <p className="text-center text-[10px] text-ink-soft">Magic بيرد...</p>}
           </div>
+
+          {/* 🎭 اختيار الطباع والصوت — عشان الطالب هو اللي يقرر مين بيساعده */}
+          {showSettings && (
+            <div className="border-t border-rule bg-paper-2 px-3 py-2.5">
+              <p className="text-[11px] font-black text-ink">🎭 طباعك — مين اللي بيساعدك؟</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                {Object.values(MAGIC_STYLES).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => savePersona({ style: s.id })}
+                    className={`rounded-xl border p-2 text-start transition ${
+                      personaStyle === s.id
+                        ? "border-transparent text-white shadow"
+                        : "border-rule bg-paper text-ink hover:border-[#7C3AED]/40"
+                    }`}
+                    style={
+                      personaStyle === s.id
+                        ? { background: `linear-gradient(135deg, ${s.colors[0]}, ${s.colors[1]})` }
+                        : undefined
+                    }
+                  >
+                    <span className="text-xs font-black">{s.emoji} {s.name}</span>
+                    <p className={`mt-0.5 text-[9px] leading-snug ${personaStyle === s.id ? "text-white/85" : "text-ink-soft"}`}>
+                      {s.tagline}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              <p className="mt-3 text-[11px] font-black text-ink">🗣️ صوته</p>
+              <div className="mt-1 space-y-1">
+                {MAGIC_VOICES.map((v) => (
+                  <div key={v.id} className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => savePersona({ voice: v.id })}
+                      className={`flex-1 rounded-lg border px-2 py-1 text-start text-[10px] font-bold transition ${
+                        personaVoice === v.id
+                          ? "border-[#7C3AED] bg-[#F5F3FF] text-ink"
+                          : "border-rule bg-paper text-ink-soft hover:text-ink"
+                      }`}
+                    >
+                      {v.label} <span className="font-normal">— {v.desc}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void playVoiceSample(v.id)}
+                      className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-rule bg-paper text-[10px] text-ink-soft transition hover:text-ink"
+                      aria-label={`اسمع عينة صوت ${v.label}`}
+                    >
+                      🔊
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-1 text-[9px] leading-snug text-ink-soft">
+                لو مختارش صوت بنفسك، كل طباع ليها صوتها المناسب تلقائيًا.
+              </p>
+            </div>
+          )}
 
           {/* الإدخال */}
           <div className="flex items-center gap-1.5 border-t border-rule px-2.5 py-2">
