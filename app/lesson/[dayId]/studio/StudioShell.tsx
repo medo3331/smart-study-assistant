@@ -40,6 +40,8 @@ interface StudioShellProps {
   isFavorite: boolean;
   onToggleFavorite: () => void;
   onShare: () => void;
+  /** ✏️ إعادة تسمية الدرس (مطلب 3) — study_days per-user: تحديث مباشر على title/topic. */
+  onRename?: (newTitle: string) => Promise<boolean>;
   examHref?: string;
   unitDays: { day_number: number; is_completed: boolean }[];
   planProgress: { completed: number; total: number } | null;
@@ -93,6 +95,7 @@ export default function StudioShell(props: StudioShellProps) {
             onToggleFavorite={props.onToggleFavorite}
             onShare={props.onShare}
             examHref={props.examHref}
+            onRename={props.onRename}
           />
         </Reveal>
 
