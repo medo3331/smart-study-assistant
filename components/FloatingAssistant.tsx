@@ -176,16 +176,19 @@ export function FloatingAssistant() {
   );
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; moved: boolean } | null>(null);
   // ── 🔊 الترحيب الصوتي — مرة واحدة في الجلسة، أول فتح (بعد تفاعل المستخدم
-  //     فالمتصفح بيسمح بالصوت). TTS من المتصفح — صفر كلفة.
+  //     فالمتصفح بيسمح بالصوت). TTS من السيرفر مع بديل المتصفح.
   const welcomedRef = useRef(false);
-  // ── 🎙️ الإدخال الصوتي — Web Speech API (مجاني) ──
+  const welcomeAudioRef = useRef<HTMLAudioElement | null>(null);
+  // ── 🎙️ الإدخال الصوتي — كل الـ hooks قبل أي early return ──
   const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const mediaRef = useRef<{ recorder: MediaRecorder; chunks: Blob[] } | null>(null);
 
   if (pathname === "/chat") return null;
 
-  async function send() {
-    const text = input.trim();
+  async function send(overrideText?: string) {
+    const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text || loading) return;
     setInput("");
     setLoading(true);
@@ -253,32 +256,123 @@ export function FloatingAssistant() {
     });
   };
 
-  // ── 🔊 الترحيب الصوتي — مرة واحدة في الجلسة، أول فتح (بعد تفاعل المستخدم
-  //     فالمتصفح بيسمح بالصوت). TTS من المتصفح — صفر كلفة.
-  const speakWelcome = () => {
-    if (welcomedRef.current || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  // ── 🔊 الترحيب الصوتي — صوت طبيعي من السيرفر (ElevenLabs أو Groq Orpheus
+  //     العربي المجاني) مش صوت المتصفح الـ روبوتي.
+  const stopWelcomeAudio = () => {
+    if (welcomeAudioRef.current) {
+      welcomeAudioRef.current.pause();
+      welcomeAudioRef.current = null;
+    }
+  };
+  const speakWelcome = async () => {
+    if (welcomedRef.current || typeof window === "undefined") return;
     welcomedRef.current = true;
+    const name = quickStats?.name;
+    const text = `أهلاً بيك${name ? ` يا ${name}` : ""}! أنا ماجيك، مساعدك الشخصي. عايز أساعدك إزاي النهاردة؟`;
     try {
-      const name = quickStats?.name;
-      const u = new SpeechSynthesisUtterance(
-        `أهلاً بيك${name ? ` يا ${name}` : ""}! أنا مساعدك الشخصي Magic. هتحب أساعدك إزاي النهاردة؟`
-      );
-      u.lang = "ar-EG";
-      u.rate = 1;
-      window.speechSynthesis.speak(u);
+      const res = await fetch("/api/voice/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) throw new Error("tts-failed");
+      const ct = res.headers.get("content-type") || "";
+      const play = (blob: Blob) =>
+        new Promise<void>((resolve) => {
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          welcomeAudioRef.current = audio;
+          audio.playbackRate = 1.15; // 🗣️ إيقاع سريع طبيعي — مش بطيء ومليان غوشة
+          audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
+          audio.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+          void audio.play().catch(() => resolve());
+        });
+      if (ct.includes("application/json")) {
+        const data = (await res.json()) as { segments?: string[] };
+        for (const seg of data.segments ?? []) {
+          const bytes = Uint8Array.from(atob(seg), (c) => c.charCodeAt(0));
+          await play(new Blob([bytes], { type: "audio/wav" }));
+        }
+      } else {
+        await play(await res.blob());
+      }
     } catch {
-      // الصوت اختياري — فشله ما يوقفش الفقاعة
+      speakBrowser(text);
     }
   };
 
-  // ── 🎙️ الإدخال الصوتي — Web Speech API (مجاني) ──
+  // 🔇 بديل المتصفح لو السيرفر فشل — أحسن من الصمت التام.
+  const speakBrowser = (text: string) => {
+    if (!("speechSynthesis" in window)) return;
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "ar-EG";
+      window.speechSynthesis.speak(u);
+    } catch { /* ignore */ }
+  };
+
+  // ── 🎙️ الإدخال الصوتي — تسجيل بالمايك وفهمه بـ Whisper (Groq، مجاني):
+  //     بيفهم العامية المصرية أفضل بكتير من التعرف المدمج في المتصفح.
+  //     الـ Web Speech API فضل fallback لو MediaRecorder مش متاح.
   const speechSupported = typeof window !== "undefined" && Boolean((window as SpeechWindow).SpeechRecognition || (window as SpeechWindow).webkitSpeechRecognition);
+  const mediaSupported = typeof window !== "undefined" && typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+
+  const finishRecording = async () => {
+    const media = mediaRef.current;
+    if (!media) return;
+    mediaRef.current = null;
+    try { media.recorder.stop(); } catch { /* ignore */ }
+    media.recorder.stream.getTracks().forEach((t) => t.stop());
+    media.recorder.ondataavailable = null;
+
+    setTranscribing(true);
+    try {
+      const blob = new Blob(media.chunks, { type: media.recorder.mimeType || "audio/webm" });
+      if (blob.size < 1000) return; // تسجيل فاضي/قصر أوي
+      const form = new FormData();
+      form.append("audio", new File([blob], "speech.webm", { type: blob.type || "audio/webm" }));
+      const res = await fetch("/api/voice/transcribe", { method: "POST", body: form });
+      const data = await res.json().catch(() => null);
+      const text = typeof data?.text === "string" ? data.text.trim() : "";
+      if (text) await send(text); // 🗣️ اتكلم ← اتبعت على طول (سريع)
+    } catch {
+      // فشل الفهم — نسيب الطالب يكتب عادي
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
   const toggleListening = () => {
     if (listening) {
       recRef.current?.stop();
       setListening(false);
+      void finishRecording();
       return;
     }
+    stopWelcomeAudio(); // إيقاف الترحيب لو لسه شغال — المايك له الأولوية
+    if (mediaSupported) {
+      navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          const recorder = new MediaRecorder(stream);
+          const chunks: Blob[] = [];
+          recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) chunks.push(e.data);
+          };
+          mediaRef.current = { recorder, chunks };
+          recorder.start();
+          setListening(true);
+        })
+        .catch(() => {
+          // رفض إذن المايك — نرجع للتعرف المدمج
+          startBrowserRecognition();
+        });
+      return;
+    }
+    startBrowserRecognition();
+  };
+
+  const startBrowserRecognition = () => {
     const w = window as SpeechWindow;
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!Ctor) return;
@@ -288,7 +382,10 @@ export function FloatingAssistant() {
       rec.interimResults = false;
       rec.onresult = (e) => {
         const transcript = e.results?.[0]?.[0]?.transcript ?? "";
-        if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        if (transcript) {
+          setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          // المتصفح بيفهم ويكتب — الإرسال يدوي هنا (فهمه أقل موثوقية)
+        }
       };
       rec.onend = () => setListening(false);
       rec.onerror = () => setListening(false);
@@ -413,7 +510,7 @@ export function FloatingAssistant() {
                   void send();
                 }
               }}
-              placeholder={listening ? "بيقول... اتكلم 🎙️" : "اكتب سؤالك السريع..."}
+              placeholder={transcribing ? "بفهم كلامك..." : listening ? "بيقول... اتكلم 🎙️" : "اكتب سؤالك السريع..."}
               className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-3 py-1.5 text-xs outline-none focus:border-[var(--accent)]"
               aria-label="سؤال سريع لماجيك"
             />
