@@ -6,6 +6,7 @@ import {
   isMonthlyGraceWindow,
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
+import { cleanupOrphanLectureUploads } from "@/lib/ai/upload-cleanup";
 
 /**
  * GET /api/cron/daily-maintenance — صيانة الكريدت اليومية (Phase B2.3)
@@ -37,6 +38,7 @@ type CronResult = {
   status: "success" | "error" | "partial";
   expired?: unknown;
   monthly_grants?: unknown;
+  orphan_uploads?: unknown;
   errors?: string[];
   error?: string;
 };
@@ -119,6 +121,23 @@ export async function GET(req: NextRequest) {
       results.monthly_grants = {
         skipped: `day ${now.getDate()} outside grace window 1-3`,
       };
+    }
+
+    // ── ٣) تنظيف ملفات المحاضرات اليتيمة — كل يوم.
+    //    بديل قاعدة الـ lifecycle اليدوية: بيمسح بس اللي مالوش صف محاضرة
+    //    بيشاور عليه (رفع زائر/حفظ فاشل) وبعد 48 ساعة. ملف محاضرة محفوظة
+    //    (اللي استوديو المحاضرة بيقرأ منه) مايتمسش أبدًا.
+    try {
+      const cleanup = await cleanupOrphanLectureUploads(supabase);
+      results.orphan_uploads = {
+        scanned: cleanup.scanned,
+        deleted: cleanup.deleted,
+      };
+      for (const e of cleanup.errors) errors.push(`orphan_uploads: ${e}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`orphan_uploads: ${msg}`);
+      results.orphan_uploads = { error: msg };
     }
   } catch (error) {
     results.status = "error";

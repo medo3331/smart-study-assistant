@@ -449,14 +449,7 @@ export default async function MyLecturesPage({ searchParams }: { searchParams: P
                         </div>
                       )}
 
-                     <LectureChat
-                       lectureId={lecture.id}
-                       contextText={
-                         lecture.review_status === "completed" && lecture.transcript_reviewed_text
-                           ? lecture.transcript_reviewed_text
-                           : (lecture.transcript_text ?? "")
-                       }
-                     />
+                     <LectureChat lectureId={lecture.id} />
 
                     </LectureSection>
                   </div>

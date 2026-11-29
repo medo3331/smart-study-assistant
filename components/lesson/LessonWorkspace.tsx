@@ -265,11 +265,11 @@ function LessonShell({
             </div>
           )}
 
-          {/* ✨ Magic — الشات مربوط بنص الدرس */}
+          {/* ✨ Magic — الشات بياخد سياقه من السيرفر (التفرّغ/المراجَع). */}
           {tab === "magic" && (
             <div className="rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)] p-4 shadow-sm">
               {contextText ? (
-                <LectureChat lectureId={lectureId} contextText={contextText} />
+                <LectureChat lectureId={lectureId} />
               ) : (
                 <DataNotice message="مفيش نص محفوظ للدرس ده بعد — ولّد التفريغ الأول من تبويب الشرح." />
               )}

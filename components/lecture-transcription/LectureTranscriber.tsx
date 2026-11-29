@@ -1081,15 +1081,24 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
                         "حصلت مشكلة في الحفظ. النص اللي فوق موجود — انسخه أو حمّله، وجرّب ترفع المحاضرة تاني.")}
                 </p>
 
-                {/* رابط لصفحة المحاضرات — بيظهر بس لما يكون في محاضرة
-                    محفوظة فعلاً (يعني في حاجة يلوّي عليها). */}
+                {/* روابط ما بعد الحفظ — الاستوديو بيفتح على نفس المحاضرة
+                    دي على طول (مساحة الدرس: صوت + شرح + شات + اختبارات)،
+                    والقائمة للي عايز يشوف كل تسجيلاته. */}
                 {saveInfo.saved && (
-                  <Link
-                    href="/lectures"
-                    className="mt-2 inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
-                  >
-                    افتح تسجيلاتي الصوتية
-                  </Link>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                    <Link
+                      href={`/workspace/lesson/${saveInfo.lectureId}`}
+                      className="inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
+                    >
+                      🚀 افتح مساحة الدرس (استوديو المحاضرة)
+                    </Link>
+                    <Link
+                      href="/lectures"
+                      className="inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
+                    >
+                      كل تسجيلاتي الصوتية
+                    </Link>
+                  </div>
                 )}
               </div>
             </div>
