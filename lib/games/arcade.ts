@@ -13,6 +13,7 @@
 
 export const ARCADE_GAMES = [
   "chess", "memory", "reaction", "quiz", "penalty", "blocks", "run",
+  "football_penalty",
 ] as const;
 export type ArcadeGame = (typeof ARCADE_GAMES)[number];
 
@@ -24,6 +25,7 @@ export const ARCADE_GAME_NAMES: Record<ArcadeGame, string> = {
   penalty: "جول ولا لا؟ ⚽",
   blocks: "Magic Blocks 🧱",
   run: "Magicly Run 🏃‍♂️",
+  football_penalty: "Magic Penalty ⚽",
 };
 
 export function levelFor(xp: number): number {

@@ -126,7 +126,10 @@ describe("Gaming Hub", () => {
   });
 
   it("الألعاب المسجلة في السيرفر نفس قائمة الواجهة", () => {
-    for (const g of ARCADE_GAMES) expect(sql).toContain(`'${g}'`);
+    // db/138 (Magic Penalty) وسّع قيد game_profiles — الاتنين جزء من العقد
+    const penaltySql = readFileSync(join(root, "db", "138-magic-penalty.sql"), "utf8").replace(/\r\n/g, "\n");
+    const combined = sql + penaltySql;
+    for (const g of ARCADE_GAMES) expect(combined).toContain(`'${g}'`);
   });
 });
 
