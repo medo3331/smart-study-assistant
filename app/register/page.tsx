@@ -39,6 +39,13 @@ function authCallbackUrl(next: string): string {
   return `${appUrl}/auth/callback?next=${encodeURIComponent(next)}`;
 }
 
+/** فشل إرسال إيميل التأكيد (SMTP) بيرجّع 500 غامض — الطالب يستاهل رسالة تقوله إيه بالظبط. */
+function mapSignupError(t: { login_err_send_email: string; login_err_exists: string; login_err_signup: string }, message: string): string {
+  if (/confirmation email/i.test(message)) return t.login_err_send_email;
+  if (message.includes("already")) return t.login_err_exists;
+  return t.login_err_signup;
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
@@ -120,7 +127,7 @@ export default function RegisterPage() {
       );
       setLoading(false);
       if (error) {
-        setMessage({ type: "error", text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup });
+        setMessage({ type: "error", text: mapSignupError(t, error.message) });
         return;
       }
       // لو إعدادات Supabase مش محتاجة تأكيد لتغيير الإيميل، الحساب بقى حقيقي فورًا —
@@ -149,7 +156,7 @@ export default function RegisterPage() {
 
     if (error) {
       setLoading(false);
-      setMessage({ type: "error", text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup });
+      setMessage({ type: "error", text: mapSignupError(t, error.message) });
       return;
     }
 

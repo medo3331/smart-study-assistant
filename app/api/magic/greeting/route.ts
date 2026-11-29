@@ -41,6 +41,8 @@ export async function GET() {
         .select("display_name, xp, streak, last_study_day")
         .eq("id", user.id)
         .maybeSingle()
+        /* PostgrestBuilder thenable مش Promise كامل — .catch لازم بعد .then() */
+        .then((r: { data: { display_name: string | null; xp: number | null; streak: number | null; last_study_day: string | null } | null }) => r.data)
         .catch(() => null),
       fetchGoals(supabase, user.id).catch(() => ({ data: null, error: { kind: "GENERIC" as const, message: "" } })),
       supabase

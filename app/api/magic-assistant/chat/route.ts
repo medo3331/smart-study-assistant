@@ -80,8 +80,8 @@ export async function POST(req: Request) {
 }
 
 // GET for health check or simple queries
-export async function GET(req: Request) {
-  const { search } = await req.json() || {};
+export async function GET() {
+  /* GET مالوش body — req.json() هنا كان بيكسر الطلب كل مرة (500 فاضي) */
   return NextResponse.json({
     name: "Magic Assistant",
     version: "2.0 AI-powered",

@@ -21,11 +21,12 @@ const SYSTEM_PROMPT = `أنت مولّد اختبارات تعليمية. مهم
 - الشكل بالضبط: [{"question":"...","options":["...","...","...","..."],"correctIndex":0}]
 - كل سؤال يجب أن يحتوي 4 خيارات (options) بالضبط.
 - correctIndex رقم من 0 إلى 3.
-- لا تختلق معلومات غير موجودة في سياق الدرس.
+- ممنوع الرفض أو الاعتذار: لو المعطيات مجرد عنوان موضوع، ولّد أسئلة عامة معقولة عن الموضوع من معرفتك التعليمية. ممنوع إرجاع أي رسالة خطأ أو object — الناتج مصفوفة JSON فقط.
+- التزام حرفي بالموضوع والمادة المكتوبين في طلب المستخدم: كل الأسئلة عنهما فقط — ممنوع منعًا باتًا أسئلة من مادة أو موضوع آخر.
 - لا تضف أي شرح أو تعليق خارج JSON.`;
 
 /** G7 — إصدار الـ prompt: أي تغيير في صياغة التوليد ⇒ مفتاح كاش جديد. */
-const PROMPT_VERSION = "v1";
+const PROMPT_VERSION = "v2";
 const QUIZ_LANGUAGE = "ar";
 
 /**
@@ -57,9 +58,15 @@ function extractJsonArray(raw: string): unknown {
 }
 
 function validateQuestions(parsed: unknown): LessonQuizQuestion[] | null {
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  /* بعض الموديلات بترجع object مغلف {"questions":[...]} بدل مصفوفة مباشرة */
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { questions?: unknown }).questions)
+      ? (parsed as { questions: unknown[] }).questions
+      : null;
+  if (!Array.isArray(arr) || arr.length === 0) return null;
   const out: LessonQuizQuestion[] = [];
-  for (const item of parsed) {
+  for (const item of arr) {
     if (!item || typeof item !== "object") return null;
     const q = item as Record<string, unknown>;
     if (typeof q.question !== "string" || !q.question.trim()) return null;
@@ -138,6 +145,8 @@ async function generateAndRespond(
   const parsed = extractJsonArray(completion.content);
   const questions = validateQuestions(parsed);
   if (!questions) {
+    /* تشخيص: رفض الموديل/شكل غير متوقع كان مستحيل التتبع من غير اللوج ده */
+    console.error("lesson-quiz INVALID_OUTPUT:", (completion.content || "(فاضي)").slice(0, 300), "model:", completion.model);
     await refundAiCreditIfNeeded(supabase, userId, guard.refId);
     return NextResponse.json(
       { error: { message: "تعذّر تحليل أسئلة الاختبار. حاول تاني.", code: "INVALID_OUTPUT" } },
