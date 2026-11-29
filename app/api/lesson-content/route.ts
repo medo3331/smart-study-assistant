@@ -58,6 +58,7 @@ import {
 import type { SavedLessonVideo } from "@/lib/lesson/video-server";
 import {
   buildSourceMaterial,
+  materialWithFileId,
   readSourceMaterial,
   type SourceMaterialUnit,
 } from "@/lib/lesson/source-material";
@@ -300,6 +301,38 @@ async function loadWorkspaceFiles(
   } catch {
     return [];
   }
+}
+
+/**
+ * 📄 fallback سيرفري لمعرّف ملف المادة: مواد مرفوعة قبل تحديث `source_material.fileId`
+ * ملهاش معرّف مخزَّن — بنديّر في جدول `files` على ملف جاهز (stage='ready') لنفس
+ * الطالب باسم الملف (file_name ثم original_name — أعمدة GET /api/files الفعلية).
+ * أول تطابق (الأحدث) بيكفي — الفشل صامت (الميزة إضافية).
+ */
+async function findMaterialFileId(
+  supabase: SupabaseClient,
+  userId: string,
+  fileName: string
+): Promise<string | null> {
+  const name = fileName.trim();
+  if (!name) return null;
+  try {
+    for (const column of ["file_name", "original_name"] as const) {
+      const { data } = await supabase
+        .from("files")
+        .select("id")
+        .eq("profile_id", userId)
+        .eq("stage", "ready")
+        .eq(column, name)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (data && typeof data.id === "string" && data.id) return data.id;
+    }
+  } catch {
+    /* صامت — اللوحة تختفي كده بتعمل مطابقة كلاينتية */
+  }
+  return null;
 }
 
 async function loadSubject(supabase: SupabaseClient, configId: string): Promise<string> {
@@ -800,6 +833,31 @@ export async function GET(req: Request) {
     // حالات شرح الوحدات (خفيفة — بدون محتوى): مصدر شريط الـ slides في تاب Learn.
     const unitMaterial = readSourceMaterial(row?.source_material);
     const unitStatuses = unitStatusesForClient(readUnitExplanations(row?.unit_explanations), unitMaterial?.uploadedAt ?? "");
+
+    // 📄 fileId fallback سيرفري: المادة موجودة من غير معرّف ملف (مرفوعة قبل تحديث
+    //    fileId) ⇒ بحث في جدول files باسم الملف، ولو اتلقي: نرجّعه في الرد
+    //    (materialFileId) ونحدّث source_material.fileId مرة واحدة — best-effort صامت.
+    let materialFileId = unitMaterial?.fileId ?? null;
+    if (unitMaterial && !materialFileId) {
+      materialFileId = await findMaterialFileId(supabase, user.id, unitMaterial.fileName);
+      if (materialFileId && row?.source_material) {
+        const merged = materialWithFileId(row.source_material, materialFileId);
+        if (merged) {
+          void (async () => {
+            try {
+              await supabase
+                .from("lesson_content")
+                .update({ source_material: merged })
+                .eq("user_id", user.id)
+                .eq("day_id", dayId);
+            } catch {
+              /* التحديث best-effort — الرد فيه materialFileId على أي حال */
+            }
+          })();
+        }
+      }
+    }
+
     return NextResponse.json({
       ok: true,
       ...linkState,
@@ -813,7 +871,9 @@ export async function GET(req: Request) {
       flashcards: storedFlashcards,
       lab: storedLab,
       // مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
-      sourceMaterial: readSourceMaterial(row?.source_material),
+      sourceMaterial: unitMaterial,
+      // 📄 معرّف ملف المادة (المخزَّن أو من fallback الجدول) — عارض المحاضرة split.
+      materialFileId,
       // حالات شرح الوحدات (✅/⚪ + stale لكل وحدة) — من unit_explanations jsonb.
       unitStatuses,
       // أسئلة الأقسام الاختيارية (checkpoints) + حالة المراجعة المتباعدة (SRS).

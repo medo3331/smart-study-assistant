@@ -4,6 +4,7 @@ import {
   attachUnitLabels,
   buildSourceMaterial,
   materialToSegments,
+  materialWithFileId,
   readSourceMaterial,
   MIN_SOURCE_TEXT_CHARS,
 } from "@/lib/lesson/source-material";
@@ -167,5 +168,45 @@ describe("fileId جوّه source_material (عارض المحاضرة)", () => {
     const legacy = readSourceMaterial({ units: [{ number: 1, text: longText(3) }], fileName: "قديم.pdf", kind: "pdf" });
     expect(legacy!.fileId).toBeUndefined();
     expect(legacy!.units.length).toBe(1);
+  });
+});
+
+describe("materialWithFileId", () => {
+  const validRaw = {
+    fileName: "محاضرة 3.pdf",
+    kind: "pdf",
+    units: [{ number: 1, label: "صفحة 1", text: longText(3) }],
+    text: longText(3),
+    pageCount: 1,
+    unread: [],
+    uploadedAt: "2026-11-16T10:00:00.000Z",
+  };
+
+  it("بيرجّع نسخة جديدة فيها fileId مع الحفاظ على باقي الحقول — بدون تغيير الأصل", () => {
+    const merged = materialWithFileId(validRaw, " file-xyz-9 ");
+    expect(merged).not.toBeNull();
+    expect(merged!.fileId).toBe("file-xyz-9"); // مقصوص من الفراغات
+    expect(merged!.fileName).toBe("محاضرة 3.pdf");
+    expect("fileId" in validRaw).toBe(false); // الأصل ما اتلمسش
+  });
+
+  it("بيرجّع null لأي raw تالف أو معرّف فاضي — صامت", () => {
+    expect(materialWithFileId(null, "f1")).toBeNull();
+    expect(materialWithFileId("نص", "f1")).toBeNull();
+    expect(materialWithFileId([1, 2], "f1")).toBeNull();
+    expect(materialWithFileId(validRaw, "   ")).toBeNull();
+  });
+
+  it("المخرج بيتقرا تاني بـ readSourceMaterial ومعاه fileId (round-trip)", () => {
+    const merged = materialWithFileId(validRaw, "file-9");
+    expect(merged).not.toBeNull();
+    const material = readSourceMaterial(merged);
+    expect(material!.fileId).toBe("file-9");
+    expect(material!.units.length).toBe(1);
+  });
+
+  it("بيرجّع null لو fileId أطول من الحد بعد القص الفاضي — القص بيتطبق على 64 حرف", () => {
+    const merged = materialWithFileId(validRaw, "f".repeat(100));
+    expect(merged!.fileId).toHaveLength(64);
   });
 });
