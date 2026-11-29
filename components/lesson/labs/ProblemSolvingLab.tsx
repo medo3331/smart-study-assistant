@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SpecializationContext, LessonSpecialization } from "@/lib/education/specialization";
-import type { LabSession, LabVerdict } from "@/lib/lesson/lab";
+import { LAB_KINDS, LAB_KIND_LABELS, isLabKind, type LabKind, type LabSession, type LabVerdict } from "@/lib/lesson/lab";
 
 /* ==========================================================================
    ProblemSolvingLab (P6 — Subject Labs) — أول Lab فعلي:
@@ -23,6 +23,8 @@ const VERDICT_LABELS: Record<LabVerdict, { label: string; className: string }> =
 export function ProblemSolvingLab({ ctx }: { ctx: SpecializationContext }) {
   const { dayId, topic } = ctx.lesson;
   const [problem, setProblem] = useState("");
+  // نوع المسألة قبل البدء: problem = حسابية/برمجية · analytical = تحليلية/مقالية (P6 التوسعة).
+  const [labKind, setLabKind] = useState<LabKind>("problem");
   const [session, setSession] = useState<LabSession | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function ProblemSolvingLab({ ctx }: { ctx: SpecializationContext }) {
           dayId,
           action: "problem_lab",
           mode: "plan",
+          kind: labKind,
           problem,
           edu: ctx.profile,
         }),
@@ -124,10 +127,32 @@ export function ProblemSolvingLab({ ctx }: { ctx: SpecializationContext }) {
 
       {!session ? (
         <div className="space-y-2">
+          {/* نوع المسألة — نفس المحرك، البرومبت والتقييم بيتغيّروا حسب النوع */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-ink-soft shrink-0">نوع المسألة:</span>
+            {LAB_KINDS.map((kind) => (
+              <button
+                key={kind}
+                onClick={() => setLabKind(kind)}
+                aria-pressed={labKind === kind}
+                className={`text-[11.5px] font-bold px-3 py-1.5 rounded-[6px] border transition ${
+                  labKind === kind
+                    ? "bg-ink text-paper-2 border-ink"
+                    : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+                }`}
+              >
+                {LAB_KIND_LABELS[kind]}
+              </button>
+            ))}
+          </div>
           <textarea
             value={problem}
             onChange={(e) => setProblem(e.target.value)}
-            placeholder="اكتب المسألة أو التمرين هنا (مع المعطيات والمطلوب)…"
+            placeholder={
+              labKind === "analytical"
+                ? "اكتب الحالة أو السؤال التحليلي/المقالي (مع نص الحالة إن وُجد)…"
+                : "اكتب المسألة أو التمرين هنا (مع المعطيات والمطلوب)…"
+            }
             rows={4}
             maxLength={3000}
             className="field w-full py-2.5 text-xs leading-relaxed"
@@ -137,13 +162,15 @@ export function ProblemSolvingLab({ ctx }: { ctx: SpecializationContext }) {
             disabled={busy || !problem.trim()}
             className="btn btn-marker text-xs px-4 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {busy ? "بيبني الخطة…" : "ابدأ الحل التدريجي"}
+            {busy ? "بيبني الخطة…" : labKind === "analytical" ? "ابدأ التحليل التدريجي" : "ابدأ الحل التدريجي"}
           </button>
         </div>
       ) : (
         <div className="space-y-3">
           <div className="rounded-xl border border-rule bg-paper-2 p-3">
-            <p className="text-[10.5px] font-bold text-ink-soft mb-1">المسألة</p>
+            <p className="text-[10.5px] font-bold text-ink-soft mb-1">
+              {isLabKind(session.kind) ? LAB_KIND_LABELS[session.kind] : LAB_KIND_LABELS.problem}
+            </p>
             <p className="text-[12px] text-ink whitespace-pre-wrap leading-relaxed line-clamp-4">{session.problem}</p>
             {session.understanding && (
               <p className="mt-2 text-[11.5px] text-ink-soft leading-relaxed border-t border-rule pt-2">

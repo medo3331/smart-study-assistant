@@ -27,6 +27,14 @@ import {
   type ExplanationVersion,
 } from "@/lib/lesson/explanations";
 import { citedToText } from "@/lib/lesson/cited-derive";
+import { splitMarkdownSections } from "@/lib/lesson/outline";
+import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
+import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
+import CheckpointCard from "../practice/CheckpointCard";
+import AskSelection from "../tools/AskSelection";
+import CompareCard from "../tools/CompareCard";
+import LessonPrintExport from "@/components/lesson/LessonPrintExport";
+import MindMapView from "../tools/MindMap";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
 import { useLessonStudio } from "../LessonStudioProvider";
 
@@ -59,11 +67,11 @@ function LinkedCitedView({
 // لعناصر HTML حقيقية بدل ما تظهر كرموز خام (** و * ظاهرة كنص) زي ما كان بيحصل قبل كده
 // ✳️ P1-4: عنوان `##` بياخد نفس الـ id اللي `extractOutline` بيحسبه — عشان
 // الـ Navigator يعمل scroll للقسم والـ IntersectionObserver يتتبعه.
-function renderMarkdownLite(text: string) {
+function renderMarkdownLite(text: string, headingStartIndex = 0) {
   const lines = text.split("\n");
   const elements: React.ReactNode[] = [];
   let listBuffer: string[] = [];
-  let headingIndex = 0;
+  let headingIndex = headingStartIndex;
 
   const flushList = (key: string) => {
     if (listBuffer.length === 0) return;
@@ -169,6 +177,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   const [activeSummaryKind, setActiveSummaryKind] = useState<SummaryKind>("quick");
   const [summariesLoading, setSummariesLoading] = useState(false);
   const [summariesError, setSummariesError] = useState<string | null>(null);
+  // 📄 مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
+  const [sourceMaterial, setSourceMaterial] = useState<LessonSourceMaterial | null>(null);
+  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
+  const [materialBusy, setMaterialBusy] = useState(false);
+  const [materialError, setMaterialError] = useState<string | null>(null);
+  const [pasteText, setPasteText] = useState("");
+  const [showPasteInput, setShowPasteInput] = useState(false);
+  // ✅ أسئلة الأقسام الاختيارية (Checkpoints).
+  const [checkpoints, setCheckpoints] = useState<StoredCheckpoint[]>([]);
+  const [checkpointsLoading, setCheckpointsLoading] = useState(false);
 
   /** تطبيق حالة الربط من رد الراوت (GET أو فعل الربط/الفصل). */
   const applyLinkState = (data: any) => {
@@ -356,8 +374,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       setSummary(null);
       setLinkedModes({});
       setLinkModalOpen(false);
-      // نرجع لمسار الأوضاع — لو مفيش محتوى محلي نجيب «الشرح» الأساسي.
-      if (modeContent.simple) {
+      // مادة الدرس موجودة؟ الشرح يتولّد منها — وإلا نرجع لمسار الأوضاع.
+      if (sourceMaterial) {
+        void generateCited();
+      } else if (modeContent.simple) {
         setActiveMode("simple");
         setContentError(null);
       } else {
@@ -371,8 +391,8 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
   };
 
   const handleModeClick = (mode: NonNullable<SmartViewMode>) => {
-    // الدرس مربوط: الأوضاع الثلاثة فوق التفريغ — والتابات القديمة = العرض الأساسي (cited).
-    if (link) {
+    // الدرس مربوط (أو فيه مادة مرفوعة): الأوضاع الثلاثة فوق المصدر الأساسي.
+    if (link || sourceMaterial) {
       if (isExplanationMode(mode)) {
         if (linkedModes[mode]) {
           setActiveMode(mode);
@@ -395,10 +415,10 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     void fetchContent(mode);
   };
 
-  /** ♻️ أعد الشرح — صياغة جديدة بنفس الوضع الحالي (مربوط: فوق التفريغ، غير مربوط: المخزّن). */
+  /** ♻️ أعد الشرح — صياغة جديدة بنفس الوضع الحالي (مربوط/مادة: فوق المصدر، غير مربوط: المخزّن). */
   const regenerate = () => {
     if (!activeMode || !isExplanationMode(activeMode)) return;
-    if (link) void fetchLinkedMode(activeMode, { force: true });
+    if (link || sourceMaterial) void fetchLinkedMode(activeMode, { force: true });
     else void fetchContent(activeMode, { force: true });
   };
 
@@ -450,6 +470,190 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     void fetchContent(activeMode ?? "simple");
   };
 
+  /* ── 📄 مادة الدرس (Content Pipeline): رفع/لصق/إزالة — المصدر الأساسي للشرح ── */
+
+  /** اعتماد ملف من مكتبة الطالب (مرفوع قبل كده) كمادة الدرس. */
+  const setMaterialFromFileId = async (fileId: string) => {
+    const response = await fetch("/api/lesson-content", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dayId, action: "set_source_material", fileId }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error?.message || "مقدرنش نعتمد الملف كمادة للدرس. جرّب تاني.");
+    }
+    setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+    // أول اعتماد: توليد فوري للشرح من المادة (زي الربط بمحاضرة).
+    void generateCited();
+  };
+
+  /** رفع ملف (تذكرة → PUT مباشر → إقرار — نفس مسار /api/files) ثم اعتماده كمادة الدرس. */
+  const uploadSourceMaterial = async (file: File) => {
+    setMaterialBusy(true);
+    setMaterialError(null);
+    try {
+      const ticketRes = await fetch("/api/files/upload-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      const ticketData = await ticketRes.json().catch(() => null);
+      if (!ticketRes.ok || !ticketData?.ok) {
+        throw new Error(ticketData?.error?.message || "فشل تجهيز الرفع. حاول تاني.");
+      }
+      const put = await fetch(ticketData.signedUrl as string, {
+        method: "PUT",
+        body: file,
+        headers: { "content-type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) throw new Error("فشل رفع الملف للتخزين. جرّب تاني.");
+      const completeRes = await fetch("/api/files/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: ticketData.fileId }),
+      });
+      const completeData = await completeRes.json().catch(() => null);
+      if (!completeRes.ok || !completeData?.ok) {
+        throw new Error(completeData?.error?.message || "الملف اترفع بس التأكيد فشل — جرّب تاني.");
+      }
+      await setMaterialFromFileId(ticketData.fileId as string);
+    } catch (error) {
+      setMaterialError(error instanceof Error ? error.message : "حصل خطأ أثناء رفع المادة. حاول تاني.");
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  /** اعتماد نص ملصوق كمادة الدرس. */
+  const setMaterialFromPaste = async () => {
+    if (!pasteText.trim()) return;
+    setMaterialBusy(true);
+    setMaterialError(null);
+    try {
+      const response = await fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayId, action: "set_source_material", text: pasteText, fileName: "نص ملصوق" }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error?.message || "مقدرنش نعتمد النص. جرّب تاني.");
+      }
+      setPasteText("");
+      setShowPasteInput(false);
+      setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+      void generateCited();
+    } catch (error) {
+      setMaterialError(error instanceof Error ? error.message : "حصل خطأ أثناء اعتماد النص. حاول تاني.");
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  /** إزالة المادة — الشرح المبني عليها يتنفض (الدرس يرجع للمصدر التاني). */
+  const removeSourceMaterial = async () => {
+    setMaterialBusy(true);
+    setMaterialError(null);
+    try {
+      const response = await fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayId, action: "remove_source_material" }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error?.message || "مقدرنش نشيل المادة. جرّب تاني.");
+      }
+      setSourceMaterial(null);
+      setCited(null);
+      setSummary(null);
+      setLinkedModes({});
+      setCheckpoints([]);
+      if (modeContent.simple) {
+        setActiveMode("simple");
+      } else {
+        void fetchContent("simple");
+      }
+    } catch (error) {
+      setMaterialError(error instanceof Error ? error.message : "حصل خطأ أثناء إزالة المادة. حاول تاني.");
+    } finally {
+      setMaterialBusy(false);
+    }
+  };
+
+  /** ✅ أسئلة الأقسام (Checkpoints) — نداء واحد مجمّع، تخزين مرة (force = إعادة توليد). */
+  const loadCheckpoints = async (force = false) => {
+    if (checkpointsLoading) return;
+    setCheckpointsLoading(true);
+    try {
+      const response = await fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayId, action: "checkpoints", force }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error?.message || "توليد الأسئلة فشل — جرّب تاني.");
+      }
+      setCheckpoints(Array.isArray(data.checkpoints) ? (data.checkpoints as StoredCheckpoint[]) : []);
+    } catch (error) {
+      setContentError(error instanceof Error ? error.message : "توليد الأسئلة فشل — جرّب تاني.");
+    } finally {
+      setCheckpointsLoading(false);
+    }
+  };
+
+  /** سؤال القسم — بالعنوان (العرض بعد كل قسم في الشرح). */
+  const checkpointForHeading = (heading: string | null): StoredCheckpoint | null => {
+    if (!heading || checkpoints.length === 0) return null;
+    return checkpoints.find((cp) => cp.sectionHeading === heading) ?? null;
+  };
+
+  /** تحقن بعد كل قسم في العرض الم citied — سؤال القسم (لو متولّد). */
+  const renderCheckpointAfterSection = (_sectionIndex: number, heading: string): React.ReactNode => {
+    const cp = checkpointForHeading(heading);
+    if (!cp) return null;
+    return (
+      <CheckpointCard
+        dayId={dayId}
+        checkpoint={cp}
+        onAnswered={(updated) =>
+          setCheckpoints((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+        }
+      />
+    );
+  };
+
+  /**
+   * عرض markdown مقسوم بالأقسام — سؤال القسم يتحقن **بعد كل قسم**.
+   * نفس معرّفات العناوين (`sec-<index>-`) لأن العدّاد بيكمّل عبر الأجزاء.
+   */
+  const renderMarkdownWithCheckpoints = (text: string): React.ReactNode => {
+    const chunks = splitMarkdownSections(text);
+    if (chunks.length === 0) return null;
+    let offset = 0;
+    return chunks.map((chunk, i) => {
+      const startIndex = offset;
+      offset += (chunk.text.match(/^##\s/gm) || []).length;
+      const cp = checkpointForHeading(chunk.heading);
+      return (
+        <div key={i}>
+          {renderMarkdownLite(chunk.text, startIndex)}
+          {cp && (
+            <CheckpointCard
+              dayId={dayId}
+              checkpoint={cp}
+              onAnswered={(updated) =>
+                setCheckpoints((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+              }
+            />
+          )}
+        </div>
+      );
+    });
+  };
+
   // أول فتح للدرس: نجيب حالة الربط + المحتوى المحفوظ (مرة واحدة)، وبعدها
   // نقرر: مربوط ⇒ الشرح المبني على التفريغ، غير مربوط ⇒ «الشرح» الأساسي.
   useEffect(() => {
@@ -472,6 +676,12 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         if (data.notes && typeof data.notes === "object" && data.notes.last) {
           studio.restoreNoteFromDb(data.notes.last);
         }
+        // مادة الدرس المرفوعة + أسئلة الأقسام + توقيت آخر توليد (للكشف عن stale).
+        if (data.sourceMaterial && typeof data.sourceMaterial === "object") {
+          setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
+        }
+        if (Array.isArray(data.checkpoints)) setCheckpoints(data.checkpoints as StoredCheckpoint[]);
+        if (typeof data.generatedAt === "string") setGeneratedAt(data.generatedAt);
         // الملخصات المخزّنة (P4).
         if (data.summaries && typeof data.summaries === "object") {
           setSummaries(data.summaries as LessonSummaries);
@@ -481,7 +691,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           setAllVersions(data.explanationVersions as Partial<Record<ExplanationMode, ExplanationVersion[]>>);
         }
         const stored = data.content ?? {};
-        if (data.link) {
+        if (data.link || data.sourceMaterial) {
           if (stored.cited) {
             setCited(stored.cited);
             setSummary(typeof stored.summary === "string" ? stored.summary : null);
@@ -543,16 +753,25 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
 
   const content = activeMode ? (modeContent[activeMode] ?? null) : null;
 
-  // 🎚️ العرض الفعلي في المسار المربوط: وضع من الثلاثة فوق التفريغ أو العرض الأساسي.
+  // 🎚️ العرض الفعلي في مسار المصدر الأساسي (مربوط أو مادة مرفوعة): وضع من الثلاثة أو العرض الأساسي.
   const linkedPayload = activeMode && isExplanationMode(activeMode) ? linkedModes[activeMode] ?? null : null;
   const displayCited = linkedPayload?.kind === "cited" ? linkedPayload.cited : cited;
-  const displayText = link
+  // 📄 مسار المصدر الأساسي: مادة الطالب المرفوعة (أولوية) أو المحاضرة المرتبطة.
+  const hasCitedSource = Boolean(link || sourceMaterial);
+  const displayText = hasCitedSource
     ? linkedPayload
       ? linkedPayload.kind === "cited"
         ? citedToText(linkedPayload.cited)
         : linkedPayload.text
-      : null
+      : displayCited
+        ? citedToText(displayCited)
+        : null
     : content;
+
+  // ⚠️ الشرح قديم؟ (المادة اتغيرت بعد آخر توليد — تنبيه + إعادة توليد، مش مسح).
+  const materialStale = Boolean(
+    sourceMaterial && generatedAt && new Date(generatedAt).getTime() < new Date(sourceMaterial.uploadedAt).getTime()
+  );
 
   // 🗺️ P1-4 — تغذية الـ Navigator: الأقسام من الشرح المخزّن (cited أو markdown)
   // + توقيت الفيديو المحاذاة من التفريغ (P3).
@@ -616,20 +835,22 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     { id: "academic", label: "أكاديمي" },
   ];
 
-  const panelVisible = link
-    ? Boolean(cited || linkedPayload || contentError || loading)
+  const panelVisible = hasCitedSource
+    ? Boolean(cited || displayCited || linkedPayload || contentError || loading)
     : Boolean(activeMode);
 
   // ── P2: طريقة الشرح — الأوضاع الثلاثة مصدر واحد للمحرك (Learn والـ Tutor) ──
   const activeIsExplanationMode = Boolean(activeMode && isExplanationMode(activeMode));
   const activeVersions = activeMode && isExplanationMode(activeMode) ? allVersions[activeMode] ?? [] : [];
-  const sourceLabel = link
-    ? linkedPayload
-      ? "من التفريغ المرتبط"
-      : "المحاضرة المرتبطة"
-    : sourceMeta.cached === false
-      ? "توليد جديد"
-      : "الشرح المخزّن";
+  const sourceLabel = sourceMaterial
+    ? "من مادة الطالب"
+    : link
+      ? linkedPayload
+        ? "من التفريغ المرتبط"
+        : "المحاضرة المرتبطة"
+      : sourceMeta.cached === false
+        ? "توليد جديد"
+        : "الشرح المخزّن";
   const hasActiveExplanationContent =
     activeIsExplanationMode &&
     Boolean(activeMode && (modeContent[activeMode] ?? (isExplanationMode(activeMode) ? linkedModes[activeMode] : undefined)));
@@ -698,7 +919,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
 
   return (
     <div dir="rtl">
-      <div className="flex justify-end mb-1 gap-1.5">
+      <div className="flex justify-end mb-1 gap-1.5 flex-wrap items-center">
+        <LessonPrintExport
+          title={topic}
+          subject={subject}
+          sourceLabel={sourceLabel}
+          explanation={displayText}
+          explanationCited={displayCited}
+          summary={summaries?.[activeSummaryKind] ?? null}
+          summaryLabel={summaries?.[activeSummaryKind] ? SUMMARY_KIND_LABELS[activeSummaryKind] : null}
+        />
         <NotesSplitToggle
           className="btn btn-quiet text-xs px-2.5 py-1.5"
           label="🖥️ نوت جانبية — تقسيم الشاشة"
@@ -708,38 +938,77 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           label="📝 نوت في نافذة"
         />
       </div>
-      {link ? (
-        /* 🔗 الدرس مربوط بمحاضرة — مصدر واحد + الأوضاع الثلاثة فوق التفريغ + إجراءاته */
+      {hasCitedSource ? (
+        /* 📄 مصدر أساسي — مادة الطالب المرفوعة (الأولوية) و/أو المحاضرة المرتبطة */
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
-            <span className="tag tag-quiet inline-flex items-center gap-1.5 min-w-0">
-              <span aria-hidden>🎙️</span>
-              <span className="truncate max-w-[14rem]">مبني على: {link.lectureTitle}</span>
-            </span>
-            <div className="flex items-center gap-1.5 ms-auto">
-              <button
-                onClick={() => setLinkModalOpen(true)}
-                disabled={loading || linkBusy}
-                className="btn btn-quiet text-xs px-2.5 py-1.5"
-              >
-                غيّر المحاضرة
-              </button>
+          {sourceMaterial && (
+            <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
+              <span className="tag tag-quiet inline-flex items-center gap-1.5 min-w-0">
+                <span aria-hidden>📄</span>
+                <span className="truncate max-w-[14rem]">
+                  مبني على مادتك: {sourceMaterial.fileName} ({sourceMaterial.pageCount}{" "}
+                  {sourceMaterial.kind === "pptx" ? "شريحة" : sourceMaterial.kind === "docx" ? "فقرة" : "صفحة"})
+                </span>
+              </span>
+              {sourceMaterial.unread.length > 0 && (
+                <span className="tag tag-quiet" title="صفحات PDF ممسوحة ضوئيًا ومتقراتش">
+                  صفحات متقراتش: {sourceMaterial.unread.join("، ")}
+                </span>
+              )}
+              <div className="flex items-center gap-1.5 ms-auto">
+                <button
+                  onClick={() => void generateCited(true)}
+                  disabled={loading || materialBusy}
+                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                >
+                  أعد التوليد من المادة
+                </button>
+                <button
+                  onClick={() => void removeSourceMaterial()}
+                  disabled={loading || materialBusy}
+                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                >
+                  أزل المادة
+                </button>
+              </div>
+            </div>
+          )}
+          {materialStale && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[var(--r-sm)] border border-[color-mix(in_srgb,var(--redpen)_35%,transparent)] bg-[color-mix(in_srgb,var(--redpen)_6%,transparent)] px-3 py-2">
+              <span className="text-[11.5px] text-ink">⚠️ الشرح الحالي من نسخة قديمة من المادة — أعد التوليد عشان يلتزم بالنسخة الجديدة.</span>
               <button
                 onClick={() => void generateCited(true)}
-                disabled={loading || linkBusy}
-                className="btn btn-quiet text-xs px-2.5 py-1.5"
+                disabled={loading || materialBusy}
+                className="btn btn-quiet text-[11px] px-2.5 py-1 ms-auto shrink-0"
               >
                 أعد التوليد
               </button>
-              <button
-                onClick={() => void handleUnlink()}
-                disabled={loading || linkBusy}
-                className="btn btn-quiet text-xs px-2.5 py-1.5"
-              >
-                افصل
-              </button>
             </div>
-          </div>
+          )}
+          {link && (
+            <div className="flex flex-wrap items-center gap-2 bg-paper border border-rule p-2 rounded-[var(--r-sm)]">
+              <span className="tag tag-quiet inline-flex items-center gap-1.5 min-w-0">
+                <span aria-hidden>🎙️</span>
+                <span className="truncate max-w-[14rem]">مبني على: {link.lectureTitle}</span>
+              </span>
+              <div className="flex items-center gap-1.5 ms-auto">
+                <button
+                  onClick={() => setLinkModalOpen(true)}
+                  disabled={loading || linkBusy}
+                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                >
+                  غيّر المحاضرة
+                </button>
+                <button
+                  onClick={() => void handleUnlink()}
+                  disabled={loading || linkBusy}
+                  className="btn btn-quiet text-xs px-2.5 py-1.5"
+                >
+                  افصل
+                </button>
+              </div>
+            </div>
+          )}
           {explanationModeControls}
         </div>
       ) : (
@@ -777,7 +1046,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
       <AnimatePresence mode="wait">
         {panelVisible && (
           <motion.div
-            key={link ? "cited" : activeMode}
+            key={hasCitedSource ? "cited" : activeMode}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
@@ -788,16 +1057,17 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
             <div className="mb-2.5">
               <span className="tag tag-quiet">المصدر: {sourceLabel}</span>
             </div>
+            <AskSelection>
             {loading ? (
               <div className="py-8 text-center flex flex-col items-center gap-2.5">
                 <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
-                <p className="tag justify-center">{link ? "بيجهّز الشرح من التفريغ" : "بيجهّز الشرح"}</p>
+                <p className="tag justify-center">{hasCitedSource ? "بيجهّز الشرح من المصدر الأساسي" : "بيجهّز الشرح"}</p>
               </div>
-            ) : link ? (
+            ) : hasCitedSource ? (
               linkedPayload ? (
-                /* 🎚️ وضع من الأوضاع الثلاثة فوق التفريغ — المراجع متحقَّقة منه برضه */
+                /* 🎚️ وضع من الأوضاع الثلاثة فوق المصدر الأساسي — المراجع متحقَّقة منه برضه */
                 linkedPayload.kind === "cited" ? (
-                  linkedAudio?.lectureId === link.lectureId && linkedAudio.hasAudio ? (
+                  link && linkedAudio?.lectureId === link.lectureId && linkedAudio.hasAudio ? (
                     <LectureCitationProvider>
                       <div className="space-y-3">
                         <LectureAudioPlayer
@@ -809,15 +1079,20 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                       </div>
                     </LectureCitationProvider>
                   ) : (
-                    <LessonCitedExplanationView cited={linkedPayload.cited} lectureId={link.lectureId} summary={null} />
+                    <LessonCitedExplanationView
+                      cited={linkedPayload.cited}
+                      lectureId={link?.lectureId ?? null}
+                      summary={null}
+                      renderAfterSection={renderCheckpointAfterSection}
+                    />
                   )
                 ) : (
                   <div ref={sectionTrackRef} className="text-[12.5px] text-ink leading-relaxed">
-                    {renderMarkdownLite(linkedPayload.text)}
+                    {renderMarkdownWithCheckpoints(linkedPayload.text)}
                   </div>
                 )
-              ) : cited ? (
-                linkedAudio?.lectureId === link.lectureId && linkedAudio.hasAudio ? (
+              ) : displayCited ? (
+                link && linkedAudio?.lectureId === link.lectureId && linkedAudio.hasAudio ? (
                   <LectureCitationProvider>
                     <div className="space-y-3">
                       <LectureAudioPlayer
@@ -825,11 +1100,16 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                         durationSeconds={null}
                         segments={linkedAudio.segments}
                       />
-                      <LinkedCitedView cited={cited} lectureId={link.lectureId} summary={summary} />
+                      <LinkedCitedView cited={displayCited} lectureId={link.lectureId} summary={summary} />
                     </div>
                   </LectureCitationProvider>
                 ) : (
-                  <LessonCitedExplanationView cited={cited} lectureId={link.lectureId} summary={summary} />
+                  <LessonCitedExplanationView
+                    cited={displayCited}
+                    lectureId={link?.lectureId ?? null}
+                    summary={summary}
+                    renderAfterSection={renderCheckpointAfterSection}
+                  />
                 )
               ) : contentError ? (
                 <div className="py-6 text-center space-y-3">
@@ -853,7 +1133,7 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
               </div>
             ) : (
               <>
-                <div ref={sectionTrackRef} className="text-[12.5px] text-ink-soft leading-relaxed">{content && renderMarkdownLite(content)}</div>
+                <div ref={sectionTrackRef} className="text-[12.5px] text-ink-soft leading-relaxed">{content && renderMarkdownWithCheckpoints(content)}</div>
                 {/* القراءة بصوت عالي: مفيدة وإنت بتكتب كود وعينك على الإيديتور.
                     resetKey = التاب، فلو بدّلت النمط القراءة القديمة تقف. */}
                 {content && (
@@ -892,9 +1172,38 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                 </div>
               </>
             )}
+            </AskSelection>
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* 🗺️ خريطة المفاهيم (Mind Map) — من الشرح المعروض، بدون AI */}
+      <div className="sheet-card p-5 sm:p-6">
+        <MindMapView topic={topic} markdown={displayText} />
+      </div>
+
+      {/* ✅ أسئلة الأقسام (Checkpoints) — سؤال تحقق اختياري بعد كل قسم (مش بوابة) */}
+      <div className="sheet-card p-5 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="eyebrow eyebrow-flush mb-0">تحقق سريع من الأقسام</p>
+          <button
+            onClick={() => void loadCheckpoints(checkpoints.length > 0)}
+            disabled={checkpointsLoading}
+            className="btn btn-quiet text-[11px] px-2.5 py-1 ms-auto"
+            title="سؤال واحد لكل قسم — يتولّد في نداء واحد ويخزّن مرة"
+          >
+            {checkpointsLoading ? "بيجهّز الأسئلة…" : checkpoints.length > 0 ? "♻️ أسئلة جديدة" : "جهّز أسئلة الأقسام"}
+          </button>
+        </div>
+        <p className="text-[11.5px] text-ink-soft leading-relaxed">
+          سؤال قصير بعد كل قسم في الشرح — اختياري مش بوابة إكمال، وإجاباتك الغلط بتظهر كنقاط تحسين في الـ Navigator.
+        </p>
+        {checkpoints.length > 0 && (
+          <p className="text-[11.5px] text-ink-soft">
+            {checkpoints.length} سؤال جاهزين — موجودين بعد كل قسم جوّه الشرح فوق.
+          </p>
+        )}
+      </div>
 
       {/* 📋 الملخصات بأشكالها الأربعة (P4) — تتولد مرة واحدة وتخزّن في الداتابيز */}
       <div className="sheet-card p-5 sm:p-6 space-y-3">
@@ -941,7 +1250,9 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         {summaries?.[activeSummaryKind] && (
           <div className="rounded-[var(--r-sm)] border border-rule bg-paper-2 p-3.5">
             <span className="tag tag-quiet mb-2 inline-block">الملخص المخزّن — متولّد مرة وخزّن</span>
-            <div className="text-[12.5px] text-ink leading-relaxed">{renderMarkdownLite(summaries[activeSummaryKind] as string)}</div>
+            <AskSelection>
+              <div className="text-[12.5px] text-ink leading-relaxed">{renderMarkdownLite(summaries[activeSummaryKind] as string)}</div>
+            </AskSelection>
             <div className="mt-3">
               <AddToNotebookMenu
                 dayId={dayId}
@@ -958,9 +1269,83 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         )}
       </div>
 
-      {/* 📚 مصادر الدرس (P2) — ربط خفيف: المحاضرة المرتبطة + ملفات المادة من مساحة العمل */}
+      {/* ⚖️ Compare Mode — «قارن بين X وY» (توليد مخزّن + تحويل للنوتة) */}
+      <div className="sheet-card p-5 sm:p-6">
+        <CompareCard dayId={dayId} topic={topic} subject={subject} />
+      </div>
+
+      {/* 📚 مصادر الدرس (P2 + Content Pipeline) — مادة الدرس المرفوعة + المحاضرة المرتبطة + ملفات المادة */}
       <div className="sheet-card p-5 sm:p-6 space-y-3">
         <p className="eyebrow eyebrow-flush mb-0">مصادر الدرس</p>
+
+        {/* 📄 مادة الدرس المرفوعة — المصدر الأساسي للشرح (Content Pipeline) */}
+        <div className="space-y-2">
+          {sourceMaterial ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-[var(--r-sm)] border border-rule bg-paper px-3.5 py-2.5">
+              <span className="tag tag-quiet shrink-0">{sourceMaterial.kind}</span>
+              <span className="text-[12px] font-bold text-ink truncate flex-1 min-w-[8rem]">
+                {sourceMaterial.fileName} — {sourceMaterial.pageCount} وحدة
+              </span>
+              {materialStale && <span className="tag tag-quiet">الشرح من نسخة قديمة</span>}
+              <button
+                onClick={() => void removeSourceMaterial()}
+                disabled={materialBusy}
+                className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
+              >
+                إزالة
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-[var(--r-sm)] border border-rule bg-paper p-3.5 space-y-2">
+              <p className="text-[12px] text-ink leading-relaxed">
+                ارفع مادة الدرس (PDF نصي / Word / عرض تقديمي) أو الصق النص — والشرح هيلتزم بمحتواها كمصدر أساسي بمراجع «صفحة/شريحة».
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="btn btn-marker text-xs px-3.5 py-2 cursor-pointer">
+                  {materialBusy ? "بيشتغل…" : "📄 ارفع ملف"}
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,.docx,.pptx,application/pdf,text/plain,text/markdown"
+                    className="hidden"
+                    disabled={materialBusy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadSourceMaterial(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  onClick={() => setShowPasteInput((v) => !v)}
+                  disabled={materialBusy}
+                  className="btn btn-quiet text-xs px-3 py-2"
+                >
+                  {showPasteInput ? "إخفاء اللصق" : "📋 الصق نص"}
+                </button>
+              </div>
+              {showPasteInput && (
+                <div className="space-y-2">
+                  <textarea
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    rows={5}
+                    placeholder="الصق نص المادة هنا (فاصل بين الفقرات = سطر فاضي)…"
+                    className="w-full rounded-[var(--r-sm)] border border-rule bg-paper-2 p-2.5 text-[12px] text-ink leading-relaxed"
+                  />
+                  <button
+                    onClick={() => void setMaterialFromPaste()}
+                    disabled={materialBusy || !pasteText.trim()}
+                    className="btn btn-marker text-xs px-3.5 py-2"
+                  >
+                    اعتمد النص كمادة الدرس
+                  </button>
+                </div>
+              )}
+              {materialError && <p className="text-[11.5px] text-ink-soft">{materialError}</p>}
+            </div>
+          )}
+        </div>
+
         {link && (
           <div className="flex flex-wrap items-center gap-2 rounded-[var(--r-sm)] border border-rule bg-paper px-3.5 py-2.5">
             <span aria-hidden>🎙️</span>
@@ -990,6 +1375,22 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
                 >
                   {openingFileId === file.id ? "بيفتح…" : "فتح"}
                 </button>
+                {!sourceMaterial && (
+                  <button
+                    onClick={() => {
+                      setMaterialBusy(true);
+                      setMaterialError(null);
+                      setMaterialFromFileId(file.id).catch((error: unknown) =>
+                        setMaterialError(error instanceof Error ? error.message : "مقدرنش نعتمد الملف. جرّب تاني.")
+                      ).finally(() => setMaterialBusy(false));
+                    }}
+                    disabled={materialBusy}
+                    className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
+                    title="اعتماد الملف ده كمادة الدرس — الشرح هيتبنى عليه"
+                  >
+                    استخدم كمصدر
+                  </button>
+                )}
               </li>
             ))}
           </ul>

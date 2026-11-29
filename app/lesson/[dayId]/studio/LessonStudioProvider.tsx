@@ -112,6 +112,20 @@ type LessonStudioContextValue = {
   // ── التقدم والـ Resume ──
   progress: ResumeState;
   saveResume: () => void;
+  // ── «اسأل عن ده» (تحديد نص ⇒ Tutor): النص المحدد كسياق + برومبت جاهز يتبعت ──
+  /** النص المحدد حاليًا كسياق للـ Tutor — بيتقري في tutorContext لحظة الإرسال. */
+  tutorSelection: string | null;
+  /** برومبت خارجي جاهز للإرسال (nonce بتزيد مع كل طلب) — TutorChatHost بيرصده ويرسله. */
+  tutorAsk: { text: string; nonce: number } | null;
+  /** «اسأل عن ده»: النص المحدد بيتخزّن كسياق + البرومبت يتبعت للـ Tutor فورًا. */
+  askTutorAbout: (selectedText: string) => void;
+  /** إرسال برومبت للـ Tutor من أي مكان (صوت/مقارنة…) — بدون سياق تحديد. */
+  sendTutorPrompt: (text: string) => void;
+  /** بعد ما الـ UnifiedChat يستهلك البرومبت — نفضّي سياق التحديد. */
+  clearTutorSelection: () => void;
+  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح تاب التطبيق. */
+  examModeNonce: number;
+  requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
 };
@@ -338,6 +352,38 @@ export function LessonStudioProvider({
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
   const [explanationSnapshot, setExplanationSnapshot] = useState<string | null>(null);
 
+  // ── «اسأل عن ده»: النص المحدد كسياق + برومبت جاهز (nonce = مشغّل إرسال واحد) ──
+  const [tutorSelection, setTutorSelection] = useState<string | null>(null);
+  const [tutorAsk, setTutorAsk] = useState<{ text: string; nonce: number } | null>(null);
+  const tutorAskNonceRef = useRef(0);
+
+  const sendTutorPrompt = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    tutorAskNonceRef.current += 1;
+    setTutorAsk({ text: trimmed.slice(0, 4000), nonce: tutorAskNonceRef.current });
+    setActiveTabState("tutor");
+  }, []);
+
+  const askTutorAbout = useCallback(
+    (selectedText: string) => {
+      const snippet = selectedText.trim().slice(0, 2000);
+      if (!snippet) return;
+      setTutorSelection(snippet);
+      sendTutorPrompt(`اشرح لي النص ده اللي حددته من الدرس:\n«${snippet}»`);
+    },
+    [sendTutorPrompt]
+  );
+
+  const clearTutorSelection = useCallback(() => setTutorSelection(null), []);
+
+  // 🎓 وضع الامتحان — nonce بيرتفع مع كل طلب (PracticeLabTab بيرصده).
+  const [examModeNonce, setExamModeNonce] = useState(0);
+  const requestExamMode = useCallback(() => {
+    setExamModeNonce((n) => n + 1);
+    setActiveTabState("practice");
+  }, []);
+
   // ── Smart Resume — localStorage `lesson-resume:<dayId>` (عمود resume = P2) ──
   const [progress, setProgress] = useState<ResumeState>({ lastTab: null, lastSectionId: null, lastVideoId: null, updatedAt: null });
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -427,6 +473,7 @@ export function LessonStudioProvider({
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
       videoOpen && videoActive ? `الفيديو المفتوح: ${videoActive.title}${lastTimestamp ? ` عند التوقيت ${lastTimestamp} ثانية` : ""}` : null,
+      tutorSelection ? `الطالب حدّد النص ده من الشرح وبيسأل عنه:\n«${tutorSelection}»` : null,
     ].filter(Boolean);
     return {
       lesson: {
@@ -437,7 +484,7 @@ export function LessonStudioProvider({
       },
       extraContext: lines.join("\n"),
     };
-  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, lesson]);
+  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson]);
 
   const value = useMemo<LessonStudioContextValue>(
     () => ({
@@ -481,6 +528,13 @@ export function LessonStudioProvider({
       setExplanationSnapshot,
       progress,
       saveResume,
+      tutorSelection,
+      tutorAsk,
+      askTutorAbout,
+      sendTutorPrompt,
+      clearTutorSelection,
+      examModeNonce,
+      requestExamMode,
       tutorContext,
     }),
     [
@@ -488,7 +542,8 @@ export function LessonStudioProvider({
       videoOpen, videoActive, videoCandidates, videoLoading, miniPlayerOn, lastTimestamp, dismissedVideoIds,
       openVideo, closeVideo, ensureVideoLoaded, dismissVideoCandidate, savedVideo, notebookOpen, pendingDraft, lastAppended,
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
-      undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, progress, saveResume, tutorContext,
+      undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, progress, saveResume,
+      tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
     ]
   );
 
@@ -536,4 +591,10 @@ export function useStudioExplanation() {
 export function useStudioResume() {
   const { progress, saveResume } = useLessonStudio();
   return { progress, saveResume };
+}
+
+/** «اسأل عن ده» — النص المحدد كسياق + إرسال برومبت للـ Tutor (من أي تاب). */
+export function useTutorAsk() {
+  const { tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection } = useLessonStudio();
+  return { tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection };
 }

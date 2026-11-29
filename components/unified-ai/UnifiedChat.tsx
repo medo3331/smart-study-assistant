@@ -97,6 +97,8 @@ export function UnifiedChat({
   initialDraft,
   compact = false,
   quickPrompts,
+  externalPrompt,
+  onExternalPromptConsumed,
 }: {
   initialContext?: any;
   lesson?: LessonContext;
@@ -110,6 +112,10 @@ export function UnifiedChat({
       الضغطة بتبعت البرومبت مباشرة عبر نفس مسار الإرسال، و`onClick` اختياري
       لحالة جانبية (زي تحديث وضع الشرح في الـ provider). */
   quickPrompts?: { label: string; prompt: string; onClick?: () => void }[];
+  /** 📌 برومبت خارجي جاهز (Lesson Studio: «اسأل عن ده» / الصوت) — بتتبعت مرة واحدة
+      لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
+  externalPrompt?: { text: string; nonce: number } | null;
+  onExternalPromptConsumed?: () => void;
 }) {
   const router = useRouter();
   const { locale } = useLanguage();
@@ -668,6 +674,17 @@ export function UnifiedChat({
 
     }
   };
+
+  // 📌 برومبت خارجي (Lesson Studio: «اسأل عن ده» / الصوت) — بيتابع الـ nonce
+  //    وبيبعت مرة واحدة لكل طلب — نفس مسار الإرسال بالظبط.
+  const lastExternalNonceRef = useRef(0);
+  useEffect(() => {
+    if (!externalPrompt || externalPrompt.nonce === lastExternalNonceRef.current) return;
+    lastExternalNonceRef.current = externalPrompt.nonce;
+    void send(externalPrompt.text);
+    onExternalPromptConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- الإرسال مرة واحدة لكل nonce فقط.
+  }, [externalPrompt?.nonce]);
 
   return (
     /* ⚠️ الارتفاع = الشاشة **ناقص** الشريط العلوي (`--nav-h`).
