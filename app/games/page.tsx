@@ -26,7 +26,6 @@ import {
  */
 
 const UPCOMING = [
-  { emoji: "⚽", title: "Magicly Football", desc: "مباريات Mini Football سريعة" },
   { emoji: "🧱", title: "Magic Blocks", desc: "ترتيب وتفجير بلوكات" },
   { emoji: "🎫", title: "Magic Battle Pass", desc: "مسار مكافآت موسمي بمستويات وجوائز" },
   { emoji: "🏆", title: "بطولات موسمية", desc: "مسابقات بين الكليات وجوائز Coins" },
@@ -141,6 +140,20 @@ export default function GamesPage() {
             <div>
               <h2 className="h2 font-extrabold">Magicly Run</h2>
               <p className="text-sm text-ink-soft">اجرى في عالم Magicly — ٣ حارات · نط وانزلاق · كوينز وPower-ups</p>
+            </div>
+          </div>
+        </section>
+      </Link>
+
+      {/* ⚽ Magic Football */}
+      <Link href="/games/football" className="block">
+        <section className="sheet-card flex flex-col gap-3 border-marker/50 bg-gradient-to-l from-marker/10 to-transparent p-6 transition hover:border-marker">
+          <span className="tag w-fit">جديدة — Football Universe</span>
+          <div className="flex items-center gap-4">
+            <span className="text-5xl">⚽</span>
+            <div>
+              <h2 className="h2 font-extrabold">Magic Football</h2>
+              <p className="text-sm text-ink-soft">اعمل ناديك · اشترِ لاعبيك · اضبط تشكيلتك — رحلة المدير بتبدأ هنا</p>
             </div>
           </div>
         </section>
