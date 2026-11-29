@@ -126,6 +126,13 @@ export default function AssessmentPage() {
   const router = useRouter();
   const { t, locale } = useLanguage();
   const [supabase] = useState(() => createClient());
+  /** جاي من رحلة الأونبوردينج المدموجة (?from=onboarding) — بنبانر الخطوة ٣ من ٣ */
+  const [fromOnboarding, setFromOnboarding] = useState(false);
+  useEffect(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("from") === "onboarding") {
+      setFromOnboarding(true);
+    }
+  }, []);
 
   const [step, setStep] = useState<
     "identity" | "subject" | "curriculum" | "quiz" | "building" | "preview" | "result"
@@ -198,7 +205,7 @@ export default function AssessmentPage() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: p } = await supabase.from("profiles").select("persona, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id").eq("id", user.id).maybeSingle();
+        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id").eq("id", user.id).maybeSingle();
         if (p) {
           if (p.persona && isPersona(p.persona)) setPersona(p.persona);
           if (p.student_level) setStudentLevel(p.student_level as StudentLevel);
@@ -211,7 +218,11 @@ export default function AssessmentPage() {
           if (p.academic_level_id) { setAcademicLevelId(p.academic_level_id); }
           if (p.semester_id) { setSemesterId(p.semester_id); }
           if (Array.isArray(p.subjects) && p.subjects.length) { setSelectedSubjects(p.subjects as string[]); }
-          if (p.subject) { setSubject(p.subject); setStep("quiz"); } // sec 6: skip subject if already set
+          /* الدمج مع الأونبوردينج: بيانات الهوية (persona/مرحلة/جامعة) متجمعان
+             هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول. */
+          if (p.onboarded_at && (p.education_stage_id || p.university_id || (p.persona && isPersona(p.persona)))) {
+            setStep(p.subject ? "quiz" : "subject");
+          } else if (p.subject) { setSubject(p.subject); setStep("quiz"); } // sec 6: skip subject if already set
         }
       } catch {}
     })();
@@ -685,6 +696,22 @@ export default function AssessmentPage() {
       `}</style>
       {/* المرحلة التعليمية: تم حذف الواجهة بالكامل — المنطق مخفي بدون تأثير على الـ flow */}
       <div className="assessment-card w-full max-w-full md:max-w-lg lg:max-w-xl">
+        {/* بانر الدمج: جاي من الأونبوردينج — دي الخطوة ٣ من ٣ بنفس رحلة التسجيل */}
+        {fromOnboarding && (
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }} role="status">
+            <p className="small muted" style={{ margin: 0 }}>
+              {locale === "ar" ? "الخطوة ٣ من ٣ — تحديد مستواك ⚡" : "Step 3 of 3 — Assessment ⚡"}
+            </p>
+            <button
+              type="button"
+              className="mono text-xs text-ink-soft hover:text-ink"
+              style={{ background: "none", border: 0, padding: 0, font: "inherit", cursor: "pointer", textDecoration: "underline" }}
+              onClick={() => { router.push(currentNext() || "/dashboard"); router.refresh(); }}
+            >
+              {locale === "ar" ? "تخطّي — ادخل الداشبورد" : "Skip — go to dashboard"}
+            </button>
+          </div>
+        )}
         <AnimatePresence mode="wait">
           {/* الخطوة 1: «ليه بتتعلم؟» قبل «إيه بتتعلم؟». الشخصية بتغيّر
               نبرة الخطة والموارد، والمستوى يظهر للطالب فقط. */}

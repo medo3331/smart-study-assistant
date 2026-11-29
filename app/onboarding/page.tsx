@@ -242,6 +242,8 @@ export default function OnboardingPage() {
     academicLevelId?: string | null;
     semesterId?: string | null;
     onboardedAtIso: string;
+    /** تخطي: حفظ persona + onboarded_at بس — بدون تحقق من التصنيفات وبدون بيانات دراسية. */
+    minimal?: boolean;
   }): Promise<{ ok: boolean; error?: string }> {
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
@@ -252,6 +254,20 @@ export default function OnboardingPage() {
     /* Server-side validation: role must match allowed set */
     const allowedPersona: string[] = ["student", "grad", "freelancer"];
     if (!allowedPersona.includes(data.persona)) return { ok: false, error: locale === "ar" ? "دور غير صالح." : "Invalid role." };
+
+    if (data.minimal) {
+      /* تخطي — مفيش بيانات دراسية خالص: الطالب يدخل الداشبورد على طول */
+      const { error: upErr } = await supabase
+        .from("profiles")
+        .upsert({ id: user.id, persona: data.persona, onboarded_at: data.onboardedAtIso }, { onConflict: "id" });
+      if (upErr) {
+        console.error("onboarding minimal upsert failed:", upErr.message);
+        return { ok: false, error: locale === "ar" ? "حفظ فشل." : "Save failed." };
+      }
+      void supabase.auth.updateUser({ data: { role: data.persona === "grad" ? "graduate" : data.persona, onboarded_at: data.onboardedAtIso } })
+        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      return { ok: true };
+    }
 
     /* If university student: verify university taxonomy IDs */
     if (data.persona === "student" && data.studentType === 'university') {
@@ -380,17 +396,38 @@ export default function OnboardingPage() {
       setSaving(false); return;
     }
     setStep("done");
-    /* Short success view then redirect (preserves existing flow) */
-    setTimeout(() => {
-      const next = currentNext();
-      router.push(next || roleHome(role));
-      router.refresh();
-    }, 800);
   }
 
-  function skip(): void {
-    // Default: save with null fields; university student reads from localStorage in finish
-    void finish();
+  /**
+   * تخطي — من أي خطوة: حفظ بسيط (persona + onboarded_at بس) ودخول مباشر
+   * للداشبورد بدون خطط ولا إدخال بيانات. بيتجاوز تحقق بيانات الجامعة اللي
+   * كان بيسبب حلقة مقفولة للجامعي مع التخطي القديم.
+   */
+  async function skipAll(): Promise<void> {
+    setSaving(true); setError(null);
+    const iso = new Date().toISOString();
+    const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
+    const { ok, error: err } = await persist({
+      persona,
+      studentType: null,
+      stageId: null,
+      gradeId: null,
+      trackId: null,
+      universityId: null,
+      facultyId: null,
+      departmentId: null,
+      academicLevelId: null,
+      semesterId: null,
+      onboardedAtIso: iso,
+      minimal: true,
+    });
+    if (!ok) {
+      setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
+      setSaving(false); return;
+    }
+    const next = currentNext();
+    router.push(next || roleHome(role));
+    router.refresh();
   }
 
   /* ---- Back navigation ---- */
@@ -401,20 +438,17 @@ export default function OnboardingPage() {
     else if (step === "done") { setStep(role === "student" ? (studentType === 'university' ? "stage" : (stages.find(s => s.id === stageId)?.code === "BACCALAUREATE" ? "track" : "grade")) : "role"); }
   }
 
-  /* ---- Progress indicator (only relevant steps shown) ---- */
-  const progressSteps: { key: StepKey; labelAr: string; labelEn: string }[] = [
-    { key: "role", labelAr: "الن Role", labelEn: "Role" },
-    { key: "stage", labelAr: "المرحلة", labelEn: "Stage" },
-    { key: "grade", labelAr: "الصف", labelEn: "Grade" },
-    { key: "track", labelAr: "المسار", labelEn: "Track" },
+  /* ---- Progress indicator: ٣ خطوات معنونة — تعليمات واضحة للطالب وهو بيسجل ---- */
+  const progressSteps: { key: string; labelAr: string; labelEn: string; covers: StepKey[] }[] = [
+    { key: "who", labelAr: "إنت إيه؟", labelEn: "Who you are", covers: ["role"] },
+    { key: "academic", labelAr: "بياناتك الدراسية", labelEn: "Academic info", covers: ["stage", "grade", "track"] },
+    { key: "assess", labelAr: "تحديد مستواك", labelEn: "Assessment", covers: ["done"] },
   ];
   const visibleProgress = progressSteps.filter((s) => {
-    if (role !== "student") return s.key === "role" || s.key === "done";
-    const stageCode = stages.find((st) => st.id === stageId)?.code;
-    if (s.key === "track") return !!stageCode && stageCode === "BACCALAUREATE" && step === "track" || step === "done";
+    if (role !== "student" && s.key === "academic") return false;
     return true;
   });
-  const activeIndex = visibleProgress.findIndex((s) => s.key === step || (step === "done" && s.key === "track"));
+  const activeIndex = visibleProgress.findIndex((s) => s.covers.includes(step));
 
   if (checking) {
     return (
@@ -429,10 +463,37 @@ export default function OnboardingPage() {
       <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
         <aside className="auth-aside ruled"><BrandLock /></aside>
         <div className="auth-main">
-          <div className="auth-form stack" style={{ gap: "16px", textAlign: "center" }}>
-            <h1 className="h3">{locale === "ar" ? "🎉 جاهز!" : "Ready!"}</h1>
+          <div className="auth-form stack" style={{ gap: "18px", textAlign: "center" }}>
+            {/* الدمج: done مش نهاية — دي الخطوة ٣ من ٣ (الأسسمنت) */}
+            <p className="small muted" style={{ margin: 0 }}>
+              {locale === "ar" ? "الخطوة ٣ من ٣ — تحديد مستواك" : "Step 3 of 3 — Assessment"}
+            </p>
+            <h1 className="h3">🎉 {locale === "ar" ? "حسابك جاهز!" : "Your account is ready!"}</h1>
             <p className="lede">{t.onboard_done_lede}</p>
-            <p className="mono muted">→ {roleHome(role)}</p>
+            <button
+              type="button"
+              className="btn btn-marker btn-block"
+              disabled={saving}
+              onClick={() => {
+                const next = currentNext();
+                router.replace(`/assessment?from=onboarding${next ? `&next=${encodeURIComponent(next)}` : ""}`);
+              }}
+            >
+              {locale === "ar" ? "ابدأ تحديد مستواك (دقيقة واحدة) ⚡" : "Start assessment (1 minute) ⚡"}
+            </button>
+            <button
+              type="button"
+              className="small muted"
+              style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
+              disabled={saving}
+              onClick={() => {
+                const next = currentNext();
+                router.push(next || roleHome(role));
+                router.refresh();
+              }}
+            >
+              {locale === "ar" ? "مش دلوقتي — ادخل الداشبورد على طول" : "Not now — go to dashboard"}
+            </button>
           </div>
         </div>
       </div>
@@ -460,30 +521,46 @@ export default function OnboardingPage() {
 
       <div className="auth-main">
         <div className="auth-form stack" style={{ gap: "20px" }}>
-          {/* Progress */}
+          {/* Progress — خطوات معنونة */}
           <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
-            <div className="row" style={{ gap: "6px", alignItems: "center" }} aria-label="Progress" role="status">
-              <span className="eyebrow" style={{ fontSize: ".78rem", margin: 0 }}>
-                {locale === "ar" ? "الخطوة" : "Step"} {visibleProgress.findIndex(s => s.key === step) + 1} / {visibleProgress.length}
-              </span>
-              <div className="row" style={{ gap: "4px" }}>
-                {visibleProgress.map((s, i) => (
+            <div className="row" style={{ gap: "10px", alignItems: "center" }} aria-label="Progress" role="status">
+              {visibleProgress.map((s, i) => {
+                const active = i === activeIndex;
+                const done = i < activeIndex;
+                return (
                   <span
                     key={s.key}
+                    className="row"
                     style={{
-                      width: "20px", height: "20px", borderRadius: "50%",
-                      border: `2px solid ${i <= activeIndex ? "var(--ink)" : "var(--rule-strong)"}`,
-                      background: i <= activeIndex ? "var(--ink)" : "transparent",
-                      color: i <= activeIndex ? "#fff" : "var(--muted)",
-                      fontSize: ".7rem", display: "inline-grid", placeItems: "center",
+                      gap: "6px", alignItems: "center",
+                      color: active ? "var(--ink)" : "var(--muted)",
+                      fontWeight: active ? 700 : 400,
+                      fontSize: ".82rem",
                     }}
-                    aria-current={i === activeIndex ? "step" : undefined}
-                  >{i + 1}</span>
-                ))}
-              </div>
+                    aria-current={active ? "step" : undefined}
+                  >
+                    <span
+                      style={{
+                        width: "22px", height: "22px", borderRadius: "50%", flex: "none",
+                        border: `2px solid ${done || active ? "var(--ink)" : "var(--rule-strong)"}`,
+                        background: done ? "var(--ink)" : "transparent",
+                        color: done ? "#fff" : active ? "var(--ink)" : "var(--muted)",
+                        fontSize: ".72rem", display: "inline-grid", placeItems: "center",
+                      }}
+                    >{done ? "✓" : i + 1}</span>
+                    <span className="small">{locale === "ar" ? s.labelAr : s.labelEn}</span>
+                    {i < visibleProgress.length - 1 && <span aria-hidden="true" className="muted" style={{ marginInlineStart: "4px" }}>←</span>}
+                  </span>
+                );
+              })}
             </div>
             <TopControls />
           </div>
+          <p className="small muted" style={{ margin: 0 }} role="note">
+            {locale === "ar"
+              ? `خطوة ${activeIndex + 1} من ${visibleProgress.length} — تقدر في أي وقت تدخل الداشبورد على طول من «تخطّي» تحت.`
+              : `Step ${activeIndex + 1} of ${visibleProgress.length} — you can jump straight to the dashboard anytime with "Skip" below.`}
+          </p>
 
           {error && (
             <div className="notice notice-error" role="alert">
@@ -541,14 +618,14 @@ export default function OnboardingPage() {
               <button type="button" className="btn btn-marker btn-block" onClick={() => setStep(isStudent ? "stage" : "done")}>
                 {locale === "ar" ? "استمر" : "Continue"}
               </button>
-              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skip} disabled={saving}>
-                {locale === "ar" ? "تخطي (حفظ افتراضي)" : "Skip (default save)"}
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
               </button>
             </>
           )}
 
-          {/* STEP 2 — STAGE (student only) */}
-          {step === "stage" && isStudent && (
+          {/* STEP 2 — STAGE (school student only — الجامعي له شاشة بيانات الجامعة لوحده) */}
+          {step === "stage" && isStudent && studentType !== 'university' && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
                 {locale === "ar" ? "إيه مرحلتك الدراسية؟" : "What is your education stage?"}
@@ -585,6 +662,9 @@ export default function OnboardingPage() {
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
             </>
           )}
 
@@ -658,6 +738,9 @@ export default function OnboardingPage() {
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
             </>
           )}
 
@@ -697,6 +780,9 @@ export default function OnboardingPage() {
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
             </>
           )}
 
@@ -736,6 +822,9 @@ export default function OnboardingPage() {
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
             </>
           )}
 
