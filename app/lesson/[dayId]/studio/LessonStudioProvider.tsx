@@ -155,7 +155,7 @@ type LessonStudioContextValue = {
   sendTutorPrompt: (text: string) => void;
   /** بعد ما الـ UnifiedChat يستهلك البرومبت — نفضّي سياق التحديد. */
   clearTutorSelection: () => void;
-  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح تاب التطبيق. */
+  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح خطوة اختبر فهمك. */
   examModeNonce: number;
   requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
