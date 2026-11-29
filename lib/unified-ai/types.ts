@@ -51,6 +51,18 @@ export interface UnifiedAIInput {
    *   بتتبع بعض. `unifiedAI` **مابيولّدش** هوية جديدة من عنده.
    */
   usage?: AiUsageContext;
+
+  /**
+   * ⚡ البث الحقيقي — callback يستقبل كل جزء نصي من الموديل لحظة وصوله.
+   *
+   * ⚠️ **ليه:** بدون streaming الطالب بينتظر 15-30 ثانية في فراغ قبل أول
+   *   حرف. الـ callback اتنادى بالترتيب بأجزاء الدلتا من المزوّد (Groq SSE)
+   *   — بيتمرّر للنداء الأساسي **فقط**، مش الـ fallback chain (الـ fallback
+   *   بيفضل non-streamed عشان بسيطية إعادة المحاولة).
+   *   المسار المسؤول عن العرض (route.ts) بيعمل filter على الأسوار فالمخفي
+   *   مش بيوصله أصلاً.
+   */
+  onDelta?: (delta: string) => void;
 }
 
 export interface UnifiedAIResult {

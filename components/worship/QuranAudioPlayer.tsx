@@ -1,10 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { useQuranAudio } from "@/hooks/useQuranAudio";
 import { useReciters } from "@/hooks/useReciters";
+import { useAudio } from "@/components/audio/AudioProvider";
+import { SURAH_NAMES } from "@/app/dashboard/components/audio-library";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { IconBadge } from "@/components/ui/IconBadge";
 import {
@@ -37,6 +40,7 @@ export function QuranAudioPlayer() {
     state: audioState,
     currentSurahId,
     currentReciterId,
+    currentStyle,
     currentTime,
     duration,
     progress,
@@ -48,33 +52,45 @@ export function QuranAudioPlayer() {
     prevSurah,
     seek,
     setVolume,
+    setStyle,
   } = useQuranAudio();
 
   const { reciters, selectedReciter } = useReciters();
+  // حالة مشغّل المكتبة الصوتية (FloatingAudioPlayer) — بنستخدمها بس عشان
+  // نتزحزح لفوق لما الاتنين شغّالين بدل ما يتغطّوا على بعض (شوف التعليق
+  // في app/layout.tsx). مش بنقرا أي حاجة تانية منه.
+  const { activeTrack: libraryTrack } = useAudio();
   const reduceMotion = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
+  // في صفحات العبادات على الموبايل فيه شريط تنقّل سفلي ثابت (WorshipMobileNav)
+  // — المشغّل بيتزحزح فوقه بدل ما يتغطّوا (بعد الحساب: md يرجّع للأسفل).
+  const pathname = usePathname();
+  const mobileNavOffset = (pathname ?? "").startsWith("/worship");
+  // الإغلاق بـ X = إيقاف + إخفاء. تراك جديد بيرجّع المشغّل لوحده.
+  const [dismissed, setDismissed] = useState(false);
+  const trackKey = currentReciterId
+    ? `${currentReciterId}-${currentSurahId}`
+    : null;
+  useEffect(() => {
+    setDismissed(false);
+  }, [trackKey]);
+
+  const handleClose = () => {
+    // الإغلاق بيفصل الصوت فعلاً: إيقاف + إخفاء — مش إخفاء بس.
+    pause();
+    setDismissed(true);
+  };
 
   // Don't render anything in idle state.
-  if (audioState === "idle" || !currentSurahId || !currentReciterId) {
+  if (audioState === "idle" || dismissed || !currentSurahId || !currentReciterId) {
     return null;
   }
 
   const reciter =
     reciters.find((r) => r.id === currentReciterId) || selectedReciter;
 
-  const getSurahName = (id: number): string => {
-    // We don't have the full surah list here; use a minimal lookup
-    // for display. The full list is fetched in QuranReader/QuranPage.
-    const names: Record<number, string> = {
-      1: "الفاتحة",
-      2: "البقرة",
-      3: "آل عمران",
-      4: "النساء",
-      5: "المائدة",
-      // ... we'll get the rest from the Quran service
-    };
-    return names[id] || `سورة ${id}`;
-  };
+  const getSurahName = (id: number): string =>
+    SURAH_NAMES[id - 1] || `سورة ${id}`;
 
   const formatTime = (seconds: number): string => {
     if (!isFinite(seconds) || seconds < 0) return "00:00";
@@ -87,6 +103,16 @@ export function QuranAudioPlayer() {
   const isLoading = audioState === "loading";
   const isError = audioState === "error";
   const isUnavailable = audioState === "unavailable";
+
+  // سطر الرواية حسب الأداء الحالي — المجود بياخد وصفه الخاص.
+  const rewayaLine =
+    currentStyle === "mujawwad"
+      ? "حفص عن عاصم — مجوّد"
+      : reciter?.rewaya || "";
+  // المجود متاح للقارئ الحالي؟ لو لأ، زرار التبديل بيتقفل مع توضيح.
+  const mujawwadAvailable = Boolean(reciter?.mujawwadServer);
+  const styleDisabled =
+    currentStyle === "murattal" && !mujawwadAvailable;
 
   const handlePlayPause = () => {
     if (isPlaying) {
@@ -113,20 +139,30 @@ export function QuranAudioPlayer() {
         exit={{ y: 100, opacity: 0 }}
         transition={{ type: "spring", stiffness: 300, damping: 30 }}
         className={cn(
-          "fixed inset-x-0 bottom-0 z-40 pb-[env(safe-area-inset-bottom,0px)]",
+          "fixed inset-x-0 z-40 pb-[env(safe-area-inset-bottom,0px)]",
+          // لما فيه تراك من المكتبة الصوتية شغّال (مشغّل عائم تاني في
+          // الأسفل)، نتزحزح لفوق عشان ميتغطّوش على بعض.
+          // وفي صفحات العبادات على الموبايل، فوق شريط التنقّل السفلي.
+          libraryTrack
+            ? mobileNavOffset
+              ? "bottom-[10.25rem] md:bottom-24"
+              : "bottom-24"
+            : mobileNavOffset
+              ? "bottom-[4.5rem] md:bottom-0"
+              : "bottom-0",
           expanded ? "p-4" : "p-2"
         )}
       >
         <GlassCard
           className={cn(
-            "mx-auto w-full max-w-5xl border-[var(--border)] shadow-[0_-8px_30px_rgba(0,0,0,0.4)]",
+            "mx-auto w-full max-w-5xl border-white/[0.06] shadow-[0_-8px_30px_rgba(0,0,0,0.4)]",
             expanded ? "p-4" : "p-2"
           )}
         >
           {/* Error / Unavailable state */}
           {isError && (
             <motion.div
-              className="flex items-center gap-3 text-[var(--warning-ink)]"
+              className="flex items-center gap-3 text-[var(--warning)]"
               initial={{ opacity: 0, y: -8 }}
               animate={{ opacity: 1, y: 0 }}
             >
@@ -152,13 +188,13 @@ export function QuranAudioPlayer() {
                     <IconBadge
                       icon={BookOpen}
                       color="text-[var(--success-ink)]"
-                      bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]"
+                      bg="bg-[var(--success-ink)]/15"
                       size={40}
                     />
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-[var(--text)] truncate">
+                    <p className="text-sm font-medium text-white truncate">
                       {reciter?.arabicName || "القرآن الكريم"}
                     </p>
                     <p className="text-xs text-[var(--text-muted)]">
@@ -166,7 +202,7 @@ export function QuranAudioPlayer() {
                     </p>
                   </div>
 
-                  <div className="flex-shrink-0">
+                  <div className="flex flex-shrink-0 items-center gap-2">
                     {isLoading ? (
                       <Loader2 size={20} className="text-[var(--text-muted)] animate-spin" />
                     ) : isPlaying ? (
@@ -174,6 +210,14 @@ export function QuranAudioPlayer() {
                     ) : (
                       <Play size={20} onClick={handlePlayPause} className="cursor-pointer text-[var(--success-ink)]" />
                     )}
+                    {/* إغلاق سريع من الشريط المصغّر — نفس سلوك الـ X الموسّع. */}
+                    <button
+                      onClick={handleClose}
+                      className="text-[var(--text-muted)] hover:text-white"
+                      aria-label="إغلاق المشغل"
+                    >
+                      <X size={16} />
+                    </button>
                   </div>
                 </div>
               )}
@@ -187,36 +231,79 @@ export function QuranAudioPlayer() {
                       <IconBadge
                         icon={BookOpen}
                         color="text-[var(--success-ink)]"
-                        bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]"
+                        bg="bg-[var(--success-ink)]/15"
                         size={44}
                       />
                       <div className="min-w-0">
-                        <p className="font-bold text-[var(--text)]">
+                        <p className="font-bold text-white">
                           {getSurahName(currentSurahId)}
                         </p>
                         <p className="text-sm text-[var(--text-muted)] truncate">
                           {reciter?.arabicName || "مقصور"}
-                          {reciter?.rewaya && ` • ${reciter.rewaya}`}
+                          {rewayaLine && ` • ${rewayaLine}`}
                         </p>
                       </div>
                     </div>
 
                     <button
                       onClick={() => setExpanded(false)}
-                      className="flex-shrink-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+                      className="flex-shrink-0 text-[var(--text-muted)] hover:text-white"
                       aria-label="طي المشغل"
                     >
                       <ChevronUp size={20} />
                     </button>
                   </div>
 
+                  {/* مبدّل الأداء السريع: مرتل / مجوّد — التبديل بيبدّل الملف
+                      ويبدأ من أول السورة (شوف setStyle في useQuranAudio). */}
+                  <div
+                    className="flex items-center gap-1 mx-auto w-fit rounded-xl bg-white/[0.04] border border-white/[0.08] p-1"
+                    role="radiogroup"
+                    aria-label="أداء التلاوة"
+                  >
+                    {(
+                      [
+                        ["murattal", "مرتل"],
+                        ["mujawwad", "مجوّد"],
+                      ] as Array<["murattal" | "mujawwad", string]>
+                    ).map(([style, label]) => {
+                      const active = currentStyle === style;
+                      const disabled =
+                        style === "mujawwad" && styleDisabled;
+                      return (
+                        <button
+                          key={style}
+                          role="radio"
+                          aria-checked={active}
+                          disabled={disabled}
+                          title={
+                            disabled
+                              ? "المجوّد مش متاح للقارئ ده"
+                              : undefined
+                          }
+                          onClick={() => setStyle(style)}
+                          className={cn(
+                            "rounded-lg px-4 py-1 text-xs font-medium transition-colors",
+                            active
+                              ? "bg-[var(--success)]/20 text-[var(--success-ink)]"
+                              : "text-[var(--text-muted)] hover:text-white",
+                            disabled &&
+                              "opacity-40 cursor-not-allowed hover:text-[var(--text-muted)]"
+                          )}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {/* Progress bar */}
                   <div
-                    className="relative h-1.5 cursor-pointer rounded-full bg-[color-mix(in_srgb,var(--text)_6%,transparent)] overflow-hidden"
+                    className="relative h-1.5 cursor-pointer rounded-full bg-white/[0.06] overflow-hidden"
                     onClick={handleSeek}
                   >
                     <div
-                      className="absolute inset-0 h-full bg-[color-mix(in_srgb,var(--text)_4%,transparent)] rounded-full"
+                      className="absolute inset-0 h-full bg-white/[0.04] rounded-full"
                       style={{ width: `${progress * 100}%` }}
                     >
                       <motion.div
@@ -241,7 +328,7 @@ export function QuranAudioPlayer() {
                           if (volume < 0.01) setVolume(0.5);
                           else setVolume(0);
                         }}
-                        className="p-2 text-[var(--text-muted)] hover:text-[var(--text)]"
+                        className="p-2 text-[var(--text-muted)] hover:text-white"
                         aria-label={volume < 0.01 ? "تشغيل الصوت" : "كتم الصوت"}
                       >
                         {volume < 0.01 ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -264,7 +351,7 @@ export function QuranAudioPlayer() {
                         onClick={prevSurah}
                         disabled={currentSurahId <= 1}
                         className={cn(
-                          "p-2 text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-30"
+                          "p-2 text-[var(--text-muted)] hover:text-white disabled:opacity-30"
                         )}
                         aria-label="السورة السابقة"
                       >
@@ -279,8 +366,8 @@ export function QuranAudioPlayer() {
                           className={cn(
                             "flex h-10 w-10 items-center justify-center rounded-full transition-colors",
                             isPlaying
-                              ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success-ink)]"
-                              : "bg-[var(--success)] text-[var(--on-accent)] hover:bg-[var(--interactive)]"
+                              ? "bg-[var(--success)]/15 text-[var(--success-ink)]"
+                              : "bg-[var(--success)] text-white hover:bg-[#0EA56F]"
                           )}
                           aria-label={isPlaying ? "إيقاف" : "تشغيل"}
                         >
@@ -292,9 +379,9 @@ export function QuranAudioPlayer() {
                         onClick={nextSurah}
                         disabled={currentSurahId >= 114}
                         className={cn(
-                          "p-2 text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-30"
+                          "p-2 text-[var(--text-muted)] hover:text-white disabled:opacity-30"
                         )}
-                        aria-label="السورة التاليةة"
+                        aria-label="السورة التالية"
                       >
                         <SkipForward size={20} />
                       </button>
@@ -302,8 +389,8 @@ export function QuranAudioPlayer() {
 
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => pause()}
-                        className="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+                        onClick={handleClose}
+                        className="text-xs text-[var(--text-muted)] hover:text-white"
                         aria-label="إغلاق المشغل"
                       >
                         <X size={16} />

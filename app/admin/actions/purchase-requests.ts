@@ -44,7 +44,10 @@ async function loadRequest(requestId: string) {
   } | null;
 }
 
-/** تحديث ذرّي: ينجح مرة واحدة فقط من حالة payment_submitted. */
+/** تحديث ذرّي: ينجح مرة واحدة فقط من حالة نشطة (بانتظار الدفع أو دفع مؤكد) —
+ *  الأدمن يقدر يقبّل/يرفض قبل ما المستخدم يؤكد الدفع لو الدفع حصل يدويًا. */
+const ACTIVE_STATUSES = ["payment_submitted", "awaiting_payment"] as const;
+
 async function transitionStatus(
   requestId: string,
   to: "approved" | "rejected",
@@ -56,7 +59,7 @@ async function transitionStatus(
     .from("purchase_requests")
     .update({ status: to, reviewed_by: reviewedBy, reviewed_at: new Date().toISOString(), admin_note: adminNote })
     .eq("id", requestId)
-    .eq("status", "payment_submitted")
+    .in("status", [...ACTIVE_STATUSES])
     .select("id")
     .maybeSingle();
   return !error && !!data;
@@ -81,8 +84,8 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
   if (!request) {
     return { ok: false, message: "الطلب غير موجود.", error: "not_found" };
   }
-  if (request.status !== "payment_submitted") {
-    return { ok: false, message: "لا يمكن الموافقة قبل تأكيد المستخدم للدفع.", error: "status_invalid" };
+  if (!(ACTIVE_STATUSES as readonly string[]).includes(request.status)) {
+    return { ok: false, message: "الطلب اتراجع أو اتلغى بالفعل — حدّث القائمة.", error: "status_invalid" };
   }
 
   let resultMessage = "";
@@ -92,10 +95,14 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     if (!Number.isInteger(credits) || credits <= 0) {
       return { ok: false, message: "بيانات الكريدت في الطلب غير صالحة.", error: "invalid_credits" };
     }
+    // ⚠️ تمرير تاريخ انتهاء صريح (90 يومًا) — مينفعش نعتمد على default الدالة:
+    // نسخ قديمة من grant_credits في القاعدة بتحقن p_expires_at كما هو
+    // فبتيكسر قيد NOT NULL على credit_grants.expires_at (خطأ موثق 25ط).
+    const defaultExpiry = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
     const { error: grantError } = await db.rpc("grant_credits", {
       p_user_id: request.user_id,
       p_amount: credits,
-      p_expires_at: null, // default: 90 يومًا
+      p_expires_at: defaultExpiry,
       p_source: "bonus",
       p_notes: `شراء كريدت — طلب ${request.id.slice(0, 8)}`,
     });
@@ -224,8 +231,8 @@ export async function rejectPurchaseRequest(requestId: string, adminNote?: strin
   if (!request) {
     return { ok: false, message: "الطلب غير موجود.", error: "not_found" };
   }
-  if (request.status !== "payment_submitted") {
-    return { ok: false, message: "لا يمكن الرفض إلا بعد تأكيد المستخدم للدفع.", error: "status_invalid" };
+  if (!(ACTIVE_STATUSES as readonly string[]).includes(request.status)) {
+    return { ok: false, message: "الطلب اتراجع أو اتلغى بالفعل — حدّث القائمة.", error: "status_invalid" };
   }
 
   const transitioned = await transitionStatus(requestId, "rejected", adminUserId, note || null);

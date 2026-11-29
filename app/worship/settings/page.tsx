@@ -11,6 +11,11 @@ import {
 } from "@/components/worship/WorshipChrome";
 import { ReciterSelector } from "@/components/worship/ReciterSelector";
 import { CALCULATION_METHODS, MADHABS } from "@/lib/islamic/prayer-times";
+import {
+  QURAN_WORD_UNIT_OPTIONS,
+  defaultAmountForUnit,
+  type QuranWordUnit,
+} from "@/lib/islamic/worship-progress";
 import type { IslamicSettings } from "@/lib/islamic/worship-progress";
 import {
   ArrowLeft,
@@ -42,10 +47,19 @@ export default function WorshipSettingsPage() {
   );
 }
 
+type LocationRequestState =
+  | { kind: "idle" }
+  | { kind: "locating" }
+  | { kind: "success"; latitude: number; longitude: number }
+  | { kind: "denied" }
+  | { kind: "unsupported" };
+
 function SettingsHome() {
   const shared = useSharedWorshipData();
   const settings = shared?.settings;
   const update = shared?.updateSettingsLocal;
+  // حالة زرار «استخدم موقعي» — رسائل لطيفة بدل صمت عند الرفض.
+  const [locationRequest, setLocationRequest] = useState<LocationRequestState>({ kind: "idle" });
 
   if (!shared || !settings || !update) {
     return (
@@ -61,13 +75,71 @@ function SettingsHome() {
     value: IslamicSettings[K],
   ) => update({ [key]: value } as Partial<IslamicSettings>);
 
+  /** تبديل وحدة الورد — الآيات على الهدف الموجود، والباقي بكميته الافتراضية. */
+  const handleWordUnitChange = (unit: QuranWordUnit) => {
+    update({
+      quranWordUnit: unit,
+      quranWordAmount:
+        unit === "ayat" ? settings.quranDailyTarget : defaultAmountForUnit(unit),
+    });
+  };
+
+  /** السلايدر (آيات) — لو وحدة الورد هي «آيات» نزامن كمية الورد معه. */
+  const handleDailyTargetChange = (value: number) => {
+    update(
+      settings.quranWordUnit === "ayat"
+        ? { quranDailyTarget: value, quranWordAmount: value }
+        : { quranDailyTarget: value },
+    );
+  };
+
+  /** سقف الكمية المعقول لكل وحدة (والسيرفر بيحط سقف ٢٤۰ إجمالاً في db/122). */
+  const WORD_AMOUNT_MAX: Record<QuranWordUnit, number> = {
+    ayat: 100,
+    pages: 240,
+    quarters: 240,
+    ahzab: 60,
+    ajzaa: 30,
+  };
+
+  // تحديد الموقع تلقائيًا بموافقة المستخدم — الرفض يرجّع الوضع اليدوي بدون إيقاف الصفحة:
+  // بنفضّل آخر موقع محفوظ (أو القاهرة افتراضيًا) ونوضح ده للمستخدم برسالة لطيفة.
+  const requestCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      shared.updateSettingsLocal({ locationMode: "manual" });
+      setLocationRequest({ kind: "unsupported" });
+      return;
+    }
+    setLocationRequest({ kind: "locating" });
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+        const nextLocation = {
+          ...settings.location,
+          city: "",
+          country: "",
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+          timezone,
+        };
+        update({ location: nextLocation, latitude: nextLocation.latitude, longitude: nextLocation.longitude, timezone, locationMode: "automatic" });
+        setLocationRequest({ kind: "success", latitude: nextLocation.latitude, longitude: nextLocation.longitude });
+      },
+      () => {
+        shared.updateSettingsLocal({ locationMode: "manual" });
+        setLocationRequest({ kind: "denied" });
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
+    );
+  };
+
   return (
     <>
       {/* Header */}
       <Reveal index={0}>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text)]">إعدادات العبادات</h1>
+            <h1 className="text-2xl font-bold text-white">إعدادات العبادات</h1>
             <p className="mt-1 text-[var(--text-muted)]">
               تخصيص مواقيت الصلاة والأذكار والقرآن
               {shared.profile && !shared.profile.isAnonymous
@@ -91,8 +163,8 @@ function SettingsHome() {
           <GlassCard className="space-y-6 p-6">
             <SectionHeader
               icon={MapPin}
-              color="text-[var(--warning-ink)]"
-              bg="bg-[color-mix(in_srgb,var(--warning)_15%,transparent)]"
+              color="text-[var(--warning)]"
+              bg="bg-[var(--warning)]/15"
               title="الموقع"
               description="تحديد الموقع لحساب مواقيت الصلاة الدقيقة"
             />
@@ -151,6 +223,36 @@ function SettingsHome() {
                   className={inputClass}
                 />
               </Field>
+
+              <button
+                type="button"
+                onClick={requestCurrentLocation}
+                disabled={locationRequest.kind === "locating"}
+                className="rounded-xl border border-[var(--success)]/30 px-4 py-2 text-sm text-[var(--success-ink)] hover:bg-[var(--success)]/10 disabled:opacity-60"
+              >
+                {locationRequest.kind === "locating"
+                  ? "جاري تحديد موقعك…"
+                  : "استخدام موقعي الحالي بموافقتي"}
+              </button>
+              <p className="text-xs text-[var(--text-muted)]">يمكنك رفض إذن الموقع والاستمرار بإدخال المدينة والإحداثيات يدويًا.</p>
+              {/* رسالة حالة الموقع — نجاح بالإحداثيات، رفض يرجّع لآخر موقع محفوظ بهدوء. */}
+              <p aria-live="polite" className="text-xs">
+                {locationRequest.kind === "success" && (
+                  <span className="text-[var(--success-ink)]">
+                    ✅ تم تحديث موقعك: {locationRequest.latitude.toFixed(4)}, {locationRequest.longitude.toFixed(4)} — المنطقة الزمنية اتظبطت تلقائيًا.
+                  </span>
+                )}
+                {locationRequest.kind === "denied" && (
+                  <span className="text-[var(--warning)]">
+                    تم رفض إذن الموقع — بنكمل بآخر موقع محفوظ (أو القاهرة افتراضيًا). تقدر تجرب تاني أو تعدّل الإحداثيات يدويًا فوق.
+                  </span>
+                )}
+                {locationRequest.kind === "unsupported" && (
+                  <span className="text-[var(--warning)]">
+                    المتصفح مش بيدعم تحديد الموقع — عدّل الإحداثيات يدويًا.
+                  </span>
+                )}
+              </p>
             </div>
           </GlassCard>
         </Reveal>
@@ -160,7 +262,7 @@ function SettingsHome() {
             <SectionHeader
               icon={LayersIcon}
               color="text-[var(--success)]"
-              bg="bg-[color-mix(in_srgb,var(--success)_15%,transparent)]"
+              bg="bg-[var(--success)]/15"
               title="طريقة الحساب والمذهب"
               description="اختيار طريقة حساب مواقيت الصلاة والمذهب الفقهي"
             />
@@ -206,7 +308,7 @@ function SettingsHome() {
             <SectionHeader
               icon={Bell}
               color="text-[var(--success-ink)]"
-              bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]"
+              bg="bg-[var(--success-ink)]/15"
               title="الإشعارات والتنبيهات"
               description="إدارة تنبيهات الصلاة والأذان"
             />
@@ -255,7 +357,7 @@ function SettingsHome() {
           <SectionHeader
             icon={BookOpen}
             color="text-[var(--success-ink)]"
-            bg="bg-[color-mix(in_srgb,var(--success-ink)_15%,transparent)]"
+            bg="bg-[var(--success-ink)]/15"
             title="إعدادات القراءة"
             description="تخصيص الورد اليومي وتتبع التقدم"
           />
@@ -268,11 +370,56 @@ function SettingsHome() {
                 step={5}
                 value={settings.quranDailyTarget}
                 onChange={(e) =>
-                  handleChange("quranDailyTarget", parseInt(e.target.value))
+                  handleDailyTargetChange(parseInt(e.target.value))
                 }
-                className="h-2 w-full appearance-none rounded-full bg-[color-mix(in_srgb,var(--text)_6%,transparent)] accent-[var(--success-ink)]"
+                className="h-2 w-full appearance-none rounded-full bg-white/[0.06] accent-[var(--success-ink)]"
               />
             </Field>
+
+            <Field label="وحدة ورد القرآن اليومي">
+              <select
+                value={settings.quranWordUnit}
+                onChange={(e) => handleWordUnitChange(e.target.value as QuranWordUnit)}
+                className={selectClass}
+              >
+                {QURAN_WORD_UNIT_OPTIONS.map((unit) => (
+                  <option key={unit.id} value={unit.id} className="bg-[var(--surface-1)]">
+                    {unit.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {settings.quranWordUnit !== "ayat" ? (
+              <Field
+                label={`كمية الورد (${QURAN_WORD_UNIT_OPTIONS.find((u) => u.id === settings.quranWordUnit)?.label ?? ""})`}
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={WORD_AMOUNT_MAX[settings.quranWordUnit]}
+                  value={settings.quranWordAmount}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value);
+                    if (Number.isInteger(parsed) && parsed >= 1) {
+                      handleChange(
+                        "quranWordAmount",
+                        Math.min(parsed, WORD_AMOUNT_MAX[settings.quranWordUnit]),
+                      );
+                    }
+                  }}
+                  className={inputClass}
+                  dir="ltr"
+                />
+                <p className="mt-2 text-xs text-[var(--text-muted)]">
+                  جزء ≈ ٢٠ صفحة • الحزب ≈ ١٠ • الربع ≈ ٢٫٥ — القارئ بيعرض تقدمك بالوحدة دي.
+                </p>
+              </Field>
+            ) : (
+              <p className="text-xs text-[var(--text-muted)]">
+                وحدة «آيات» بتستخدم هدف القراءة اليومي فوق — عدّاد الآيات ومكافأة الورد بتفضل زي ما هي.
+              </p>
+            )}
           </div>
         </GlassCard>
       </Reveal>
@@ -283,7 +430,7 @@ function SettingsHome() {
           <SectionHeader
             icon={Headphones}
             color="text-[var(--success)]"
-            bg="bg-[color-mix(in_srgb,var(--success)_15%,transparent)]"
+            bg="bg-[var(--success)]/15"
             title="إعدادات الصوت"
             description="اختيار القارئ المفضل لتلاوة القرآن"
           />
@@ -304,14 +451,14 @@ function SettingsHome() {
                 },
               );
             }}
-            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--border)] px-4 py-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_4%,transparent)] hover:text-[var(--text)]"
+            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] px-4 py-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-white/[0.04] hover:text-[var(--text)]"
           >
             <RotateCcw size={16} aria-hidden />
             إعادة تعيين
           </button>
           <Link
             href="/worship"
-            className="flex flex-1 items-center justify-center rounded-2xl bg-[var(--success)] px-4 py-3 text-sm font-bold text-[var(--on-accent)] transition-colors hover:bg-[var(--success-hover)]"
+            className="flex flex-1 items-center justify-center rounded-2xl bg-[var(--success)] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)]"
           >
             العودة لعباداتي
           </Link>
@@ -326,9 +473,9 @@ function SettingsHome() {
 /* -------------------------------------------------------------------------- */
 
 const inputClass =
-  "w-full h-11 px-4 rounded-2xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)] border border-[var(--border)] text-[var(--text)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[color-mix(in_srgb,var(--success)_50%,transparent)] focus:bg-[color-mix(in_srgb,var(--text)_6%,transparent)]";
+  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06]";
 const selectClass =
-  "w-full h-11 px-4 rounded-2xl bg-[color-mix(in_srgb,var(--text)_4%,transparent)] border border-[var(--border)] text-[var(--text)] focus:outline-none focus:border-[color-mix(in_srgb,var(--success)_50%,transparent)] focus:bg-[color-mix(in_srgb,var(--text)_6%,transparent)] appearance-none";
+  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06] appearance-none";
 
 function Field({
   label,
@@ -364,7 +511,7 @@ function SectionHeader({
     <div className="flex items-center gap-3">
       <IconBadge icon={Icon} color={color} bg={bg} size={40} />
       <div>
-        <h3 className="text-lg font-bold text-[var(--text)]">{title}</h3>
+        <h3 className="text-lg font-bold text-white">{title}</h3>
         <p className="text-sm text-[var(--text-muted)]">{description}</p>
       </div>
     </div>
@@ -373,26 +520,41 @@ function SectionHeader({
 
 const PERMISSION_LABELS: Record<
   NotificationPermissionState,
-  { label: string; description: string; action: string | null }
+  {
+    label: string;
+    description: string;
+    action: string | null;
+    /** خطوات فتح الإشعارات من إعدادات المتصفح — بتظهر بطلب في حالة denied. */
+    help?: string[];
+  }
 > = {
   granted: {
-    label: "إشعارات المتصفح مفعّلة ✅",
-    description: "هتوصلك تنبيهات الصلاة والأذان والأذكار وورد القرآن.",
+    label: "الإشعارات على جهازك مفعّلة ✅",
+    description:
+      "تنبيهات الصلاة والأذان والأذكار بتوصلك على جهازك — وبتوصل جوه المنصة كمان.",
     action: null,
   },
   default: {
-    label: "إشعارات المتصفح",
-    description: "اسمح بالإشعارات عشان توصلك تنبيهات مواقيت الصلاة والأذان والأذكار.",
-    action: "تفعيل الإشعارات",
+    label: "إشعارات الجهاز",
+    description:
+      "اضغط التفعيل ووافق على إشعار المتصفح — وإشعارات المنصة جوه التطبيق شغّالة في الحالتين.",
+    action: "فعّل إشعارات الجهاز",
   },
   denied: {
-    label: "الإشعارات متوقفة من المتصفح ❌",
-    description: "اسمح بالإشعارات لهذا الموقع من إعدادات المتصفح عشان التذكيرات تشتغل.",
+    label: "الإشعارات على الجهاز مقفولة من المتصفح 🔕",
+    description:
+      "تقدر تفتحها من إعدادات الموقع في المتصفح. إشعارات المنصة جوه التطبيق شغّالة عادي.",
     action: null,
+    help: [
+      "Chrome / Edge: أيقونة القفل 🔒 جنب العنوان → إشعارات → اسمح، أو من الإعدادات → الخصوصية → إعدادات المواقع → الإشعارات.",
+      "Safari (آيفون/ماك): إعدادات (Safari) → المواقع → الإشعارات → اختار الموقع → اسمح.",
+      "Firefox: أيقونة القفل 🔒 جنب العنوان → امسح حظر الإشعارات وحمّل الصفحة من جديد.",
+    ],
   },
   unsupported: {
-    label: "المتصفح مش بيدعم الإشعارات",
-    description: "جرّب متصفح تاني (زي Chrome) عشان تفعّل تنبيهات العبادات.",
+    label: "المتصفح مش بيدعم إشعارات الجهاز",
+    description:
+      "جرّب متصفح تاني (زي Chrome) لو حابب تنبيهات على الجهاز — وإشعارات المنصة جوه التطبيق شغّالة عادي.",
     action: null,
   },
 };
@@ -400,6 +562,7 @@ const PERMISSION_LABELS: Record<
 function NotificationPermissionRow() {
   const [permission, setPermission] = useState<NotificationPermissionState>("default");
   const [requesting, setRequesting] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
     const id = window.setTimeout(
@@ -412,27 +575,50 @@ function NotificationPermissionRow() {
   const state = PERMISSION_LABELS[permission];
 
   return (
-    <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4">
-      <div className="flex flex-1 items-center gap-3">
-        <BellRing size={20} className="flex-shrink-0 text-[var(--success)]" aria-hidden />
-        <div className="flex-1">
-          <p className="font-medium text-[var(--text)]">{state.label}</p>
-          <p className="mt-0.5 text-sm text-[var(--text-muted)]">{state.description}</p>
+    <div className="rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-1 items-center gap-3">
+          <BellRing size={20} className="flex-shrink-0 text-[var(--success)]" aria-hidden />
+          <div className="flex-1">
+            <p className="font-medium text-white">{state.label}</p>
+            <p className="mt-0.5 text-sm text-[var(--text-muted)]">{state.description}</p>
+          </div>
         </div>
+        {state.action && (
+          <button
+            type="button"
+            disabled={requesting}
+            onClick={async () => {
+              setRequesting(true);
+              setPermission(await requestNotificationPermission());
+              setRequesting(false);
+            }}
+            className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
+          >
+            {requesting ? "جاري التفعيل…" : state.action}
+          </button>
+        )}
       </div>
-      {state.action && (
-        <button
-          type="button"
-          disabled={requesting}
-          onClick={async () => {
-            setRequesting(true);
-            setPermission(await requestNotificationPermission());
-            setRequesting(false);
-          }}
-          className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-[var(--on-accent)] transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
-        >
-          {requesting ? "جاري التفعيل…" : state.action}
-        </button>
+
+      {/* حالة المنع: المتصفح هو اللي قفل الإشعارات — نعرض خطوات فتحها بدل زرار ميت. */}
+      {state.help && (
+        <div className="mt-3 border-t border-white/[0.06] pt-3">
+          <button
+            type="button"
+            onClick={() => setShowHelp((v) => !v)}
+            aria-expanded={showHelp}
+            className="text-sm font-medium text-[var(--success-ink)] transition-colors hover:text-[var(--success)]"
+          >
+            {showHelp ? "إخفاء الخطوات" : "إزاي أفتح الإشعارات من المتصفح؟"}
+          </button>
+          {showHelp && (
+            <ul className="mt-2 list-inside list-disc space-y-1.5 text-sm text-[var(--text-muted)]">
+              {state.help.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );
@@ -450,9 +636,9 @@ function SettingToggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4">
+    <div className="flex items-center justify-between rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
       <div className="flex-1">
-        <p className="font-medium text-[var(--text)]">{label}</p>
+        <p className="font-medium text-white">{label}</p>
         <p className="mt-0.5 text-sm text-[var(--text-muted)]">{description}</p>
       </div>
       <button
@@ -463,7 +649,7 @@ function SettingToggle({
         aria-label={label}
         className={
           "relative h-6 w-11 flex-shrink-0 rounded-full transition-colors " +
-          (checked ? "bg-[var(--success)]" : "bg-[color-mix(in_srgb,var(--text)_10%,transparent)]")
+          (checked ? "bg-[var(--success)]" : "bg-white/[0.1]")
         }
       >
         <span

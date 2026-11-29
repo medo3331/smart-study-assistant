@@ -86,7 +86,10 @@ async function transcribeWithGroq(blob: Blob, fileName: string): Promise<Lecture
   const form = new FormData();
   form.append("file", blob, fileName);
   form.append("model", GROQ_STT_MODEL);
-  form.append("language", "ar");
+  // ⚠️ ممنوع نفرض `language: "ar"`: محاضرات الجامعة عربي مشروح بمصطلحات
+  //    إنجليزي، وفرض العربي بيخلي whisper يهرغل المصطلح الإنجليزي في
+  //    هرجلة عربية مش مفهومة. من غير البارامتر الموديل بيكتشف اللغة بنفسه
+  //    وبيكتب المصطلح الإنجليزي بالإنجليزي زي ما اتقال.
   form.append("response_format", "verbose_json");
   form.append("timestamp_granularities[]", "word");
   form.append("timestamp_granularities[]", "segment");
@@ -105,6 +108,9 @@ async function transcribeWithGroq(blob: Blob, fileName: string): Promise<Lecture
 async function transcribeWithDeepgram(blob: Blob, mimeType: string): Promise<LectureTranscript> {
   const key = process.env.DEEPGRAM_API_KEY?.trim();
   if (!key) throw new TranscriptionError("SERVICE_NOT_CONFIGURED", "no key", 503);
+  // ⚠️ Deepgram nova-2 من غير `language` بيفترض إنجليزي، ومفيش وضع
+  //    multi بيدعم العربي. فبنسيبه `ar` — وده سبب إنه fallback بعيد:
+  //    محاضرة عربي فيها مصطلحات إنجليزي هتتفرّغ عنده أحسن من اللي قبله.
   const url = "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&language=ar";
   let res: Response;
   try { res = await fetch(url, { method: "POST", headers: { Authorization: `Token ${key}`, "Content-Type": mimeType || "audio/*" }, body: blob, signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
@@ -133,7 +139,7 @@ async function transcribeWithAssemblyAI(blob: Blob): Promise<LectureTranscript> 
   if (!uploadUrl) throw new TranscriptionError("PROVIDER_BAD_RESPONSE", "no upload_url", 502);
   // 2. create transcript
   let createRes: Response;
-  try { createRes = await fetch("https://api.assemblyai.com/v2/transcript", { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" }, body: JSON.stringify({ audio_url: uploadUrl, language_code: "ar" }), signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
+  try { createRes = await fetch("https://api.assemblyai.com/v2/transcript", { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" }, body: JSON.stringify({ audio_url: uploadUrl, language_detection: true }), signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
   catch (e) { throw new TranscriptionError("NETWORK_ERROR", "aai create network", 502); }
   const createRaw = await createRes.text();
   if (!createRes.ok) throw new TranscriptionError("PROVIDER_ERROR", createRaw.slice(0, 200), 502);
@@ -182,18 +188,24 @@ async function transcribeWithElevenLabs(blob: Blob, fileName: string): Promise<L
 
 /* ??????????????? Orchestration ??????????????? */
 async function transcribeBlob(blob: Blob, fileName: string, mimeType: string): Promise<LectureTranscript> {
+  /* ═══ ترتيب المزوّدين مقصود ═══
+   * محاضرات الجامعة عندنا عربي مشروح بمصطلحات إنجليزي (code-switching).
+   * ElevenLabs scribe_v2 أقواهم في الوضع ده: بيكتشف اللغة لوحده وكتابته
+   * للمصطلح الإنجليزي جوّه كلام عربي أنضف من الكل. بعده Groq (whisper
+   * large-v3-turbo — بيكتشف اللغة لوحده بعد إلغاء فرض العربي)، بعدين
+   * AssemblyAI، وDeepgram آخر واحد (عربي بس). */
   const providers: Array<{ name: string; run: () => Promise<LectureTranscript> }> = [];
+  if (process.env.ELEVENLABS_API_KEY) {
+    providers.push({ name: "elevenlabs", run: () => transcribeWithElevenLabs(blob, fileName) });
+  }
   if (blob.size <= GROQ_MAX_BYTES && process.env.GROQ_API_KEY) {
     providers.push({ name: "groq", run: () => transcribeWithGroq(blob, fileName) });
-  }
-  if (process.env.DEEPGRAM_API_KEY) {
-    providers.push({ name: "deepgram", run: () => transcribeWithDeepgram(blob, mimeType) });
   }
   if (process.env.ASSEMBLYAI_API_KEY) {
     providers.push({ name: "assemblyai", run: () => transcribeWithAssemblyAI(blob) });
   }
-  if (process.env.ELEVENLABS_API_KEY) {
-    providers.push({ name: "elevenlabs", run: () => transcribeWithElevenLabs(blob, fileName) });
+  if (process.env.DEEPGRAM_API_KEY) {
+    providers.push({ name: "deepgram", run: () => transcribeWithDeepgram(blob, mimeType) });
   }
   if (providers.length === 0) {
     throw new TranscriptionError("SERVICE_NOT_CONFIGURED", "���� ����� ��������� ��� ����� ������. ���� ��� ���� ������.", 503);

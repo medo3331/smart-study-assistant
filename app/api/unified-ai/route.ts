@@ -29,6 +29,7 @@
 export const maxDuration = 60;
 
 import { NextResponse } from "next/server";
+import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
@@ -70,14 +71,11 @@ import {
 import type { AiTaskType } from "@/lib/ai/types";
 import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
 import {
-  buildExamAnswer,
-  buildExamHref,
   containsExamSignal,
   detectExamRequestFromHistory,
   EXAM_REQUEST_PROMPT_RULES,
   type ChatTurn,
 } from "@/lib/exam-request";
-import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { todayISO } from "@/lib/exam-plans";
 import {
   formatStudentSnippets,
@@ -92,9 +90,20 @@ import {
   rememberSessionContext,
   type MagiclyContextInput,
 } from "@/lib/magicly-ai";
-import { selectPersona } from "@/lib/magic/persona-router";
+import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
+import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildPersonaIdentityPrompt } from "@/lib/magic/personas";
+import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { loadPersonaSession, savePersonaSession } from "@/lib/magic/persona-session";
+import {
+  AGENT_ACTION_INSTRUCTIONS,
+  EXAM_ACTION_DIRECTIVE,
+  extractAgentActions,
+} from "@/lib/agent/actions";
+import { runAgentActions, type AgentArtifact, type AgentTasksPort } from "@/lib/agent/action-runner";
+import { createStreamFenceFilter } from "@/lib/agent/fence-filter";
+import { fetchGoals, insertGoal } from "@/lib/pages-data";
+import { awardCoins } from "@/lib/shop/shop-data";
 
 // 🎨 أساليب الشرح — chips الواجهة تحقن تعليمات تعليمية في الـ system
 // (المفتاح هنا تعليم تعليمي مش نص حر — منع الحقن بأي شيء حر من الكلاينت).
@@ -158,6 +167,82 @@ function clampTask(input: unknown): AiTaskType | undefined {
 }
 
 /**
+ * 📋 منفذ مهام Magic Agent — ضد planner_goals (RLS يحمي: insert/select
+ * بعميل الطالب نفسه). المستخدم في lib/pages-data (نفس دوال صفحة المخطط).
+ */
+function makeAgentTasksPort(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+): AgentTasksPort {
+  return {
+    async addTask({ title, dueDate, priority }) {
+      const res = await insertGoal(supabase, userId, {
+        title,
+        dueDate: dueDate ?? null,
+        priority: priority === 2 ? 2 : 1,
+      });
+      if (res.data) return { ok: true, id: res.data.id };
+      return { ok: false, error: res.error?.message };
+    },
+    async listTasks() {
+      const res = await fetchGoals(supabase, userId);
+      if (!res.data) return [];
+      // المهمّة الأول، ثم الأقرب استحقاقًا — والمهام المنتهية تسقط لآخر القائمة.
+      return res.data
+        .filter((g) => !g.isDone)
+        .sort((a, b) => (b.priority - a.priority) || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"))
+        .slice(0, 8)
+        .map((g) => ({ id: g.id, title: g.title, dueDate: g.dueDate, priority: g.priority }));
+    },
+    async completeTask({ taskId, title }) {
+      // ١) نجيب المهمة — بالمعرّف أو بأول تطابق عنوان بين المفتوحة.
+      let goal: { id: string; title: string } | null = null;
+      if (taskId) {
+        const { data } = await supabase
+          .from("planner_goals")
+          .select("id, title, is_done")
+          .eq("user_id", userId)
+          .eq("id", taskId)
+          .maybeSingle();
+        if (!data) return { ok: false, error: "مالقتش المهمة دي في مخططك." };
+        if (data.is_done) return { ok: false, title: data.title, error: "المهمة دي منجزة خلاص ✅" };
+        goal = { id: data.id, title: data.title };
+      } else if (title) {
+        const res = await fetchGoals(supabase, userId);
+        const match = (res.data ?? []).find((g) => !g.isDone && g.title.trim() === title.trim())
+          ?? (res.data ?? []).find((g) => !g.isDone && g.title.includes(title.trim()));
+        if (!match) {
+          const anyDone = (res.data ?? []).some((g) => g.isDone && g.title.includes(title.trim()));
+          return {
+            ok: false,
+            error: anyDone ? "المهمة دي منجزة خلاص ✅" : "مالقتش مهمة مفتوحة بالعنوان ده — اعرض المهام الأول بأداة list_tasks.",
+          };
+        }
+        goal = { id: match.id, title: match.title };
+      } else {
+        return { ok: false, error: "لازم معرّف المهمة أو عنوانها." };
+      }
+
+      // ٢) إنهاء + مكافأة goal_done (نفس مسار صفحة المخطط — ١٠ كوين بحد يومي).
+      const { error: updateError } = await supabase
+        .from("planner_goals")
+        .update({ is_done: true, done_at: new Date().toISOString() })
+        .eq("id", goal.id)
+        .eq("user_id", userId);
+      if (updateError) return { ok: false, title: goal.title, error: updateError.message };
+      const award = await awardCoins(supabase, "goal_done", goal.id);
+      return {
+        ok: true,
+        title: goal.title,
+        coins: award.data?.awarded ?? 0,
+        balance: award.data?.balance,
+        capped: award.data?.capped ?? false,
+      };
+    },
+  };
+}
+
+/**
  * تاريخ المحادثة (آخر ١٢ رسالة) — لازم للكشف **stateful** لطلب الامتحان.
  *
  * ⚠️ **ليه من الداتابيز**: UnifiedChat بيبعت آخر رسالة بس في الـrequest،
@@ -185,60 +270,6 @@ async function loadConversationTurns(
     return rows.reverse().map((row) => ({ role: row.role, content: row.content }));
   } catch {
     return [];
-  }
-}
-
-/**
- * حفظ دور المحادثة — best-effort (فشلها ما بيحرمش الطالب من الرد).
- *
- * ⚠️ **ليه مهمة في المسار السريع (طلب امتحان)**: لو ما حفظناش الدور،
- *    الرسالة «عايز امتحان» بتضيع من السجل ⇒ الردود الجاية («5»، «عربي»)
- *    متبقاش ليها سياق ⇒ المساعد بيرجع يسأل تاني ⇒ **حلقة مفرغة**.
- */
-async function saveTurn(params: {
-  supabase: Awaited<ReturnType<typeof createClient>>;
-  userId: string;
-  conversationId: string;
-  userMessage: string;
-  answer: string;
-}): Promise<string> {
-  const { supabase, userId, conversationId, userMessage, answer } = params;
-  if (!answer) return "";
-  try {
-    let savedId = conversationId;
-    if (savedId) {
-      const { data: owned } = await supabase
-        .from("chat_conversations")
-        .select("id")
-        .eq("id", savedId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      // محادثة حد تاني ما تُستخدمش أبدًا (تلويث تاريخ + فقدان contexto).
-      if (!owned) savedId = "";
-    }
-    if (!savedId) {
-      const { data: conversation } = await supabase
-        .from("chat_conversations")
-        .insert({ user_id: userId, title: userMessage.slice(0, 80) || "محادثة جديدة" })
-        .select("id")
-        .single();
-      savedId = conversation?.id ?? "";
-    }
-    if (savedId) {
-      await supabase.from("chat_messages").insert([
-        { conversation_id: savedId, user_id: userId, role: "user", content: userMessage },
-        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer },
-      ]);
-      await supabase
-        .from("chat_conversations")
-        .update({ updated_at: new Date().toISOString() })
-        .eq("id", savedId)
-        .eq("user_id", userId);
-    }
-    return savedId;
-  } catch (error) {
-    console.warn("[unified-ai] could not save conversation (non-blocking):", error);
-    return "";
   }
 }
 
@@ -348,6 +379,8 @@ export async function POST(req: Request) {
     // التصريح هنا قبل فرع الـ parsing عشان الاتنين (multipart/json) يملوه.
     let continuationPart = 0;
     let previousTail = "";
+    // ⚡ البث الحقيقي — العميل يطلب NDJSON streaming (chat فقط، بدون مرفقات).
+    let wantsStream = false;
 
     if (isMultipart) {
       const formData = await req.formData();
@@ -375,6 +408,8 @@ export async function POST(req: Request) {
       continuationPart = Number(typeof cp === "string" ? cp : "") || 0;
       const pt = formData.get("previousTail");
       previousTail = typeof pt === "string" ? pt : "";
+      const st = formData.get("stream");
+      wantsStream = st === "1" || st === "true";
     } else {
       const body = await req.json().catch(() => null);
       if (!body || typeof body !== "object") {
@@ -389,6 +424,8 @@ export async function POST(req: Request) {
       lectureId = (body as Record<string, unknown>).lectureId as string | undefined;
       continuationPart = Number((body as Record<string, unknown>).continuationPart) || 0;
       previousTail = String((body as Record<string, unknown>).previousTail ?? "");
+      const rawStream = (body as Record<string, unknown>).stream;
+      wantsStream = rawStream === true || rawStream === "1";
       // Legacy: body.model as X handled above
     }
 
@@ -803,7 +840,7 @@ export async function POST(req: Request) {
     let conversationTurns: ChatTurn[] = [];
     if (userId && supabase && !isAnonymous) {
       try {
-        const studentContext = await getStudentContext(supabase, userId, ctxInput);
+        const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
         const selectedMode = parseMode(rawMode, prompt, intentResult.intent);
 
         const toolFacts = await getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" });
@@ -841,12 +878,46 @@ export async function POST(req: Request) {
         if (personaDirective) {
           input.system = `${input.system}\n\n--- شخصية الرد ---\n${personaDirective}`;
         }
+        // 🎭 طباع ماجيك اللي الطالب اختارها بنفسه (profiles.magic_style) —
+        //    نفس العقل الموحد بس النبرة بتتغير. best-effort: فشل = الافتراضي.
+        try {
+          const { data: styleRow } = await supabase
+            .from("profiles")
+            .select("magic_style")
+            .eq("id", userId)
+            .maybeSingle();
+          const styleDirective = buildStyleDirective(styleRow?.magic_style);
+          if (styleDirective) {
+            input.system = `${input.system}\n\n--- طباع الشخصية (اختيار الطالب) ---\n${styleDirective}`;
+          }
+        } catch (e) {
+          console.warn("[unified-ai] magic style load failed (non-blocking):", e);
+        }
         // 📝 قواعد طلب الامتحان — الطلب الناقص (ناقصه العدد مثلاً) بيعدّي
         //    للموديل، والقواعد بتقولله اسأل سؤالًا واحدًا محددًا مش سلسلة.
         input.system = `${input.system}\n\n--- قواعد طلب الامتحان ---\n${EXAM_REQUEST_PROMPT_RULES}`;
-        // 🎯 Academic Agent (Phase 3): Coach بيبني خطة قابلة للاعتماد — المسودة في كتلة ```plan
+        // 🛠️ أدوات Magic Agent — الوكيل بينفّذ (مخططات/ملفات/صور/بحث/اختبارات)
+        //    عبر كتل magic-action بدل ما يبعت روابط.
+        input.system = `${input.system}\n\n${AGENT_ACTION_INSTRUCTIONS}`;
+        // 📋 مهام الطالب الحالية (planner_goals) — Magic يتابعها معاه ويقترح
+        //    الجديدة على أساسها (مدرب Duolingo: نقاش قبل التسجيل بأداة add_task).
+        try {
+          const pendingTasks = await makeAgentTasksPort(supabase, userId).listTasks();
+          if (pendingTasks.length > 0) {
+            const today = todayISO();
+            const taskLines = pendingTasks.map((t) => {
+              const due = t.dueDate ? ` (موعودها ${t.dueDate}${t.dueDate < today ? " — متأخرة" : ""})` : "";
+              const hot = t.priority === 2 ? " [مهمة]" : "";
+              return `- ${t.title}${due}${hot}`;
+            });
+            input.system = `${input.system}\n\n--- مهام الطالب الحالية (من مخططه) ---\n${taskLines.join("\n")}\nتابع معه هذه المهام بنبرة مدرب مشجّع (مش لوم)، ولو تقترح مهمة جديدة خليها صغيرة قابلة للإنجاز وناقشه الأول قبل ما تسجّلها بأداة add_task.`;
+          }
+        } catch (e) {
+          console.warn("[unified-ai] pending tasks context failed (non-blocking):", e);
+        }
+        // 🎯 Magic Agent: لما الرسالة طلب تخطيط مذاكرة، بيطلع خطة قابلة للاعتماد — المسودة في كتلة ```plan
         //    والطالب هو الوحيد اللي بينشئها فعليًا بزر «اعتمد الخطة» (حماية من الإنشاء التلقائي).
-        if (personaSelection.persona === "coach") {
+        if (isPlanningRequest(prompt)) {
           input.system = `${input.system}\n\n--- أداة اعتماد الخطة ---\nتاريخ اليوم: ${todayISO()}\nلما تكون الخطة كاملة (عرفت المادة وتاريخ الامتحان ووزّعت الأيام) أضف في آخر ردك كتلة واحدة بالشكل ده:\n\`\`\`plan\n{"subject":"اسم المادة","examDate":"YYYY-MM-DD","days":[{"dayNumber":1,"kind":"content","title":"عنوان اليوم","description":"تفاصيل قصيرة"}]}\n\`\`\`\nقواعد صارمة:\n- examDate تاريخ حقيقي بصيغة YYYY-MM-DD وليس أقل من تاريخ اليوم — احسب التواريخ النسبية («بعد يومين») من تاريخ اليوم المذكور فوق.\n- kind محدود: content (محتوى جديد) أو review (مراجعة) أو quiz (اختبار) — اجعل آخر يوم quiz.\n- days من يوم واحد حتى ١٤ يوم كحد أقصى، وكل يوم عنوان واضح ووصف قصير.\n- لا تضيف الكتلة إلا إذا كانت الخطة كاملة — لو ناقصة معلومات اسأل الأول من غير كتلة.\n- الطالب هو اللي هيعتمدها بزر، فلا تدّعي أنها اتعملت في حسابه.`;
         }
         // 📚 مقتطفات دائمة من ملفات الطالب — نفس نمط /api/chat: لما النية
@@ -878,10 +949,10 @@ export async function POST(req: Request) {
         console.warn("[unified-ai] student context build failed, continuing without it:", e);
       }
     } else {
-      // 🙋 الزوار — نفس توجيه الشخصية بدون سياق قاعدة البيانات.
-      input.system = buildPersonaIdentityPrompt(personaSelection.persona, {
+      // 🙋 الزوار — نفس توجيه الشخصية بدون سياق قاعدة البيانات + أدوات الوكيل.
+      input.system = `${buildPersonaIdentityPrompt(personaSelection.persona, {
         mode: typeof rawMode === "string" ? rawMode : null,
-      });
+      })}\n\n${AGENT_ACTION_INSTRUCTIONS}`;
     }
 
     // ---- Batch 4D.2: Workspace source resolution (authenticated only) ----
@@ -908,35 +979,11 @@ export async function POST(req: Request) {
 
       const examRequest = detectExamRequestFromHistory(examTurns);
       if (examRequest?.active) {
-        // 🌍 عنده ملفات؟ ⇒ «موضوع عام» مش الخيار الأفضل؛ مافيش ⇒ نفتح
-        //    المولّد على تاب «موضوع عام» بمفرغ (مفيش «مفيش محاضرات»).
-        const hasSources = await userHasExamSources(supabase, userId);
-        const topicMode = !hasSources && Boolean(examRequest.subject);
-        const answer = buildExamAnswer(examRequest, new URL(req.url).origin, { hasSources });
-        if (reserveRef) {
-          try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
-        }
-        // ⚠️ لازم نحفظ الدور: من غيره «عايز امتحان» بتضيع من السجل
-        //    والردود الجاية متبقاش ليها سياق ⇒ حلقة مفرغة.
-        const savedConversationId = await saveTurn({
-          supabase,
-          userId,
-          conversationId: incomingConversationId,
-          userMessage: prompt,
-          answer,
-        });
-        return NextResponse.json({
-          ok: true,
-          answer,
-          actions: [
-            {
-              label: topicMode ? "افتح مولّد موضوع عام" : "افتح مولّد الامتحان",
-              href: buildExamHref(examRequest, { topic: topicMode }),
-            },
-          ],
-          metadata: { modelUsed: modelToUse, resolvedVia, persona: personaSelection.persona, personaReason: personaSelection.reason },
-          conversationId: savedConversationId || incomingConversationId || undefined,
-        });
+        // 🤖 Magic Agent — مفيش رد جاهز برابط: الوكيل بيعمل الاختبار بنفسه
+        //    داخل الشات عبر كتلة magic-action quiz (أسئلة من محتوى ملفاته
+        //    من السياق أو معلومات عامة في المادة)، ومولّد الامتحان بيفضل
+        //    خيار إضافي بيثبت في نص الرد.
+        input.system = `${input.system || ""}\n\n--- طلب امتحان صريح ---\n${EXAM_ACTION_DIRECTIVE}`;
       }
       if (intentResult.intent === "CLARIFICATION") {
         const answer = "هل تقصد ملفات Workspace أم المحاضرات المسجلة؟ حدد المصدر أو اسم الملف.";
@@ -1046,6 +1093,12 @@ export async function POST(req: Request) {
     //    خالص (الشرح كان بيطلع من غير المحتوى الفعلي).
     input.prompt = prompt;
 
+    // 🗺️ وعي المكان — Magic عارف الطالب واقف في صفحة إيه، فبيساعده
+    //    يستخدم الموقع نفسه (إرشاد عملي مش كلام عام).
+    if (typeof rawPage === "string" && rawPage.trim()) {
+      input.system = `${input.system || ""}\n\n--- مكان الطالب في الموقع الآن ---\n${rawPage.trim().slice(0, 200)} — وجّه الطالب داخل المنصة بناءً على مكانه، ولو طلبه محتاج صفحة تانية قوله عليها مباشرة وباختصار.`;
+    }
+
     // 📡 طلب تكملة — توجيه صريح: تابع من نفس النقطة بلا تكرار.
     // الموديل عنده الجزء السابق جوه history والمصدر محقون فوق — الدالة
     // دي بس بتقولله انت في وسط إجابة وكمّل.
@@ -1086,11 +1139,201 @@ export async function POST(req: Request) {
       }
     }
 
-    // REAL INFERENCE
-    const result: UnifiedAIResult = await unifiedAI(input);
+    // 🛠️ حلقة تنفيذ الأدوات (Agent Loop) — بدل جولة واحدة:
+    //   1) استخراج كتل magic-action من رد الموديل وتنفيذها فعليًا.
+    //   2) لو النتايج معلوماتية (بحث/مخطط/صورة/ملف ناجح) → جولة grounding:
+    //      نداء ثاني للموديل بنتائج الأدوات الحقيقية عشان يثبّت رده عليها
+    //      (بدل إجابة «مخمّنة» قبل البحث). أدوات الجولة الثانية بتتنفّذ برضو
+    //      — عمق أقصى 2 (بدون grounding ثالث) عشان الزمن والـ tokens.
+    const sanitizeArtifactsForPrompt = (arts: AgentArtifact[]): string => {
+      const lines: string[] = [];
+      for (const a of arts) {
+        switch (a.kind) {
+          case "web_results":
+            lines.push(`🌐 نتائج بحث الويب عن «${a.query}»:`);
+            for (const r of a.results.slice(0, 5)) lines.push(`- ${r.title} — ${r.url}\n  ${r.snippet}`);
+            if (a.answer) lines.push(`الملخص: ${a.answer.slice(0, 500)}`);
+            break;
+          case "diagram":
+            if (!a.error) lines.push(`📊 مخطط ${a.diagramType} جاهز للطالب بعنوان «${a.title}».`);
+            break;
+          case "image":
+            if (!a.error) lines.push(`🖼️ صورة توضيحية جاهزة بعنوان «${a.title}».`);
+            break;
+          case "file":
+            if (!a.error) lines.push(`📄 ملف «${a.title}» بصيغة ${a.format} اتولّد وجاهز للتحميل${a.sections ? ` بعدد ${a.sections.length} قسم` : ""}.`);
+            break;
+          case "quiz":
+            lines.push(`📝 اختبار «${a.title}» جاهز بعدد ${a.questions.length} سؤال.`);
+            break;
+          case "task_saved":
+            lines.push(a.error ? `فشل تسجيل المهمة «${a.title}»: ${a.error}` : `📋 تم تسجيل المهمة «${a.title}» في مخطط الطالب.`);
+            break;
+          case "task_list":
+            lines.push(`📋 مهام الطالب المفتوحة: ${a.tasks.map((t) => t.title).join("، ") || "لا يوجد"}.`);
+            break;
+          case "task_completed":
+            lines.push(a.error ? `فشل إنهاء المهمة «${a.title}»: ${a.error}` : `✅ تم إنهاء المهمة «${a.title}» وكسب ${a.coins} كوينز.`);
+            break;
+        }
+      }
+      return lines.join("\n").slice(0, 8000);
+    };
 
-    if (!result.ok) {
-      // FAILURE → refund reservation (idempotent) — لا يستهلك credit
+    const runAgentPipeline = async (
+      draft: UnifiedAIResult,
+      onGroundingStart?: () => void
+    ): Promise<{ answer: string; artifacts: AgentArtifact[] }> => {
+      let answer = draft.answer;
+      let artifacts: AgentArtifact[] = [];
+      const agentContext = () => ({
+        subject: typeof ctxInput?.subject === "string" ? ctxInput.subject : null,
+        stage: null,
+        tasks: userId && supabase && !isAnonymous ? makeAgentTasksPort(supabase, userId) : undefined,
+        aiComplete: async (messages: { role: string; content: string }[]) => {
+          const diagramResult = await unifiedAI({
+            prompt: messages[messages.length - 1]?.content ?? "",
+            system: messages.find((m) => m.role === "system")?.content,
+            task: "mind_map",
+          });
+          if (!diagramResult.ok) throw new Error(diagramResult.error || "diagram model failed");
+          return diagramResult.answer;
+        },
+      });
+      try {
+        const extracted = extractAgentActions(answer);
+        if (extracted.actions.length > 0) {
+          answer = extracted.cleanedMessage;
+          artifacts = await runAgentActions(extracted.actions, agentContext());
+        }
+        // 🔁 جولة grounding — بس لما فيه نتايج حقيقية تستحق التثبيت.
+        const informative = artifacts.some(
+          (a) =>
+            (a.kind === "web_results" && a.results.length > 0) ||
+            ((a.kind === "diagram" || a.kind === "image" || a.kind === "file") && !a.error)
+        );
+        if (informative) {
+          const toolFacts = sanitizeArtifactsForPrompt(artifacts);
+          if (toolFacts) {
+            onGroundingStart?.();
+            try {
+              // usage: undefined هنا عمدًا — النداء ده internal، ومشاركة نفس
+              // idempotencyKey بتعارض مع تسجيل النداء الأساسي.
+              const grounding = await unifiedAI({
+                prompt: userPromptForMemory,
+                system: `${input.system || ""}\n\n--- 🛠️ نتائج تنفيذ أدواتك (حقيقية) ---\n${toolFacts}\nاكتب الآن ردك النهائي للطالب معتمدًا على هذه النتائج الفعلية. لو الأداة أنتجت مخططًا أو ملفًا أو صورة أو اختبارًا، اذكر ذلك بجملة قصيرة — لا تعِد توليد كتلة أدوات لهذه المخرجات مرة أخرى.`,
+                task: "chat",
+                history: input.history,
+              });
+              if (grounding.ok && grounding.answer.trim()) {
+                const g2 = extractAgentActions(grounding.answer);
+                if (g2.actions.length > 0) {
+                  try {
+                    const more = await runAgentActions(g2.actions, agentContext());
+                    // dedupe بسيط: (kind+title) نفسها مرة واحدة.
+                    const seen = new Set(artifacts.map((a) => `${a.kind}:${"title" in a ? a.title : ""}`));
+                    for (const m of more) {
+                      const key = `${m.kind}:${"title" in m ? m.title : ""}`;
+                      if (!seen.has(key)) { artifacts.push(m); seen.add(key); }
+                    }
+                  } catch (e) {
+                    console.warn("[unified-ai] grounding-round tools failed (non-blocking):", e);
+                  }
+                  answer = g2.cleanedMessage;
+                } else {
+                  answer = grounding.answer;
+                }
+              }
+              // فشل الجولة الثانية → نرجّع رد الجولة الأولى المنظف (لا شيء يتغير).
+            } catch (e) {
+              console.warn("[unified-ai] grounding round failed (non-blocking):", e);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("[unified-ai] agent actions failed (non-blocking):", e);
+      }
+      return { answer, artifacts };
+    };
+
+    // ---- حفظ المحادثة بعد الرد — مشترك بين مساري الـ stream والـ non-stream ----
+    // (نسخة من منطق المسار القديم — continuationPart>0 ياخد رسالة assistant فقط.)
+    const persistConversation = async (finalAnswer: string, extractedText?: string) => {
+      let savedId = incomingConversationId;
+      if (!(userId && supabase && !isAnonymous && finalAnswer)) return "";
+      try {
+        if (savedId) {
+          const { data: ownedConversation } = await supabase
+            .from("chat_conversations")
+            .select("id")
+            .eq("id", savedId)
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (!ownedConversation) savedId = "";
+        }
+        if (!savedId) {
+          const { data: conversation } = await supabase
+            .from("chat_conversations")
+            .insert({ user_id: userId, title: userPromptForMemory.slice(0, 80) || "محادثة جديدة" })
+            .select("id")
+            .single();
+          savedId = conversation?.id ?? "";
+        }
+        const attachmentMemory =
+          attachmentName || extractedText
+            ? `\n\n[مرفق: ${attachmentName || "بدون اسم"}]${extractedText ? `\nمقتطف من المرفق:\n${extractedText.slice(0, 1200)}` : ""}`
+            : "";
+        if (savedId) {
+          const rows = continuationPart > 0
+            ? [{ conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer }]
+            : [
+                { conversation_id: savedId, user_id: userId, role: "user", content: `${userPromptForMemory}${attachmentMemory}` },
+                { conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer },
+              ];
+          await supabase.from("chat_messages").insert(rows);
+          await supabase
+            .from("chat_conversations")
+            .update({ updated_at: new Date().toISOString() })
+            .eq("id", savedId)
+            .eq("user_id", userId);
+        }
+      } catch (saveError) {
+        console.warn("[unified-ai] could not save conversation", saveError);
+      }
+      // ---- Conversation summary — بعد الحفظ، best-effort ----
+      if (savedId) {
+        try {
+          await updateConversationSummary({
+            supabase,
+            userId: userId as string,
+            conversationId: savedId,
+            prompt,
+            usage: input.usage,
+          });
+        } catch (summaryError) {
+          console.warn("[unified-ai] conversation summary failed (non-blocking):", summaryError);
+        }
+      }
+      return savedId;
+    };
+
+    // ---- فحص الرصيد بعد التسوية (Phase 3.2e) — best-effort ----
+    const readCreditBalance = async (): Promise<number | null> => {
+      if (!(userId && supabase && !isAnonymous)) return null;
+      try {
+        const { data: balanceData, error: balanceError } = await supabase.rpc(
+          "ai_credit_balance",
+          { p_user_id: userId },
+        );
+        if (!balanceError && typeof balanceData === "number") return balanceData;
+        if (balanceError) console.warn("[unified-ai] balance check failed (non-blocking):", balanceError.message);
+      } catch (balanceError) {
+        console.warn("[unified-ai] balance check failed (non-blocking):", balanceError);
+      }
+      return null;
+    };
+
+    const refundReservation = async () => {
       if (userId && reserveRef && supabase) {
         try {
           await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef });
@@ -1098,10 +1341,125 @@ export async function POST(req: Request) {
           console.error("[PhaseF] refund after provider failure failed:", e);
         }
       }
+    };
+
+    // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
+    //    الطالب من رسالته ورد المساعد، ثم حفظها في `ai_memories` بسقف.
+    //    best-effort بالكامل — بيتنفّذ عبر `after()` فمايأخّرش الرد ولا
+    //    يكسره، وفشل الجدول (migration غير منفّذة) متوقّع ومتسامح.
+    const learnFromTurn = (userText: string, assistantText: string) => {
+      if (!(userId && supabase && !isAnonymous)) return;
+      const turnUser = userText.slice(0, 1500);
+      const turnAssistant = assistantText.slice(0, 2500);
+      if (turnUser.trim().length < 8) return;
+      const db = supabase;
+      const run = async () => {
+        try {
+          const extraction = await unifiedAI({
+            prompt: `رسالة الطالب:\n${turnUser}\n\nرد المساعد:\n${turnAssistant}`,
+            system: MEMORY_EXTRACTION_SYSTEM,
+            task: "chat",
+          });
+          if (!extraction.ok) return;
+          const candidates = parseMemoryExtraction(extraction.answer);
+          if (candidates.length > 0) {
+            await storeDurableMemories(db, userId as string, candidates);
+          }
+        } catch (e) {
+          console.warn("[magic-memory] extraction failed:", e);
+        }
+      };
+      // `after()` بيشتغل جوه request scope حقيقي — بره (اختبارات بتستدعي POST
+      // مباشرة) بيرمي، فبنرجع fire-and-forget عادي بدل ما نكسر الرد.
+      try {
+        after(run);
+      } catch {
+        void run();
+      }
+    };
+
+    // ⚡ البث الحقيقي — NDJSON (chat نصي فقط، بدون مرفقات، بدون تكملة أجزاء).
+    // الفحوصات المسبقة (rate limits/credits) عدّت كلها فوق — لو فشلت كانت رجعت
+    // JSON عادي. من هنا الرسالة واحدة: delta...delta → reset → done.
+    if (wantsStream && continuationPart === 0 && !imageInput && !fileInput && (requestedTask ?? "chat") === "chat") {
+      const encoder = new TextEncoder();
+      const ndjson = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (obj: Record<string, unknown>) => {
+            try { controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`)); } catch { /* العميل قطع */ }
+          };
+          try {
+            const fence = createStreamFenceFilter();
+            const result: UnifiedAIResult = await unifiedAI({
+              ...input,
+              onDelta: (delta: string) => {
+                const visible = fence(delta);
+                if (visible) send({ type: "delta", text: visible });
+              },
+            });
+            if (!result.ok) {
+              await refundReservation();
+              send({ type: "done", ok: false, error: result.error || "حدث خطأ مؤقت. جرب مرة أخرى.", code: "PROVIDER_ERROR" });
+              controller.close();
+              return;
+            }
+            // الأدوات + grounding — الفقاعة المؤقتة تتقفل قبل الجولة التانية.
+            const { answer: finalAnswer, artifacts: agentArtifacts } = await runAgentPipeline(
+              result,
+              () => send({ type: "reset" })
+            );
+            const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+            const creditBalance = await readCreditBalance();
+            learnFromTurn(userPromptForMemory, finalAnswer);
+            send({
+              type: "done",
+              ok: true,
+              answer: finalAnswer,
+              hasMore: result.hasMore === true,
+              creditsUsed: getCreditCost("unified-ai"),
+              conversationId: savedConversationId || undefined,
+              ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
+              metadata: {
+                ...result.metadata,
+                modelUsed: modelToUse,
+                resolvedVia,
+                ...(creditBalance !== null ? { balance: creditBalance } : {}),
+                ...(selectedPersonaId ? { persona: selectedPersonaId } : {}),
+                ...(personaRoutingReason ? { personaReason: personaRoutingReason } : {}),
+              },
+            });
+            controller.close();
+          } catch (e) {
+            await refundReservation();
+            console.error("[unified-ai] stream pipeline error:", (e as Error)?.message || String(e));
+            send({ type: "done", ok: false, error: "حدث خطأ غير متوقع. جرب مرة أخرى.", code: "INTERNAL_ERROR" });
+            controller.close();
+          }
+        },
+      });
+      return new Response(ndjson, {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+        },
+      });
+    }
+
+    // REAL INFERENCE
+    const result: UnifiedAIResult = await unifiedAI(input);
+
+    if (!result.ok) {
+      // FAILURE → refund reservation (idempotent) — لا يستهلك credit
+      await refundReservation();
       // Provider failure: spec §16 → 500 but we keep 200 for client resilience with ok:false
       // To honor §16, return 502 for provider errors; client already handles both.
       return NextResponse.json({ ok: false, error: result.error || "حدث خطأ مؤقت. جرب مرة أخرى.", code: "PROVIDER_ERROR" }, { status: 502 });
     }
+
+    // 🛠️ حلقة تنفيذ أدوات Magic Agent — بحث/مخطط/صورة/ملف/اختبار بتتنفّذ
+    //    فعليًا وبتترجع artifacts للواجهة، وكتل magic-action بتتشال من النص.
+    //    best-effort — فشل أداة ما يكسرش الرد.
+    const { answer: finalAnswer, artifacts: agentArtifacts } = await runAgentPipeline(result);
 
     // 📚 مرفق الشات بيتحفظ في المكتبة الموحّدة — Storage + files + materials
     //    (best-effort: فشله ما يمنعش الرد) — الطالب يرفع من الشات على طول
@@ -1136,98 +1494,20 @@ export async function POST(req: Request) {
       }
     }
     // SUCCESS → consume is implicit (reserve = consume); no extra ledger write
-    // حفظ المحادثة best-effort (نفس نمط /api/chat) — الفشل هنا لا يحرم الطالب من الرد.
-    let savedConversationId = incomingConversationId;
-    if (userId && supabase && !isAnonymous && result.answer) {
-      try {
-        if (savedConversationId) {
-          const { data: ownedConversation } = await supabase
-            .from("chat_conversations")
-            .select("id")
-            .eq("id", savedConversationId)
-            .eq("user_id", userId)
-            .maybeSingle();
-          if (!ownedConversation) savedConversationId = "";
-        }
-        if (!savedConversationId) {
-          const { data: conversation } = await supabase
-            .from("chat_conversations")
-            .insert({ user_id: userId, title: userPromptForMemory.slice(0, 80) || "محادثة جديدة" })
-            .select("id")
-            .single();
-          savedConversationId = conversation?.id ?? "";
-        }
-        // 📎 المرفق بيتحفظ جوه رسالة الطالب (الاسم + مقتطف النص المستخرج) —
-        //    من غيره «الملف اللي لسه بتعمله» ملهاش أي أثر في الذاكرة، والدور
-        //    التالي بيقرا السجل من `chat_messages` ولاقيله خالي.
-        const attachmentMemory =
-          attachmentName || result.extractedText
-            ? `\n\n[مرفق: ${attachmentName || "بدون اسم"}]${result.extractedText ? `\nمقتطف من المرفق:\n${result.extractedText.slice(0, 1200)}` : ""}`
-            : "";
-        if (savedConversationId) {
-          // 📡 جزء تكملة: رسالة الطالب الأصلية محفوظة مع الجزء الأول —
-          // تكرارها هنا يلوث الذاكرة بأسئلة مكررة.
-          const rows = continuationPart > 0
-            ? [{ conversation_id: savedConversationId, user_id: userId, role: "assistant", content: result.answer }]
-            : [
-                { conversation_id: savedConversationId, user_id: userId, role: "user", content: `${userPromptForMemory}${attachmentMemory}` },
-                { conversation_id: savedConversationId, user_id: userId, role: "assistant", content: result.answer },
-              ];
-          await supabase.from("chat_messages").insert(rows);
-          await supabase
-            .from("chat_conversations")
-            .update({ updated_at: new Date().toISOString() })
-            .eq("id", savedConversationId)
-            .eq("user_id", userId);
-        }
-      } catch (saveError) {
-        console.warn("[unified-ai] could not save conversation", saveError);
-      }
-
-      // ---- Conversation summary — بعد الحفظ، best-effort ----
-      if (savedConversationId) {
-        try {
-          await updateConversationSummary({
-            supabase,
-            userId,
-            conversationId: savedConversationId,
-            prompt,
-            usage: input.usage,
-          });
-        } catch (summaryError) {
-          console.warn("[unified-ai] conversation summary failed (non-blocking):", summaryError);
-        }
-      }
-    }
-    // ---- Phase 3.2e: فحص الرصيد بعد التسوية (expected by billing lifecycle tests) ----
-    // الحجز = الاستهلاك (1:1)؛ نقرأ الرصيد النهائي من الـ ledger لنعكسه في
-    // الرد ونتحقق أن الحالة المالية للمستخدم متسقة. best-effort — فشل القراءة
-    // لا يكسر رد الطالب.
-    let creditBalance: number | null = null;
-    if (userId && supabase && !isAnonymous) {
-      try {
-        const { data: balanceData, error: balanceError } = await supabase.rpc(
-          "ai_credit_balance",
-          { p_user_id: userId },
-        );
-        if (!balanceError && typeof balanceData === "number") {
-          creditBalance = balanceData;
-        } else if (balanceError) {
-          console.warn("[unified-ai] balance check failed (non-blocking):", balanceError.message);
-        }
-      } catch (balanceError) {
-        console.warn("[unified-ai] balance check failed (non-blocking):", balanceError);
-      }
-    }
+    const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+    const creditBalance = await readCreditBalance();
+    learnFromTurn(userPromptForMemory, finalAnswer);
 
     const uiResponse = {
       ok: true,
-      answer: result.answer,
+      answer: finalAnswer,
       hasMore: result.hasMore === true,
       creditsUsed: getCreditCost("unified-ai"),
       sourceTitle: workspaceSourceTitle || undefined,
       agentUsed: result.agentUsed,
       extractedText: result.extractedText,
+      // 🛠️ أدوات Magic Agent — المخططات/الملفات/الصور/نتائج البحث/الاختبارات.
+      ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
       metadata: {
         ...result.metadata,
         modelUsed: modelToUse,

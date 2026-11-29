@@ -48,8 +48,11 @@ import {
 } from "./transcription-shared";
 
 /** اسم الباكيت. متغيّر بيئة عشان يختلف بين staging/production من غير
- *  كود. الافتراضي `lecture-uploads` — شوف `db/13-lecture-uploads-bucket.sql`. */
-const BUCKET = process.env.LECTURE_UPLOAD_BUCKET?.trim() || "lecture-uploads";
+ *  كود. الافتراضي `lecture-uploads` — شوف `db/13-lecture-uploads-bucket.sql`.
+ *  🧹 مُصدَّر لخدمة تنظيف الملفات اليتيمة (شوف `lib/ai/upload-cleanup.ts`). */
+export const LECTURE_UPLOAD_BUCKET =
+  process.env.LECTURE_UPLOAD_BUCKET?.trim() || "lecture-uploads";
+const BUCKET = LECTURE_UPLOAD_BUCKET;
 
 /** عمر presigned upload URL: ساعتين.
  *  محاضرة 3 ساعات على نت عربي: الرفع نفسه ممكن ياخد دقايق، والتذكرة

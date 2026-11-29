@@ -95,6 +95,7 @@ export type NavIconName =
   | "quran"
   | "worship"
   | "break"
+  | "arcade"
   | "escape"
   | "progress"
   | "achievements"
@@ -211,8 +212,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { id: "tracks", icon: "tracks", label: "التريكز", latin: "Tracks", href: "/dashboard/tracks" },
       { id: "quran", icon: "quran", label: "القرآن الكريم", latin: "Quran", scrollTo: "quran" },
       { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship Center", href: "/worship" },
-      { id: "break", icon: "break", label: "استراحة", latin: "Break Zone", href: "/break" },
-      { id: "escape", icon: "escape", label: "غرفة الهروب", latin: "Escape Room", href: "/escape-room" },
+      // Break Zone وغرفة الهروب اندمجوا في Arcade (/games) — بنده الألعاب في المجتمع
     ],
   },
   {
@@ -240,6 +240,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { id: "community", icon: "community", label: "المجتمع", latin: "Community", href: "/community" },
       { id: "referrals", icon: "referrals", label: "الإحالات", latin: "Referrals", href: "/dashboard/referrals" },
       { id: "shop", icon: "shop", label: "المتجر", latin: "Shop", href: "/shop" },
+      { id: "arcade", icon: "break", label: "الألعاب", latin: "Arcade", href: "/games" },
       { id: "rewards", icon: "rewards", label: "المكافآت", latin: "Rewards", href: "/rewards" },
     ],
   },

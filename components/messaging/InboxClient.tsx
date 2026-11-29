@@ -13,13 +13,17 @@
 // ===========================================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import * as ui from "@/components/ui";
 import SupportSection from "@/components/communication/SupportSection";
 import {
   Search, MessageCircle, Send, X, Plus, Inbox, LifeBuoy,
-  UserPlus, Loader2, Check, ShieldAlert,
+  UserPlus, Loader2, Check, ShieldAlert, Paperclip, Mic, Square,
+  Pencil, Trash2, File as FileIcon, Users, Palette, CheckCheck, CornerUpLeft, Flag,
 } from "lucide-react";
+
+type Member = { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null };
 
 type Conversation = {
   id: string;
@@ -28,6 +32,15 @@ type Conversation = {
   last_message_body: string | null;
   last_message_at: string | null;
   message_count: number;
+  is_group?: boolean;
+  group_name?: string | null;
+  members?: Member[];
+  participant_count?: number;
+  other_last_active_at?: string | null;
+  unread_count?: number;
+  is_muted?: boolean;
+  is_archived?: boolean;
+  last_message_type?: string;
 };
 
 type Msg = {
@@ -36,7 +49,15 @@ type Msg = {
   body: string;
   is_deleted: boolean;
   created_at: string;
+  message_type?: "text" | "image" | "audio" | "file" | string;
+  media_url?: string | null;
+  edited_at?: string | null;
+  reply_to_id?: string | null;
+  reactions?: Record<string, string[]> | null;
 };
+
+// مرفق جاهز للإرسال (اترفع على التخزين)
+type PendingMedia = { url: string; kind: "image" | "audio" | "file"; type: string; name?: string };
 
 type SearchResult = {
   profile_id: string;
@@ -52,14 +73,39 @@ type MsgRequest = {
   status: string;
   note: string | null;
   created_at: string;
+  direction?: "incoming" | "sent";
   sender_name: string | null;
   sender_handle: string | null;
   sender_avatar: string | null;
+  receiver_name?: string | null;
+  receiver_handle?: string | null;
+  receiver_avatar?: string | null;
 };
 
 type Tab = "chats" | "requests" | "support";
 
 const MAG_RE = /^MAG-[A-Z0-9]{3}-[A-Z0-9]{4}$/i;
+
+// C19 — خلفيات الشات الجاهزة (ستايل واتساب)
+const WALLPAPERS: { key: string; label: string; css: string }[] = [
+  { key: "wp-aurora",  label: "شفق",     css: "linear-gradient(135deg,#0f2027,#203a43,#2c5364)" },
+  { key: "wp-dusk",    label: "غروب",    css: "linear-gradient(135deg,#42275a,#734b6d)" },
+  { key: "wp-mint",    label: "نعناع",   css: "linear-gradient(135deg,#d4fc79,#96e6a1)" },
+  { key: "wp-sand",    label: "رمل",     css: "linear-gradient(135deg,#f6d365,#fda085)" },
+  { key: "wp-sky",     label: "سما",     css: "linear-gradient(135deg,#89f7fe,#66a6ff)" },
+  { key: "wp-rose",    label: "وردة",    css: "linear-gradient(135deg,#fbc2eb,#a6c1ee)" },
+  { key: "wp-forest",  label: "غابة",    css: "linear-gradient(135deg,#134e5e,#71b280)" },
+  { key: "wp-night",   label: "ليل",     css: "linear-gradient(135deg,#232526,#414345)" },
+];
+
+const wallpaperStyle = (wp: string): React.CSSProperties | undefined => {
+  if (!wp) return undefined;
+  if (wp.startsWith("http")) {
+    return { backgroundImage: `url(${wp})`, backgroundSize: "cover", backgroundPosition: "center" };
+  }
+  const preset = WALLPAPERS.find((w) => w.key === wp);
+  return preset ? { backgroundImage: preset.css } : undefined;
+};
 
 export default function InboxClient() {
   const [me, setMe] = useState<string | null>(null);
@@ -82,7 +128,43 @@ export default function InboxClient() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [requestNote, setRequestNote] = useState<{ state: "sent" | "incoming" | "error"; text: string } | null>(null);
 
+  // نافذة جروب جديد (C18)
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [groupName, setGroupName] = useState("");
+  const [friends, setFriends] = useState<{ friend_id: string; display_name: string | null; avatar_url: string | null }[]>([]);
+  const [friendsLoading, setFriendsLoading] = useState(false);
+  const [groupPicked, setGroupPicked] = useState<Set<string>>(new Set());
+  const [groupCreating, setGroupCreating] = useState(false);
+
+  // C19 — تجربة واتساب: قراءة ✓✓ + يكتب الآن + خلفية الشات
+  const [peerLastReadAt, setPeerLastReadAt] = useState<string | null>(null);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const typingSentAtRef = useRef(0);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const [wallpaper, setWallpaper] = useState<string>("");
+  const [wpOpen, setWpOpen] = useState(false);
+
+  // C20 — رد + تفاعلات + قايمة ⋮ + بحث + مؤرشفة
+  const [replyTo, setReplyTo] = useState<Msg | null>(null);
+  const [reactPickerFor, setReactPickerFor] = useState<string | null>(null);
+  const [convMenuOpen, setConvMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<{ id: string; conversation_id: string; conversation_title: string; sender_name: string; mine?: boolean; body: string; created_at: string }[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+
   const listRef = useRef<HTMLDivElement>(null);
+
+  // ------------------------------------------------- وسائط + صوت + تعديل (C17)
+  const [pendingMedia, setPendingMedia] = useState<PendingMedia | null>(null);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
 
   // ------------------------------------------------------------- تحميل
   const loadMe = useCallback(async () => {
@@ -112,6 +194,31 @@ export default function InboxClient() {
   }, []);
 
   useEffect(() => { void loadMe(); }, [loadMe]);
+
+  // C19 — خلفية الشات الخاصة بيا (preset أو صورة)
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch("/api/community/profile");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.success && data.profile?.chat_wallpaper) setWallpaper(String(data.profile.chat_wallpaper));
+      } catch { /* تجاهل */ }
+    })();
+  }, []);
+
+  const saveWallpaper = async (value: string) => {
+    const prev = wallpaper;
+    setWallpaper(value);
+    setWpOpen(false);
+    try {
+      await fetch("/api/community/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_wallpaper: value || null }),
+      });
+    } catch { setWallpaper(prev); }
+  };
   useEffect(() => {
     void loadConversations();
     void loadRequests();
@@ -146,7 +253,7 @@ export default function InboxClient() {
     if (!selectedConv) return;
     const sb = createClient();
     const ch = sb
-      .channel(`messaging:${selectedConv}`)
+      .channel(`messaging:${selectedConv}`, { config: { broadcast: { self: false } } })
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${selectedConv}` },
@@ -160,8 +267,31 @@ export default function InboxClient() {
           });
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "messages", filter: `conversation_id=eq.${selectedConv}` },
+        (payload: { new: Msg }) => {
+          const row = payload.new;
+          if (!row?.id) return;
+          // تعديل أو حذف ناعم — نطبّق نسخة السيرفر (الحذف بيخفي الوسائط)
+          setMessages((prev) => prev.map((m) => (m.id === row.id ? { ...m, ...row } : m)));
+          void loadConversations();
+        }
+      )
+      // C19 — مؤشر «يكتب الآن…» عبر broadcast (مؤقت، من غير داتابيز)
+      .on("broadcast", { event: "typing" }, (msg: { payload?: { uid?: string } }) => {
+        if (msg.payload?.uid && msg.payload.uid !== me) {
+          setPeerTyping(true);
+          setTimeout(() => setPeerTyping(false), 3000);
+        }
+      })
       .subscribe();
-    return () => { void sb.removeChannel(ch); };
+    channelRef.current = ch;
+    return () => {
+      channelRef.current = null;
+      void sb.removeChannel(ch);
+      setPeerTyping(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedConv]);
 
@@ -175,7 +305,13 @@ export default function InboxClient() {
     try {
       const res = await fetch(`/api/conversations/${convId}`, { cache: "no-store" });
       const data = await res.json();
-      if (data.success) setMessages(data.messages ?? []);
+      if (data.success) {
+        setMessages(data.messages ?? []);
+        // آخر قراءة الطرف التاني — لعلامات ✓✓ (C19)
+        setPeerLastReadAt(data.peer_last_read_at ?? null);
+        // C20 — البادج في الهيدر يتحدث فورًا
+        window.dispatchEvent(new Event("magicly:messages-read"));
+      }
       else if (!silent) setError(data.error || "تعذّر فتح المحادثة.");
     } catch { if (!silent) setError("مشكلة شبكة."); }
     finally { setMsgLoading(false); }
@@ -183,18 +319,26 @@ export default function InboxClient() {
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedConv || sending) return;
     const body = draft.trim();
-    if (!body || !selectedConv || sending) return;
+    // رسالة وسائط من غير نص ولا مرفق = مفيش حاجة تتبعت
+    if (!body && !pendingMedia) return;
     setSending(true);
     try {
       const res = await fetch(`/api/conversations/${selectedConv}/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body }),
+        body: JSON.stringify(
+          pendingMedia
+            ? { body: body || " ", message_type: pendingMedia.kind, media_url: pendingMedia.url, reply_to_id: replyTo?.id }
+            : { body, reply_to_id: replyTo?.id },
+        ),
       });
       const data = await res.json();
       if (data.success) {
         setDraft("");
+        setPendingMedia(null);
+        setReplyTo(null);
         await openConversation(selectedConv, true);
         void loadConversations();
         requestAnimationFrame(() => {
@@ -208,6 +352,113 @@ export default function InboxClient() {
     } finally {
       setSending(false);
     }
+  };
+
+  // ------------------------------------------------- رفع وسائط (C17)
+  const uploadFile = async (file: File) => {
+    if (uploadingMedia || recording) return;
+    setUploadingMedia(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/conversations/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (data.success) {
+        setPendingMedia({ url: data.url, kind: data.kind, type: data.type, name: file.name });
+      } else {
+        setError(data.error || "تعذّر رفع الملف.");
+      }
+    } catch {
+      setError("مشكلة شبكة أثناء رفع الملف.");
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
+  // ------------------------------------------------- تسجيل صوتي (C17)
+  const startRecording = async () => {
+    if (recording || sending) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      chunksRef.current = [];
+      mr.ondataavailable = (ev) => { if (ev.data.size > 0) chunksRef.current.push(ev.data); };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        if (blob.size > 0) await uploadFile(new File([blob], `voice-${Date.now()}.webm`, { type: "audio/webm" }));
+      };
+      mr.start();
+      recorderRef.current = mr;
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+    } catch {
+      setError("مسموحش بالمايك — اسمح للموقع بالوصول للميكروفون.");
+    }
+  };
+
+  const stopRecording = (send: boolean) => {
+    const mr = recorderRef.current;
+    if (!mr || mr.state === "inactive") return;
+    if (!send) mr.onstop = null; // إلغاء — من غير رفع
+    mr.stop();
+    recorderRef.current = null;
+    setRecording(false);
+    if (recordTimerRef.current) { clearInterval(recordTimerRef.current); recordTimerRef.current = null; }
+    setRecordSeconds(0);
+  };
+
+  // ------------------------------------------------- تعديل/حذف رسالة (C17)
+  const startEdit = (m: Msg) => { setEditingId(m.id); setEditDraft(m.body); };
+  const saveEdit = async () => {
+    if (!editingId || !selectedConv) return;
+    const body = editDraft.trim();
+    if (!body) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/messages/${editingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        const updated = data.message as Msg;
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? { ...m, ...updated } : m)));
+        setEditingId(null);
+        setEditDraft("");
+      } else {
+        setError(data.error || "تعذّر التعديل.");
+      }
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  const deleteMessage = async (messageId: string) => {
+    if (!selectedConv) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/messages/${messageId}`, { method: "DELETE" });
+      const data = await res.json();
+      if (data.success) {
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, is_deleted: true, body: "", media_url: null } : m)));
+        void loadConversations();
+      } else {
+        setError(data.error || "تعذّر الحذف.");
+      }
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  // إلغاء طلب مراسلة بعتّه (C17)
+  const cancelRequest = async (req: MsgRequest) => {
+    try {
+      const res = await fetch(`/api/messages/requests/${req.id}/cancel`, { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        setRequests((prev) => prev.filter((r) => r.id !== req.id));
+      } else {
+        setError(data.error || "تعذّر إلغاء الطلب.");
+      }
+    } catch { setError("مشكلة شبكة."); }
   };
 
   // ------------------------------------------------------------- بحث المستخدمين
@@ -279,6 +530,173 @@ export default function InboxClient() {
     }
   };
 
+  // ------------------------------------------------------------- الجروبات (C18)
+  // C20 — بوابة: إنشاء الجروب محتاج موافقة المشرفين
+  const [groupGate, setGroupGate] = useState<null | { requestStatus: string | null }>(null);
+
+  const sendGroupRequest = async () => {
+    try {
+      const res = await fetch("/api/community/group-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: "" }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setGroupGate({ requestStatus: "pending" });
+      } else {
+        setError(data.error || "تعذّر إرسال الطلب.");
+        setGroupGate(null);
+      }
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  const openGroupModal = async () => {
+    // فحص البوابة الأول
+    try {
+      const gRes = await fetch("/api/community/group-requests");
+      const gData = await gRes.json();
+      if (gData.success && !gData.can_create_groups) {
+        setGroupGate({ requestStatus: gData.request?.status ?? null });
+        return;
+      }
+    } catch { /* لو فشل الفحص نكمل عادي */ }
+    setGroupGate(null);
+    setGroupOpen(true);
+    setGroupName("");
+    setGroupPicked(new Set());
+    setFriendsLoading(true);
+    try {
+      const res = await fetch("/api/community/friends");
+      const data = await res.json();
+      setFriends(data.success ? (data.friends ?? []) : []);
+    } catch { setFriends([]); }
+    finally { setFriendsLoading(false); }
+  };
+
+  const toggleGroupPick = (id: string) => {
+    setGroupPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  const createGroup = async () => {
+    if (!groupName.trim() || groupPicked.size === 0) return;
+    setGroupCreating(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/conversations/group", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: groupName.trim(), participant_ids: [...groupPicked] }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        setError(data.error || "تعذّر إنشاء الجروب.");
+        return;
+      }
+      setGroupOpen(false);
+      setTab("chats");
+      void loadConversations();
+      if (data.conversation?.id) void openConversation(data.conversation.id);
+    } catch {
+      setError("مشكلة شبكة — حاول تاني.");
+    } finally {
+      setGroupCreating(false);
+    }
+  };
+
+  // ------------------------------------------------------------- أفعال C20
+  const REACTION_EMOJIS = ["❤️", "👍", "😂", "🔥", "🎉"];
+
+  const toggleReaction = async (m: Msg, emoji: string) => {
+    setReactPickerFor(null);
+    if (!selectedConv) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/messages/${m.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emoji }),
+      });
+      const data = await res.json();
+      if (data.success && data.reactions) {
+        // التحديث اللحظي هيوصل من Realtime — ده fallback فوري
+        setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, reactions: data.reactions } : x)));
+      }
+    } catch { /* تجاهل */ }
+  };
+
+  const convState = async (action: "mute" | "unmute" | "archive" | "unarchive") => {
+    if (!selectedConv) return;
+    setConvMenuOpen(false);
+    try {
+      await fetch(`/api/conversations/${selectedConv}/state?action=${action}`, { method: "POST" });
+      void loadConversations();
+    } catch { /* تجاهل */ }
+  };
+
+  const convBlock = async () => {
+    if (!selectedConv) return;
+    setConvMenuOpen(false);
+    const other = selectedConvMeta?.members?.find((mm) => mm.user_id !== me);
+    if (!other) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/block`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ blocked_id: other.user_id }),
+      });
+      const data = await res.json();
+      setError(data.success ? "تم الحظر — التواصل متوقف في المحادثة دي." : (data.error || "تعذّر الحظر."));
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  const reportMessage = async (m: Msg) => {
+    if (!selectedConv) return;
+    setReactPickerFor(null);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/report`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: `بلاغ عن رسالة: ${(m.body || "").slice(0, 120)}`, message_id: m.id }),
+      });
+      const data = await res.json();
+      setError(data.success ? "اتبعت البلاغ للمشرفين ✅" : (data.error || "تعذّر إرسال البلاغ."));
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  // البحث في الرسايل (debounced)
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) { setSearchResults([]); return; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/messages/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        setSearchResults(data.success ? (data.results ?? []) : []);
+      } catch { setSearchResults([]); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchQuery, searchOpen]);
+
+  // حالة النشاط — ستايل واتساب: «متصل الآن» / «آخر ظهور اليوم الساعة…» / «أمس»
+  const activityLabel = (lastActive: string | null | undefined): { text: string; online: boolean } | null => {
+    if (!lastActive) return null;
+    const t = new Date(lastActive);
+    const diffMin = (Date.now() - t.getTime()) / 60_000;
+    const time = t.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+    if (diffMin < 2) return { text: "متصل الآن", online: true };
+    const d = new Date();
+    const isToday = t.toDateString() === d.toDateString();
+    const isYesterday = new Date(d.getTime() - 86_400_000).toDateString() === t.toDateString();
+    if (isToday) return { text: `آخر ظهور اليوم الساعة ${time}`, online: false };
+    if (isYesterday) return { text: `آخر ظهور أمس الساعة ${time}`, online: false };
+    return { text: `آخر ظهور ${t.toLocaleDateString("ar-EG", { day: "numeric", month: "long" })} الساعة ${time}`, online: false };
+  };
+
   // ------------------------------------------------------------- الطلبات
   const respondRequest = async (req: MsgRequest, accept: boolean) => {
     const url = `/api/messages/requests/${req.id}/${accept ? "accept" : "reject"}`;
@@ -301,7 +719,7 @@ export default function InboxClient() {
   };
 
   // ------------------------------------------------------------- UI
-  const pendingRequests = requests.filter((r) => r.status === "pending");
+  const pendingRequests = requests.filter((r) => r.status === "pending" && r.direction === "incoming");
   const selectedConvMeta = conversations.find((c) => c.id === selectedConv) ?? null;
 
   const avatar = (url: string | null, name: string | null, cls: string) =>
@@ -324,13 +742,22 @@ export default function InboxClient() {
               <Inbox className="h-5 w-5 text-marker" />
               الرسايل
             </h1>
-            <button
-              onClick={() => { setNewConvOpen(true); setRequestNote(null); setSearchInput(""); setResults([]); }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              محادثة جديدة
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => void openGroupModal()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-marker/50 bg-marker/5 px-3 py-1.5 text-xs font-bold text-marker transition hover:bg-marker/10"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                جروب
+              </button>
+              <button
+                onClick={() => { setNewConvOpen(true); setRequestNote(null); setSearchInput(""); setResults([]); }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                محادثة جديدة
+              </button>
+            </div>
           </div>
           <div className="flex gap-1 rounded-xl border border-rule/40 bg-paper-2/60 p-1">
             {([
@@ -358,6 +785,54 @@ export default function InboxClient() {
         <div className="flex-1 overflow-y-auto">
           {tab === "chats" && (
             <div className="p-2">
+              <div className="mb-2 flex items-center gap-2 px-1">
+                <button
+                  onClick={() => { setSearchOpen((v) => !v); setSearchQuery(""); setSearchResults([]); }}
+                  className={`rounded-lg p-1.5 transition ${searchOpen ? "bg-marker/10 text-marker" : "text-ink-soft hover:bg-paper-3"}`}
+                  aria-label="بحث في الرسايل" title="بحث في الرسايل"
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setShowArchived((v) => !v)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                    showArchived ? "bg-marker/10 text-marker" : "text-ink-soft hover:bg-paper-3"
+                  }`}
+                  title="المحادثات المؤرشفة"
+                >
+                  📦 المؤرشفة
+                </button>
+              </div>
+              {searchOpen && (
+                <div className="mb-2 px-1">
+                  <input
+                    autoFocus
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="ابحث في كل رسايلك…"
+                    className="w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-2 text-sm text-ink outline-none focus:border-marker"
+                  />
+                  {searchResults.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {searchResults.map((r) => (
+                        <li key={r.id}>
+                          <button
+                            onClick={() => { setSearchOpen(false); void openConversation(r.conversation_id); }}
+                            className="w-full rounded-xl border border-rule/40 p-2.5 text-right transition hover:border-marker/50"
+                          >
+                            <p className="text-[11px] font-bold text-marker">{r.conversation_title} · {r.mine ? "رسالتك" : r.sender_name}</p>
+                            <p className="truncate text-xs text-ink-soft">{r.body}</p>
+                            <p className="text-[10px] text-slate-400">{new Date(r.created_at).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {searchQuery.trim().length >= 2 && searchResults.length === 0 && (
+                    <p className="mt-2 px-1 text-[11px] text-slate-400">مفيش نتائج.</p>
+                  )}
+                </div>
+              )}
               {convLoading ? (
                 <div className="space-y-2 p-2">{[1, 2, 3].map((i) => <ui.Skeleton key={i} className="h-16 w-full" />)}</div>
               ) : conversations.length === 0 ? (
@@ -367,37 +842,65 @@ export default function InboxClient() {
                   <p className="mt-1 text-xs">اضغط «محادثة جديدة» وابحث بالاسم أو @المعرف أو كود MAG.</p>
                 </div>
               ) : (
-                conversations.map((c) => (
-                  <button
-                    key={c.id}
-                    onClick={() => void openConversation(c.id)}
-                    className={`flex w-full items-center gap-3 rounded-xl p-3 text-right transition ${
-                      selectedConv === c.id ? "bg-marker/10" : "hover:bg-paper-2/70"
-                    }`}
-                  >
-                    {avatar(c.other_avatar, c.title, "h-11 w-11 text-sm")}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-ink">{c.title}</span>
-                        {c.last_message_at && (
-                          <span className="shrink-0 text-[10px] text-slate-400">
-                            {new Date(c.last_message_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
-                          </span>
+                conversations
+                  .filter((c) => (showArchived ? c.is_archived : !c.is_archived))
+                  .map((c) => {
+                  const convOnline = !c.is_group && activityLabel(c.other_last_active_at)?.online;
+                  const unread = c.unread_count ?? 0;
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => void openConversation(c.id)}
+                      className={`flex w-full items-center gap-3 rounded-xl p-3 text-right transition ${
+                        selectedConv === c.id ? "bg-marker/10" : "hover:bg-paper-2/70"
+                      }`}
+                    >
+                      <span className="relative shrink-0">
+                        {avatar(c.other_avatar, c.title, "h-11 w-11 text-sm")}
+                        {convOnline && (
+                          <span className="absolute bottom-0 left-0 h-3 w-3 rounded-full border-2 border-paper bg-emerald-500" aria-label="متصل الآن" />
                         )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-ink">
+                            {c.is_group && <Users className="ml-1 inline h-3.5 w-3.5 text-marker" />}
+                            {c.title}
+                          </span>
+                          {c.last_message_at && (
+                            <span className="shrink-0 text-[10px] text-slate-400">
+                              {new Date(c.last_message_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="truncate text-xs text-slate-400">
+                            {c.last_message_type === "image" && !c.last_message_body?.trim() ? "📷 صورة"
+                              : c.last_message_type === "audio" ? "🎤 رسالة صوتية"
+                              : c.last_message_type === "file" ? "📎 مرفق"
+                              : c.last_message_body || `${c.message_count} رسالة`}
+                          </p>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {c.is_muted && <span title="مكتومة">🔇</span>}
+                            {unread > 0 && (
+                              <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                {unread > 20 ? "20+" : unread}
+                              </span>
+                            )}
+                          </span>
+                        </div>
                       </div>
-                      <p className="truncate text-xs text-slate-400">
-                        {c.last_message_body || `${c.message_count} رسالة`}
-                      </p>
-                    </div>
-                  </button>
-                ))
+                    </button>
+                  );
+                })
               )}
             </div>
           )}
 
           {tab === "requests" && (
             <div className="p-3">
-              <h2 className="mb-3 text-sm font-bold text-ink">طلبات المراسلة الواصلة</h2>
+              <h2 className="mb-3 text-sm font-bold text-ink">طلبات المراسلة</h2>
+              <p className="mb-3 -mt-2 text-[11px] text-slate-400">الواصلة ليك تحت — واللي بعتّها تحتايهم بتقدر تلغيها.</p>
               {requestsLoading ? (
                 <ui.Skeleton className="h-20 w-full" />
               ) : pendingRequests.length === 0 ? (
@@ -438,15 +941,30 @@ export default function InboxClient() {
                   ))}
                 </ul>
               )}
-              {/* الطلبات اللي بعتها أنت — حالتها */}
-              {requests.some((r) => r.status !== "pending") && (
+              {/* الطلبات اللي بعتها أنت — معلقة (تنلغي) وماليها رد (C17) */}
+              {requests.some((r) => r.direction === "sent") && (
                 <div className="mt-4">
-                  <h3 className="mb-2 text-[11px] font-bold text-slate-400">طلبات سابقة</h3>
-                  <ul className="space-y-1">
-                    {requests.filter((r) => r.status !== "pending").slice(0, 10).map((r) => (
-                      <li key={r.id} className="flex items-center justify-between rounded-lg bg-paper-2/40 px-3 py-1.5 text-xs text-ink-soft">
-                        <span>{r.sender_name ?? "طالب"}</span>
-                        <span>{r.status === "accepted" ? "اتقبل ✓" : r.status === "rejected" ? "اترفض" : "انتهى"}</span>
+                  <h3 className="mb-2 text-[11px] font-bold text-slate-400">الطلبات اللي بعتّها</h3>
+                  <ul className="space-y-1.5">
+                    {requests.filter((r) => r.direction === "sent").slice(0, 15).map((r) => (
+                      <li key={r.id} className="flex items-center gap-2 rounded-lg bg-paper-2/40 px-3 py-2 text-xs">
+                        {avatar(r.receiver_avatar ?? null, r.receiver_name ?? null, "h-7 w-7 text-[10px]")}
+                        <span className="min-w-0 flex-1 truncate font-semibold text-ink">{r.receiver_name ?? "طالب"}</span>
+                        {r.status === "pending" ? (
+                          <>
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">معلّق</span>
+                            <button
+                              onClick={() => void cancelRequest(r)}
+                              className="shrink-0 rounded-md bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-100"
+                            >
+                              إلغاء
+                            </button>
+                          </>
+                        ) : (
+                          <span className="shrink-0 text-[10px] text-slate-400">
+                            {r.status === "accepted" ? "اتقبل ✓" : r.status === "rejected" ? "اترفض" : r.status === "canceled" ? "ألغيته" : "انتهى"}
+                          </span>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -488,11 +1006,116 @@ export default function InboxClient() {
                 <X className="h-5 w-5 text-ink-soft" />
               </button>
               {avatar(selectedConvMeta?.other_avatar ?? null, selectedConvMeta?.title ?? "محادثة", "h-9 w-9 text-xs")}
-              <h2 className="min-w-0 flex-1 truncate font-bold text-ink">{selectedConvMeta?.title ?? "محادثة"}</h2>
-              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-600">نشطة</span>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate font-bold text-ink">{selectedConvMeta?.title ?? "محادثة"}</h2>
+                {peerTyping ? (
+                  <p className="animate-pulse text-[11px] font-semibold text-marker">يكتب الآن…</p>
+                ) : selectedConvMeta?.is_group ? (
+                  <p className="truncate text-[11px] text-slate-400">
+                    {(selectedConvMeta.members ?? []).map((mm) => mm.display_name || "طالب").join("، ") || "جروب مذاكرة"}
+                  </p>
+                ) : (() => {
+                  const act = activityLabel(selectedConvMeta?.other_last_active_at);
+                  return act ? (
+                    <p className={`flex items-center gap-1 text-[11px] ${act.online ? "text-emerald-600" : "text-slate-400"}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${act.online ? "animate-pulse bg-emerald-500" : "bg-slate-300"}`} />
+                      {act.text}
+                    </p>
+                  ) : null;
+                })()}
+              </div>
+              <button
+                onClick={() => setWpOpen((v) => !v)}
+                className="rounded-lg p-1.5 text-ink-soft transition hover:bg-paper-3 hover:text-marker"
+                aria-label="تغيير خلفية الشات" title="خلفية الشات"
+              >
+                <Palette className="h-5 w-5" />
+              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setConvMenuOpen((v) => !v)}
+                  className="rounded-lg px-1.5 py-1.5 text-lg font-bold text-ink-soft transition hover:bg-paper-3 hover:text-ink"
+                  aria-label="خيارات المحادثة" title="خيارات"
+                >
+                  ⋮
+                </button>
+                {convMenuOpen && (
+                  <div className="absolute left-0 top-10 z-40 w-48 rounded-2xl border border-rule bg-paper p-1.5 shadow-xl">
+                    <button onClick={() => void convState(selectedConvMeta?.is_muted ? "unmute" : "mute")} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      {selectedConvMeta?.is_muted ? "🔔 إلغاء الكتم" : "🔇 كتم المحادثة"}
+                    </button>
+                    <button onClick={() => void convState(selectedConvMeta?.is_archived ? "unarchive" : "archive")} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      {selectedConvMeta?.is_archived ? "📥 إلغاء الأرشفة" : "📦 أرشفة"}
+                    </button>
+                    {!selectedConvMeta?.is_group && (
+                      <button onClick={() => void convBlock()} className="w-full rounded-xl px-3 py-2 text-right text-sm text-rose-600 transition hover:bg-rose-50">
+                        🚫 حظر الطرف التاني
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </header>
 
-            <div ref={listRef} className="flex-1 space-y-2.5 overflow-y-auto p-4">
+            {/* لوحة الخلفية (C19) */}
+            {wpOpen && (
+              <div className="absolute left-4 top-14 z-40 w-64 rounded-2xl border border-rule bg-paper p-3 shadow-xl">
+                <p className="mb-2 text-xs font-bold text-ink">خلفية الشات</p>
+                <div className="grid grid-cols-4 gap-2">
+                  <button
+                    onClick={() => void saveWallpaper("")}
+                    className={`h-10 rounded-lg border border-rule bg-paper-2 text-[10px] font-bold text-ink-soft ${!wallpaper ? "ring-2 ring-marker" : ""}`}
+                    title="بدون خلفية"
+                  >
+                    بدون
+                  </button>
+                  {WALLPAPERS.map((w) => (
+                    <button
+                      key={w.key}
+                      onClick={() => void saveWallpaper(w.key)}
+                      style={{ backgroundImage: w.css }}
+                      className={`h-10 rounded-lg transition hover:scale-105 ${wallpaper === w.key ? "ring-2 ring-marker" : ""}`}
+                      title={w.label}
+                    />
+                  ))}
+                </div>
+                <button
+                  onClick={() => document.getElementById("chat-wallpaper-input")?.click()}
+                  className="mt-2 w-full rounded-lg border border-rule/50 py-1.5 text-xs font-semibold text-ink-soft transition hover:text-marker"
+                >
+                  صورة من جهازك…
+                </button>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  id="chat-wallpaper-input"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    void (async () => {
+                      try {
+                        const fd = new FormData();
+                        fd.append("file", f);
+                        const res = await fetch("/api/conversations/upload", { method: "POST", body: fd });
+                        const data = await res.json();
+                        if (data.success) void saveWallpaper(data.url);
+                      } catch { /* تجاهل */ }
+                    })();
+                  }}
+                />
+              </div>
+            )}
+
+            <div
+              ref={listRef}
+              className="relative flex-1 space-y-2.5 overflow-y-auto p-4"
+              style={wallpaperStyle(wallpaper)}
+            >
+              {/* طبقة تبييض خفيفة فوق الخلفية عشان وضوح الرسايل */}
+              {wallpaper && <div className="pointer-events-none absolute inset-0 bg-white/45" aria-hidden />}
+              <div className="relative">
               {msgLoading ? (
                 <div className="space-y-3">{[1, 2, 3].map((i) => <ui.Skeleton key={i} className="h-14 w-2/3" />)}</div>
               ) : messages.length === 0 ? (
@@ -501,25 +1124,210 @@ export default function InboxClient() {
                   <p className="mt-1 text-xs">ابعت أول رسالة.</p>
                 </div>
               ) : (
-                messages.map((m) => {
+                messages.map((m, idx) => {
                   const mine = m.sender_id === me;
+                  const deleted = m.is_deleted;
+                  const isEditing = editingId === m.id;
+                  // C20 — فاصل التاريخ بين الأيام
+                  const showDate = idx === 0 || new Date(m.created_at).toDateString() !== new Date(messages[idx - 1].created_at).toDateString();
+                  const dateLabel = new Date(m.created_at).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" });
+                  const isToday = new Date(m.created_at).toDateString() === new Date().toDateString();
+                  const replyTarget = m.reply_to_id ? messages.find((x) => x.id === m.reply_to_id) : null;
+                  const reactions = (m.reactions ?? {}) as Record<string, string[]>;
                   return (
-                    <div key={m.id} className={`flex ${mine ? "justify-start" : "justify-end"}`}>
+                    <div key={m.id}>
+                      {showDate && (
+                        <div className="my-3 flex justify-center">
+                          <span className="rounded-full bg-black/10 px-3 py-1 text-[11px] font-bold text-white mix-blend-luminosity">
+                            {idx === 0 || isToday ? (isToday ? "اليوم" : dateLabel) : dateLabel}
+                          </span>
+                        </div>
+                      )}
+                    <div className={`group flex items-end gap-1.5 ${mine ? "justify-start" : "justify-end"}`}>
+                      {/* أدوات رسايلي: تعديل/حذف */}
+                      {mine && !deleted && !isEditing ? (
+                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                          {m.message_type === "text" || !m.message_type ? (
+                            <button
+                              onClick={() => startEdit(m)}
+                              className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-ink"
+                              aria-label="تعديل الرسالة" title="تعديل"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                          <button
+                            onClick={() => void deleteMessage(m.id)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            aria-label="حذف الرسالة" title="حذف"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {/* أدوات رسايل التانيين: تفاعل + رد + بلاغ */}
+                      {!mine && !deleted && !isEditing ? (
+                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                          <button
+                            onClick={() => setReactPickerFor(reactPickerFor === m.id ? null : m.id)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="تفاعل" title="تفاعل"
+                          >
+                            😊
+                          </button>
+                          <button
+                            onClick={() => setReplyTo(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="رد" title="رد"
+                          >
+                            <CornerUpLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => void reportMessage(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            aria-label="بلاغ" title="إبلاغ للمشرفين"
+                          >
+                            <Flag className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {/* زر رد على رسايلي كمان */}
+                      {mine && !deleted && !isEditing ? (
+                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                          <button
+                            onClick={() => setReplyTo(m)}
+                            className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                            aria-label="رد على رسالتك" title="رد"
+                          >
+                            <CornerUpLeft className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : null}
+                      {/* C20 — منتقي التفاعلات */}
+                      {reactPickerFor === m.id && (
+                        <div className="mb-2 flex gap-1 rounded-full border border-rule bg-paper px-2.5 py-1 shadow-lg">
+                          {REACTION_EMOJIS.map((e) => (
+                            <button key={e} onClick={() => void toggleReaction(m, e)} className="text-lg transition hover:scale-125" aria-label={`تفاعل ${e}`}>
+                              {e}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <div
                         className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
-                          mine ? "bg-marker text-white" : "border border-rule/50 bg-paper-2 text-ink"
+                          deleted
+                            ? "border border-dashed border-rule/60 bg-paper-2/50 italic text-slate-400"
+                            : mine ? "bg-marker text-white" : "border border-rule/50 bg-paper-2 text-ink"
                         }`}
                       >
-                        <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                        <p className={`mt-1 text-[10px] ${mine ? "text-white/70" : "text-slate-400"}`}>
-                          {new Date(m.created_at).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
-                        </p>
+                        {deleted ? (
+                          <p>اتمسحت الرسالة 🗑️</p>
+                        ) : isEditing ? (
+                          <div className="w-64">
+                            <textarea
+                              autoFocus
+                              value={editDraft}
+                              onChange={(e) => setEditDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void saveEdit(); }
+                                if (e.key === "Escape") { setEditingId(null); setEditDraft(""); }
+                              }}
+                              rows={2}
+                              className="w-full resize-none rounded-lg border border-rule/50 bg-paper px-2 py-1.5 text-sm text-ink outline-none focus:border-marker"
+                            />
+                            <div className="mt-1.5 flex gap-1.5">
+                              <button onClick={() => void saveEdit()} className="rounded-md bg-marker px-2.5 py-1 text-xs font-bold text-white">حفظ</button>
+                              <button onClick={() => { setEditingId(null); setEditDraft(""); }} className="rounded-md bg-paper-3 px-2.5 py-1 text-xs text-ink-soft">إلغاء</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            {/* C20 — اقتباس الرسالة المُردّ عليها */}
+                            {m.reply_to_id && (
+                              <div className="mb-1.5 rounded-lg border-r-2 border-marker bg-black/5 px-2 py-1">
+                                <p className="text-[10px] font-bold text-marker">
+                                  {replyTarget
+                                    ? (replyTarget.sender_id === me ? "رسالتك" : (selectedConvMeta?.members?.find((mm) => mm.user_id === replyTarget.sender_id)?.display_name ?? "طالب"))
+                                    : "رسالة"}
+                                </p>
+                                <p className="truncate text-[11px] text-ink-soft">{replyTarget?.body ?? "…"}</p>
+                              </div>
+                            )}
+                            {/* اسم المرسل في الجروبات */}
+                            {selectedConvMeta?.is_group && !mine && (
+                              <p className="mb-0.5 text-[11px] font-bold text-marker">
+                                {selectedConvMeta.members?.find((mm) => mm.user_id === m.sender_id)?.display_name ?? "طالب"}
+                              </p>
+                            )}
+                            {/* الوسائط */}
+                            {m.message_type === "image" && m.media_url ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={m.media_url} alt="مرفق" className="mb-1.5 max-h-64 rounded-xl border border-white/20 object-cover" />
+                            ) : null}
+                            {m.message_type === "audio" && m.media_url ? (
+                              <audio controls src={m.media_url} className="mb-1.5 max-w-56" />
+                            ) : null}
+                            {m.message_type === "file" && m.media_url ? (
+                              <a href={m.media_url} target="_blank" rel="noopener noreferrer"
+                                className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-black/10 px-2.5 py-1.5 text-xs font-semibold underline">
+                                <FileIcon className="h-3.5 w-3.5" /> فتح المرفق
+                              </a>
+                            ) : null}
+                            {m.body && m.body !== " " ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
+                            <p className={`mt-1 text-[10px] ${mine ? "text-white/70" : "text-slate-400"}`}>
+                              {new Date(m.created_at).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
+                              {m.edited_at ? " · عدّلت" : ""}
+                              {mine && (
+                                peerLastReadAt && m.created_at <= peerLastReadAt ? (
+                                  <CheckCheck className="mr-0.5 inline h-3 w-3 text-sky-300" aria-label="اتقرأت" />
+                                ) : (
+                                  <Check className="mr-0.5 inline h-3 w-3" aria-label="اتبعت" />
+                                )
+                              )}
+                            </p>
+                          </>
+                        )}
                       </div>
+                      {/* C20 — التفاعلات أسفل الفقاعة */}
+                      {Object.keys(reactions).length > 0 && (
+                        <div className={`mt-0.5 flex gap-1 ${mine ? "justify-start" : "justify-end"}`}>
+                          {Object.entries(reactions).map(([emoji, uids]) => (
+                            <button
+                              key={emoji}
+                              onClick={() => void toggleReaction(m, emoji)}
+                              className={`flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[11px] transition ${
+                                uids.includes(me ?? "") ? "border-marker bg-marker/10" : "border-rule/50 bg-paper-2/80"
+                              }`}
+                              title={uids.map((uid) => selectedConvMeta?.members?.find((mm) => mm.user_id === uid)?.display_name ?? "طالب").join("، ")}
+                            >
+                              <span>{emoji}</span>
+                              <span className="font-bold text-ink-soft">{uids.length}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     </div>
                   );
                 })
               )}
+              </div>
             </div>
+
+            {/* C20 — معاينة الرد قبل الإرسال */}
+            {replyTo && !recording && (
+              <div className="mx-4 mb-1 flex items-center gap-2 rounded-xl border-r-4 border-marker bg-paper-2/80 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-marker">
+                    بترد على {replyTo.sender_id === me ? "رسالتك" : (selectedConvMeta?.members?.find((mm) => mm.user_id === replyTo.sender_id)?.display_name ?? "طالب")}
+                  </p>
+                  <p className="truncate text-xs text-ink-soft">{replyTo.body || "مرفق"}</p>
+                </div>
+                <button onClick={() => setReplyTo(null)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="إلغاء الرد">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
             {error && (
               <div className="mx-4 mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
@@ -527,29 +1335,194 @@ export default function InboxClient() {
               </div>
             )}
 
-            <form onSubmit={sendMessage} className="flex items-end gap-2 border-t border-rule/40 bg-paper-2/40 p-3">
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(e); }
-                }}
-                rows={1}
-                placeholder="اكتب رسالتك… (Enter للإرسال)"
-                className="max-h-32 min-h-11 w-full flex-1 resize-none rounded-xl border border-rule/50 bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-slate-400 focus:border-marker"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim() || sending}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-marker text-white transition hover:opacity-90 disabled:opacity-40"
-                aria-label="إرسال"
-              >
-                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              </button>
-            </form>
+            {/* معاينة المرفق قبل الإرسال (C17) */}
+            {pendingMedia ? (
+              <div className="mx-4 mb-2 flex items-center gap-2 rounded-xl border border-rule/50 bg-paper-2/70 p-2">
+                {pendingMedia.kind === "image" ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={pendingMedia.url} alt="مرفق" className="h-12 w-12 rounded-lg object-cover" />
+                ) : pendingMedia.kind === "audio" ? (
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-marker/10 text-marker"><Mic className="h-4 w-4" /></span>
+                ) : (
+                  <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-marker/10 text-marker"><FileIcon className="h-4 w-4" /></span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-xs text-ink-soft">
+                  {pendingMedia.kind === "audio" ? "تسجيل صوتي جاهز" : pendingMedia.name || "مرفق جاهز"}
+                </span>
+                <button onClick={() => setPendingMedia(null)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="إزالة المرفق">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : null}
+
+            {recording ? (
+              <div className="flex items-center gap-2 border-t border-rule/40 bg-paper-2/40 p-3">
+                <span className="flex h-3 w-3 shrink-0 animate-pulse rounded-full bg-rose-600" aria-hidden="true" />
+                <span className="flex-1 text-sm font-semibold text-ink">
+                  بيسجل… <span className="ltr-num tnum">{recordSeconds}</span> ثانية
+                </span>
+                <button onClick={() => stopRecording(false)} className="rounded-lg bg-paper px-3 py-2 text-xs font-medium text-ink-soft hover:bg-paper-3">إلغاء</button>
+                <button onClick={() => stopRecording(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3.5 py-2 text-xs font-bold text-white hover:opacity-90">
+                  <Square className="h-3.5 w-3.5" /> إرسال التسجيل
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={sendMessage} className="flex items-end gap-2 border-t border-rule/40 bg-paper-2/40 p-3">
+                <input
+                  type="file"
+                  accept="image/*,application/pdf,text/plain,.doc,.docx"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadFile(f);
+                    e.target.value = "";
+                  }}
+                  id="chat-media-input"
+                />
+                <button
+                  type="button"
+                  onClick={() => document.getElementById("chat-media-input")?.click()}
+                  disabled={uploadingMedia || sending}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
+                  aria-label="إرفاق صورة أو ملف" title="إرفاق"
+                >
+                  {uploadingMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void startRecording()}
+                  disabled={uploadingMedia || sending}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
+                  aria-label="تسجيل صوتي" title="رسالة صوتية"
+                >
+                  <Mic className="h-4 w-4" />
+                </button>
+                <textarea
+                  value={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    // C19 — إشارة الكتابة (كل ثانيتين بحد أقصى)
+                    const now = Date.now();
+                    if (channelRef.current && me && now - typingSentAtRef.current > 2000) {
+                      typingSentAtRef.current = now;
+                      void channelRef.current.send({ type: "broadcast", event: "typing", payload: { uid: me } });
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(e); }
+                  }}
+                  rows={1}
+                  placeholder={pendingMedia ? "اكتب تعليق على المرفق (اختياري)…" : "اكتب رسالتك… (Enter للإرسال)"}
+                  className="max-h-32 min-h-11 w-full flex-1 resize-none rounded-xl border border-rule/50 bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-slate-400 focus:border-marker"
+                />
+                <button
+                  type="submit"
+                  disabled={(!draft.trim() && !pendingMedia) || sending || uploadingMedia}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-marker text-white transition hover:opacity-90 disabled:opacity-40"
+                  aria-label="إرسال"
+                >
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                </button>
+              </form>
+            )}
           </>
         )}
       </main>
+
+      {/* ------------------------------------------------ بوابة الجروبات (C20) */}
+      {groupGate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-2xl bg-paper p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-ink">إنشاء جروب مذاكرة</h2>
+              <button onClick={() => setGroupGate(null)} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <p className="mb-4 text-sm leading-relaxed text-ink-soft">
+              عشان نحافظ على مجتمع آمن ومنظّم، إنشاء الجروبات بيكون بعد <b className="text-ink">موافقة المشرفين</b> — ابعت طلبك وهتوصلهم إشعار فورًا، والنتيجة توصلك في إشعاراتك.
+            </p>
+            {groupGate.requestStatus === "pending" ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                ⏳ طلبك قيد المراجعة من المشرفين — هتوصلك النتيجة في الإشعارات.
+              </div>
+            ) : groupGate.requestStatus === "rejected" ? (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                طلبك السابق اترفض — تقدر تبعت طلب جديد لو ظروفك اتغيرت.
+                <button onClick={() => void sendGroupRequest()} className="mt-2 block w-full rounded-lg bg-marker py-2 text-xs font-bold text-white hover:opacity-90">
+                  إعادة إرسال الطلب
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => void sendGroupRequest()}
+                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90"
+              >
+                ابعت طلب الموافقة 🚀
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------ نافذة جروب جديد */}
+      {groupOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-paper shadow-2xl">
+            <div className="flex items-center justify-between border-b border-rule/40 p-4">
+              <h2 className="text-lg font-extrabold text-ink">جروب مذاكرة جديد</h2>
+              <button onClick={() => setGroupOpen(false)} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <div className="space-y-3 p-4">
+              <input
+                autoFocus
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="اسم الجروب (مثال: مذاكرة فيزيا — ثانية ثانوي)…"
+                maxLength={60}
+                className="w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-2.5 text-sm text-ink outline-none focus:border-marker"
+              />
+              {friendsLoading ? (
+                <div className="py-3 text-center text-xs text-slate-400"><Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> جاري تحميل أصحابك…</div>
+              ) : friends.length === 0 ? (
+                <div className="rounded-xl bg-paper-2/50 p-4 text-center text-xs text-slate-400">
+                  مفيش أصدقاء لسه — ضيف أصحاب من صفحة المجتمع الأول، وبعدها تقدر تعمل جروب.
+                </div>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-400">اختار الأعضاء ({groupPicked.size} مختار):</p>
+                  <ul className="space-y-1.5">
+                    {friends.map((f) => (
+                      <li key={f.friend_id}>
+                        <button
+                          onClick={() => toggleGroupPick(f.friend_id)}
+                          className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-right transition ${
+                            groupPicked.has(f.friend_id) ? "border-marker bg-marker/5" : "border-rule/40 hover:bg-paper-2/70"
+                          }`}
+                        >
+                          {avatar(f.avatar_url, f.display_name, "h-9 w-9 text-xs")}
+                          <span className="min-w-0 flex-1 truncate text-sm font-bold text-ink">{f.display_name ?? "طالب"}</span>
+                          {groupPicked.has(f.friend_id) && <Check className="h-4 w-4 shrink-0 text-marker" />}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <button
+                onClick={() => void createGroup()}
+                disabled={!groupName.trim() || groupPicked.size === 0 || groupCreating}
+                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40"
+              >
+                {groupCreating ? <Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> : null}
+                إنشاء الجروب
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ------------------------------------------------ نافذة محادثة جديدة */}
       {newConvOpen && (

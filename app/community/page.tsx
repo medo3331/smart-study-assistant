@@ -14,6 +14,7 @@ import type { SocialProfileSummary, CommunityPostRow } from "@/lib/community/typ
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
 import CommunityComposer from "@/components/community/CommunityComposer";
+import StoriesBar from "@/components/community/StoriesBar";
 import ModerationStatus from "@/components/community/ModerationStatus";
 
 type LeaderRow = {
@@ -69,7 +70,7 @@ const smallBtn = "inline-flex items-center gap-1.5 rounded-lg border border-rule
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
 
 const TABS: { id: Tab; label: string; icon: typeof Search }[] = [
-  { id: "feed", label: "الفيد", icon: Rss },
+  { id: "feed", label: "المنشورات", icon: Rss },
   { id: "discover", label: "اكتشف", icon: Search },
   { id: "friends", label: "الأصدقاء", icon: Users },
   { id: "requests", label: "الطلبات", icon: Bell },
@@ -517,6 +518,9 @@ export default function CommunityHubPage() {
               ))}
             </div>
           )}
+
+          {/* الحالات (ستوريز — C18) */}
+          <StoriesBar />
 
           {/* الكومبوزر (C7 — مطوّر + Magic AI) */}
           <CommunityComposer

@@ -2,18 +2,115 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
+import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
-import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
+import { resolveUsageRequestContext, type AiUsageContext } from "@/lib/ai/usage-context";
 import {
   buildCitedMessages,
+  CITED_MODE_HINTS,
   extractSegments,
   normalizeForMatch,
   parseCitedExplanation,
   type LessonCitedExplanation,
   type TimedSegment,
 } from "@/lib/lesson/citations";
+import {
+  citedModeKey,
+  citedToText,
+  citedVersionsKey,
+  collectCitedVersions,
+  deriveSummaryFromCited,
+  readCitedMode,
+  readCitedVersions,
+} from "@/lib/lesson/cited-derive";
+import { parseJsonPayload } from "@/lib/ai/lecture-intensive";
+import { SUMMARY_KINDS, type LessonSummaries } from "@/lib/lesson/summaries";
+import { parseFlashcards, readFlashcards } from "@/lib/lesson/flashcards";
+import {
+  MAX_LAB_ATTEMPT_CHARS,
+  MAX_LAB_PROBLEM_CHARS,
+  parseLabPlan,
+  parseLabVerdict,
+  readLabs,
+  readLatestLab,
+  upsertLabSession,
+  isLabKind,
+  type LabKind,
+  type LabSession,
+} from "@/lib/lesson/lab";
 import { subjectMatches } from "@/lib/academics/subject-match";
+import {
+  buildComparePrompt,
+  comparePairKey,
+  MAX_COMPARISON_CHARS,
+  MAX_CONCEPT_CHARS,
+  parseComparison,
+  validateCompareInput,
+} from "@/lib/lesson/compare";
+import { extractOutline } from "@/lib/lesson/outline";
+import { alignHeadingsToTranscript } from "@/lib/lesson/video-align";
+import {
+  buildPlainCompletion,
+  buildQuizCompletion,
+  readLessonCompletion,
+  type LessonCompletion,
+} from "@/lib/lesson/completion";
+import type { SavedLessonVideo } from "@/lib/lesson/video-server";
+import {
+  buildSourceMaterial,
+  readSourceMaterial,
+  type SourceMaterialUnit,
+} from "@/lib/lesson/source-material";
+import {
+  attachSingleUnitLabel,
+  buildUnitMessages,
+  buildUnitTextMessages,
+  firstLinesSummary,
+  isUnitEntryStale,
+  isUnitExplanationStyle,
+  previousUnitSummaryLine,
+  readUnitExplanations,
+  unitCitedCorrectionMessage,
+  unitEntry,
+  unitStatusesForClient,
+  unitToSegment,
+  withUnitExplanation,
+  type StoredUnitExplanation,
+  type UnitExplanationStyle,
+} from "@/lib/lesson/unit-explanations";
+import {
+  parseCheckpoints,
+  readCheckpoints,
+  type StoredCheckpoint,
+} from "@/lib/lesson/checkpoints";
+import {
+  cardKey,
+  readSrsState,
+  reviewCard,
+} from "@/lib/lesson/srs";
+import {
+  addBookmark,
+  readBookmarks,
+  removeBookmark,
+} from "@/lib/lesson/bookmarks";
+import { extractDocument, ExtractError } from "@/lib/extract-text";
+import { readFileUrl } from "@/lib/files/storage";
+import {
+  detectContentLanguage,
+  explanationLanguageInstruction,
+  isContentLanguage,
+  resolveExplanationLanguage,
+  type ContentLanguage,
+} from "@/lib/lesson/language";
+import {
+  isExplanationMode,
+  withExplanationVersion,
+  readExplanationVersions,
+  collectExplanationVersions,
+  EXPLANATION_MODE_LABELS,
+  MAX_EXPLANATION_VERSIONS,
+  type ExplanationMode,
+} from "@/lib/lesson/explanations";
 
 /* ==========================================================================
    محتوى الدرس — توليد مرة واحدة + Citations (Phase 1.2 + 1.3)
@@ -43,22 +140,42 @@ import { subjectMatches } from "@/lib/academics/subject-match";
 
 export const maxDuration = 60;
 
-/** أوضاع الشرح الأربعة — نفس تبويبات SmartContentViewer بالظبط. */
-const CONTENT_MODES = ["simple", "academic", "visual", "practical"] as const;
-type ContentMode = (typeof CONTENT_MODES)[number];
+/** أوضاع الشرح القديمة الأربعة — نفس تبويبات SmartContentViewer بالظبط (P1). */
+const LEGACY_CONTENT_MODES = ["simple", "academic", "visual", "practical"] as const;
+type LegacyContentMode = (typeof LEGACY_CONTENT_MODES)[number];
+
+/**
+ * أوضاع الشرح الثلاثة (P2 — مطلب «طريقة الشرح الجديدة»): شرح عام / تلخيصي /
+ * تفصيلي — نفس محرك التوليد المخزّن، مفاتيحها جوّه `explanation` jsonb.
+ */
+type ContentMode = LegacyContentMode | ExplanationMode;
 
 function isContentMode(value: unknown): value is ContentMode {
-  return typeof value === "string" && (CONTENT_MODES as readonly string[]).includes(value);
+  return (
+    (typeof value === "string" && (LEGACY_CONTENT_MODES as readonly string[]).includes(value)) ||
+    isExplanationMode(value)
+  );
 }
 
-/** شخصية الشرح — منقولة من الـ systemInstruction اللي كان بيبعته الكلاينت. */
-const SYSTEM_PROMPT =
+/** شخصية الشرح — منقولة من الـ systemInstruction اللي كان بيبعته الكلاينت.
+ *  قاعدة اللغة بقت ديناميكية (systemPromptFor) — مطلب «الشرح واعي بلغة المادة». */
+const SYSTEM_PROMPT_BASE =
   "أنت مساعد تعليمي يكتب شرحاً واضحاً للمادة. " +
-  "اكتب بالعربية الفصحى المبسطة، مع الإبقاء على المصطلحات التقنية والمعادلات والرموز بالإنجليزية زي ما هي متعارف عليها في المراجع العلمية " +
-  "(متكتبش المصطلح العلمي بالعربي لو مفيش ترجمة شائعة ليه). " +
   "استخدم تنسيق Markdown بسيط: **نص عريض** للمصطلحات المهمة، وقوائم نقطية (- أو *) للنقاط، وعناوين فرعية لو الشرح طويل. " +
   "أسلوبك: هدوء واحترام ووضوح، بلا مبالغة ولا ألقاب حماسية ولا ختام تشجيعي ثابت. " +
   "خلي الشرح عملي ومفيد فعلاً مش سطحي، لكن من غير حشو زيادة عن اللزوم.";
+
+/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات. */
+function systemPromptFor(lang: ContentLanguage): string {
+  return `${SYSTEM_PROMPT_BASE} ${explanationLanguageInstruction(lang)}`;
+}
+
+/** عبارة «بأي لغة؟» في البرومبتات الداخلية — حسب لغة الشرح المفعّلة. */
+function langPhrase(lang: ContentLanguage): string {
+  return lang === "en"
+    ? "fully in English (technical terms as they appear in the material)"
+    : "بالعربي والمصطلحات التقنية بالإنجليزية";
+}
 
 /** خريطة مراحل التعليم → اسم عربي (نفس اللي في صفحة الدرس). */
 const STAGE_LABELS: Record<string, string> = {
@@ -84,16 +201,26 @@ function eduLineFrom(edu: unknown): string {
   return parts.length ? `سياق الطالب: ${parts.join(" — ")}.` : "";
 }
 
-/** برومبت كل وضع — نفس نص الصفحة القديمة، مبني على السيرفر. */
+/** برومبت كل وضع — نفس نص الصفحة القديمة، مبني على السيرفر.
+ *  قاعدة اللغة مش جوّه البرومبتات — بتتضاف صريحة من systemPromptFor/langLine
+ *  عشان نفس الأوضاع تشتغل عربي أو إنجليزي (مطلب لغة المادة). */
 const MODE_PROMPTS: Record<ContentMode, (topic: string, subject: string, eduLine: string) => string> = {
   simple: (topic, subject, eduLine) =>
-    `اشرح مفهوم "${topic}" (جزء من مادة ${subject}) بشكل مبسط في نقاط واضحة، مع مثال بسيط يوضح الفكرة. ${eduLine} اكتب الشرح بالعربي، لكن حافظ على المصطلحات التقنية بالإنجليزية بين قوسين أو مباشرة (زي: Signal, System, Frequency) لأنها المصطلحات المستخدمة في المراجع والامتحانات.`,
+    `اشرح مفهوم "${topic}" (جزء من مادة ${subject}) بشكل مبسط في نقاط واضحة، مع مثال بسيط يوضح الفكرة. ${eduLine} حافظ على المصطلحات التقنية بالإنجليزية بين قوسين أو مباشرة (زي: Signal, System, Frequency) لأنها المصطلحات المستخدمة في المراجع والامتحانات.`,
   academic: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب أكاديمي متعمق: عرّف المفهوم بدقة، اذكر القوانين/المعادلات الأساسية لو موجودة، وضّح الفروق بين الأنواع المختلفة لو فيه، واختم بملخص سريع. ${eduLine} اكتب بالعربي مع الإبقاء على المصطلحات التقنية والرموز بالإنجليزية زي المراجع الأكاديمية القياسية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب أكاديمي متعمق: عرّف المفهوم بدقة، اذكر القوانين/المعادلات الأساسية لو موجودة، وضّح الفروق بين الأنواع المختلفة لو فيه، واختم بملخص سريع. ${eduLine} مع الإبقاء على المصطلحات التقنية والرموز بالإنجليزية زي المراجع الأكاديمية القياسية.`,
   visual: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب مرئي وتخيلي: استخدم تشبيهات من الحياة اليومية، وارسم بالكلمات مخططات نصية بسيطة (زي رسم موجة أو رسم بياني في شكل نصي) توضح الفكرة بصريًا. ${eduLine} اكتب بالعربي مع إبقاء المصطلحات التقنية بالإنجليزية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب مرئي وتخيلي: استخدم تشبيهات من الحياة اليومية، وارسم بالكلمات مخططات نصية بسيطة (زي رسم موجة أو رسم بياني في شكل نصي) توضح الفكرة بصريًا. ${eduLine} مع إبقاء المصطلحات التقنية بالإنجليزية.`,
   practical: (topic, subject, eduLine) =>
-    `اديني مثال تطبيقي حقيقي أو تمرين محلول خطوة بخطوة على "${topic}" (جزء من مادة ${subject})، زي مسألة أو سيناريو عملي بيوضح إزاي المفهوم بيتطبق فعليًا. ${eduLine} اكتب بالعربي مع إبقاء المصطلحات والمعادلات بالإنجليزية.`,
+    `اديني مثال تطبيقي حقيقي أو تمرين محلول خطوة بخطوة على "${topic}" (جزء من مادة ${subject})، زي مسألة أو سيناريو عملي بيوضح إزاي المفهوم بيتطبق فعليًا. ${eduLine} مع إبقاء المصطلحات والمعادلات بالإنجليزية.`,
+
+  /* ── أوضاع الشرح الثلاثة (P2): شرح عام / تلخيصي / تفصيلي ── */
+  general: (topic, subject, eduLine) =>
+    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا عامًا: فهم أساسي مختصر يجاوب "الموضوع ده إيه وليه مهم" في نقاط واضحة قليلة، من غير استرسال ولا تفاصيل جانبية. ${eduLine} مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
+  summary: (topic, subject, eduLine) =>
+    `اعمل شرحًا تلخيصيًا لأهم النقاط في "${topic}" (جزء من مادة ${subject}) — مخصص للمراجعة السريعة: نقاط مركزة تغطي كل فكرة أساسية، كل نقطة سطر واحد واضح. ${eduLine} مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
+  detailed: (topic, subject, eduLine) =>
+    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا تفصيليًا كاملًا بعمق: قسّم الشرح لعناوين فرعية (## )، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، اذكر أمثلة محلولة وأخطاء شائعة يقع فيها الطلبة، وختم بملخص للأفكار الأساسية. ${eduLine} مع الإبقاء على المصطلحات التقنية والمعادلات بالإنجليزية.`,
 };
 
 /* ═════════════════════ مطابقة المواد (فلترة) ═════════════════════ */
@@ -133,6 +260,48 @@ async function loadDay(supabase: SupabaseClient, userId: string, dayId: string) 
   return data ?? null;
 }
 
+/** أقصى عدد ملفات مصادر مقترحة في الرد. */
+const MAX_WORKSPACE_FILES = 12;
+
+type WorkspaceFileOption = {
+  id: string;
+  originalName: string;
+  fileType: string;
+  createdAt: string;
+};
+
+/**
+ * ملفات مساحة العمل المرتبطة بمادة الدرس (مرحلة P2 — مصادر الدرس):
+ * جدول `files` عليه `subject` نصي — المطابقة بنفس منطق المحاضرات
+ * (`subjectMatches` بعد التطبيع العربي). fail-open: جدول ناقص ⇒ قائمة فاضية.
+ */
+async function loadWorkspaceFiles(
+  supabase: SupabaseClient,
+  userId: string,
+  subjectName: string
+): Promise<WorkspaceFileOption[]> {
+  if (!subjectName) return [];
+  try {
+    const { data } = await supabase
+      .from("files")
+      .select("id, original_name, file_type, subject, created_at")
+      .eq("profile_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(80);
+    const matched = (data ?? []).filter(
+      (row) => typeof row.subject === "string" && row.subject.trim() && subjectMatches(row.subject, subjectName)
+    );
+    return matched.slice(0, MAX_WORKSPACE_FILES).map((row) => ({
+      id: row.id as string,
+      originalName: typeof row.original_name === "string" ? row.original_name : "ملف",
+      fileType: typeof row.file_type === "string" ? row.file_type : "file",
+      createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
 async function loadSubject(supabase: SupabaseClient, configId: string): Promise<string> {
   const { data } = await supabase
     .from("study_configs")
@@ -140,6 +309,37 @@ async function loadSubject(supabase: SupabaseClient, configId: string): Promise<
     .eq("id", configId)
     .maybeSingle();
   return typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+}
+
+/* ═════════════════ لغة الشرح (مطلب «الشرح واعي بلغة المادة») ═════════════════ */
+
+/**
+ * عينة المادة الفعلية المتاحة للتوليد — سلسلة الكشف (جولة UX + Content Pipeline):
+ * **نص المادة المرفوعة (source_material.text) أولًا** — هو المصدر الأساسي للشرح —
+ * ثم التفريغ → الوصف → الموضوع.
+ */
+function materialSampleFrom(
+  materialText: string | null,
+  segments: TimedSegment[],
+  description: string,
+  topic: string
+): string {
+  const materialSample = materialText?.trim().slice(0, 4000) ?? "";
+  const transcriptText = segments.slice(0, 60).map((s) => s.text).join(" ");
+  return [materialSample, transcriptText, description, topic].filter(Boolean).join("\n").slice(0, 8000);
+}
+
+/** اختيار المستخدم المخزَّن (null = auto «نفس المادة») + اللغة المكتشفة + المفعّلة. */
+function resolveLessonLanguage(
+  row: { explanation_lang?: unknown; source_material?: unknown } | null | undefined,
+  segments: TimedSegment[],
+  description: string,
+  topic: string
+): { stored: "ar" | "en" | null; detected: ContentLanguage | null; resolved: ContentLanguage } {
+  const stored = isContentLanguage(row?.explanation_lang) ? (row?.explanation_lang as ContentLanguage) : null;
+  const materialText = readSourceMaterial(row?.source_material)?.text ?? null;
+  const detected = detectContentLanguage(materialSampleFrom(materialText, segments, description, topic));
+  return { stored, detected, resolved: resolveExplanationLanguage(stored ?? "auto", detected) };
 }
 
 /**
@@ -263,7 +463,7 @@ async function buildLinkState(
   return { link, lectures, otherLectures, suggestion };
 }
 
-/** محتوى الصف المحفوظ — أوضاع markdown + الشرح الم citied + الملخص. */
+/** محتوى الصف المحفوظ — أوضاع markdown + الشرح الم citied + الملخص + الإصدارات. */
 function readStoredContent(row: {
   explanation?: unknown;
   cited_explanation?: unknown;
@@ -271,8 +471,13 @@ function readStoredContent(row: {
 } | null) {
   const modes: Record<string, string> = {};
   const explanation = row?.explanation;
-  if (explanation && typeof explanation === "object" && !Array.isArray(explanation)) {
-    for (const [key, value] of Object.entries(explanation as Record<string, unknown>)) {
+  const rawExplanation =
+    explanation && typeof explanation === "object" && !Array.isArray(explanation)
+      ? (explanation as Record<string, unknown>)
+      : null;
+  if (rawExplanation) {
+    // مفاتيح الأوضاع strings بس — قوائم الإصدارات (`<mode>__versions`) بتتقري منفصلة.
+    for (const [key, value] of Object.entries(rawExplanation)) {
       if (typeof value === "string" && value.trim()) modes[key] = value;
     }
   }
@@ -284,8 +489,119 @@ function readStoredContent(row: {
       ? (row.cited_explanation as LessonCitedExplanation)
       : null;
   const summary = typeof row?.summary === "string" && row.summary.trim() ? row.summary : null;
-  return { modes, cited, summary };
+  return { modes, cited, summary, rawExplanation };
 }
+
+/** رقم إصدار نص مخزّن لواحد من الأوضاع الثلاثة (١ = أول صياغة). */
+function storedVersionOf(rawExplanation: Record<string, unknown> | null, mode: ContentMode): number | null {
+  if (!isExplanationMode(mode) || !rawExplanation) return null;
+  const hasCurrent = typeof rawExplanation[mode] === "string" && (rawExplanation[mode] as string).trim().length > 0;
+  const versions = readExplanationVersions(rawExplanation, mode);
+  if (!hasCurrent && versions.length === 0) return null;
+  return versions.length + (hasCurrent ? 1 : 0);
+}
+
+/* ═════════════════ الفيديو المحفوظ (P3) ═════════════════ */
+
+/** قراءة الفيديو المحفوظ — best-effort: أي شكل تالف أو رابط بره يوتيوب ⇒ null. */
+function readSavedVideo(raw: unknown): SavedLessonVideo | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const videoId = typeof record.videoId === "string" ? record.videoId.trim() : "";
+  const embedUrl = typeof record.embedUrl === "string" ? record.embedUrl : "";
+  const watchUrl = typeof record.watchUrl === "string" ? record.watchUrl : "";
+  if (!videoId || !embedUrl.startsWith("https://www.youtube-nocookie.com/embed/")) return null;
+  if (!/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{5,25}$/.test(watchUrl)) return null;
+  const thumbnail = typeof record.thumbnail === "string" && record.thumbnail.startsWith("https://") ? record.thumbnail : null;
+  return {
+    videoId: videoId.slice(0, 32),
+    title: typeof record.title === "string" && record.title.trim() ? record.title.trim().slice(0, 300) : "فيديو الدرس",
+    channel: typeof record.channel === "string" && record.channel.trim() ? record.channel.trim().slice(0, 120) : null,
+    embedUrl,
+    watchUrl,
+    thumbnail,
+    pickedAt: typeof record.pickedAt === "string" ? record.pickedAt : "",
+  };
+}
+
+/* ═════════════════ الملخصات بأشكالها (P4) ═════════════════ */
+
+/** أقصى حروف للملخص الواحد. */
+const MAX_SUMMARY_KIND_CHARS = 1500;
+
+/** قراءة الملخصات المخزّنة — best-effort: أى شكل تالف ⇒ null للمفتاح. */
+function readStoredSummaries(raw: unknown): LessonSummaries | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const out: LessonSummaries = {};
+  let any = false;
+  for (const kind of SUMMARY_KINDS) {
+    const value = record[kind];
+    if (typeof value === "string" && value.trim()) {
+      out[kind] = value.slice(0, MAX_SUMMARY_KIND_CHARS);
+      any = true;
+    }
+  }
+  return any ? out : null;
+}
+
+/* ═════════════════ النوتة المربوطة بالدرس (P4) ═════════════════ */
+
+/** آخر نوتة مربوطة بالدرس — الشكل المخزَّن في `lesson_content.notes`. */
+export type StoredLessonNote = {
+  last: { title: string; body: string; source: string } | null;
+  updatedAt: string | null;
+};
+
+/** قراءة النوتة المخزّنة — best-effort ⇒ شكل فاضي. */
+function readStoredNote(raw: unknown): StoredLessonNote {
+  const empty: StoredLessonNote = { last: null, updatedAt: null };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return empty;
+  const record = raw as Record<string, unknown>;
+  const lastRaw = record.last;
+  if (!lastRaw || typeof lastRaw !== "object" || Array.isArray(lastRaw)) return empty;
+  const last = lastRaw as Record<string, unknown>;
+  if (typeof last.body !== "string" || !last.body.trim()) return empty;
+  return {
+    last: {
+      title: typeof last.title === "string" ? last.title.slice(0, 200) : "",
+      body: last.body.slice(0, MAX_NOTE_DB_CHARS),
+      source: typeof last.source === "string" ? last.source.slice(0, 120) : "",
+    },
+    updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : null,
+  };
+}
+
+/** أقصى حروف لنص النوتة المخزَّنة في الداتابيز (نفس فلسفة MAX_NOTE_DRAFT_CHARS). */
+const MAX_NOTE_DB_CHARS = 20_000;
+
+/* ═════════════════ حوّل لـ Flashcard/MCQ (P4/P5) ═════════════════ */
+
+/** أنواع التحويل المدعومة — Mind Map في مرحلة لاحقة. */
+const CONVERSION_KINDS = ["flashcard", "mcq"] as const;
+type ConversionKind = (typeof CONVERSION_KINDS)[number];
+
+function isConversionKind(value: unknown): value is ConversionKind {
+  return typeof value === "string" && (CONVERSION_KINDS as readonly string[]).includes(value);
+}
+
+/** أقصى حروف لنص المصدر المُحوَّل. */
+const MAX_CONVERSION_SOURCE_CHARS = 6_000;
+
+/** كاش التحويلات in-memory — «ولّد مرة» لنفس النص (التخزين النهائي في النوتة نفسها). */
+const CONVERSION_CACHE = new Map<string, { body: string; ts: number }>();
+const CONVERSION_CACHE_TTL_MS = 1000 * 60 * 30;
+
+/** ⚖️ كاش المقارنات in-memory — «ولّد مرة» لنفس زوج المفاهيم (بنفس فلسفة convert_note). */
+const COMPARE_CACHE = new Map<string, { body: string; ts: number }>();
+const COMPARE_CACHE_TTL_MS = CONVERSION_CACHE_TTL_MS;
+
+const CONVERSION_PROMPTS: Record<ConversionKind, (topic: string, phrase: string) => string> = {
+  flashcard: (topic, phrase) =>
+    `حوّل محتوى الدرس «${topic}» الآتي **فلاش كارد واحدة** (أو اتنين لو المحتوى فيه فكرتين مستقلتين) بصيغة نصية بالظبط دي، ${phrase}، وارجع النص فقط بدون أي مقدمات:\n\n🃏 فلاش كارد\n\n**السؤال:** سؤال قصير واضح\n\n**الإجابة:** إجابة دقيقة من المحتوى نفسه`,
+  mcq: (topic, phrase) =>
+    `حوّل محتوى الدرس «${topic}» الآتي **سؤال اختياري واحد (MCQ)** بصيغة نصية بالظبط دي، ${phrase}، وارجع النص فقط بدون أي مقدمات:\n\n❓ سؤال اختياري\n\n**السؤال:** سؤال قصير واضح\n\n- أ) خيار\n- ب) خيار\n- ج) خيار\n- د) خيار\n\n**الإجابة الصحيحة:** الحرف) الخيار — مع سطر شرح قصير من المحتوى`,
+};
 
 /* ═════════════════════════ الراوت ═════════════════════════ */
 
@@ -296,10 +612,125 @@ type LessonContentBody = {
   edu?: unknown;
   action?: unknown;
   lectureId?: unknown;
+  video?: unknown;
+  kind?: unknown;
+  text?: unknown;
+  note?: unknown;
+  problem?: unknown;
+  sessionId?: unknown;
+  stepIndex?: unknown;
+  attempt?: unknown;
+  /* مادة الدرس المرفوعة (Content Pipeline) */
+  fileId?: unknown;
+  fileName?: unknown;
+  /** شرح وحدة واحدة (action: "explain_unit") — رقم الوحدة 1-based. */
+  unitNumber?: unknown;
+  /** أسلوب شرح الوحدة (explain_unit) — plain الافتراضي. */
+  style?: unknown;
+  /** «عربي + EN» لشرح الوحدة (explain_unit) — "bilingual" لتفعيلها. */
+  langOverride?: unknown;
+  /* Checkpoints */
+  checkpointId?: unknown;
+  chosenIndex?: unknown;
+  /* SRS */
+  key?: unknown;
+  known?: unknown;
+  /* Bookmarks */
+  bookmark?: unknown;
+  bookmarkId?: unknown;
+  /* Compare Mode */
+  conceptA?: unknown;
+  conceptB?: unknown;
+  /** لغة الشرح (action: set_language) — null = «نفس المادة». */
+  lang?: unknown;
+  /* 🏁 إكمال الدرس (action: complete_lesson) — رحلة الدرس محطة 3 */
+  completionKind?: unknown;
+  quizAttemptId?: unknown;
+  score?: unknown;
 };
 
 function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
+}
+
+/** رد خطأ مزوّد الـ AI — مشترك مع مسار شرح الوحدات (نفس شكل رد المسار الأساسي). */
+function providerErrorResponse(error: AiProviderError) {
+  const isRate = error.status === 429;
+  const isUnavailable = error.status === 503;
+  return NextResponse.json(
+    {
+      error: {
+        message: isRate
+          ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+          : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+      },
+    },
+    { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+  );
+}
+
+/** نوع نداء الـ AI لشرح الوحدة — للـ helper (بدون تكرار التوقيع). */
+type UnitChatCompletion = Awaited<ReturnType<typeof aiRouter.completeChat>>;
+
+/**
+ * توليد شرح وحدة واحدة مع تسامح مدمج (فشل التحقق مش نهاية الدنيا):
+ *   1) محاولة cited — لو `parseCitedExplanation` رفض الرد ⇒ إعادة محاولة **واحدة**
+ *      بنفس الرسائل + رسالة تصحيحية (الالتزام بالاقتباس الحرفي من نص الوحدة).
+ *   2) فشلت المحاولة التانية ⇒ **fallback نصي** بدل خطأ 502: نفس البرومبت بدون
+ *      قيد الـ citations (`kind: "text"` + `fallback: true`) — العرض بيدعمه بالفعل.
+ * أخطاء المزوّد (429/5xx) بترمي `AiProviderError` — الكالر بيردّها providerErrorResponse.
+ */
+async function generateUnitEntry(params: {
+  messages: AiChatMessage[];
+  fallbackMessages: AiChatMessage[];
+  unit: SourceMaterialUnit;
+  usage: AiUsageContext;
+}): Promise<{ entry: StoredUnitExplanation; completion: UnitChatCompletion }> {
+  const { messages, fallbackMessages, unit, usage } = params;
+  let completion = await aiRouter.completeChat("chat", { messages, temperature: 0.3, maxTokens: 1600, usage });
+  let parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
+  if (!parsed.ok) {
+    console.warn("lesson-content: unit cited rejected:", parsed.reason, "— إعادة محاولة واحدة برسالة تصحيحية.");
+    const retry = await aiRouter.completeChat("chat", {
+      messages: [...messages, { role: "assistant", content: completion.content ?? "" }, { role: "user", content: unitCitedCorrectionMessage(parsed.reason) }],
+      temperature: 0.3,
+      maxTokens: 1600,
+      usage,
+    });
+    parsed = parseCitedExplanation(retry.content ?? "", [unitToSegment(unit)]);
+    if (parsed.ok) completion = retry;
+  }
+  if (parsed.ok) {
+    const finalCited = attachSingleUnitLabel(parsed.cited, unit);
+    return {
+      entry: {
+        kind: "cited",
+        cited: finalCited,
+        text: null,
+        summaryLine: parsed.summary?.slice(0, 400) ?? "",
+        generatedAt: new Date().toISOString(),
+        model: completion.model ?? null,
+      },
+      completion,
+    };
+  }
+  // فشل التحقق مرتين ⇒ fallback نصي — وحدة صغيرة/جدول/معادلات ما تكسّرش الشاشة.
+  console.warn("lesson-content: unit cited rejected مرة تانية — fallback نصي:", parsed.reason);
+  const textCompletion = await aiRouter.completeChat("chat", { messages: fallbackMessages, temperature: 0.3, maxTokens: 1600, usage });
+  const text = (textCompletion.content ?? "").trim();
+  return {
+    entry: {
+      kind: "text",
+      cited: null,
+      text,
+      summaryLine: firstLinesSummary(text),
+      generatedAt: new Date().toISOString(),
+      model: textCompletion.model ?? null,
+      fallback: true,
+    },
+    completion: textCompletion,
+  };
 }
 
 export async function GET(req: Request) {
@@ -322,9 +753,11 @@ export async function GET(req: Request) {
 
     const subjectName = await loadSubject(supabase, day.config_id);
 
+    // ⚠️ إصلاح bug قائم: الـ select كان ناقص الأعمدة اللي يقرأها الرد تحت
+    // (video/transcript/summaries/notes/questions/labs) — فكانت بترجع null دايمًا.
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, generated_at, completion")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -334,10 +767,72 @@ export async function GET(req: Request) {
 
     const linkState = await buildLinkState(supabase, user.id, day, subjectName, linkedLectureId);
 
+    const storedContent = readStoredContent(row);
+    // مصادر الدرس (P2): ملفات مساحة العمل المرتبطة بمادة الدرس.
+    const workspaceFiles = await loadWorkspaceFiles(supabase, user.id, subjectName);
+    // الفيديو المختار المحفوظ (P3) — يوفّر البحث في الجلسات الجاية.
+    const savedVideo = readSavedVideo(row?.video);
+    // محاذاة الأقسام بتوقيت التفريغ (P3): headings من الشرح المخزّن + مقاطع transcript
+    // ⇒ videoT لكل قسم (لروابط &t= — بدون enablejsapi). مفيش تفريغ ⇒ كل القيم null.
+    const transcriptSegments = row?.transcript ? extractSegments(row.transcript) : [];
+    const outlineSections = extractOutline({ cited: storedContent.cited, modes: storedContent.modes });
+    const videoTByHeading = transcriptSegments.length
+      ? alignHeadingsToTranscript(outlineSections.map((s) => s.heading), transcriptSegments)
+      : {};
+    // الملخصات بأشكالها + النوتة المربوطة بالدرس + الفلاش كاردز (P4/P5).
+    const storedSummaries = readStoredSummaries(row?.summaries);
+    const storedNote = readStoredNote(row?.notes);
+    const storedFlashcards = readFlashcards(row?.questions);
+    // آخر جلسة مختبر حل مشكلات (P6).
+    const storedLab = readLatestLab(row?.labs);
+    // الأوضاع الم citied فوق التفريغ (general/detailed) — كائنات جوّه explanation jsonb.
+    const citedModes =
+      storedContent.rawExplanation
+        ? {
+            general: readCitedMode(storedContent.rawExplanation, "general"),
+            detailed: readCitedMode(storedContent.rawExplanation, "detailed"),
+          }
+        : { general: null, detailed: null };
+    // لغة الشرح (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم + لغة المادة
+    // المكتشفة + اللغة المفعّلة — الكلاينت بيبني الـ selector والسؤال عليها.
+    const transcriptSegmentsForLang = row?.transcript ? extractSegments(row.transcript) : [];
+    const languageState = resolveLessonLanguage(row, transcriptSegmentsForLang, day.description ?? "", day.topic ?? "");
+    // حالات شرح الوحدات (خفيفة — بدون محتوى): مصدر شريط الـ slides في تاب Learn.
+    const unitMaterial = readSourceMaterial(row?.source_material);
+    const unitStatuses = unitStatusesForClient(readUnitExplanations(row?.unit_explanations), unitMaterial?.uploadedAt ?? "");
     return NextResponse.json({
       ok: true,
       ...linkState,
-      content: readStoredContent(row),
+      content: storedContent,
+      citedModes,
+      workspaceFiles,
+      savedVideo,
+      videoTByHeading,
+      summaries: storedSummaries,
+      notes: storedNote,
+      flashcards: storedFlashcards,
+      lab: storedLab,
+      // مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
+      sourceMaterial: readSourceMaterial(row?.source_material),
+      // حالات شرح الوحدات (✅/⚪ + stale لكل وحدة) — من unit_explanations jsonb.
+      unitStatuses,
+      // أسئلة الأقسام الاختيارية (checkpoints) + حالة المراجعة المتباعدة (SRS).
+      checkpoints: readCheckpoints(row?.checkpoints),
+      srs: readSrsState(row?.srs),
+      // 🔖 ماركرات الطالب (Bookmarks — أقسام + نقاط فيديو).
+      bookmarks: readBookmarks(row?.bookmarks),
+      // 🏁 إكمال الدرس (رحلة الدرس) — null لو لسه ما اتسجلش.
+      completion: readLessonCompletion(row?.completion),
+      // توقيت آخر توليد — الكلاينت بيكتشف «الشرح قديم» لما المادة تتغير بعده.
+      generatedAt: typeof row?.generated_at === "string" ? row.generated_at : null,
+      // لغة الشرح: stored = اختيار صريح | null (auto) · detected = لغة المادة · resolved = المفعّلة.
+      explanationLang: languageState.stored,
+      detectedLanguage: languageState.detected,
+      contentLanguage: languageState.resolved,
+      // إصدارات الأوضاع الثلاثة (شرح عام/تلخيصي/تفصيلي) — لعرض الإصدارات السابقة.
+      explanationVersions: collectExplanationVersions(storedContent.rawExplanation),
+      // إصدارات الأوضاع الم citied — بتترجع كنص للمعاينة.
+      citedVersions: collectCitedVersions(storedContent.rawExplanation),
     });
   } catch (error) {
     console.error("lesson-content GET error:", error);
@@ -456,6 +951,67 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, ...linkState });
     }
 
+    /* ── حفظ الفيديو المختار (P3 — «ولّد مرة وخزّن»: يوفّر البحث في الجلسات الجاية) ── */
+    if (body.action === "set_video") {
+      const limited = await checkRateLimit(`lesson-content-video:${user.id}`, 30, 60_000, "message");
+      if (limited) return limited;
+
+      const saved = readSavedVideo(body.video);
+      if (!saved) {
+        return badRequest("بيانات الفيديو غير صالحة (لازم رابط يوتيوب صحيح).", "BAD_VIDEO");
+      }
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          {
+            user_id: user.id,
+            day_id: dayId,
+            video: saved,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حفظ الفيديو فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ الفيديو. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, savedVideo: saved });
+    }
+
+    /* ── لغة الشرح (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم لكل درس ── */
+    if (body.action === "set_language") {
+      const limited = await checkRateLimit(`lesson-content-lang:${user.id}`, 30, 60_000, "message");
+      if (limited) return limited;
+
+      // null = «نفس المادة» (auto) — أي قيمة تانية ⇒ رفض واضح.
+      const lang: "ar" | "en" | null =
+        body.lang === null || body.lang === undefined
+          ? null
+          : isContentLanguage(body.lang)
+            ? body.lang
+            : null;
+      if (body.lang != null && !isContentLanguage(body.lang)) {
+        return badRequest("قيمة اللغة غير صالحة (مسموح: ar / en / null).", "BAD_LANGUAGE");
+      }
+      const { error: langError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, explanation_lang: lang, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (langError) {
+        console.warn("lesson-content: حفظ لغة الشرح فشل (migration ناقصة؟):", langError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ اختيار اللغة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, explanationLang: lang });
+    }
+
     /* ── التوليد (كاش → توليد → حفظ) ── */
     const limited = await checkRateLimit(`lesson-content:${user.id}`, 20, 60_000, "message");
     if (limited) return limited;
@@ -468,7 +1024,7 @@ export async function POST(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, completion")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -479,73 +1035,970 @@ export async function POST(req: Request) {
 
     const usage = resolveUsageRequestContext(req, user.id);
 
-    /* ── المسار المربوط: شرح + ملخص مبنيّين على التفريغ ── */
-    if (linkedLectureId) {
-      let segments: TimedSegment[] = row?.transcript ? extractSegments(row.transcript) : [];
-      let transcriptFromLecture = false;
+    // لغة الشرح المفعّلة (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم
+    // (explanation_lang) يتفوق على كشف لغة المادة (مادة مرفوعة → تفريغ → وصف → موضوع).
+    const preloadedSegments: TimedSegment[] = row?.transcript ? extractSegments(row.transcript) : [];
+    const lessonLanguage = resolveLessonLanguage(row, preloadedSegments, description, topic);
+    const lang: ContentLanguage = lessonLanguage.resolved;
 
-      // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
-      if (segments.length === 0) {
-        const { data: lecture } = await supabase
-          .from("lectures")
-          .select("transcript_data")
-          .eq("id", linkedLectureId)
-          .eq("user_id", user.id)
+    /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
+    if (body.action === "set_source_material") {
+      const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
+      if (limited) return limited;
+
+      const uploadedAt = new Date().toISOString();
+      let material: ReturnType<typeof buildSourceMaterial> = null;
+
+      const pastedText = typeof body.text === "string" ? body.text.trim() : "";
+      if (pastedText) {
+        // نص ملصوق — الفقرات هي الوحدات.
+        const paragraphs = pastedText
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        material = buildSourceMaterial({
+          fileName: typeof body.fileName === "string" && body.fileName.trim() ? body.fileName : "نص ملصوق",
+          kind: "text",
+          units: paragraphs.map((p, i) => ({ number: i + 1, text: p })),
+          uploadedAt,
+        });
+      } else if (typeof body.fileId === "string" && body.fileId.trim()) {
+        // ملف من مكتبة الطالب (مرفوع للتو أو موجود) — نفس مسار /api/files.
+        const fileId = clampText(body.fileId, 64).trim();
+        const { data: fileRow } = await supabase
+          .from("files")
+          .select("id, storage_path, original_name, file_type, stage")
+          .eq("id", fileId)
+          .eq("profile_id", user.id)
           .maybeSingle();
-        segments = extractSegments(lecture?.transcript_data);
-        transcriptFromLecture = segments.length > 0;
+        if (!fileRow || fileRow.stage !== "ready") {
+          return NextResponse.json(
+            { error: { message: "الملف غير موجود أو لسه بيرفع.", code: "NOT_FOUND" } },
+            { status: 404 }
+          );
+        }
+
+        // المرحلة دي: استخراج نصي فقط — الصور الممسوحة ضوئيًا (OCR) مش مدعومة هنا.
+        const originalName = typeof fileRow.original_name === "string" ? fileRow.original_name : "ملف";
+        if (typeof fileRow.file_type === "string" && fileRow.file_type === "image") {
+          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
+        }
+
+        let fileBuffer: ArrayBuffer;
+        try {
+          const url = await readFileUrl(String(fileRow.storage_path ?? ""));
+          const fileResponse = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+          if (!fileResponse.ok) throw new Error(`storage ${fileResponse.status}`);
+          fileBuffer = await fileResponse.arrayBuffer();
+        } catch (fetchError) {
+          console.error("lesson-content: material download failed:", fetchError);
+          return NextResponse.json(
+            { error: { message: "مقدرنش أقرا الملف من التخزين. جرّب تاني.", code: "DOWNLOAD_FAILED" } },
+            { status: 502 }
+          );
+        }
+
+        let doc;
+        try {
+          doc = await extractDocument(new File([fileBuffer], originalName), {
+            maxFileBytes: 30 * 1024 * 1024,
+            maxImageBytes: 1024 * 1024,
+            maxTextChars: 200_000,
+          });
+        } catch (extractError) {
+          if (extractError instanceof ExtractError) {
+            return NextResponse.json(
+              { error: { message: extractError.message, code: extractError.code } },
+              { status: extractError.status }
+            );
+          }
+          throw extractError;
+        }
+        if (doc.kind === "image") {
+          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
+        }
+
+        material = buildSourceMaterial({
+          fileName: originalName,
+          kind: doc.kind,
+          units: doc.pages
+            .filter((page) => page.text.trim())
+            .map((page) => ({ number: page.number, text: page.text })),
+          unread: doc.unread,
+          uploadedAt,
+          // 📄 معرّف الملف الأصلي — عارض المحاضرة بيطلع بيه رابط قراءة موقّع (#page=N).
+          fileId,
+        });
+      } else {
+        return badRequest("ارفع ملف PDF نصي أو الصق نص المادة.", "NO_SOURCE");
       }
 
-      if (segments.length > 0) {
-        if (!force && stored.cited) {
-          return NextResponse.json({
-            ok: true,
-            linked: true,
-            cached: true,
-            cited: stored.cited,
-            summary: stored.summary,
-          });
+      if (!material) {
+        return NextResponse.json(
+          {
+            error: {
+              message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا PDF ممسوح ضوئيًا (صور). ارفع نسخة نصية أو الصق النص.",
+              code: "MATERIAL_NO_TEXT",
+            },
+          },
+          { status: 422 }
+        );
+      }
+
+      // ⚠️ المحتوى القديم بيفضل موجود (stale) — الكلاينت بيكتشف إن الشرح أقدم من
+      //    المادة (generatedAt < uploadedAt) ويعرض تنبيه بإعادة التوليد.
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, source_material: material, updated_at: uploadedAt }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ المادة فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ المادة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, sourceMaterial: material });
+    }
+
+    /* ── إزالة مادة الدرس — الشرح المبني عليها يتنفض (يتولّد من المصدر التاني) ── */
+    if (body.action === "remove_source_material") {
+      const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
+      if (limited) return limited;
+
+      // الشرح المبني على المادة (cited + الأوضاع فوقها) بيتولّد من مصدر تاني — نمسحه.
+      const explanationCleanup: Record<string, unknown> = { ...(row?.explanation as Record<string, unknown> | null ?? {}) };
+      delete explanationCleanup[citedModeKey("general")];
+      delete explanationCleanup[citedModeKey("detailed")];
+      delete explanationCleanup[citedVersionsKey("general")];
+      delete explanationCleanup[citedVersionsKey("detailed")];
+
+      const { error: updateError } = await supabase
+        .from("lesson_content")
+        .update({
+          source_material: null,
+          cited_explanation: null,
+          summary: null,
+          explanation: explanationCleanup,
+          unit_explanations: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", user.id)
+        .eq("day_id", dayId);
+      if (updateError) {
+        console.warn("lesson-content: إزالة المادة فشلت:", updateError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نشيل المادة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    /* ── شرح وحدة واحدة (lazy per-unit — إصلاح الـ 500/504 للمواد الكبيرة):
+          نداء LLM صغير سريع لكل شريحة بدل المادة كلها في نداء واحد. ── */
+    if (body.action === "explain_unit") {
+      // «اشرح الكل» = سلسلة نداءات صغيرة من الكلاينت — الحد العالي بيسمح بيها.
+      const limited = await checkRateLimit(`lesson-content-unit:${user.id}`, 120, 60_000, "message");
+      if (limited) return limited;
+
+      const material = readSourceMaterial(row?.source_material);
+      if (!material) {
+        return badRequest("مفيش مادة مرفوعة للدرس — ارفع المادة الأول.", "NO_MATERIAL");
+      }
+      const unitNumber = typeof body.unitNumber === "number" ? body.unitNumber : Number(body.unitNumber);
+      if (!Number.isInteger(unitNumber) || unitNumber < 1) {
+        return badRequest("رقم الوحدة غير صالح.", "BAD_UNIT");
+      }
+      const unit = material.units.find((u) => u.number === unitNumber);
+      if (!unit) {
+        return badRequest(`الوحدة رقم ${unitNumber} مش موجودة في المادة (${material.units.length} وحدة).`, "BAD_UNIT");
+      }
+      const unitMode: ExplanationMode = isExplanationMode(body.mode) ? body.mode : "general";
+      // أسلوب الشرح + «عربي + EN» — اختيارات المستكشف (مالهاش علاقة بـ explanation_lang/CHECK).
+      const unitStyle: UnitExplanationStyle = isUnitExplanationStyle(body.style) ? body.style : "plain";
+      const unitBilingual = body.langOverride === "bilingual";
+      const forceUnit = body.force === true;
+      const store = readUnitExplanations(row?.unit_explanations);
+      // المفتاح مركّب (mode__style__langSuffix مع حذف الافتراضي — موثَّق في unit-explanations).
+      const existing = unitEntry(store, unitNumber, unitMode, unitStyle, unitBilingual);
+      const stale = existing ? isUnitEntryStale(existing, material.uploadedAt) : false;
+
+      // وضع التلخيصي: derivation نصي من الشرح العام للوحدة (بدون AI لو متخزَّن).
+      if (unitMode === "summary") {
+        const baseEntry = unitEntry(store, unitNumber, "general", unitStyle, unitBilingual);
+        if (baseEntry && !isUnitEntryStale(baseEntry, material.uploadedAt)) {
+          const text = baseEntry.cited ? deriveSummaryFromCited(baseEntry.cited) : baseEntry.text ?? "";
+          if (text.trim()) {
+            return NextResponse.json({
+              ok: true,
+              unit: { number: unit.number, label: unit.label },
+              mode: unitMode,
+              kind: "text",
+              text,
+              fallback: baseEntry.fallback === true,
+              cached: !forceUnit,
+              stale,
+              saved: true,
+            });
+          }
         }
+        // مفيش عام متخزَّن (أو قديم) — نولّده الأول (نداء صغير واحد) ونشتق منه.
+        const prevSummary = previousUnitSummaryLine(store, unitNumber);
+        const summaryInput = {
+          topic,
+          subject: subjectName,
+          material,
+          unit,
+          mode: "general" as ExplanationMode,
+          prevSummaryLine: prevSummary,
+          languageHint: explanationLanguageInstruction(lang),
+          description,
+          style: unitStyle,
+          bilingual: unitBilingual,
+        };
+        let result: Awaited<ReturnType<typeof generateUnitEntry>>;
+        try {
+          result = await generateUnitEntry({
+            messages: buildUnitMessages(summaryInput),
+            fallbackMessages: buildUnitTextMessages(summaryInput),
+            unit,
+            usage,
+          });
+        } catch (error) {
+          if (!(error instanceof AiProviderError)) throw error;
+          return providerErrorResponse(error);
+        }
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: result.completion.provider,
+          model: result.completion.model,
+          taskType: "chat",
+          status: "completed",
+          usage: result.completion.usage,
+          contentLength: (result.completion.content ?? "").length,
+        });
+        const nextStore = withUnitExplanation(store, unitNumber, "general", result.entry, unitStyle, unitBilingual);
+        const now = new Date().toISOString();
+        const saved = await supabase
+          .from("lesson_content")
+          .upsert(
+            { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
+            { onConflict: "user_id,day_id" }
+          )
+          .then((r: { error: unknown }) => !r.error)
+          .catch(() => false);
+        // fallback نصي ⇒ نص الوحدة نفسه هو التلخيصي (مفيش cited نشتق منه).
+        const summaryText = result.entry.cited ? deriveSummaryFromCited(result.entry.cited) : result.entry.text ?? "";
+        return NextResponse.json({
+          ok: true,
+          unit: { number: unit.number, label: unit.label },
+          mode: unitMode,
+          kind: "text",
+          text: summaryText,
+          fallback: result.entry.fallback === true,
+          cached: false,
+          stale: false,
+          saved,
+        });
+      }
+
+      // عام / تفصيلي — توليد cited صغير متحقَّق منه لنص الوحدة نفسها.
+      if (existing && !forceUnit && !stale) {
+        return NextResponse.json({
+          ok: true,
+          unit: { number: unit.number, label: unit.label },
+          mode: unitMode,
+          kind: existing.kind,
+          cited: existing.cited,
+          text: existing.text,
+          summaryLine: existing.summaryLine,
+          fallback: existing.fallback === true,
+          cached: true,
+          stale: false,
+          saved: true,
+        });
+      }
+
+      const prevSummary = previousUnitSummaryLine(store, unitNumber);
+      const unitInput = {
+        topic,
+        subject: subjectName,
+        material,
+        unit,
+        mode: unitMode,
+        prevSummaryLine: prevSummary,
+        languageHint: explanationLanguageInstruction(lang),
+        description,
+        style: unitStyle,
+        bilingual: unitBilingual,
+      };
+      let result: Awaited<ReturnType<typeof generateUnitEntry>>;
+      try {
+        result = await generateUnitEntry({
+          messages: buildUnitMessages(unitInput),
+          fallbackMessages: buildUnitTextMessages(unitInput),
+          unit,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        return providerErrorResponse(error);
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: result.completion.provider,
+        model: result.completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: result.completion.usage,
+        contentLength: (result.completion.content ?? "").length,
+      });
+
+      const entry = result.entry;
+      const nextStore = withUnitExplanation(store, unitNumber, unitMode, entry, unitStyle, unitBilingual);
+      const now = new Date().toISOString();
+      let saved = false;
+      try {
+        const { error: upsertError } = await supabase.from("lesson_content").upsert(
+          { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
+          { onConflict: "user_id,day_id" }
+        );
+        if (upsertError) console.warn("lesson-content: حفظ شرح الوحدة فشل:", upsertError.message);
+        else saved = true;
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ شرح الوحدة فشل:", saveError);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        unit: { number: unit.number, label: unit.label },
+        mode: unitMode,
+        kind: entry.kind,
+        cited: entry.cited,
+        text: entry.text,
+        summaryLine: entry.summaryLine,
+        fallback: entry.fallback === true,
+        cached: false,
+        stale: false,
+        saved,
+        model: entry.model,
+        generatedAt: entry.generatedAt,
+      });
+    }
+
+    /* ── Checkpoints — أسئلة الأقسام (اختيارية مش بوابة): نداء AI واحد مجمّع ── */
+    if (body.action === "checkpoints") {
+      const limited = await checkRateLimit(`lesson-content-checkpoints:${user.id}`, 15, 60_000, "message");
+      if (limited) return limited;
+
+      const forceCheckpoints = body.force === true;
+      const existingCheckpoints = readCheckpoints(row?.checkpoints);
+      if (existingCheckpoints.length > 0 && !forceCheckpoints) {
+        return NextResponse.json({ ok: true, cached: true, checkpoints: existingCheckpoints });
+      }
+
+      const outlineSections = extractOutline({ cited: stored.cited, modes: stored.modes });
+      if (outlineSections.length === 0) {
+        return badRequest("مفيش أقسام للدرس — ولّد الشرح الأول.", "NO_OUTLINE");
+      }
+
+      // سياق كل قسم — من الشرح الم citied (نص جمل القسم) أو من markdown.
+      const sectionContexts = outlineSections.map((section) => {
+        const citedSection = stored.cited?.sections.find((s) => s.heading === section.heading);
+        const contextText = citedSection
+          ? citedSection.claims.map((claim) => claim.text).join(" ")
+          : typeof stored.modes["simple"] === "string"
+            ? (stored.modes["simple"] as string)
+            : "";
+        return { id: section.id, heading: section.heading, context: contextText.slice(0, 1_500) };
+      });
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            {
+              role: "user",
+              content:
+                `درس «${topic}» (مادة ${subjectName}) مقسّم لأقسام. اعمل **سؤال تحقق واحد** لكل قسم (اختياري مش امتحان). ` +
+                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح:\n` +
+                `[{ "sectionId": "معرّف القسم زي ما هو", "question": "سؤال قصير يتحقق من فهم القسم", "options": ["خيار", "خيار", "خيار"], "correctIndex": 0, "hint": "تلميح للتلميذ مش الحل" }]\n` +
+                `— ٣ خيارات لكل سؤال، الإجابة الصحيحة من سياق القسم نفسه، ${langPhrase(lang)}.\n\nالأقسام:\n` +
+                sectionContexts
+                  .map((s) => `### ${s.id} — ${s.heading}\n${s.context}`)
+                  .join("\n\n"),
+            },
+          ],
+          temperature: 0.4,
+          maxTokens: 2500,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const items = parseCheckpoints(completion.content ?? "", outlineSections.map((s) => ({ id: s.id, heading: s.heading })));
+      if (!items) {
+        return NextResponse.json(
+          { error: { message: "الرد جه بدون أسئلة صالحة. جرّب تاني.", code: "CHECKPOINTS_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      const now = new Date().toISOString();
+      let saved = false;
+      try {
+        const { error: upsertError } = await supabase
+          .from("lesson_content")
+          .upsert({ user_id: user.id, day_id: dayId, checkpoints: { items, generatedAt: now }, updated_at: now }, { onConflict: "user_id,day_id" });
+        if (upsertError) {
+          console.warn("lesson-content: حفظ الـ checkpoints فشل (migration ناقصة؟):", upsertError.message);
+        } else {
+          saved = true;
+        }
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ الـ checkpoints فشل:", saveError);
+      }
+      return NextResponse.json({ ok: true, cached: false, saved, checkpoints: items });
+    }
+
+    /* ── تسجيل إجابة سؤال قسم (يغذّي نقاط التحسين) ── */
+    if (body.action === "checkpoint_answer") {
+      const limited = await checkRateLimit(`lesson-content-cp-answer:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const checkpointId = typeof body.checkpointId === "string" ? clampText(body.checkpointId, 64).trim() : "";
+      const chosenIndex = typeof body.chosenIndex === "number" && Number.isInteger(body.chosenIndex) ? body.chosenIndex : -1;
+      if (!checkpointId || chosenIndex < 0) return badRequest("بيانات الإجابة ناقصة.", "BAD_ANSWER");
+
+      const storedCheckpoints = readCheckpoints(row?.checkpoints);
+      const item = storedCheckpoints.find((cp) => cp.id === checkpointId);
+      if (!item) return badRequest("السؤال مش موجود — ولّد الأسئلة الأول.", "NOT_FOUND");
+
+      const now = new Date().toISOString();
+      const items: StoredCheckpoint[] = storedCheckpoints.map((cp) =>
+        cp.id === checkpointId ? { ...cp, answer: chosenIndex, answeredAt: now } : cp
+      );
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, checkpoints: { items, generatedAt: now }, updated_at: now }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ إجابة الـ checkpoint فشل:", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ إجابتك. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, checkpoints: items });
+    }
+
+    /* ── المراجعة المتباعدة (SRS — Leitner): تقييم كارت يحرّك الصندوق ── */
+    if (body.action === "srs_review") {
+      const limited = await checkRateLimit(`lesson-content-srs:${user.id}`, 120, 60_000, "message");
+      if (limited) return limited;
+
+      const key = typeof body.key === "string" ? clampText(body.key, 300).trim() : "";
+      const known = body.known === true;
+      if (!key) return badRequest("مفيش معرّف كارت.", "BAD_KEY");
+
+      // المفتاح لازم يطابق كارت من الكروت المخزّنة — مش بنقبل مفاتيح مختلقة.
+      const cards = readFlashcards(row?.questions);
+      if (!cards.some((card) => cardKey(card.front) === key)) {
+        return badRequest("الكارت مش موجود في كروت الدرس المخزّنة.", "CARD_NOT_FOUND");
+      }
+
+      const state = readSrsState(row?.srs);
+      const next = reviewCard(state, key, known, new Date().toISOString());
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, srs: next, updated_at: new Date().toISOString() }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ حالة SRS فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ تقدم المراجعة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, srs: next });
+    }
+
+    /* ── 🔖 Bookmarks — إضافة/حذف ماركر قسم/نقطة فيديو ── */
+    if (body.action === "add_bookmark") {
+      const limited = await checkRateLimit(`lesson-content-bookmark:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const input = body.bookmark && typeof body.bookmark === "object" && !Array.isArray(body.bookmark)
+        ? (body.bookmark as Record<string, unknown>)
+        : null;
+      const sectionId = typeof input?.sectionId === "string" ? clampText(input.sectionId, 120).trim() : "";
+      const heading = typeof input?.heading === "string" ? clampText(input.heading, 200).trim() : "";
+      if (!sectionId || !heading) return badRequest("بيانات الماركر ناقصة (لازم قسم وعنوان).", "BAD_BOOKMARK");
+      const videoT =
+        typeof input?.videoT === "number" && Number.isFinite(input.videoT) && input.videoT >= 0
+          ? Math.floor(input.videoT)
+          : null;
+
+      const existing = readBookmarks(row?.bookmarks);
+      const { items, item } = addBookmark(existing, { kind: "section", sectionId, heading, videoT });
+      if (!item) {
+        // متكرر أو وصلنا الحد — رجّع القائمة الحالية (idempotent) مش خطأ.
+        return NextResponse.json({ ok: true, duplicated: true, bookmarks: existing });
+      }
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, bookmarks: { items, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حفظ الماركر فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ الماركر. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, bookmarks: items });
+    }
+
+    if (body.action === "remove_bookmark") {
+      const limited = await checkRateLimit(`lesson-content-bookmark:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const bookmarkId = typeof body.bookmarkId === "string" ? clampText(body.bookmarkId, 64).trim() : "";
+      if (!bookmarkId) return badRequest("مفيش معرّف ماركر.", "BAD_BOOKMARK");
+
+      const items = removeBookmark(readBookmarks(row?.bookmarks), bookmarkId);
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, bookmarks: { items, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حذف الماركر فشل:", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحذف الماركر. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, bookmarks: items });
+    }
+
+    /* ── الملخصات بأشكالها الأربعة (P4 — نداء AI واحد مجمّع، تخزين مرة) ── */
+    if (body.action === "summaries") {
+      const limited = await checkRateLimit(`lesson-content-summaries:${user.id}`, 15, 60_000, "message");
+      if (limited) return limited;
+
+      const forceSummaries = body.force === true;
+      const existing = readStoredSummaries(row?.summaries);
+      if (existing && !forceSummaries && existing.quick && existing.detailed) {
+        return NextResponse.json({ ok: true, cached: true, summaries: existing });
+      }
+
+      // مصدر التلخيص: الشرح الم citied الأول (المصدر الأساسي) — وإلا الأوضاع المخزّنة.
+      const sourceText = (
+        stored.cited
+          ? citedToText(stored.cited)
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+      ).slice(0, 12_000);
+      if (!sourceText.trim()) {
+        return badRequest("مفيش شرح مخزّن للتلخيص — ولّد الشرح الأول.", "NO_SOURCE");
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            {
+              role: "user",
+              content:
+                `اكتب ٤ ملخصات لمحتوى الدرس «${topic}» (مادة ${subjectName}) الآتي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+                `{ "quick": "ملخص سريع في ٣-٥ نقاط واضحة", "detailed": "ملخص تفصيلي منظم بعناوين فرعية (##)", "academic": "صياغة أكاديمية دقيقة بالتعريفات والمصطلحات", "exam_revision": "أهم النقاط اللي بتتكرر في الامتحانات — مراجعة ليلة الامتحان" }\n` +
+                `كل ملخص ${langPhrase(lang)}، وكل واحد ≤ ${MAX_SUMMARY_KIND_CHARS} حرف.\n\nمحتوى الدرس:\n${sourceText}`,
+            },
+          ],
+          temperature: 0.3,
+          maxTokens: 3000,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = parseJsonPayload(completion.content ?? "");
+      } catch {
+        parsed = null;
+      }
+      const summaries: LessonSummaries = {};
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        for (const kind of SUMMARY_KINDS) {
+          const value = record[kind];
+          if (typeof value === "string" && value.trim()) summaries[kind] = value.trim().slice(0, MAX_SUMMARY_KIND_CHARS);
+        }
+      }
+      if (!summaries.quick || !summaries.detailed) {
+        return NextResponse.json(
+          { error: { message: "الرد جه بدون ملخصات صالحة. جرّب تاني.", code: "SUMMARIES_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      const saved = await (async () => {
+        try {
+          const { error: upsertError } = await supabase
+            .from("lesson_content")
+            .upsert(
+              { user_id: user.id, day_id: dayId, summaries, updated_at: new Date().toISOString() },
+              { onConflict: "user_id,day_id" }
+            );
+          if (upsertError) {
+            console.warn("lesson-content: حفظ الملخصات فشل (migration ناقصة؟):", upsertError.message);
+            return false;
+          }
+          return true;
+        } catch (saveError) {
+          console.warn("lesson-content: حفظ الملخصات فشل:", saveError);
+          return false;
+        }
+      })();
+
+      return NextResponse.json({ ok: true, cached: false, saved, summaries });
+    }
+
+    /* ── النوتة المربوطة بالدرس (P4 — بديل دائم لـ localStorage) ── */
+    if (body.action === "save_note") {
+      const limited = await checkRateLimit(`lesson-content-note:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const now = new Date().toISOString();
+      let noteToStore: StoredLessonNote;
+      if (body.note === null || body.note === undefined) {
+        // undo — نمسح الربط المخزَّن.
+        noteToStore = { last: null, updatedAt: now };
+      } else if (body.note && typeof body.note === "object" && !Array.isArray(body.note)) {
+        const noteRecord = body.note as Record<string, unknown>;
+        const noteBody = typeof noteRecord.body === "string" ? clampText(noteRecord.body, MAX_NOTE_DB_CHARS).trim() : "";
+        if (!noteBody) return badRequest("نص النوتة فاضي.", "BAD_NOTE");
+        noteToStore = {
+          last: {
+            title: typeof noteRecord.title === "string" ? clampText(noteRecord.title, 200).trim() : "",
+            body: noteBody,
+            source: typeof noteRecord.source === "string" ? clampText(noteRecord.source, 120).trim() : "",
+          },
+          updatedAt: now,
+        };
+      } else {
+        return badRequest("بيانات النوتة غير صالحة.", "BAD_NOTE");
+      }
+
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert({ user_id: user.id, day_id: dayId, notes: noteToStore, updated_at: now }, { onConflict: "user_id,day_id" });
+      if (saveError) {
+        console.warn("lesson-content: حفظ النوتة فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ النوتة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, notes: noteToStore });
+    }
+
+    /* ── حوّل جزء لفلاش كارد/MCQ (P4 — نص منسق يدخل النوتة عبر الـ postMessage الموجود) ── */
+    if (body.action === "convert_note") {
+      const limited = await checkRateLimit(`lesson-content-convert:${user.id}`, 20, 60_000, "message");
+      if (limited) return limited;
+
+      if (!isConversionKind(body.kind)) return badRequest("نوع التحويل غير معروف.", "BAD_KIND");
+      const kind: ConversionKind = body.kind;
+      const sourceText = typeof body.text === "string" ? clampText(body.text, MAX_CONVERSION_SOURCE_CHARS).trim() : "";
+      if (!sourceText) return badRequest("مفيش نص للتحويل.", "NO_SOURCE");
+
+      // «ولّد مرة»: نفس النص + نفس النوع ⇒ نفس الناتج من الكاش (بدون نداء).
+      const conversionCacheKey = `${kind}|${sourceText.length}|${sourceText.slice(0, 160)}`;
+      const cachedConversion = CONVERSION_CACHE.get(conversionCacheKey);
+      if (cachedConversion && Date.now() - cachedConversion.ts < CONVERSION_CACHE_TTL_MS) {
+        return NextResponse.json({ ok: true, cached: true, body: cachedConversion.body });
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            { role: "user", content: `${CONVERSION_PROMPTS[kind](topic, langPhrase(lang))}\n\nالمحتوى:\n${sourceText}` },
+          ],
+          temperature: 0.3,
+          maxTokens: 1200,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const converted = (completion.content ?? "").trim().slice(0, 4000);
+      if (!converted) {
+        return NextResponse.json(
+          { error: { message: "الموديل رجع بدون محتوى. حاول تاني.", code: "EMPTY_COMPLETION" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: converted.length,
+      });
+
+      CONVERSION_CACHE.set(conversionCacheKey, { body: converted, ts: Date.now() });
+      return NextResponse.json({ ok: true, cached: false, body: converted });
+    }
+
+    /* ── ⚖️ Compare Mode — «قارن بين X وY»: مقارنة منظمة، تخزين مرة (كاش «ولّد مرة») ── */
+    if (body.action === "compare") {
+      const limited = await checkRateLimit(`lesson-content-compare:${user.id}`, 20, 60_000, "message");
+      if (limited) return limited;
+
+      const conceptA = typeof body.conceptA === "string" ? clampText(body.conceptA, MAX_CONCEPT_CHARS) : "";
+      const conceptB = typeof body.conceptB === "string" ? clampText(body.conceptB, MAX_CONCEPT_CHARS) : "";
+      const validated = validateCompareInput(conceptA, conceptB);
+      if (!validated.ok) return badRequest(validated.error, "BAD_CONCEPTS");
+
+      // «ولّد مرة»: نفس الزوج (بأي ترتيب) ⇒ نفس المقارنة من الكاش.
+      const pairKey = `${dayId}|${comparePairKey(validated.a, validated.b)}`;
+      const cachedCompare = COMPARE_CACHE.get(pairKey);
+      if (cachedCompare && Date.now() - cachedCompare.ts < COMPARE_CACHE_TTL_MS) {
+        return NextResponse.json({ ok: true, cached: true, body: cachedCompare.body });
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            { role: "user", content: buildComparePrompt(topic, subjectName, validated.a, validated.b) },
+          ],
+          temperature: 0.3,
+          maxTokens: 1600,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const comparison = parseComparison(completion.content ?? "");
+      if (!comparison) {
+        return NextResponse.json(
+          { error: { message: "المقارنة جهت بشكل غير مكتمل. جرّب تاني.", code: "COMPARE_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: comparison.length,
+      });
+
+      COMPARE_CACHE.set(pairKey, { body: comparison.slice(0, MAX_COMPARISON_CHARS), ts: Date.now() });
+      return NextResponse.json({ ok: true, cached: false, body: comparison });
+    }
+
+    /* ── فلاش كاردز من الشرح المخزّن (P5 — نداء AI واحد، تخزين مرة في questions jsonb) ── */
+    if (body.action === "flashcards") {
+      const limited = await checkRateLimit(`lesson-content-flashcards:${user.id}`, 15, 60_000, "message");
+      if (limited) return limited;
+
+      const forceFlash = body.force === true;
+      const existingCards = readFlashcards(row?.questions);
+      if (existingCards.length > 0 && !forceFlash) {
+        return NextResponse.json({ ok: true, cached: true, flashcards: existingCards });
+      }
+
+      const sourceText = (
+        stored.cited
+          ? citedToText(stored.cited)
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+      ).slice(0, 12_000);
+      if (!sourceText.trim()) {
+        return badRequest("مفيش شرح مخزّن — ولّد الشرح الأول.", "NO_SOURCE");
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            {
+              role: "user",
+              content:
+                `اعمل من محتوى الدرس «${topic}» (مادة ${subjectName}) الآتي **فلاش كاردز للمراجعة**: من ٦ لـ ١٠ كروت، كل كارت فكرة واحدة مستقلة. ` +
+                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح: [{"front": "سؤال/وجه الكارت", "back": "الإجابة/ظهر الكارت"}] — ${langPhrase(lang)}، والإجابات من المحتوى نفسه.\n\nمحتوى الدرس:\n${sourceText}`,
+            },
+          ],
+          temperature: 0.4,
+          maxTokens: 2500,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const cards = parseFlashcards(completion.content ?? "");
+      if (!cards) {
+        return NextResponse.json(
+          { error: { message: "الرد جه بدون فلاش كاردز صالحة. جرّب تاني.", code: "FLASHCARDS_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      let saved = false;
+      try {
+        const now = new Date().toISOString();
+        const { error: upsertError } = await supabase
+          .from("lesson_content")
+          .upsert(
+            { user_id: user.id, day_id: dayId, questions: { flashcards: cards, generatedAt: now }, updated_at: now },
+            { onConflict: "user_id,day_id" }
+          );
+        if (upsertError) {
+          console.warn("lesson-content: حفظ الفلاش كاردز فشل (migration ناقصة؟):", upsertError.message);
+        } else {
+          saved = true;
+        }
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ الفلاش كاردز فشل:", saveError);
+      }
+
+      return NextResponse.json({ ok: true, cached: false, saved, flashcards: cards });
+    }
+
+    /* ── مختبر حل المشكلات (P6 — حل تدريجي بتوجيه AI، بدون محاكيات) ── */
+    if (body.action === "problem_lab") {
+      const labMode = body.mode === "step" ? "step" : "plan";
+
+      const { data: labRow } = await supabase
+        .from("lesson_content")
+        .select("labs")
+        .eq("user_id", user.id)
+        .eq("day_id", dayId)
+        .maybeSingle();
+      const storedLabs = labRow?.labs ?? null;
+
+      /* خطة جديدة: تقسيم المسألة لخطوات (توجيه من غير إجابات نهائية).
+         النوع: problem = حسابية/برمجية (خطوات حل) · analytical = تحليلية/مقالية (خطوات تحليل وتقييم). */
+      if (labMode === "plan") {
+        const limited = await checkRateLimit(`lesson-content-lab:${user.id}`, 15, 60_000, "message");
+        if (limited) return limited;
+
+        const problem = typeof body.problem === "string" ? clampText(body.problem, MAX_LAB_PROBLEM_CHARS).trim() : "";
+        if (!problem) return badRequest("اكتب المسألة الأول.", "NO_PROBLEM");
+        const labKind: LabKind = isLabKind(body.kind) ? body.kind : "problem";
+
+        const planPrompt =
+          labKind === "analytical"
+            ? `المسألة التحليلية دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
+              `المطلوب: **خطوات تحليل** لحالة/سؤال مقالي — مش الإجابة النهائية. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              `{ "understanding": "فهم الحالة/السؤال في سطرين — إيه المعطيات والمطلوب تحليله", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يحلل إيه في الخطوة دي (أدلة، أطر، أبعاد، وجهة نظر) — من غير ما تحلله له" }] } ` +
+              `— من ٣ لـ ٦ خطوات (مثل: تحديد المشكلة، جمع الأدلة من الحالة، تطبيق الأطر النظرية، تحليل الأبعاد، تقييم البدائل، صياغة التوصية)، ${langPhrase(lang)} والمصطلحات بالإنجليزية.`
+            : `المسألة دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
+              `المطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              `{ "understanding": "فهم المسألة في سطرين — إيه المعطيات والمطلوب", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يعمل إيه في الخطوة دي — من غير ما تحلها له" }] } ` +
+              `— من ٣ لـ ٦ خطوات مرتّبة، ${langPhrase(lang)} والمعادلات بالإنجليزية.`;
 
         let completion;
         try {
           completion = await aiRouter.completeChat("chat", {
-            messages: buildCitedMessages({ topic, subject: subjectName, description, segments }),
+            messages: [
+              { role: "system", content: systemPromptFor(lang) },
+              { role: "user", content: planPrompt },
+            ],
             temperature: 0.3,
-            maxTokens: 4096,
+            maxTokens: 1800,
             usage,
           });
         } catch (error) {
           if (!(error instanceof AiProviderError)) throw error;
           const isRate = error.status === 429;
-          const isUnavailable = error.status === 503;
           return NextResponse.json(
-            {
-              error: {
-                message: isRate
-                  ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
-                  : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
-                code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
-              },
-            },
-            { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+            { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+            { status: isRate ? 429 : 502 }
           );
         }
 
-        const parsed = parseCitedExplanation(completion.content ?? "", segments);
-        if (!parsed.ok) {
-          // الموديل رجع مراجع غير صالحة — مش بنحفظ «أرقام وهمية».
-          console.warn("lesson-content: cited rejected:", parsed.reason);
+        const plan = parseLabPlan(completion.content ?? "");
+        if (!plan) {
           return NextResponse.json(
-            {
-              error: {
-                message:
-                  parsed.reason === "BAD_HONESTY"
-                    ? "الرد جه بأكثر من ثلث المراجع مش متطابقة مع التفريغ. جرّب تاني."
-                    : "الرد جه بدون مراجع صالحة من التفريغ. جرّب تاني.",
-                code: "CITED_INVALID",
-              },
-            },
+            { error: { message: "الرد جه بدون خطة حل صالحة. جرّب تاني.", code: "LAB_PLAN_INVALID" } },
             { status: 502 }
           );
         }
@@ -561,37 +2014,456 @@ export async function POST(req: Request) {
         });
 
         const now = new Date().toISOString();
-        let saved = false;
+        const session: LabSession = {
+          id: `lab-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+          kind: labKind,
+          problem,
+          understanding: plan.understanding,
+          steps: plan.steps,
+          attempts: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        const labs = upsertLabSession(storedLabs, session);
         try {
-          const { error: upsertError } = await supabase.from("lesson_content").upsert(
-            {
-              user_id: user.id,
-              day_id: dayId,
-              cited_explanation: parsed.cited,
-              summary: parsed.summary,
-              ...(transcriptFromLecture ? { transcript: { segments } } : {}),
-              model: completion.model ?? null,
-              generated_at: now,
-              updated_at: now,
-            },
-            { onConflict: "user_id,day_id" }
-          );
-          if (upsertError) {
-            console.warn("lesson-content: حفظ فشل (migration ناقصة؟):", upsertError.message);
-          } else {
-            saved = true;
-          }
+          await supabase
+            .from("lesson_content")
+            .upsert({ user_id: user.id, day_id: dayId, labs, updated_at: now }, { onConflict: "user_id,day_id" });
         } catch (saveError) {
-          console.warn("lesson-content: حفظ فشل:", saveError);
+          console.warn("lesson-content: حفظ جلسة المختبر فشل (best-effort):", saveError);
+        }
+        return NextResponse.json({ ok: true, session });
+      }
+
+      /* تقييم محاولة خطوة — الجلسة لازم تكون مخزّنة. */
+      const limited = await checkRateLimit(`lesson-content-lab-step:${user.id}`, 40, 60_000, "message");
+      if (limited) return limited;
+
+      const sessionId = typeof body.sessionId === "string" ? clampText(body.sessionId, 64).trim() : "";
+      const stepIndex = typeof body.stepIndex === "number" ? body.stepIndex : -1;
+      const attempt = typeof body.attempt === "string" ? clampText(body.attempt, MAX_LAB_ATTEMPT_CHARS).trim() : "";
+      if (!sessionId || stepIndex < 0 || !attempt) {
+        return badRequest("بيانات الخطوة ناقصة.", "BAD_STEP");
+      }
+
+      const session = readLabs(storedLabs).find((lab) => lab.id === sessionId);
+      if (!session || !session.steps[stepIndex]) {
+        return badRequest("جلسة المختبر مش موجودة — ابدأ جلسة جديدة.", "SESSION_NOT_FOUND");
+      }
+      const step = session.steps[stepIndex];
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang) },
+            {
+              role: "user",
+              content:
+                `المسألة: ${session.problem}\nفهم المسألة: ${session.understanding}\n\n` +
+                `الخطوة (${stepIndex + 1} من ${session.steps.length}): ${step.title}\nتوجيه الخطوة: ${step.guidance}\n\n` +
+                `محاولة الطالب:\n${attempt}\n\n` +
+                (session.kind === "analytical"
+                  ? `قيّم المحاولة **توجيهيًا** لتحليل مقالي (مش بحلّه له): عمق التحليل، قوة الأدلة من الحالة، سلامة تطبيق الأطر النظرية، ووضوح الحجة. ارجع JSON فقط بالشكل ده:\n`
+                  : `قيّم المحاولة **توجيهيًا** (مش بحلها له). ارجع JSON فقط بالشكل ده:\n`) +
+                `{ "verdict": "correct" | "partial" | "wrong", "feedback": "فيدباك محدد: إيه الصح، وإيه الناقص، وإيه الخطوة الجاية — ${langPhrase(lang)}" }`,
+            },
+          ],
+          temperature: 0.2,
+          maxTokens: 900,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const verdict = parseLabVerdict(completion.content ?? "");
+      if (!verdict) {
+        return NextResponse.json(
+          { error: { message: "تقييم الخطوة جه بشكل غير صالح. جرّب تاني.", code: "LAB_VERDICT_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      const now = new Date().toISOString();
+      const updatedSession: LabSession = {
+        ...session,
+        attempts: [
+          ...session.attempts.filter((a) => a.stepIndex !== stepIndex),
+          { stepIndex, attempt, verdict: verdict.verdict, feedback: verdict.feedback, at: now },
+        ].sort((a, b) => a.stepIndex - b.stepIndex),
+        updatedAt: now,
+      };
+      const labs = upsertLabSession(storedLabs, updatedSession);
+      try {
+        await supabase
+          .from("lesson_content")
+          .upsert({ user_id: user.id, day_id: dayId, labs, updated_at: now }, { onConflict: "user_id,day_id" });
+      } catch (saveError) {
+        console.warn("lesson-content: تحديث جلسة المختبر فشل (best-effort):", saveError);
+      }
+      return NextResponse.json({ ok: true, session: updatedSession });
+    }
+
+    /* ── 🏁 إكمال الدرس (رحلة الدرس — محطة 3): تسجيل الإكمال مرة واحدة ──
+       ممنوع كوينز إضافية للإكمال — كوينز الكويز نفسها محمية بالفهرس الفريد
+       (user_id, source, ref_id) والسقف اليومي زي ما هما في /api/lesson-quiz/submit. */
+    if (body.action === "complete_lesson") {
+      const limited = await checkRateLimit(`lesson-content-complete:${user.id}`, 20, 60_000, "message");
+      if (limited) return limited;
+
+      // منع التكرار: لو فيه إكمال مخزَّن وصالح — نرجّعه كما هو (cached) بدون كتابة.
+      const existing = readLessonCompletion(row?.completion);
+      if (existing) {
+        return NextResponse.json({ ok: true, completion: existing, cached: true });
+      }
+
+      if (body.completionKind !== "quiz" && body.completionKind !== "plain") {
+        return badRequest("نوع الإكمال غير صالح (مسموح: quiz / plain).", "BAD_COMPLETION_KIND");
+      }
+      const completion: LessonCompletion =
+        body.completionKind === "quiz"
+          ? buildQuizCompletion(
+              typeof body.quizAttemptId === "string" ? body.quizAttemptId : null,
+              typeof body.score === "number" ? body.score : null
+            )
+          : buildPlainCompletion();
+
+      const { error: saveError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, completion, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (saveError) {
+        console.warn("lesson-content: حفظ الإكمال فشل (migration ناقصة؟):", saveError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نسجّل إكمال الدرس. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, completion, cached: false });
+    }
+
+    /* ── مسار المصدر الأساسي: مادة الطالب المرفوعة (الأولوية) أو التفريغ المرتبط ── */
+    const sourceMaterial = readSourceMaterial(row?.source_material);
+    if (sourceMaterial) {
+      // ⛔ مسار النداء الواحد على المادة كلها اتشال (إصلاح 500/504 من إنتاج:
+      //    46 صفحة في برومبت واحد = أطول من مهلة الـ serverless 504 / ردود
+      //    مقطوعة 500). التوليد بقى **لكل وحدة** عبر action: "explain_unit" —
+      //    نداء صغير سريع لكل شريحة + تخزين `unit_explanations`.
+      return NextResponse.json(
+        {
+          error: {
+            message:
+              "المادة بتتشرح وحدة وحدة (شريحة/صفحة) — اختار الشريحة من شريط الـ Slides أو اضغط «اشرح الكل».",
+            code: "MATERIAL_PER_UNIT",
+          },
+        },
+        { status: 400 }
+      );
+    }
+    if (linkedLectureId) {
+      let segments: TimedSegment[] = [];
+      let transcriptFromLecture = false;
+
+      // التفريغ المرتبط — المادة المرفوعة بتاخد مسار شرح الوحدات (فوق).
+      segments = row?.transcript ? extractSegments(row.transcript) : [];
+
+      // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
+      if (segments.length === 0) {
+        const { data: lecture } = await supabase
+          .from("lectures")
+          .select("transcript_data")
+          .eq("id", linkedLectureId!)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        segments = extractSegments(lecture?.transcript_data);
+        transcriptFromLecture = segments.length > 0;
+      }
+
+      if (segments.length > 0) {
+        /** حفظ best-effort — merge جوه الصف (فشل الحفظ ما يكسرش الرد). */
+        const saveLessonContent = async (patch: Record<string, unknown>): Promise<boolean> => {
+          const now = new Date().toISOString();
+          try {
+            const { error: upsertError } = await supabase.from("lesson_content").upsert(
+              { user_id: user.id, day_id: dayId, ...patch, updated_at: now },
+              { onConflict: "user_id,day_id" }
+            );
+            if (upsertError) {
+              console.warn("lesson-content: حفظ فشل (migration ناقصة؟):", upsertError.message);
+              return false;
+            }
+            return true;
+          } catch (saveError) {
+            console.warn("lesson-content: حفظ فشل:", saveError);
+            return false;
+          }
+        };
+
+        /** رد خطأ موحّد لأخطاء مزوّد الـ AI. */
+        const providerError = (error: AiProviderError) => {
+          const isRate = error.status === 429;
+          const isUnavailable = error.status === 503;
+          return NextResponse.json(
+            {
+              error: {
+                message: isRate
+                  ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+                  : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
+                code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+              },
+            },
+            { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+          );
+        };
+
+        /** رد خطأ Citations المرفوضة. */
+        const citedInvalid = () =>
+          NextResponse.json(
+            {
+              error: {
+                message:
+                  parsedReason === "BAD_HONESTY"
+                    ? "الرد جه بأكثر من ثلث المراجع مش متطابقة مع التفريغ. جرّب تاني."
+                    : "الرد جه بدون مراجع صالحة من التفريغ. جرّب تاني.",
+                code: "CITED_INVALID",
+              },
+            },
+            { status: 502 }
+          );
+        let parsedReason: string | null = null;
+
+        /**
+         * ensureCited — قراءة/توليد الشرح **الأساسي** المبني على التفريغ.
+         * المصدر الأساسي للدرس المربوط — الأوضاع الثلاثة بتشتغل فوقه.
+         */
+        const ensureCited = async (
+          forceFlag: boolean
+        ): Promise<
+          | { ok: true; cited: LessonCitedExplanation; summary: string | null; cached: boolean; saved: boolean }
+          | { ok: false; response: NextResponse }
+        > => {
+          if (!forceFlag && stored.cited) {
+            return { ok: true, cited: stored.cited, summary: stored.summary, cached: true, saved: true };
+          }
+
+          let completion;
+          try {
+            completion = await aiRouter.completeChat("chat", {
+              messages: buildCitedMessages({
+                topic,
+                subject: subjectName,
+                description,
+                segments,
+                languageHint: explanationLanguageInstruction(lang),
+              }),
+              temperature: 0.3,
+              maxTokens: 4096,
+              usage,
+            });
+          } catch (error) {
+            if (!(error instanceof AiProviderError)) throw error;
+            return { ok: false, response: providerError(error) };
+          }
+
+          const parsed = parseCitedExplanation(completion.content ?? "", segments);
+          if (!parsed.ok) {
+            // الموديل رجع مراجع غير صالحة — مش بنحفظ «أرقام وهمية».
+            console.warn("lesson-content: cited rejected:", parsed.reason);
+            parsedReason = parsed.reason;
+            return { ok: false, response: citedInvalid() };
+          }
+          const finalCited = parsed.cited;
+
+          void recordAiOperation(supabase, {
+            userId: user.id,
+            provider: completion.provider,
+            model: completion.model,
+            taskType: "chat",
+            status: "completed",
+            usage: completion.usage,
+            contentLength: (completion.content ?? "").length,
+          });
+
+          const saved = await saveLessonContent({
+            cited_explanation: finalCited,
+            summary: parsed.summary,
+            ...(transcriptFromLecture ? { transcript: { segments } } : {}),
+            model: completion.model ?? null,
+            generated_at: new Date().toISOString(),
+          });
+
+          return { ok: true, cited: finalCited, summary: parsed.summary, cached: false, saved };
+        };
+
+        /* ── الأوضاع الثلاثة فوق التفريغ (P2): التفريغ هو المصدر الأساسي ── */
+        if (isExplanationMode(mode)) {
+          if (mode === "summary") {
+            // التلخيصي: derivation نصي من الشرح الم citied — بدون AI (اقتصادي بالكامل).
+            let baseCited = stored.cited;
+            let baseSaved = true;
+            if (!baseCited) {
+              const base = await ensureCited(force);
+              if (!base.ok) return base.response;
+              baseCited = base.cited;
+              baseSaved = base.saved;
+            }
+            const text = deriveSummaryFromCited(baseCited!);
+            if (!text.trim()) {
+              return NextResponse.json(
+                { error: { message: "الشرح المرتبط بالتفريغ فاضي — أعد التوليد الأول.", code: "CITED_INVALID" } },
+                { status: 502 }
+              );
+            }
+            const cached =
+              typeof stored.modes.summary === "string" && stored.modes.summary.trim() === text.trim();
+            let saved = baseSaved;
+            if (!cached) {
+              saved = await saveLessonContent({
+                explanation: { ...stored.rawExplanation, summary: text },
+              });
+            }
+            return NextResponse.json({
+              ok: true,
+              linked: true,
+              source: "transcript",
+              mode,
+              explanationMode: mode,
+              modeLabel: EXPLANATION_MODE_LABELS.summary,
+              content: text,
+              cached,
+              saved,
+              version: null,
+              previousVersions: [],
+            });
+          }
+
+          // general / detailed — توليد AI محكم بالاقتباس فوق نفس التفريغ.
+          const storedCitedMode = readCitedMode(stored.rawExplanation, mode);
+          if (storedCitedMode && !force) {
+            const versions = readCitedVersions(stored.rawExplanation, mode);
+            return NextResponse.json({
+              ok: true,
+              linked: true,
+              source: "transcript",
+              mode,
+              explanationMode: mode,
+              modeLabel: EXPLANATION_MODE_LABELS[mode],
+              cited: storedCitedMode,
+              cached: true,
+              saved: true,
+              version: versions.length + 1,
+              previousVersions: versions.map((v) => ({
+                text: citedToText(v.cited),
+                generatedAt: v.generatedAt,
+                model: null,
+              })),
+            });
+          }
+
+          let completion;
+          try {
+            completion = await aiRouter.completeChat("chat", {
+              messages: buildCitedMessages({
+                topic,
+                subject: subjectName,
+                description,
+                segments,
+                modeHint: CITED_MODE_HINTS[mode],
+                languageHint: explanationLanguageInstruction(lang),
+              }),
+              temperature: 0.3,
+              maxTokens: 4096,
+              usage,
+            });
+          } catch (error) {
+            if (!(error instanceof AiProviderError)) throw error;
+            return providerError(error);
+          }
+
+          const parsed = parseCitedExplanation(completion.content ?? "", segments);
+          if (!parsed.ok) {
+            console.warn("lesson-content: cited overlay rejected:", parsed.reason);
+            parsedReason = parsed.reason;
+            return citedInvalid();
+          }
+          const overlayCited = parsed.cited;
+
+          void recordAiOperation(supabase, {
+            userId: user.id,
+            provider: completion.provider,
+            model: completion.model,
+            taskType: "chat",
+            status: "completed",
+            usage: completion.usage,
+            contentLength: (completion.content ?? "").length,
+          });
+
+          // الإصدار القديم بيتنفد للإصدارات — مش بيتمسح (نفس فلسفة الأوضاع المخزّنة).
+          const previousVersions = readCitedVersions(stored.rawExplanation, mode);
+          const versionsList = storedCitedMode
+            ? [{ cited: storedCitedMode, generatedAt: row?.generated_at ?? new Date().toISOString() }, ...previousVersions].slice(
+                0,
+                MAX_EXPLANATION_VERSIONS
+              )
+            : previousVersions;
+          const saved = await saveLessonContent({
+            explanation: {
+              ...stored.rawExplanation,
+              [citedModeKey(mode)]: overlayCited,
+              [citedVersionsKey(mode)]: versionsList,
+            },
+            model: completion.model ?? null,
+            generated_at: new Date().toISOString(),
+          });
+
+          return NextResponse.json({
+            ok: true,
+            linked: true,
+            source: "transcript",
+            mode,
+            explanationMode: mode,
+            modeLabel: EXPLANATION_MODE_LABELS[mode],
+            cited: overlayCited,
+            cached: false,
+            saved,
+            version: versionsList.length + 1,
+            previousVersions: versionsList.map((v) => ({
+              text: citedToText(v.cited),
+              generatedAt: v.generatedAt,
+              model: null,
+            })),
+          });
         }
 
+        /* ── المسار الأساسي: الشرح المبني على التفريغ (المصدر الأساسي للدرس المربوط) ── */
+        const base = await ensureCited(force);
+        if (!base.ok) return base.response;
         return NextResponse.json({
           ok: true,
           linked: true,
-          cached: false,
-          saved,
-          cited: parsed.cited,
-          summary: parsed.summary,
+          source: "transcript",
+          cached: base.cached,
+          saved: base.saved,
+          cited: base.cited,
+          summary: base.summary,
         });
       }
 
@@ -610,6 +2482,15 @@ export async function POST(req: Request) {
         cached: true,
         saved: true,
         mode,
+        // الأوضاع الثلاثة: رقم الإصدار + الإصدارات السابقة (شفافية المصدر).
+        ...(isExplanationMode(mode)
+          ? {
+              explanationMode: mode,
+              modeLabel: EXPLANATION_MODE_LABELS[mode],
+              version: storedVersionOf(stored.rawExplanation, mode),
+              previousVersions: readExplanationVersions(stored.rawExplanation, mode),
+            }
+          : {}),
       });
     }
 
@@ -617,8 +2498,8 @@ export async function POST(req: Request) {
     try {
       completion = await aiRouter.completeChat("chat", {
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu)) },
+          { role: "system", content: systemPromptFor(lang) },
+          { role: "user", content: `${MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu))}\n\n${explanationLanguageInstruction(lang)}` },
         ],
         temperature: 0.7,
         usage,
@@ -658,7 +2539,21 @@ export async function POST(req: Request) {
       contentLength: answer.length,
     });
 
-    // الحفظ best-effort — merge للوضع جوه الكائن القديم (مش استبدال).
+    // الحفظ best-effort — merge جوه الكائن القديم (مش استبدال).
+    // الأوضاع الثلاثة: إعادة التوليد بتحفظ **إصدار جديد** — النص القديم بيتنفد
+    // لقائمة الإصدارات (`<mode>__versions`) مش بيتمسح (مطلب P2).
+    let explanationUpdate: Record<string, unknown>;
+    let newVersion: number | null = null;
+    if (isExplanationMode(mode)) {
+      const versioned = withExplanationVersion(stored.rawExplanation ?? {}, mode, answer, {
+        generatedAt: new Date().toISOString(),
+        model: completion.model ?? null,
+      });
+      explanationUpdate = versioned.modes;
+      newVersion = versioned.version;
+    } else {
+      explanationUpdate = { ...stored.modes, [mode]: answer };
+    }
     let saved = false;
     try {
       const now = new Date().toISOString();
@@ -666,7 +2561,7 @@ export async function POST(req: Request) {
         {
           user_id: user.id,
           day_id: dayId,
-          explanation: { ...stored.modes, [mode]: answer },
+          explanation: explanationUpdate,
           status: "ready",
           model: completion.model ?? null,
           generated_at: now,
@@ -691,6 +2586,14 @@ export async function POST(req: Request) {
       cached: false,
       saved,
       mode,
+      ...(isExplanationMode(mode)
+        ? {
+            explanationMode: mode,
+            modeLabel: EXPLANATION_MODE_LABELS[mode],
+            version: newVersion,
+            previousVersions: readExplanationVersions(explanationUpdate, mode),
+          }
+        : {}),
     });
   } catch (error) {
     console.error("lesson-content route error:", error);

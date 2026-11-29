@@ -252,8 +252,10 @@ export const COIN_SOURCES = {
     id: "lesson_quiz_passed",
     label: "اختبار الدرس",
     amount: 5,
-    live: false,
-    dailyCap: 1,
+    // db/118: التفعيل بعد مسار التصحيح السيرفري (/api/lesson-quiz/submit
+    // + جدول lesson_quiz_attempts) — الإثبات فرع داخل award_coins.
+    live: true,
+    dailyCap: 5,
     sourceClass: "study",
   },
   review_done: {
@@ -283,7 +285,8 @@ export const COIN_SOURCES = {
   },
   /* ⇩ مصادر العبادة — شغّالة عبر award_coins نفسها بعد توسعة التحقق في
      db/worship.sql. المبالغ دي مرايا لـ coin_source_rules (مصدر الحقيقة) —
-     أي تعديل يتعمل في الاتنين معًا. سقف اليوم الكلي للعبادة = ٢٩ كوين. */
+     أي تعديل يتعمل في الاتنين معًا. سقف اليوم الكلي للعبادة = ٤٩ كوين
+     (٢٩ من prayer/quran/adhkar + ٢٠ من الأسئلة الدينية db/120). */
   worship_prayer: {
     id: "worship_prayer",
     label: "صلاة مفروضة",
@@ -308,6 +311,15 @@ export const COIN_SOURCES = {
     dailyCap: 3,
     sourceClass: "activity",
   },
+  worship_quiz: {
+    id: "worship_quiz",
+    label: "أسئلة دينية مكتملة",
+    // db/120: جلسة ١٠ أسئلة مكتملة (تصحيح سيرفري) — الفرع والإثبات في db/121.
+    amount: 10,
+    live: true,
+    dailyCap: 2,
+    sourceClass: "activity",
+  },
 } as const satisfies Record<string, CoinSource>;
 
 /**
@@ -317,7 +329,7 @@ export const COIN_SOURCES = {
  * ماتدخلش في حسابات الكسب اليومي ولا في سييد المتجر.
  * التفعيل الفعلي: DEV-M4 (شراء بالفلوس / إعلانات SSV).
  */
-export const COIN_GRANT_SOURCES = ["purchase", "ad_reward", "admin_grant"] as const;
+export const COIN_GRANT_SOURCES = ["purchase", "ad_reward", "admin_grant", "champion_weekly"] as const;
 export type CoinGrantSourceId = (typeof COIN_GRANT_SOURCES)[number];
 
 export type CoinSourceId = keyof typeof COIN_SOURCES;

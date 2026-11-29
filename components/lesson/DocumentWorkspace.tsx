@@ -110,7 +110,7 @@ export function DocumentWorkspace({
         {tab === "magic" && (
           <div className="rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)] p-4 shadow-sm">
             {hasContent ? (
-              <LectureChat lectureId={materialId} contextText={content} />
+              <LectureChat lectureId={materialId} />
             ) : (
               <DataNotice message="مفيش نص مستخرج للملف ده بعد — ارفعه تاني أو اسأل عنه بالمحتوى اللي فاكره." />
             )}

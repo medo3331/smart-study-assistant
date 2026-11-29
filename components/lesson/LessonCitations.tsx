@@ -17,7 +17,7 @@
    عشان الباكدج بتاعها يفضل نظيف في الكلاينت.
    ========================================================================== */
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ArrowUpLeft, Check, Copy, Play, X } from "lucide-react";
@@ -45,11 +45,14 @@ function useIsMobile(breakpoint = 768): boolean {
 function CitationMark({
   mark,
   start,
+  unitLabel,
   open,
   onToggle,
 }: {
   mark: number;
   start: number | null;
+  /** وسم مصدر بديل للتوقيت (مادة مرفوعة: «صفحة ٤»). */
+  unitLabel?: string;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -57,7 +60,7 @@ function CitationMark({
     <button
       type="button"
       onClick={onToggle}
-      title={start != null ? `المقطع ${mark} · ${formatTime(start)}` : `المقطع ${mark}`}
+      title={unitLabel ? `المصدر: ${unitLabel}` : start != null ? `المقطع ${mark} · ${formatTime(start)}` : `المقطع ${mark}`}
       aria-label={`مرجع رقم ${mark} — يفتح الاقتباس`}
       aria-expanded={open}
       className={`citation-mark${open ? " active" : ""}`}
@@ -75,13 +78,17 @@ function CitationPeek({
   start,
   quote,
   lectureId,
+  unitLabel,
   onClose,
   onSeek,
 }: {
   seg: number;
   start: number | null;
   quote: string;
-  lectureId: string;
+  /** موجود فقط لمصدر محاضرة — مادة الدرس المرفوعة مالهاش صفحة محاضرة. */
+  lectureId?: string | null;
+  /** وسم المصدر البديل للتوقيت (مادة مرفوعة: «صفحة ٤»). */
+  unitLabel?: string;
   onClose: () => void;
   /** لو فيه مشغّل صوت مسجّل — «استمع من هنا» تشغّل التسجيل من اللحظة دي. */
   onSeek?: (seconds: number) => void;
@@ -116,11 +123,18 @@ function CitationPeek({
         <X size={14} />
       </button>
       <p className="eyebrow eyebrow-flush mb-1.5">
-        المصدر · المقطع{" "}
-        <span className="ltr-num">
-          {seg}
-          {start != null ? ` · ${formatTime(start)}` : ""}
-        </span>
+        المصدر ·{" "}
+        {unitLabel ? (
+          <span className="ltr-num">{unitLabel}</span>
+        ) : (
+          <>
+            المقطع{" "}
+            <span className="ltr-num">
+              {seg}
+              {start != null ? ` · ${formatTime(start)}` : ""}
+            </span>
+          </>
+        )}
       </p>
       <blockquote className="text-[12.5px] text-ink leading-relaxed border-s-2 border-rule ps-2.5">
         {quote}
@@ -136,14 +150,16 @@ function CitationPeek({
             استمع من هنا
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => router.push(`/lectures/${lectureId}`)}
-          className="mono inline-flex items-center gap-1.5 text-xs text-ink hover:text-redpen transition"
-        >
-          <ArrowUpLeft size={13} aria-hidden />
-          اذهب للمصدر
-        </button>
+        {lectureId && (
+          <button
+            type="button"
+            onClick={() => router.push(`/lectures/${lectureId}`)}
+            className="mono inline-flex items-center gap-1.5 text-xs text-ink hover:text-redpen transition"
+          >
+            <ArrowUpLeft size={13} aria-hidden />
+            اذهب للمصدر
+          </button>
+        )}
         <button
           type="button"
           onClick={copyQuote}
@@ -199,7 +215,7 @@ function ClaimItem({
 }: {
   uid: string;
   claim: LessonCitedClaim;
-  lectureId: string;
+  lectureId?: string | null;
   openUid: string | null;
   setOpenUid: (value: string | null) => void;
   onSeek?: (seconds: number) => void;
@@ -220,6 +236,7 @@ function ClaimItem({
             <CitationMark
               mark={claim.seg!}
               start={claim.start}
+              unitLabel={claim.unitLabel}
               open={isOpen}
               onToggle={() => setOpenUid(isOpen ? null : uid)}
             />
@@ -232,6 +249,7 @@ function ClaimItem({
           start={claim.start}
           quote={claim.quote ?? ""}
           lectureId={lectureId}
+          unitLabel={claim.unitLabel}
           onClose={() => setOpenUid(null)}
           onSeek={onSeek}
         />
@@ -252,12 +270,19 @@ export function LessonCitedExplanationView({
   lectureId,
   summary,
   onSeek,
+  renderAfterSection,
 }: {
   cited: LessonCitedExplanation;
-  lectureId: string;
+  /** موجود فقط لمصدر محاضرة — مادة الدرس المرفوعة مالهاش صفحة محاضرة (المرجع وسم وحدة). */
+  lectureId?: string | null;
   summary?: string | null;
   /** اختياري — بييجي من LectureCitationProvider لما التسجيل مربوط جوّه الدرس. */
   onSeek?: (seconds: number) => void;
+  /**
+   * اختياري — محتوى يتحقن **بعد كل قسم** (Checkpoints: سؤال تحقق اختياري
+   * بعد القسم — مش بوابة إكمال).
+   */
+  renderAfterSection?: (sectionIndex: number, heading: string) => ReactNode;
 }) {
   const [openUid, setOpenUid] = useState<string | null>(null);
 
@@ -279,6 +304,7 @@ export function LessonCitedExplanationView({
               />
             ))}
           </ul>
+          {renderAfterSection?.(sectionIndex, section.heading)}
         </div>
       ))}
 

@@ -91,7 +91,8 @@ describe("Inbox conversations contract", () => {
   it("inbox search uses the query param the API expects", () => {
     const client = read("components/messaging/InboxClient.tsx");
     expect(client).toContain("?query=${encodeURIComponent(");
-    expect(client).not.toContain("?q=${encodeURIComponent(");
+    // بحث المستخدمين بـ ?query= — بحث الرسايل (C20) بيستخدم ?q= على /api/messages/search
+    expect(client).not.toContain("/api/users/search?q=");
   });
 });
 

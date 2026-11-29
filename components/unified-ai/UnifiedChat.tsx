@@ -21,8 +21,11 @@ import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
 import { SITE_LINKS } from "@/lib/site-links";
 import { getSupportPhone, buildWhatsAppReport, buildWhatsAppUrl } from "@/lib/unified-ai/whatsapp-report";
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
-import { MAGIC_PERSONAS, isMagicPersonaId, type MagicPersonaId } from "@/lib/magic/personas";
+import { isMagicPersonaId } from "@/lib/magic/personas";
+import type { AgentArtifact } from "@/lib/agent/actions";
+import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
 import { extractPlanDraft, stripPlanFence } from "@/lib/agent/plan-draft";
+import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
 import { PlanApproveCard } from "./PlanApproveCard";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
@@ -33,6 +36,17 @@ const STYLE_CHIPS = [
   { id: "steps", label: "🪜 خطوة بخطوة" },
   { id: "english", label: "🌍 بالإنجليزي" },
 ] as const;
+
+// ⚡ أوامر Magic الجاهزة — بتظهر في الشات الرئيسي لو مفيش chips من الخارج
+//    (الضغطة بتبعت الأمر فورًا والوكيل بينفّذه: اختبار/خطة/ملف/مهام/مخطط).
+const MAGIC_COMMANDS: { label: string; prompt: string; onClick?: () => void }[] = [
+  { label: "🧪 اختبرني", prompt: "اختبرني اختبار سريع على آخر جزء ذاكرته" },
+  { label: "🗺️ خطط لي", prompt: "اعمل لي خطة مذاكرة" },
+  { label: "📄 لخّص لي", prompt: "لخّص لي المحاضرة الأخيرة في ملف ملخص" },
+  { label: "📊 عرض تقديمي", prompt: "اعمل لي عرض تقديمي عن موضوع مذاكرتي الأخير" },
+  { label: "📋 مهامي", prompt: "مهامي إيه النهارده؟" },
+  { label: "🗺️ مخطط", prompt: "اعمل لي مخطط ذهني عن موضوع مذاكرتي الأخير" },
+];
 // 📡 أقصى عدد أجزاء التكملة — نفس القيمة اللي في الواجهة لعرض التكلفة القصوى للطالب.
 const MAX_CONTINUATION_PARTS = 4;
 
@@ -59,6 +73,8 @@ type ChatMsg = {
   sourceTitle?: string;
   /** إجراءات مقترحة (مثال: زر «افتح مولّد الامتحان»). */
   actions?: { label: string; href: string; external?: boolean }[];
+  /** 🛠️ نتائج أدوات Magic Agent (مخططات/ملفات/صور/بحث/اختبارات). */
+  artifacts?: AgentArtifact[];
 };
 
 type Attachment = {
@@ -79,12 +95,31 @@ export function UnifiedChat({
   lesson,
   initialConversationId,
   initialDraft,
+  compact = false,
+  quickPrompts,
+  externalPrompt,
+  onExternalPromptConsumed,
+  augmentContext,
 }: {
   initialContext?: any;
   lesson?: LessonContext;
   initialConversationId?: string;
   /** رسالة جاهزة في خانة الكتابة — من ردود سريعة خارجية (?q=). */
   initialDraft?: string;
+  /** 🎛️ وضع اللوحة الجانبية (Lesson Studio TutorPanel): من غير شريط المحادثات
+      الجانبي وبارتفاع الحاوية — نفس منطق الشات مايتغيرش. */
+  compact?: boolean;
+  /** ⚡ أزرار سريعة فوق شريط الكتابة (Lesson Studio P2: شرح عام/تلخيصي/تفصيلي) —
+      الضغطة بتبعت البرومبت مباشرة عبر نفس مسار الإرسال، و`onClick` اختياري
+      لحالة جانبية (زي تحديث وضع الشرح في الـ provider). */
+  quickPrompts?: { label: string; prompt: string; onClick?: () => void }[];
+  /** 📌 برومبت خارجي جاهز (Lesson Studio: «اسأل عن ده» / الصوت) — بتتبعت مرة واحدة
+      لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
+  externalPrompt?: { text: string; nonce: number } | null;
+  onExternalPromptConsumed?: () => void;
+  /** 🔍 إثراء سياق الطلب من رسالة الطالب قبل الإرسال (Lesson Studio: كشف
+      «اشرح slide N» client-side وإضافة نص الوحدة للسياق) — نقية: بترجّع ctx. */
+  augmentContext?: (prompt: string, ctx: Record<string, unknown>) => Record<string, unknown>;
 }) {
   const router = useRouter();
   const { locale } = useLanguage();
@@ -94,11 +129,14 @@ export function UnifiedChat({
   ]);
   const [input, setInput] = useState(initialDraft ?? "");
   const [loading, setLoading] = useState(false);
+  // ⚡ البث الحقيقي — نص الرد وهو واصل لحظة بلحظة (delta) قبل رسالة نهائية.
+  const [streamText, setStreamText] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   useEffect(() => {
+    if (compact) return;
     if (typeof window !== "undefined" && window.innerWidth >= 768) setSidebarOpen(true);
-  }, []);
+  }, [compact]);
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -155,8 +193,6 @@ export function UnifiedChat({
   const [styleModifier, setStyleModifier] = useState<string | null>(null);
   // 🌐 بحث في الإنترنت — زر صريح زي ChatGPT: الطالب يتحكم بدل تخمين الكلام.
   const [webSearchOn, setWebSearchOn] = useState(false);
-  // 🎭 اختيار الشخصية — "auto" = الـ Orchestrator يختار في الخلفية (الافتراضي).
-  const [personaChoice, setPersonaChoice] = useState<"auto" | MagicPersonaId>("auto");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [rateLimitInfo, setRateLimitInfo] = useState<{
     error: string;
@@ -378,8 +414,8 @@ export function UnifiedChat({
     }
   };
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (overrideText?: string) => {
+    const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text && !attachment) return;
 
     const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: attachment?.file.name };
@@ -399,9 +435,13 @@ export function UnifiedChat({
         }
       }
       // Pass context language + lesson context (                )
-      const ctx: Record<string, unknown> = {};
+      let ctx: Record<string, unknown> = {};
       if (initialContext && typeof initialContext === "object") {
         Object.assign(ctx, initialContext);
+      }
+      // 🔍 إثراء السياق من رسالة الطالب (مثال: «اشرح slide 12» ⇒ سياق الوحدة).
+      if (augmentContext) {
+        ctx = augmentContext(text, ctx) ?? ctx;
       }
       if (!ctx.language) ctx.language = locale || "ar";
       //                +              (         /api/chat              )
@@ -409,8 +449,7 @@ export function UnifiedChat({
       if (studyMode && studyMode !== "explain") ctx.mode = studyMode;
       if (styleModifier) ctx.style = styleModifier;
       if (webSearchOn) ctx.web = true;
-      // 🎭 الشخصية المختارة يدويًا لها الأولوية على التوجيه الآلي.
-      if (personaChoice !== "auto") ctx.persona = personaChoice;
+      // 🤖 شخصية Magic Agent موحّدة — مفيش اختيار شخصيات بعد الدمج.
       //                                             API    hidden system prompt
       if (lesson && (lesson.title || lesson.content || lesson.description)) {
         ctx.lesson = {
@@ -423,10 +462,108 @@ export function UnifiedChat({
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
 
+      // ⚡ البث الحقيقي — بدون مرفقات فقط (مسار السيرفر stream للشات النصي).
+      const wantsStreamHere = !attachment;
+      if (wantsStreamHere) formData.append("stream", "1");
+
+      type SuccessPayload = {
+        ok?: boolean;
+        error?: string;
+        answer?: string;
+        hasMore?: boolean;
+        creditsUsed?: number;
+        conversationId?: string;
+        artifacts?: AgentArtifact[];
+        actions?: { label: string; href: string; external?: boolean }[];
+        sourceTitle?: string;
+        metadata?: { balance?: number; persona?: string };
+      };
+
+      // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
+      const applySuccess = async (data: SuccessPayload) => {
+        if (typeof data?.conversationId === "string" && data.conversationId) {
+          setConversationId(data.conversationId);
+          loadConversations();
+        }
+        const assistantText = data?.answer || "Unified AI.";
+        // تحديث رصيد الكريدت من السيرفر (بعد التسوية) — وبثّ الحدث للعروض الأخرى
+        if (typeof data?.metadata?.balance === "number") {
+          setCreditBalance(data.metadata.balance);
+          notifyCreditsChanged(data.metadata.balance);
+        }
+        // ⚡ إجراءات من السيرفر (مثال: طلب امتحان مكتمل ⇒ رابط المولّد).
+        const replyActions = Array.isArray(data?.actions)
+          ? (data.actions as { label: string; href: string; external?: boolean }[])
+          : undefined;
+        // 🛠️ نتائج أدوات Magic Agent من السيرفر.
+        const replyArtifacts = Array.isArray(data?.artifacts)
+          ? (data.artifacts as AgentArtifact[])
+          : undefined;
+        setMessages((m) => [
+          ...m,
+          {
+            role: "assistant",
+            content: assistantText,
+            ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
+            ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
+            ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
+            ...(replyActions ? { actions: replyActions } : {}),
+            ...(replyArtifacts ? { artifacts: replyArtifacts } : {}),
+          },
+        ]);
+        removeAttachment();
+        void loadCreditUsage();
+        // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
+        if (data?.hasMore && typeof data.answer === "string" && data.answer) {
+          await runContinuation(formData, data.answer);
+        }
+      };
+
       const res = await fetch("/api/unified-ai", {
         method: "POST",
         body: formData,  // Use FormData instead of JSON
       });
+
+      // ⚡ NDJSON streaming — السيرفر رجّع بث بدل JSON (delta/reset/done).
+      const resContentType = res.headers.get("content-type") || "";
+      if (wantsStreamHere && resContentType.includes("ndjson")) {
+        setLoading(false);
+        const reader = res.body?.getReader();
+        let doneData: SuccessPayload | null = null;
+        if (reader) {
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done: rdDone } = await reader.read();
+            if (rdDone) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() ?? "";
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              let ev: (SuccessPayload & { type?: string; text?: string }) | null = null;
+              try { ev = JSON.parse(line); } catch { continue; }
+              if (ev?.type === "delta" && typeof ev.text === "string" && ev.text) {
+                setStreamText((prev) => (prev ?? "") + ev.text);
+              } else if (ev?.type === "reset") {
+                setStreamText("");
+              } else if (ev?.type === "done") {
+                doneData = ev;
+              }
+            }
+          }
+        }
+        setStreamText(null);
+        if (!doneData || !doneData.ok) {
+          setMessages((m) => [...m, {
+            role: "assistant",
+            content: (doneData?.error as string) || "حدث خطأ غير متوقع. جرّب تاني.",
+          }]);
+          return;
+        }
+        await applySuccess(doneData);
+        return;
+      }
 
       const data = await res.json().catch(() => ({}));
       setLoading(false);
@@ -524,39 +661,7 @@ export function UnifiedChat({
       }
 
       //                                         
-      if (typeof data?.conversationId === "string" && data.conversationId) {
-        setConversationId(data.conversationId);
-        loadConversations();
-      }
-
-       // Show assistant response
-       const assistantText = data?.answer || "Unified AI.";
-      // تحديث رصيد الكريدت من السيرفر (بعد التسوية) — وبثّ الحدث للعروض الأخرى
-      if (typeof data?.metadata?.balance === "number") {
-        setCreditBalance(data.metadata.balance);
-        notifyCreditsChanged(data.metadata.balance);
-      }
-      // ⚡ إجراءات من السيرفر (مثال: طلب امتحان مكتمل ⇒ رابط المولّد).
-      const replyActions = Array.isArray(data?.actions)
-        ? (data.actions as { label: string; href: string; external?: boolean }[])
-        : undefined;
-      setMessages((m) => [
-        ...m,
-        {
-          role: "assistant",
-          content: assistantText,
-          ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
-          ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
-          ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
-          ...(replyActions ? { actions: replyActions } : {}),
-        },
-      ]);
-      removeAttachment();
-      void loadCreditUsage();
-      // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
-      if (data?.hasMore && typeof data.answer === "string" && data.answer) {
-        await runContinuation(formData, data.answer);
-      }
+      await applySuccess(data);
     } catch {
       setLoading(false);
       const supportPhone = getSupportPhone();
@@ -578,6 +683,17 @@ export function UnifiedChat({
     }
   };
 
+  // 📌 برومبت خارجي (Lesson Studio: «اسأل عن ده» / الصوت) — بيتابع الـ nonce
+  //    وبيبعت مرة واحدة لكل طلب — نفس مسار الإرسال بالظبط.
+  const lastExternalNonceRef = useRef(0);
+  useEffect(() => {
+    if (!externalPrompt || externalPrompt.nonce === lastExternalNonceRef.current) return;
+    lastExternalNonceRef.current = externalPrompt.nonce;
+    void send(externalPrompt.text);
+    onExternalPromptConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- الإرسال مرة واحدة لكل nonce فقط.
+  }, [externalPrompt?.nonce]);
+
   return (
     /* ⚠️ الارتفاع = الشاشة **ناقص** الشريط العلوي (`--nav-h`).
        السبب: الشريط `sticky` — يعني **بياخد مكان من الـ flow** (مش
@@ -592,11 +708,11 @@ export function UnifiedChat({
        ⚠️ `--nav-h` (3.5rem) = ارتفاع الشريط العلوي — معرّف في
        `app/globals.css`. الصفحتان اللي فيها الشات (`/chat` و
        `/lesson/[dayId]`) الاتنين عندهم الشريط فوقهم. */
-    <div className="flex h-[calc(100dvh_-_var(--nav-h))] max-h-[calc(100dvh_-_var(--nav-h))]">
+    <div className={compact ? "flex h-full min-h-0" : "flex h-[calc(100dvh_-_var(--nav-h))] max-h-[calc(100dvh_-_var(--nav-h))]"}>
       {/* ⚠️ الـ aside على الموبايل `fixed` — لازم يبدأ **تحت** الشريط
           العلوي (`--nav-h`) وإلا غطّاه. وعلى الديسكتوب `md:static` فيصير
           جوّه الـ flex عادي. */}
-      <aside className={`${sidebarOpen ? "block translate-x-0" : "hidden -translate-x-full"} fixed md:static z-40 top-[var(--nav-h)] right-0 h-[calc(100%-var(--nav-h))] w-72 bg-[var(--card)] border-l border-[var(--border)] p-3 transition-transform flex flex-col`}>
+      <aside className={`${compact ? "hidden" : sidebarOpen ? "block translate-x-0" : "hidden -translate-x-full"} fixed md:static z-40 top-[var(--nav-h)] right-0 h-[calc(100%-var(--nav-h))] w-72 bg-[var(--card)] border-l border-[var(--border)] p-3 transition-transform flex flex-col`}>
         <div className="flex items-center justify-between mb-3">
           <h2 className="font-bold text-sm">المحادثات المحفوظة</h2>
           <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1" aria-label="إغلاق"><X size={14} /></button>
@@ -684,7 +800,7 @@ export function UnifiedChat({
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
         <button onClick={() => setSidebarOpen((v) => !v)} className="m-2 px-2 py-1 border rounded" aria-label="إظهار/إخفاء المحادثات">☰</button>
-        <div className="max-w-3xl md:max-w-4xl xl:max-w-5xl mx-auto px-4 py-5" dir="rtl">
+        <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">
       {/* 📌 دليل الاستخدام — أول حاجة في العمود، قبل المحادثة نفسها.
           هنا بالذات محتاجه: أربع أوضاع (`Explain` / `Quiz` / `Summarize` /
           `Review`) مكتوبة بالإنجليزي ومن غير شرح، فالمستخدم الجديد
@@ -737,6 +853,9 @@ export function UnifiedChat({
       <div className="space-y-3 mb-4 min-h-[240px]">
         {messages.map((msg, i) => {
         const planDraft = msg.role === "assistant" ? extractPlanDraft(msg.content) : null;
+        // 🛠️ تنظيف دفاعي: كتل magic-action المحفوظة في التاريخ ما تتنعرضش كنص.
+        const agentCleaned = msg.role === "assistant" ? extractAgentActions(msg.content).cleanedMessage : msg.content;
+        const displayContent = planDraft ? stripPlanFence(agentCleaned) : agentCleaned;
         return (
           <div key={i} className={`flex ${msg.role === "user" ? "justify-start" : "justify-end"}`}>
             <div className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "bg-paper-3 border border-rule text-ink" : "bg-[var(--card-primary)] border border-[var(--rule)] text-ink shadow-sm"}`}>
@@ -744,8 +863,9 @@ export function UnifiedChat({
                 <div className="prose prose-sm max-w-none text-sm leading-relaxed text-ink"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>
               ) : (
                 <>
-                  <ExplanationView content={planDraft ? stripPlanFence(msg.content) : msg.content} />
+                  <ExplanationView content={displayContent} />
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
+                  {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
                 </>
               )}
               {msg.attachmentName && (
@@ -755,7 +875,7 @@ export function UnifiedChat({
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft">
                   {msg.persona && msg.persona !== "magic" && isMagicPersonaId(msg.persona) && (
                     <span className="rounded-full bg-black/5 px-2 py-0.5">
-                      {MAGIC_PERSONAS[msg.persona].emoji} {MAGIC_PERSONAS[msg.persona].name}
+                      🤖 Magic Agent
                     </span>
                   )}
                   {msg.sourceTitle && (
@@ -833,6 +953,13 @@ export function UnifiedChat({
             </div>
           </div>
         )}
+        {streamText !== null && (
+          <div className="flex justify-start">
+            <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-[var(--card)] border border-rule text-sm leading-relaxed whitespace-pre-wrap break-words">
+              {streamText || <span className="inline-flex items-center gap-2 text-ink-soft"><LoaderCircle className="w-4 h-4 animate-spin" /> Magic بيكتب…</span>}
+            </div>
+          </div>
+        )}
       </div>
         </div>{/* ← قفل max-w-3xl (نهاية منطقة الرسائل) */}
       </div>{/* ← قفل الـ scroller */}
@@ -879,26 +1006,14 @@ export function UnifiedChat({
         <p className="mb-2 text-[11px] text-rose-600" role="alert">🔇 {voiceNotice}</p>
       )}
 
-      {/* 🧠 اختيار الشخصية — Auto افتراضيًا والـ Orchestrator يختار في الخلفية */}
+      {/* 🤖 Magic Agent — شخصية موحّدة واحدة، مفيش اختيار شخصيات. */}
       <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="الشخصية">
-        {(["auto", "tutor", "play", "coach"] as const).map((id) => {
-          const active = personaChoice === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setPersonaChoice(id)}
-              aria-pressed={active}
-              className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition ${
-                active
-                  ? "bg-[var(--accent)] text-[var(--on-marker)] border-transparent"
-                  : "border-rule bg-paper text-ink-soft hover:bg-paper-3"
-              }`}
-            >
-              {id === "auto" ? "⚡ Auto" : `${MAGIC_PERSONAS[id].emoji} ${MAGIC_PERSONAS[id].name}`}
-            </button>
-          );
-        })}
+        <span
+          className="text-[11px] font-bold px-2.5 py-1 rounded-full border border-transparent bg-[var(--accent)] text-[var(--on-marker)]"
+          aria-current="true"
+        >
+          🤖 Magic Agent
+        </span>
       </div>
 
       {/* 🎨 أساليب الشرح — شرح تفاعلي بأكثر من طريقة (زي المدرس الشطور) */}
@@ -916,6 +1031,21 @@ export function UnifiedChat({
             }`}
           >
             {c.label}
+          </button>
+        ))}
+      </div>
+
+      {/* ⚡ أزرار سريعة (Lesson Studio P2) — الضغطة بتبعت نفس مسار الإرسال */}
+      <div className="flex flex-wrap items-center gap-1.5 mb-2 px-1">
+        {(quickPrompts && quickPrompts.length > 0 ? quickPrompts : MAGIC_COMMANDS).map((q) => (
+          <button
+            key={q.label}
+            type="button"
+            onClick={() => { q.onClick?.(); void send(q.prompt); }}
+            disabled={loading || continuing}
+            className="text-[11px] font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {q.label}
           </button>
         ))}
       </div>
@@ -989,7 +1119,7 @@ export function UnifiedChat({
           </button>
         )}
         <button
-          onClick={send}
+          onClick={() => void send()}
           disabled={loading || continuing || (!input.trim() && !attachment)}
            aria-label="Send message"
         >

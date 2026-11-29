@@ -23,6 +23,7 @@ type PlanRow = {
 
 const PLAN_META: Record<string, { accent: string; border: string; badge?: string; icon: string }> = {
   free: { accent: "from-slate-400 to-slate-600", border: "border-slate-700", icon: "🌱" },
+  basic: { accent: "from-[var(--info)] to-[var(--info-ink)]", border: "border-[var(--info)]/50", icon: "✨" },
   pro: { accent: "from-[var(--interactive)] to-[var(--accent-highlight)]", border: "border-[var(--interactive)]/50", badge: "الأكثر شعبية", icon: "⚡" },
   ultra: { accent: "from-amber-400 to-orange-500", border: "border-amber-500/50", badge: "أقصى أداء", icon: "🚀" },
 };

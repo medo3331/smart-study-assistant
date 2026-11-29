@@ -7228,3 +7228,29 @@ html {
   .mw-theme-btn { transition: none !important; }
   .mw-node:hover { transform: translate(-50%, -50%) scale(1.02); }
 }
+
+/* ═══ 🖨️ Export PDF (P2): عرض مخصص للطباعة — الشرح/الملخص فقط ═══ */
+/* الـ print root مخفي تمامًا في العرض العادي. */
+#lesson-print-root { display: none; }
+/* نطاق الطباعة: قسم واحد بس (الشرح أو الملخص) حسب data-print-scope. */
+#lesson-print-root [data-print-section] { display: none; }
+#lesson-print-root[data-print-scope="explanation"] [data-print-section="explanation"],
+#lesson-print-root[data-print-scope="summary"] [data-print-section="summary"] { display: block; }
+
+@media print {
+  /* إظهار الـ root فوق كل حاجة وإخفاء باقي الصفحة — visibility مش display
+     عشان سلسلة الـ ancestors تحافظ على وجودها (display:none بيقتل الأبناء). */
+  #lesson-print-root {
+    display: block !important;
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0;
+    width: 100%;
+    background: #fff;
+    color: #000;
+    padding: 0;
+  }
+  body:has(#lesson-print-root) * { visibility: hidden; }
+  body:has(#lesson-print-root) #lesson-print-root,
+  body:has(#lesson-print-root) #lesson-print-root * { visibility: visible; }
+}
