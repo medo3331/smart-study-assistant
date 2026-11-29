@@ -4,6 +4,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { VideoCandidate, SavedLessonVideo } from "@/lib/lesson/video-server";
 import type { OutlineSection } from "@/lib/lesson/outline";
 import { EXPLANATION_MODE_LABELS, type ExplanationMode } from "@/lib/lesson/explanations";
+import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
+import {
+  resolveExplanationLanguage,
+  tutorLanguageLine,
+  type ContentLanguage,
+  type ExplanationLanguageChoice,
+} from "@/lib/lesson/language";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -26,6 +33,8 @@ export type ExplanationLevel = "simplified" | "standard" | "deep_dive" | "practi
 export type TutorContextPayload = {
   lesson: { title: string; subject: string; content: string; description: string };
   extraContext: string;
+  /** لغة ردّ المساعد — افتراضيًا العربي؛ بتتبني من اختيار لغة الشرح (مطلب اللغة). */
+  language: "ar" | "en";
 };
 
 export type LessonStudioLesson = {
@@ -109,6 +118,17 @@ type LessonStudioContextValue = {
   /** نص الشرح المخزّن الحالي (لأوضاع الثلاثة) — الـ Tutor بيبقى واعي بيه. */
   explanationSnapshot: string | null;
   setExplanationSnapshot: (text: string | null) => void;
+  // ── لغة الشرح (مطلب «الشرح واعي بلغة المادة») ──
+  /** اختيار المستخدم المخزَّن لكل درس — auto = «نفس المادة». */
+  explanationLangChoice: ExplanationLanguageChoice;
+  /** لغة المادة المكتشفة (من GET) — null لو مفيش إشارة كافية. */
+  detectedLanguage: ContentLanguage | null;
+  /** اللغة المفعّلة: الاختيار الصريح يتفوق على الكشف. */
+  resolvedExplanationLanguage: ContentLanguage;
+  /** ترحيل حالة اللغة من GET (explanationLang + detectedLanguage). */
+  setLanguageState: (next: { stored: "ar" | "en" | null; detected: ContentLanguage | null }) => void;
+  /** تغيير الاختيار — بيتحفظ في lesson_content.explanation_lang (best-effort). */
+  setExplanationLangChoice: (choice: ExplanationLanguageChoice) => void;
   // ── التقدم والـ Resume ──
   progress: ResumeState;
   saveResume: () => void;
@@ -128,6 +148,16 @@ type LessonStudioContextValue = {
   requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
+  // ── النافذة العائمة للمساعد — ظاهرة فعلًا (لإعادة توجيه سلوتة الشات) ──
+  tutorPanelShown: boolean;
+  setTutorPanelShown: (shown: boolean) => void;
+  // ── مستكشف الـ Slides (شرح الوحدات لوحدها) ──
+  /** مادة الدرس المرفوعة — مصدر كتالوج الوحدات للـ Tutor وأزرار «اشرح Slide». */
+  studioSourceMaterial: LessonSourceMaterial | null;
+  setStudioSourceMaterial: (material: LessonSourceMaterial | null) => void;
+  /** آخر وحدة فتحها الطالب — أزرار «اشرح Slide رقم…» في الـ Tutor بتبني عليها. */
+  lastUnitNumber: number | null;
+  setLastUnitNumber: (unitNumber: number | null) => void;
 };
 
 const LessonStudioContext = createContext<LessonStudioContextValue | null>(null);
@@ -348,6 +378,12 @@ export function LessonStudioProvider({
   // ── مستوى الشرح ──
   const [explanationLevel, setExplanationLevel] = useState<ExplanationLevel>("standard");
 
+  // ── النافذة العائمة للمساعد — ظاهرة فعلًا؟ (لإعادة توجيه سلوتة الشات) ──
+  const [tutorPanelShown, setTutorPanelShown] = useState(true);
+  // مستكشف الـ Slides: مادة الدرس (كتالوج الوحدات) + آخر وحدة فتحها الطالب.
+  const [studioSourceMaterial, setStudioSourceMaterial] = useState<LessonSourceMaterial | null>(null);
+  const [lastUnitNumber, setLastUnitNumber] = useState<number | null>(null);
+
   // ── طريقة الشرح (P2): الوضع الافتراضي = شرح عام ──
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
   const [explanationSnapshot, setExplanationSnapshot] = useState<string | null>(null);
@@ -383,6 +419,31 @@ export function LessonStudioProvider({
     setExamModeNonce((n) => n + 1);
     setActiveTabState("practice");
   }, []);
+
+  // ── لغة الشرح (مطلب «الشرح واعي بلغة المادة») ──
+  const [explanationLangChoice, setExplanationLangChoiceState] = useState<ExplanationLanguageChoice>("auto");
+  const [detectedLanguage, setDetectedLanguage] = useState<ContentLanguage | null>(null);
+  const resolvedExplanationLanguage: ContentLanguage = resolveExplanationLanguage(explanationLangChoice, detectedLanguage);
+
+  const setLanguageState = useCallback((next: { stored: "ar" | "en" | null; detected: ContentLanguage | null }) => {
+    setExplanationLangChoiceState(next.stored ?? "auto");
+    setDetectedLanguage(next.detected);
+  }, []);
+
+  /** تغيير الاختيار — حفظ best-effort في lesson_content (null = نفس المادة). */
+  const setExplanationLangChoice = useCallback(
+    (choice: ExplanationLanguageChoice) => {
+      setExplanationLangChoiceState(choice);
+      void fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dayId, action: "set_language", lang: choice === "auto" ? null : choice }),
+      }).catch(() => {
+        /* الحفظ best-effort — التبديل الفوري أهم */
+      });
+    },
+    [dayId]
+  );
 
   // ── Smart Resume — localStorage `lesson-resume:<dayId>` (عمود resume = P2) ──
   const [progress, setProgress] = useState<ResumeState>({ lastTab: null, lastSectionId: null, lastVideoId: null, updatedAt: null });
@@ -462,13 +523,15 @@ export function LessonStudioProvider({
 
   /** سياق الـ Tutor — دالة مش قيمة: بتتقري لحظة الإرسال (§2.4).
    *  P2: واعي بطريقة الشرح المختارة (عام/تلخيصي/تفصيلي) والشرح المخزّن —
-   *  الطالب لما يسأل سؤال شرح، الرد بيكون على نفس الوضع وبناءً على الشرح المخزّن. */
+   *  الطالب لما يسأل سؤال شرح، الرد بيكون على نفس الوضع وبناءً على الشرح المخزّن.
+   *  ولغة الشرح (مطلب اللغة): المساعد يرد بنفس لغة الشرح المختارة. */
   const tutorContext = useCallback((): TutorContextPayload => {
     const snapshotExcerpt = explanationSnapshot?.trim().slice(0, 1500) ?? "";
     const lines = [
       currentSectionId ? `القسم الحالي في الشرح: ${currentSectionId.replace(/^sec-\d+-/, "")}` : null,
       `مستوى الشرح المختار: ${explanationLevel}`,
       `طريقة الشرح المختارة: ${EXPLANATION_MODE_LABELS[explanationMode]} — لو الطالب طلب شرح، التزم بنفس الطريقة دي.`,
+      tutorLanguageLine(resolvedExplanationLanguage),
       snapshotExcerpt
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
@@ -483,8 +546,9 @@ export function LessonStudioProvider({
         description: lesson.description,
       },
       extraContext: lines.join("\n"),
+      language: resolvedExplanationLanguage,
     };
-  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson]);
+  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage]);
 
   const value = useMemo<LessonStudioContextValue>(
     () => ({
@@ -526,6 +590,11 @@ export function LessonStudioProvider({
       setExplanationMode,
       explanationSnapshot,
       setExplanationSnapshot,
+      explanationLangChoice,
+      detectedLanguage,
+      resolvedExplanationLanguage,
+      setLanguageState,
+      setExplanationLangChoice,
       progress,
       saveResume,
       tutorSelection,
@@ -536,14 +605,23 @@ export function LessonStudioProvider({
       examModeNonce,
       requestExamMode,
       tutorContext,
+      tutorPanelShown,
+      setTutorPanelShown,
+      studioSourceMaterial,
+      setStudioSourceMaterial,
+      lastUnitNumber,
+      setLastUnitNumber,
     }),
     [
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
       videoOpen, videoActive, videoCandidates, videoLoading, miniPlayerOn, lastTimestamp, dismissedVideoIds,
       openVideo, closeVideo, ensureVideoLoaded, dismissVideoCandidate, savedVideo, notebookOpen, pendingDraft, lastAppended,
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
-      undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, progress, saveResume,
+      undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
+      detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
+      progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
+      tutorPanelShown, studioSourceMaterial, lastUnitNumber,
     ]
   );
 
@@ -586,6 +664,12 @@ export function useStudioVideo() {
 export function useStudioExplanation() {
   const { explanationMode, setExplanationMode, explanationSnapshot, setExplanationSnapshot, explanationLevel, setExplanationLevel } = useLessonStudio();
   return { explanationMode, setExplanationMode, explanationSnapshot, setExplanationSnapshot, explanationLevel, setExplanationLevel };
+}
+
+/** لغة الشرح (مطلب «الشرح واعي بلغة المادة») — الاختيار والكشف والمفعّلة. */
+export function useStudioLanguage() {
+  const { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice } = useLessonStudio();
+  return { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice };
 }
 
 export function useStudioResume() {

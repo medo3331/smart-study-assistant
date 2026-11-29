@@ -9,6 +9,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseCitedExplanation,
   capSegmentsForPrompt,
+  buildCitedMessages,
   MAX_PROMPT_SEGMENTS,
   type TimedSegment,
 } from "@/lib/lesson/citations";
@@ -146,5 +147,78 @@ describe("capSegmentsForPrompt", () => {
 
   it("التفريغ الصغير بيعدّي كما هو", () => {
     expect(capSegmentsForPrompt(SEGMENTS)).toHaveLength(SEGMENTS.length);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════
+   🌐 مطابقة الاقتباس مع الإنجليزي (مطلب «الشرح واعي بلغة المادة»)
+   normalizeForMatch / quoteOverlap لازم يشتغلوا على التفريغ الإنجليزي —
+   المادة الإنجليزية بيتولّد شرحها بالإنجليزي والاقتباس حرفي منها.
+   ═══════════════════════════════════════════════════════════════ */
+describe("English transcript citations", () => {
+  const EN_SEGMENTS: TimedSegment[] = [
+    { index: 0, start: 0, end: 5, text: "Welcome everyone, today we talk about computer networks." },
+    { index: 1, start: 5, end: 12, text: "The transport layer is responsible for splitting data into packets." },
+    { index: 2, start: 12, end: 18, text: "Each packet carries an address that identifies the source and the destination." },
+  ];
+
+  it("اقتباس حرفي إنجليزي بيتقبّل (مطابقة ≥ 0.6)", () => {
+    const raw = JSON.stringify({
+      summary: "Intro to networks",
+      sections: [
+        {
+          heading: "Transport Layer",
+          claims: [{ text: "The transport layer splits data into packets.", seg: 1, quote: "transport layer is responsible for splitting data" }],
+        },
+      ],
+    });
+    const result = parseCitedExplanation(raw, EN_SEGMENTS);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const claim = result.cited.sections[0].claims[0];
+    expect(claim.seg).toBe(1);
+    expect(claim.start).toBe(5);
+  });
+
+  it("اقتباس إنجليزي بحروف كبيرة وعلامات ترقيم مختلفة بيمرّر بالتطبيع", () => {
+    const raw = JSON.stringify({
+      sections: [
+        {
+          heading: "Addressing",
+          claims: [{ text: "Packets carry addressing information.", seg: 2, quote: "Each packet carries an ADDRESS that identifies the source and the destination." }],
+        },
+      ],
+    });
+    const result = parseCitedExplanation(raw, EN_SEGMENTS);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.cited.sections[0].claims[0].seg).toBe(2);
+  });
+
+  it("اقتباس إنجليزي من مقطع تاني بيرفض (أمانة الاقتباس زي العربي)", () => {
+    const raw = JSON.stringify({
+      sections: [
+        {
+          heading: "Wrong",
+          claims: [{ text: "Claim text.", seg: 1, quote: "welcome everyone, today we talk about computer networks" }],
+        },
+      ],
+    });
+    const result = parseCitedExplanation(raw, EN_SEGMENTS);
+    // مقطع واحد بمحاولة واحدة — تحت حد نسبة الرفض ⇒ المرجع بيرفض لوحده.
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.cited.sections[0].claims[0].seg).toBeNull();
+  });
+
+  it("languageHint في buildCitedMessages بيوصل للبرومبت", () => {
+    const messages = buildCitedMessages({
+      topic: "Networks",
+      subject: "CS",
+      segments: EN_SEGMENTS,
+      languageHint: "LANGUAGE RULE: write in English",
+    });
+    expect(messages[1].role).toBe("user");
+    expect(messages[1].content).toContain("LANGUAGE RULE: write in English");
   });
 });

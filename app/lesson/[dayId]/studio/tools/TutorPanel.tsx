@@ -1,36 +1,90 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
+import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
+import FloatingWindow from "../FloatingWindow";
 
 /* ==========================================================================
-   TutorPanel (§4.1) — UnifiedChat واحد بحجمين: Panel مصغّر (docked على xl+)
-   + تاب Tutor بحجم كامل. **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة
-   واحدة جوه TutorChatHost، والـ DOM node بتاعه بيتنقّل بين سلوتي الـ panel
+   TutorPanel — UnifiedChat واحد بحجمين (مطلب «إعادة هيكلة مساحة العمل»):
+   **نافذة عائمة** (قبل كده: عمود جانبي ثابت بياخد من عرض المحتوى) + تاب Tutor
+   بحجم كامل. **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة واحدة جوه
+   TutorChatHost، والـ DOM node بتاعه بيتنقّل بين سلوتي النافذة العائمة
    والتاب (نقل DOM خارج React ⇒ صفر فقدان state).
+   النافذة: سحب + resize + تصغير + إغلاق مع زر استعادة — محفوظة لكل درس.
    ========================================================================== */
 
-/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوة التاب وسلوة الـ Panel. */
+/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة التاب وسلوتة النافذة. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection } = useLessonStudio();
+  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection, tutorPanelShown, studioSourceMaterial, lastUnitNumber } =
+    useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inTab = activeTab === "tutor";
 
+  // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
+  // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
+  const augmentContext = useCallback(
+    (prompt: string, ctx: Record<string, unknown>): Record<string, unknown> => {
+      const material = studioSourceMaterial;
+      if (!material) return ctx;
+      const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
+      if (!unitNumber) return ctx;
+      const unit = material.units.find((u) => u.number === unitNumber);
+      if (!unit) return ctx;
+      const unitLine = [
+        `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
+        `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
+        "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
+      ].join("\n");
+      return {
+        ...ctx,
+        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", unitLine]
+          .filter(Boolean)
+          .join("\n\n"),
+      };
+    },
+    [studioSourceMaterial]
+  );
+
   // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
+  const tcNow = tutorContext();
+  const unitCount = studioSourceMaterial?.units.length ?? 0;
+  // 📄 «اشرح Slide رقم…» — آخر وحدة فتحها الطالب (أو الأولى) + اللي بعدها.
+  const focusUnit = lastUnitNumber && lastUnitNumber >= 1 && lastUnitNumber <= unitCount ? lastUnitNumber : 1;
+  const unitQuickPrompts =
+    studioSourceMaterial && unitCount > 0
+      ? [
+          {
+            label: `📄 اشرح Slide ${focusUnit}`,
+            prompt: `اشرح slide ${focusUnit} من مادة الدرس`,
+            onClick: () => {},
+          },
+          ...(focusUnit < unitCount
+            ? [
+                {
+                  label: `📄 اشرح Slide ${focusUnit + 1}`,
+                  prompt: `اشرح slide ${focusUnit + 1} من مادة الدرس`,
+                  onClick: () => {},
+                },
+              ]
+            : []),
+        ]
+      : [];
   const quickPrompts = [
+    ...unitQuickPrompts,
     ...EXPLANATION_MODES.map((mode) => ({
       label: EXPLANATION_MODE_LABELS[mode],
-      prompt: `اشرح لي درس «${tutorContext().lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
+      prompt: `اشرح لي درس «${tcNow.lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
       onClick: () => setExplanationMode(mode),
     })),
     // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
     {
       label: "⚖️ قارن مفهومين",
-      prompt: `اقترح أهم مفهومين في درس «${tutorContext().lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
+      prompt: `اقترح أهم مفهومين في درس «${tcNow.lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
       onClick: () => {},
     },
   ];
@@ -43,7 +97,8 @@ export function TutorChatHost() {
       : document.getElementById("studio-tutor-panel-slot");
     // نقل الـ DOM node من غير لمس React — الـ state بتاع الشات بيفضل زي ما هو.
     if (target && holder.parentElement !== target) target.appendChild(holder);
-  }, [inTab]);
+    // tutorPanelShown: النافذة العائمة اتفتحت/اتقفلت ⇒ أعِد المحاولة (السلوتة بتتركيب/بتتفصل).
+  }, [inTab, tutorPanelShown]);
 
   const tc = tutorContext();
 
@@ -54,9 +109,10 @@ export function TutorChatHost() {
         <UnifiedChat
           compact={!inTab}
           quickPrompts={quickPrompts}
+          augmentContext={augmentContext}
           initialContext={{
-            language: "ar",
-            preferences: { language: "ar", field: tc.lesson.subject || "study" },
+            language: tc.language === "en" ? "en" : "ar",
+            preferences: { language: tc.language === "en" ? "en" : "ar", field: tc.lesson.subject || "study" },
             // سياق الـ Studio (§2.4): القسم الحالي + مستوى الشرح + الفيديو المفتوح —
             // بيترسل مع كل رسالة جديدة من خلال initialContext الموجود — بدون تعديل السيرفر.
             studioContext: tc.extraContext,
@@ -71,31 +127,40 @@ export function TutorChatHost() {
   );
 }
 
-/** اللوحة الجانبية المصغّرة — docked على xl+ جوه عمود الـ grid. */
+/** النافذة العائمة للمساعد — مكان الـ panel الجانبي القديم (xl+ بس؛
+ *  الموبايل والتاب هو السطح عبر زر ✨ العائم والـ bottom bar). */
 export default function TutorPanel() {
-  const { activeTab } = useLessonStudio();
+  const { lesson, setTutorPanelShown, activeTab } = useLessonStudio();
   const chatInTab = activeTab === "tutor";
 
   return (
-    <div
-      dir="rtl"
-      className="h-full rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/70 backdrop-blur-xl overflow-hidden flex flex-col"
-      aria-label="مساعد Magic AI — لوحة جانبية"
+    <FloatingWindow
+      id="tutor"
+      dayId={lesson.dayId}
+      title="مساعد Magic — واعي بالدرس"
+      icon="✨"
+      open
+      onVisibleChange={setTutorPanelShown}
+      /* 📐 مقاس مريح للشات كامل (إصلاح «مكان الكتابة مش بيظهر»): الأرضية
+         العالية بتمنع انضغاط النافذة، ومكان الإدخال ثابت باين دايمًا. */
+      width={440}
+      height={640}
+      minWidth={360}
+      minHeight={480}
+      mobile="desktop-only"
+      ariaLabel="مساعد Magic AI — نافذة عائمة"
     >
-      <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-[var(--border)] bg-[var(--card-secondary)] shrink-0">
-        <span className="text-[12.5px] font-bold text-ink">✨ مساعد Magic — واعي بالدرس</span>
-        {chatInTab && <span className="tag tag-quiet text-[9px]">مفتوح في تاب الدرس</span>}
-      </div>
-      {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) */}
-      <VoiceTutorBar />
-      {/* سلوة الـ panel — الـ holder بيجي هنا لما التاب النشط مش tutor */}
-      <div id="studio-tutor-panel-slot" className="flex-1 min-h-0">
+      <div dir="rtl" className="h-full flex flex-col overflow-hidden">
+        {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}
+        <VoiceTutorBar />
         {chatInTab && (
-          <p className="p-4 text-xs text-ink-soft leading-relaxed">
+          <p className="px-4 py-3 text-xs text-ink-soft leading-relaxed border-b border-[var(--border)] shrink-0">
             المحادثة مفتوحة دلوقتي في تاب «مساعد الدرس» بحجم كامل — رجّع أي تاب تاني وهترجع هنا مصغّرة بنفس الرسائل.
           </p>
         )}
+        {/* سلوتة النافذة — الـ holder بيجي هنا لما التاب النشط مش tutor */}
+        <div id="studio-tutor-panel-slot" className="flex-1 min-h-0" />
       </div>
-    </div>
+    </FloatingWindow>
   );
 }

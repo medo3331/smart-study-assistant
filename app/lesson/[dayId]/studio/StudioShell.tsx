@@ -19,9 +19,10 @@ import MiniVideoPlayer from "./video/MiniVideoPlayer";
 import StudyWithMe from "./tools/StudyWithMe";
 
 /* ==========================================================================
-   StudioShell (P1-3) — تخطيط الـ Studio:
-   Header (مسار + تقدّم الوحدة + Hero) ثم grid RTL:
-     Navigator (يمين، قابل للقفل) | منطقة المحتوى (التابات) | AI Panel (شمال، xl+)
+   StudioShell — تخطيط الـ Studio (محدث — مطلب «إعادة هيكلة مساحة العمل»):
+   Header (مسار + تقدّم الوحدة + Hero) ثم **منطقة المحتوى بكامل العرض** —
+   مفيش أعمدة جانبية ثابتة: الـ TutorPanel نافذة عائمة (FloatingWindow) والـ
+   Navigator overlay من غير ما يحجز عرضًا.
    التابات **keep-mounted** بـ CSS `hidden` — مش unmount — عشان الـ state مايتمسش.
    الموبايل: تابات علوية + Bottom Action Bar + أدوات bottom sheet/panel.
    ========================================================================== */
@@ -39,6 +40,8 @@ interface StudioShellProps {
   isFavorite: boolean;
   onToggleFavorite: () => void;
   onShare: () => void;
+  /** ✏️ إعادة تسمية الدرس (مطلب 3) — study_days per-user: تحديث مباشر على title/topic. */
+  onRename?: (newTitle: string) => Promise<boolean>;
   examHref?: string;
   unitDays: { day_number: number; is_completed: boolean }[];
   planProgress: { completed: number; total: number } | null;
@@ -92,6 +95,7 @@ export default function StudioShell(props: StudioShellProps) {
             onToggleFavorite={props.onToggleFavorite}
             onShare={props.onShare}
             examHref={props.examHref}
+            onRename={props.onRename}
           />
         </Reveal>
 
@@ -110,9 +114,11 @@ export default function StudioShell(props: StudioShellProps) {
           </button>
         </div>
 
-        {/* ─── الصف الرئيسي (RTL): Navigator يمين | المحتوى | AI Panel شمال (xl+) ─── */}
-        <div className="flex flex-col lg:flex-row gap-4 lg:items-start">
-          {/* Navigator — drawer من اليمين على الموبايل */}
+        {/* ─── الصف الرئيسي: منطقة المحتوى تاخد **كامل العرض** — مفيش أعمدة
+             جانبية ثابتة بياخدوا منها (المساعد نافذة عائمة والـ Navigator
+             overlay من غير ما يحجز عرضًا). ─── */}
+        <div className="flex flex-col">
+          {/* Navigator — drawer من اليمين على الموبايل · overlay ثابت على الديسكتوب */}
           {navigatorOpen && (
             <>
               <div className="lg:hidden fixed inset-0 z-[58] bg-ink/45" onClick={toggleNavigator} aria-hidden />
@@ -125,15 +131,21 @@ export default function StudioShell(props: StudioShellProps) {
                 </div>
                 <StudyNavigator planProgress={props.planProgress} />
               </aside>
-              {/* عمود ثابت على الشاشات الواسعة */}
-              <aside className="hidden lg:block w-60 xl:w-64 shrink-0 lg:sticky lg:top-4">
+              {/* overlay عائم على الشاشات الواسعة — مش عمود في الـ grid: المحتوى كامل تحته */}
+              <aside className="hidden lg:block fixed top-36 bottom-10 right-4 z-[62] w-64 overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/95 backdrop-blur-xl shadow-[0_8px_40px_var(--shadow)] p-3.5">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[12.5px] font-bold text-ink">🧭 التنقّل في الدرس</span>
+                  <button onClick={toggleNavigator} className="btn btn-quiet text-[11px] px-2 py-1" aria-label="إغلاق التنقّل">
+                    ✕
+                  </button>
+                </div>
                 <StudyNavigator planProgress={props.planProgress} />
               </aside>
             </>
           )}
 
           {/* منطقة المحتوى — التابات الخمسة keep-mounted (CSS hidden) */}
-          <main className="flex-1 min-w-0">
+          <main className="flex-1 min-w-0 w-full">
             <div className={activeTab === "learn" ? "" : "hidden"}>
               <LearnTab
                 dayId={props.dayId}
@@ -171,14 +183,9 @@ export default function StudioShell(props: StudioShellProps) {
               <TutorTab />
             </div>
           </main>
-
-          {/* AI Panel — شمال، docked على xl+ */}
-          <aside className="hidden xl:block w-80 shrink-0 xl:sticky xl:top-4 h-[calc(100dvh-8rem)]">
-            <TutorPanel />
-          </aside>
         </div>
 
-        {/* الموبايل (< xl): زر عائم يفتح تاب الـ Tutor */}
+        {/* الموبايل (< xl): زر عائم يفتح تاب الـ Tutor — النافذة العائمة بتشتغل xl+ */}
         <button
           onClick={() => studio.setActiveTab("tutor")}
           className="xl:hidden fixed bottom-24 right-4 z-[60] inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] text-[var(--on-marker)] px-4 h-11 text-xs font-bold shadow-[0_8px_24px_color-mix(in_srgb,var(--accent)_40%,transparent)]"
@@ -189,8 +196,9 @@ export default function StudioShell(props: StudioShellProps) {
         {props.feedback}
       </div>
 
-      {/* ─── الطبقات العائمة: النوتة + الميني بلاير + الشات الواحد ─── */}
+      {/* ─── الطبقات العائمة: النوتة + المساعد (نافذة عائمة) + الميني بلاير + الشات الواحد ─── */}
       <NotebookPanel />
+      <TutorPanel />
       <MiniVideoPlayer />
       <StudyWithMe />
       <TutorChatHost />

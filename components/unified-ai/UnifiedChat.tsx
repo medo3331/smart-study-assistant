@@ -99,6 +99,7 @@ export function UnifiedChat({
   quickPrompts,
   externalPrompt,
   onExternalPromptConsumed,
+  augmentContext,
 }: {
   initialContext?: any;
   lesson?: LessonContext;
@@ -116,6 +117,9 @@ export function UnifiedChat({
       لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
   externalPrompt?: { text: string; nonce: number } | null;
   onExternalPromptConsumed?: () => void;
+  /** 🔍 إثراء سياق الطلب من رسالة الطالب قبل الإرسال (Lesson Studio: كشف
+      «اشرح slide N» client-side وإضافة نص الوحدة للسياق) — نقية: بترجّع ctx. */
+  augmentContext?: (prompt: string, ctx: Record<string, unknown>) => Record<string, unknown>;
 }) {
   const router = useRouter();
   const { locale } = useLanguage();
@@ -431,9 +435,13 @@ export function UnifiedChat({
         }
       }
       // Pass context language + lesson context (                )
-      const ctx: Record<string, unknown> = {};
+      let ctx: Record<string, unknown> = {};
       if (initialContext && typeof initialContext === "object") {
         Object.assign(ctx, initialContext);
+      }
+      // 🔍 إثراء السياق من رسالة الطالب (مثال: «اشرح slide 12» ⇒ سياق الوحدة).
+      if (augmentContext) {
+        ctx = augmentContext(text, ctx) ?? ctx;
       }
       if (!ctx.language) ctx.language = locale || "ar";
       //                +              (         /api/chat              )

@@ -51,12 +51,21 @@ import { extractOutline } from "@/lib/lesson/outline";
 import { alignHeadingsToTranscript } from "@/lib/lesson/video-align";
 import type { SavedLessonVideo } from "@/lib/lesson/video-server";
 import {
-  attachUnitLabels,
-  buildMaterialMessages,
   buildSourceMaterial,
-  materialToSegments,
   readSourceMaterial,
 } from "@/lib/lesson/source-material";
+import {
+  attachSingleUnitLabel,
+  buildUnitMessages,
+  isUnitEntryStale,
+  previousUnitSummaryLine,
+  readUnitExplanations,
+  unitEntry,
+  unitStatusesForClient,
+  unitToSegment,
+  withUnitExplanation,
+  type StoredUnitExplanation,
+} from "@/lib/lesson/unit-explanations";
 import {
   parseCheckpoints,
   readCheckpoints,
@@ -74,6 +83,13 @@ import {
 } from "@/lib/lesson/bookmarks";
 import { extractDocument, ExtractError } from "@/lib/extract-text";
 import { readFileUrl } from "@/lib/files/storage";
+import {
+  detectContentLanguage,
+  explanationLanguageInstruction,
+  isContentLanguage,
+  resolveExplanationLanguage,
+  type ContentLanguage,
+} from "@/lib/lesson/language";
 import {
   isExplanationMode,
   withExplanationVersion,
@@ -129,14 +145,25 @@ function isContentMode(value: unknown): value is ContentMode {
   );
 }
 
-/** شخصية الشرح — منقولة من الـ systemInstruction اللي كان بيبعته الكلاينت. */
-const SYSTEM_PROMPT =
+/** شخصية الشرح — منقولة من الـ systemInstruction اللي كان بيبعته الكلاينت.
+ *  قاعدة اللغة بقت ديناميكية (systemPromptFor) — مطلب «الشرح واعي بلغة المادة». */
+const SYSTEM_PROMPT_BASE =
   "أنت مساعد تعليمي يكتب شرحاً واضحاً للمادة. " +
-  "اكتب بالعربية الفصحى المبسطة، مع الإبقاء على المصطلحات التقنية والمعادلات والرموز بالإنجليزية زي ما هي متعارف عليها في المراجع العلمية " +
-  "(متكتبش المصطلح العلمي بالعربي لو مفيش ترجمة شائعة ليه). " +
   "استخدم تنسيق Markdown بسيط: **نص عريض** للمصطلحات المهمة، وقوائم نقطية (- أو *) للنقاط، وعناوين فرعية لو الشرح طويل. " +
   "أسلوبك: هدوء واحترام ووضوح، بلا مبالغة ولا ألقاب حماسية ولا ختام تشجيعي ثابت. " +
   "خلي الشرح عملي ومفيد فعلاً مش سطحي، لكن من غير حشو زيادة عن اللزوم.";
+
+/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات. */
+function systemPromptFor(lang: ContentLanguage): string {
+  return `${SYSTEM_PROMPT_BASE} ${explanationLanguageInstruction(lang)}`;
+}
+
+/** عبارة «بأي لغة؟» في البرومبتات الداخلية — حسب لغة الشرح المفعّلة. */
+function langPhrase(lang: ContentLanguage): string {
+  return lang === "en"
+    ? "fully in English (technical terms as they appear in the material)"
+    : "بالعربي والمصطلحات التقنية بالإنجليزية";
+}
 
 /** خريطة مراحل التعليم → اسم عربي (نفس اللي في صفحة الدرس). */
 const STAGE_LABELS: Record<string, string> = {
@@ -162,24 +189,26 @@ function eduLineFrom(edu: unknown): string {
   return parts.length ? `سياق الطالب: ${parts.join(" — ")}.` : "";
 }
 
-/** برومبت كل وضع — نفس نص الصفحة القديمة، مبني على السيرفر. */
+/** برومبت كل وضع — نفس نص الصفحة القديمة، مبني على السيرفر.
+ *  قاعدة اللغة مش جوّه البرومبتات — بتتضاف صريحة من systemPromptFor/langLine
+ *  عشان نفس الأوضاع تشتغل عربي أو إنجليزي (مطلب لغة المادة). */
 const MODE_PROMPTS: Record<ContentMode, (topic: string, subject: string, eduLine: string) => string> = {
   simple: (topic, subject, eduLine) =>
-    `اشرح مفهوم "${topic}" (جزء من مادة ${subject}) بشكل مبسط في نقاط واضحة، مع مثال بسيط يوضح الفكرة. ${eduLine} اكتب الشرح بالعربي، لكن حافظ على المصطلحات التقنية بالإنجليزية بين قوسين أو مباشرة (زي: Signal, System, Frequency) لأنها المصطلحات المستخدمة في المراجع والامتحانات.`,
+    `اشرح مفهوم "${topic}" (جزء من مادة ${subject}) بشكل مبسط في نقاط واضحة، مع مثال بسيط يوضح الفكرة. ${eduLine} حافظ على المصطلحات التقنية بالإنجليزية بين قوسين أو مباشرة (زي: Signal, System, Frequency) لأنها المصطلحات المستخدمة في المراجع والامتحانات.`,
   academic: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب أكاديمي متعمق: عرّف المفهوم بدقة، اذكر القوانين/المعادلات الأساسية لو موجودة، وضّح الفروق بين الأنواع المختلفة لو فيه، واختم بملخص سريع. ${eduLine} اكتب بالعربي مع الإبقاء على المصطلحات التقنية والرموز بالإنجليزية زي المراجع الأكاديمية القياسية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب أكاديمي متعمق: عرّف المفهوم بدقة، اذكر القوانين/المعادلات الأساسية لو موجودة، وضّح الفروق بين الأنواع المختلفة لو فيه، واختم بملخص سريع. ${eduLine} مع الإبقاء على المصطلحات التقنية والرموز بالإنجليزية زي المراجع الأكاديمية القياسية.`,
   visual: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب مرئي وتخيلي: استخدم تشبيهات من الحياة اليومية، وارسم بالكلمات مخططات نصية بسيطة (زي رسم موجة أو رسم بياني في شكل نصي) توضح الفكرة بصريًا. ${eduLine} اكتب بالعربي مع إبقاء المصطلحات التقنية بالإنجليزية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) بأسلوب مرئي وتخيلي: استخدم تشبيهات من الحياة اليومية، وارسم بالكلمات مخططات نصية بسيطة (زي رسم موجة أو رسم بياني في شكل نصي) توضح الفكرة بصريًا. ${eduLine} مع إبقاء المصطلحات التقنية بالإنجليزية.`,
   practical: (topic, subject, eduLine) =>
-    `اديني مثال تطبيقي حقيقي أو تمرين محلول خطوة بخطوة على "${topic}" (جزء من مادة ${subject})، زي مسألة أو سيناريو عملي بيوضح إزاي المفهوم بيتطبق فعليًا. ${eduLine} اكتب بالعربي مع إبقاء المصطلحات والمعادلات بالإنجليزية.`,
+    `اديني مثال تطبيقي حقيقي أو تمرين محلول خطوة بخطوة على "${topic}" (جزء من مادة ${subject})، زي مسألة أو سيناريو عملي بيوضح إزاي المفهوم بيتطبق فعليًا. ${eduLine} مع إبقاء المصطلحات والمعادلات بالإنجليزية.`,
 
   /* ── أوضاع الشرح الثلاثة (P2): شرح عام / تلخيصي / تفصيلي ── */
   general: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا عامًا: فهم أساسي مختصر يجاوب "الموضوع ده إيه وليه مهم" في نقاط واضحة قليلة، من غير استرسال ولا تفاصيل جانبية. ${eduLine} اكتب بالعربي مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا عامًا: فهم أساسي مختصر يجاوب "الموضوع ده إيه وليه مهم" في نقاط واضحة قليلة، من غير استرسال ولا تفاصيل جانبية. ${eduLine} مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
   summary: (topic, subject, eduLine) =>
-    `اعمل شرحًا تلخيصيًا لأهم النقاط في "${topic}" (جزء من مادة ${subject}) — مخصص للمراجعة السريعة: نقاط مركزة تغطي كل فكرة أساسية، كل نقطة سطر واحد واضح. ${eduLine} اكتب بالعربي مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
+    `اعمل شرحًا تلخيصيًا لأهم النقاط في "${topic}" (جزء من مادة ${subject}) — مخصص للمراجعة السريعة: نقاط مركزة تغطي كل فكرة أساسية، كل نقطة سطر واحد واضح. ${eduLine} مع الإبقاء على المصطلحات التقنية بالإنجليزية.`,
   detailed: (topic, subject, eduLine) =>
-    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا تفصيليًا كاملًا بعمق: قسّم الشرح لعناوين فرعية (## )، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، اذكر أمثلة محلولة وأخطاء شائعة يقع فيها الطلبة، وختم بملخص للأفكار الأساسية. ${eduLine} اكتب بالعربي مع الإبقاء على المصطلحات التقنية والمعادلات بالإنجليزية.`,
+    `اشرح "${topic}" (جزء من مادة ${subject}) شرحًا تفصيليًا كاملًا بعمق: قسّم الشرح لعناوين فرعية (## )، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، اذكر أمثلة محلولة وأخطاء شائعة يقع فيها الطلبة، وختم بملخص للأفكار الأساسية. ${eduLine} مع الإبقاء على المصطلحات التقنية والمعادلات بالإنجليزية.`,
 };
 
 /* ═════════════════════ مطابقة المواد (فلترة) ═════════════════════ */
@@ -268,6 +297,37 @@ async function loadSubject(supabase: SupabaseClient, configId: string): Promise<
     .eq("id", configId)
     .maybeSingle();
   return typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+}
+
+/* ═════════════════ لغة الشرح (مطلب «الشرح واعي بلغة المادة») ═════════════════ */
+
+/**
+ * عينة المادة الفعلية المتاحة للتوليد — سلسلة الكشف (جولة UX + Content Pipeline):
+ * **نص المادة المرفوعة (source_material.text) أولًا** — هو المصدر الأساسي للشرح —
+ * ثم التفريغ → الوصف → الموضوع.
+ */
+function materialSampleFrom(
+  materialText: string | null,
+  segments: TimedSegment[],
+  description: string,
+  topic: string
+): string {
+  const materialSample = materialText?.trim().slice(0, 4000) ?? "";
+  const transcriptText = segments.slice(0, 60).map((s) => s.text).join(" ");
+  return [materialSample, transcriptText, description, topic].filter(Boolean).join("\n").slice(0, 8000);
+}
+
+/** اختيار المستخدم المخزَّن (null = auto «نفس المادة») + اللغة المكتشفة + المفعّلة. */
+function resolveLessonLanguage(
+  row: { explanation_lang?: unknown; source_material?: unknown } | null | undefined,
+  segments: TimedSegment[],
+  description: string,
+  topic: string
+): { stored: "ar" | "en" | null; detected: ContentLanguage | null; resolved: ContentLanguage } {
+  const stored = isContentLanguage(row?.explanation_lang) ? (row?.explanation_lang as ContentLanguage) : null;
+  const materialText = readSourceMaterial(row?.source_material)?.text ?? null;
+  const detected = detectContentLanguage(materialSampleFrom(materialText, segments, description, topic));
+  return { stored, detected, resolved: resolveExplanationLanguage(stored ?? "auto", detected) };
 }
 
 /**
@@ -524,11 +584,11 @@ const CONVERSION_CACHE_TTL_MS = 1000 * 60 * 30;
 const COMPARE_CACHE = new Map<string, { body: string; ts: number }>();
 const COMPARE_CACHE_TTL_MS = CONVERSION_CACHE_TTL_MS;
 
-const CONVERSION_PROMPTS: Record<ConversionKind, (topic: string) => string> = {
-  flashcard: (topic) =>
-    `حوّل محتوى الدرس «${topic}» الآتي **فلاش كارد واحدة** (أو اتنين لو المحتوى فيه فكرتين مستقلتين) بصيغة نصية بالظبط دي، بالعربي والمصطلحات التقنية بالإنجليزية، وارجع النص فقط بدون أي مقدمات:\n\n🃏 فلاش كارد\n\n**السؤال:** سؤال قصير واضح\n\n**الإجابة:** إجابة دقيقة من المحتوى نفسه`,
-  mcq: (topic) =>
-    `حوّل محتوى الدرس «${topic}» الآتي **سؤال اختياري واحد (MCQ)** بصيغة نصية بالظبط دي، بالعربي والمصطلحات التقنية بالإنجليزية، وارجع النص فقط بدون أي مقدمات:\n\n❓ سؤال اختياري\n\n**السؤال:** سؤال قصير واضح\n\n- أ) خيار\n- ب) خيار\n- ج) خيار\n- د) خيار\n\n**الإجابة الصحيحة:** الحرف) الخيار — مع سطر شرح قصير من المحتوى`,
+const CONVERSION_PROMPTS: Record<ConversionKind, (topic: string, phrase: string) => string> = {
+  flashcard: (topic, phrase) =>
+    `حوّل محتوى الدرس «${topic}» الآتي **فلاش كارد واحدة** (أو اتنين لو المحتوى فيه فكرتين مستقلتين) بصيغة نصية بالظبط دي، ${phrase}، وارجع النص فقط بدون أي مقدمات:\n\n🃏 فلاش كارد\n\n**السؤال:** سؤال قصير واضح\n\n**الإجابة:** إجابة دقيقة من المحتوى نفسه`,
+  mcq: (topic, phrase) =>
+    `حوّل محتوى الدرس «${topic}» الآتي **سؤال اختياري واحد (MCQ)** بصيغة نصية بالظبط دي، ${phrase}، وارجع النص فقط بدون أي مقدمات:\n\n❓ سؤال اختياري\n\n**السؤال:** سؤال قصير واضح\n\n- أ) خيار\n- ب) خيار\n- ج) خيار\n- د) خيار\n\n**الإجابة الصحيحة:** الحرف) الخيار — مع سطر شرح قصير من المحتوى`,
 };
 
 /* ═════════════════════════ الراوت ═════════════════════════ */
@@ -551,6 +611,8 @@ type LessonContentBody = {
   /* مادة الدرس المرفوعة (Content Pipeline) */
   fileId?: unknown;
   fileName?: unknown;
+  /** شرح وحدة واحدة (action: "explain_unit") — رقم الوحدة 1-based. */
+  unitNumber?: unknown;
   /* Checkpoints */
   checkpointId?: unknown;
   chosenIndex?: unknown;
@@ -563,10 +625,45 @@ type LessonContentBody = {
   /* Compare Mode */
   conceptA?: unknown;
   conceptB?: unknown;
+  /** لغة الشرح (action: set_language) — null = «نفس المادة». */
+  lang?: unknown;
 };
 
 function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
+}
+
+/** رد خطأ مزوّد الـ AI — مشترك مع مسار شرح الوحدات (نفس شكل رد المسار الأساسي). */
+function providerErrorResponse(error: AiProviderError) {
+  const isRate = error.status === 429;
+  const isUnavailable = error.status === 503;
+  return NextResponse.json(
+    {
+      error: {
+        message: isRate
+          ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+          : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+      },
+    },
+    { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+  );
+}
+
+/** رد Citations مرفوضة لشرح وحدة — نص الرسالة على مستوى الوحدة (مش الدرس). */
+function unitCitedInvalidResponse(reason: string | null) {
+  return NextResponse.json(
+    {
+      error: {
+        message:
+          reason === "BAD_HONESTY"
+            ? "الرد جه بأكثر من ثلث المراجع مش متطابقة مع نص الوحدة. جرّب تاني."
+            : "الرد جه بدون مراجع صالحة من نص الوحدة. جرّب تاني.",
+        code: "CITED_INVALID",
+      },
+    },
+    { status: 502 }
+  );
 }
 
 export async function GET(req: Request) {
@@ -589,9 +686,11 @@ export async function GET(req: Request) {
 
     const subjectName = await loadSubject(supabase, day.config_id);
 
+    // ⚠️ إصلاح bug قائم: الـ select كان ناقص الأعمدة اللي يقرأها الرد تحت
+    // (video/transcript/summaries/notes/questions/labs) — فكانت بترجع null دايمًا.
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, checkpoints, srs, bookmarks, generated_at")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, video, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang, generated_at")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -627,6 +726,13 @@ export async function GET(req: Request) {
             detailed: readCitedMode(storedContent.rawExplanation, "detailed"),
           }
         : { general: null, detailed: null };
+    // لغة الشرح (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم + لغة المادة
+    // المكتشفة + اللغة المفعّلة — الكلاينت بيبني الـ selector والسؤال عليها.
+    const transcriptSegmentsForLang = row?.transcript ? extractSegments(row.transcript) : [];
+    const languageState = resolveLessonLanguage(row, transcriptSegmentsForLang, day.description ?? "", day.topic ?? "");
+    // حالات شرح الوحدات (خفيفة — بدون محتوى): مصدر شريط الـ slides في تاب Learn.
+    const unitMaterial = readSourceMaterial(row?.source_material);
+    const unitStatuses = unitStatusesForClient(readUnitExplanations(row?.unit_explanations), unitMaterial?.uploadedAt ?? "");
     return NextResponse.json({
       ok: true,
       ...linkState,
@@ -641,6 +747,8 @@ export async function GET(req: Request) {
       lab: storedLab,
       // مادة الدرس المرفوعة (Content Pipeline) — المصدر الأساسي للشرح لما تكون موجودة.
       sourceMaterial: readSourceMaterial(row?.source_material),
+      // حالات شرح الوحدات (✅/⚪ + stale لكل وحدة) — من unit_explanations jsonb.
+      unitStatuses,
       // أسئلة الأقسام الاختيارية (checkpoints) + حالة المراجعة المتباعدة (SRS).
       checkpoints: readCheckpoints(row?.checkpoints),
       srs: readSrsState(row?.srs),
@@ -648,6 +756,10 @@ export async function GET(req: Request) {
       bookmarks: readBookmarks(row?.bookmarks),
       // توقيت آخر توليد — الكلاينت بيكتشف «الشرح قديم» لما المادة تتغير بعده.
       generatedAt: typeof row?.generated_at === "string" ? row.generated_at : null,
+      // لغة الشرح: stored = اختيار صريح | null (auto) · detected = لغة المادة · resolved = المفعّلة.
+      explanationLang: languageState.stored,
+      detectedLanguage: languageState.detected,
+      contentLanguage: languageState.resolved,
       // إصدارات الأوضاع الثلاثة (شرح عام/تلخيصي/تفصيلي) — لعرض الإصدارات السابقة.
       explanationVersions: collectExplanationVersions(storedContent.rawExplanation),
       // إصدارات الأوضاع الم citied — بتترجع كنص للمعاينة.
@@ -800,6 +912,37 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, savedVideo: saved });
     }
 
+    /* ── لغة الشرح (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم لكل درس ── */
+    if (body.action === "set_language") {
+      const limited = await checkRateLimit(`lesson-content-lang:${user.id}`, 30, 60_000, "message");
+      if (limited) return limited;
+
+      // null = «نفس المادة» (auto) — أي قيمة تانية ⇒ رفض واضح.
+      const lang: "ar" | "en" | null =
+        body.lang === null || body.lang === undefined
+          ? null
+          : isContentLanguage(body.lang)
+            ? body.lang
+            : null;
+      if (body.lang != null && !isContentLanguage(body.lang)) {
+        return badRequest("قيمة اللغة غير صالحة (مسموح: ar / en / null).", "BAD_LANGUAGE");
+      }
+      const { error: langError } = await supabase
+        .from("lesson_content")
+        .upsert(
+          { user_id: user.id, day_id: dayId, explanation_lang: lang, updated_at: new Date().toISOString() },
+          { onConflict: "user_id,day_id" }
+        );
+      if (langError) {
+        console.warn("lesson-content: حفظ لغة الشرح فشل (migration ناقصة؟):", langError.message);
+        return NextResponse.json(
+          { error: { message: "مقدرنش نحفظ اختيار اللغة. جرّب تاني.", code: "SAVE_FAILED" } },
+          { status: 500 }
+        );
+      }
+      return NextResponse.json({ ok: true, explanationLang: lang });
+    }
+
     /* ── التوليد (كاش → توليد → حفظ) ── */
     const limited = await checkRateLimit(`lesson-content:${user.id}`, 20, 60_000, "message");
     if (limited) return limited;
@@ -812,7 +955,7 @@ export async function POST(req: Request) {
 
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, checkpoints, srs, bookmarks")
+      .select("explanation, cited_explanation, summary, source_lecture_id, transcript, generated_at, video, resume, notes, summaries, questions, labs, source_material, unit_explanations, checkpoints, srs, bookmarks, explanation_lang")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
@@ -822,6 +965,12 @@ export async function POST(req: Request) {
       typeof row?.source_lecture_id === "string" && row.source_lecture_id ? row.source_lecture_id : null;
 
     const usage = resolveUsageRequestContext(req, user.id);
+
+    // لغة الشرح المفعّلة (مطلب «الشرح واعي بلغة المادة»): اختيار المستخدم
+    // (explanation_lang) يتفوق على كشف لغة المادة (مادة مرفوعة → تفريغ → وصف → موضوع).
+    const preloadedSegments: TimedSegment[] = row?.transcript ? extractSegments(row.transcript) : [];
+    const lessonLanguage = resolveLessonLanguage(row, preloadedSegments, description, topic);
+    const lang: ContentLanguage = lessonLanguage.resolved;
 
     /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
     if (body.action === "set_source_material") {
@@ -959,6 +1108,7 @@ export async function POST(req: Request) {
           cited_explanation: null,
           summary: null,
           explanation: explanationCleanup,
+          unit_explanations: null,
           updated_at: new Date().toISOString(),
         })
         .eq("user_id", user.id)
@@ -971,6 +1121,212 @@ export async function POST(req: Request) {
         );
       }
       return NextResponse.json({ ok: true });
+    }
+
+    /* ── شرح وحدة واحدة (lazy per-unit — إصلاح الـ 500/504 للمواد الكبيرة):
+          نداء LLM صغير سريع لكل شريحة بدل المادة كلها في نداء واحد. ── */
+    if (body.action === "explain_unit") {
+      // «اشرح الكل» = سلسلة نداءات صغيرة من الكلاينت — الحد العالي بيسمح بيها.
+      const limited = await checkRateLimit(`lesson-content-unit:${user.id}`, 120, 60_000, "message");
+      if (limited) return limited;
+
+      const material = readSourceMaterial(row?.source_material);
+      if (!material) {
+        return badRequest("مفيش مادة مرفوعة للدرس — ارفع المادة الأول.", "NO_MATERIAL");
+      }
+      const unitNumber = typeof body.unitNumber === "number" ? body.unitNumber : Number(body.unitNumber);
+      if (!Number.isInteger(unitNumber) || unitNumber < 1) {
+        return badRequest("رقم الوحدة غير صالح.", "BAD_UNIT");
+      }
+      const unit = material.units.find((u) => u.number === unitNumber);
+      if (!unit) {
+        return badRequest(`الوحدة رقم ${unitNumber} مش موجودة في المادة (${material.units.length} وحدة).`, "BAD_UNIT");
+      }
+      const unitMode: ExplanationMode = isExplanationMode(body.mode) ? body.mode : "general";
+      const forceUnit = body.force === true;
+      const store = readUnitExplanations(row?.unit_explanations);
+      const existing = unitEntry(store, unitNumber, unitMode);
+      const stale = existing ? isUnitEntryStale(existing, material.uploadedAt) : false;
+
+      // وضع التلخيصي: derivation نصي من الشرح العام للوحدة (بدون AI لو متخزَّن).
+      if (unitMode === "summary") {
+        const baseEntry = unitEntry(store, unitNumber, "general");
+        if (baseEntry && !isUnitEntryStale(baseEntry, material.uploadedAt)) {
+          const text = deriveSummaryFromCited(baseEntry.cited!);
+          if (text.trim()) {
+            return NextResponse.json({
+              ok: true,
+              unit: { number: unit.number, label: unit.label },
+              mode: unitMode,
+              kind: "text",
+              text,
+              cached: !forceUnit,
+              stale,
+              saved: true,
+            });
+          }
+        }
+        // مفيش عام متخزَّن (أو قديم) — نولّده الأول (نداء صغير واحد) ونشتق منه.
+        const prevSummary = previousUnitSummaryLine(store, unitNumber);
+          let completion;
+          try {
+            completion = await aiRouter.completeChat("chat", {
+              messages: buildUnitMessages({
+                topic,
+                subject: subjectName,
+                material,
+                unit,
+                mode: "general",
+                prevSummaryLine: prevSummary,
+                languageHint: explanationLanguageInstruction(lang),
+                description,
+              }),
+              temperature: 0.3,
+              maxTokens: 1600,
+              usage,
+            });
+          } catch (error) {
+            if (!(error instanceof AiProviderError)) throw error;
+            return providerErrorResponse(error);
+          }
+          const parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
+          if (!parsed.ok) {
+            console.warn("lesson-content: unit cited rejected:", parsed.reason);
+            return unitCitedInvalidResponse(parsed.reason);
+          }
+          const finalCited = attachSingleUnitLabel(parsed.cited, unit);
+          void recordAiOperation(supabase, {
+            userId: user.id,
+            provider: completion.provider,
+            model: completion.model,
+            taskType: "chat",
+            status: "completed",
+            usage: completion.usage,
+            contentLength: (completion.content ?? "").length,
+          });
+          const summaryText = deriveSummaryFromCited(finalCited);
+          const entry: StoredUnitExplanation = {
+            kind: "cited",
+            cited: finalCited,
+            text: null,
+            summaryLine: parsed.summary?.slice(0, 400) ?? "",
+            generatedAt: new Date().toISOString(),
+            model: completion.model ?? null,
+          };
+          const nextStore = withUnitExplanation(store, unitNumber, "general", entry);
+          const now = new Date().toISOString();
+          const saved = await supabase
+            .from("lesson_content")
+            .upsert(
+              { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
+              { onConflict: "user_id,day_id" }
+            )
+            .then((r: { error: unknown }) => !r.error)
+            .catch(() => false);
+          return NextResponse.json({
+            ok: true,
+            unit: { number: unit.number, label: unit.label },
+            mode: unitMode,
+            kind: "text",
+            text: summaryText,
+            cached: false,
+            stale: false,
+            saved,
+          });
+      }
+
+      // عام / تفصيلي — توليد cited صغير متحقَّق منه لنص الوحدة نفسها.
+      if (existing && !forceUnit && !stale) {
+        return NextResponse.json({
+          ok: true,
+          unit: { number: unit.number, label: unit.label },
+          mode: unitMode,
+          kind: existing.kind,
+          cited: existing.cited,
+          text: existing.text,
+          summaryLine: existing.summaryLine,
+          cached: true,
+          stale: false,
+          saved: true,
+        });
+      }
+
+      const prevSummary = previousUnitSummaryLine(store, unitNumber);
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: buildUnitMessages({
+            topic,
+            subject: subjectName,
+            material,
+            unit,
+            mode: unitMode,
+            prevSummaryLine: prevSummary,
+            languageHint: explanationLanguageInstruction(lang),
+            description,
+          }),
+          temperature: 0.3,
+          maxTokens: 1600,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        return providerErrorResponse(error);
+      }
+
+      const parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
+      if (!parsed.ok) {
+        console.warn("lesson-content: unit cited rejected:", parsed.reason);
+        return unitCitedInvalidResponse(parsed.reason);
+      }
+      const finalCited = attachSingleUnitLabel(parsed.cited, unit);
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      const entry: StoredUnitExplanation = {
+        kind: "cited",
+        cited: finalCited,
+        text: null,
+        summaryLine: parsed.summary?.slice(0, 400) ?? "",
+        generatedAt: new Date().toISOString(),
+        model: completion.model ?? null,
+      };
+      const nextStore = withUnitExplanation(store, unitNumber, unitMode, entry);
+      const now = new Date().toISOString();
+      let saved = false;
+      try {
+        const { error: upsertError } = await supabase.from("lesson_content").upsert(
+          { user_id: user.id, day_id: dayId, unit_explanations: nextStore, updated_at: now },
+          { onConflict: "user_id,day_id" }
+        );
+        if (upsertError) console.warn("lesson-content: حفظ شرح الوحدة فشل:", upsertError.message);
+        else saved = true;
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ شرح الوحدة فشل:", saveError);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        unit: { number: unit.number, label: unit.label },
+        mode: unitMode,
+        kind: "cited",
+        cited: finalCited,
+        text: null,
+        summaryLine: entry.summaryLine,
+        cached: false,
+        stale: false,
+        saved,
+        model: completion.model ?? null,
+        generatedAt: entry.generatedAt,
+      });
     }
 
     /* ── Checkpoints — أسئلة الأقسام (اختيارية مش بوابة): نداء AI واحد مجمّع ── */
@@ -1004,14 +1360,14 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: systemPromptFor(lang) },
             {
               role: "user",
               content:
                 `درس «${topic}» (مادة ${subjectName}) مقسّم لأقسام. اعمل **سؤال تحقق واحد** لكل قسم (اختياري مش امتحان). ` +
                 `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح:\n` +
                 `[{ "sectionId": "معرّف القسم زي ما هو", "question": "سؤال قصير يتحقق من فهم القسم", "options": ["خيار", "خيار", "خيار"], "correctIndex": 0, "hint": "تلميح للتلميذ مش الحل" }]\n` +
-                `— ٣ خيارات لكل سؤال، الإجابة الصحيحة من سياق القسم نفسه، بالعربي والمصطلحات التقنية بالإنجليزية.\n\nالأقسام:\n` +
+                `— ٣ خيارات لكل سؤال، الإجابة الصحيحة من سياق القسم نفسه، ${langPhrase(lang)}.\n\nالأقسام:\n` +
                 sectionContexts
                   .map((s) => `### ${s.id} — ${s.heading}\n${s.context}`)
                   .join("\n\n"),
@@ -1187,7 +1543,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, bookmarks: items });
     }
 
-
     /* ── الملخصات بأشكالها الأربعة (P4 — نداء AI واحد مجمّع، تخزين مرة) ── */
     if (body.action === "summaries") {
       const limited = await checkRateLimit(`lesson-content-summaries:${user.id}`, 15, 60_000, "message");
@@ -1213,13 +1568,13 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: systemPromptFor(lang) },
             {
               role: "user",
               content:
                 `اكتب ٤ ملخصات لمحتوى الدرس «${topic}» (مادة ${subjectName}) الآتي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
                 `{ "quick": "ملخص سريع في ٣-٥ نقاط واضحة", "detailed": "ملخص تفصيلي منظم بعناوين فرعية (##)", "academic": "صياغة أكاديمية دقيقة بالتعريفات والمصطلحات", "exam_revision": "أهم النقاط اللي بتتكرر في الامتحانات — مراجعة ليلة الامتحان" }\n` +
-                `كل ملخص بالعربي والمصطلحات التقنية بالإنجليزية، وكل واحد ≤ ${MAX_SUMMARY_KIND_CHARS} حرف.\n\nمحتوى الدرس:\n${sourceText}`,
+                `كل ملخص ${langPhrase(lang)}، وكل واحد ≤ ${MAX_SUMMARY_KIND_CHARS} حرف.\n\nمحتوى الدرس:\n${sourceText}`,
             },
           ],
           temperature: 0.3,
@@ -1348,8 +1703,8 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
-            { role: "user", content: `${CONVERSION_PROMPTS[kind](topic)}\n\nالمحتوى:\n${sourceText}` },
+            { role: "system", content: systemPromptFor(lang) },
+            { role: "user", content: `${CONVERSION_PROMPTS[kind](topic, langPhrase(lang))}\n\nالمحتوى:\n${sourceText}` },
           ],
           temperature: 0.3,
           maxTokens: 1200,
@@ -1407,7 +1762,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: systemPromptFor(lang) },
             { role: "user", content: buildComparePrompt(topic, subjectName, validated.a, validated.b) },
           ],
           temperature: 0.3,
@@ -1469,12 +1824,12 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: systemPromptFor(lang) },
             {
               role: "user",
               content:
                 `اعمل من محتوى الدرس «${topic}» (مادة ${subjectName}) الآتي **فلاش كاردز للمراجعة**: من ٦ لـ ١٠ كروت، كل كارت فكرة واحدة مستقلة. ` +
-                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح: [{"front": "سؤال/وجه الكارت", "back": "الإجابة/ظهر الكارت"}] — بالعربي والمصطلحات التقنية بالإنجليزية، والإجابات من المحتوى نفسه.\n\nمحتوى الدرس:\n${sourceText}`,
+                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح: [{"front": "سؤال/وجه الكارت", "back": "الإجابة/ظهر الكارت"}] — ${langPhrase(lang)}، والإجابات من المحتوى نفسه.\n\nمحتوى الدرس:\n${sourceText}`,
             },
           ],
           temperature: 0.4,
@@ -1556,17 +1911,17 @@ export async function POST(req: Request) {
             ? `المسألة التحليلية دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
               `المطلوب: **خطوات تحليل** لحالة/سؤال مقالي — مش الإجابة النهائية. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
               `{ "understanding": "فهم الحالة/السؤال في سطرين — إيه المعطيات والمطلوب تحليله", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يحلل إيه في الخطوة دي (أدلة، أطر، أبعاد، وجهة نظر) — من غير ما تحلله له" }] } ` +
-              `— من ٣ لـ ٦ خطوات (مثل: تحديد المشكلة، جمع الأدلة من الحالة، تطبيق الأطر النظرية، تحليل الأبعاد، تقييم البدائل، صياغة التوصية)، بالعربي والمصطلحات بالإنجليزية.`
+              `— من ٣ لـ ٦ خطوات (مثل: تحديد المشكلة، جمع الأدلة من الحالة، تطبيق الأطر النظرية، تحليل الأبعاد، تقييم البدائل، صياغة التوصية)، ${langPhrase(lang)} والمصطلحات بالإنجليزية.`
             : `المسألة دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
               `المطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
               `{ "understanding": "فهم المسألة في سطرين — إيه المعطيات والمطلوب", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يعمل إيه في الخطوة دي — من غير ما تحلها له" }] } ` +
-              `— من ٣ لـ ٦ خطوات مرتّبة، بالعربي والمصطلحات والمعادلات بالإنجليزية.`;
+              `— من ٣ لـ ٦ خطوات مرتّبة، ${langPhrase(lang)} والمعادلات بالإنجليزية.`;
 
         let completion;
         try {
           completion = await aiRouter.completeChat("chat", {
             messages: [
-              { role: "system", content: SYSTEM_PROMPT },
+              { role: "system", content: systemPromptFor(lang) },
               { role: "user", content: planPrompt },
             ],
             temperature: 0.3,
@@ -1643,7 +1998,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: SYSTEM_PROMPT },
+            { role: "system", content: systemPromptFor(lang) },
             {
               role: "user",
               content:
@@ -1653,7 +2008,7 @@ export async function POST(req: Request) {
                 (session.kind === "analytical"
                   ? `قيّم المحاولة **توجيهيًا** لتحليل مقالي (مش بحلّه له): عمق التحليل، قوة الأدلة من الحالة، سلامة تطبيق الأطر النظرية، ووضوح الحجة. ارجع JSON فقط بالشكل ده:\n`
                   : `قيّم المحاولة **توجيهيًا** (مش بحلها له). ارجع JSON فقط بالشكل ده:\n`) +
-                `{ "verdict": "correct" | "partial" | "wrong", "feedback": "فيدباك محدد: إيه الصح، وإيه الناقص، وإيه الخطوة الجاية — بالعربي والمصطلحات بالإنجليزية" }`,
+                `{ "verdict": "correct" | "partial" | "wrong", "feedback": "فيدباك محدد: إيه الصح، وإيه الناقص، وإيه الخطوة الجاية — ${langPhrase(lang)}" }`,
             },
           ],
           temperature: 0.2,
@@ -1709,27 +2064,39 @@ export async function POST(req: Request) {
 
     /* ── مسار المصدر الأساسي: مادة الطالب المرفوعة (الأولوية) أو التفريغ المرتبط ── */
     const sourceMaterial = readSourceMaterial(row?.source_material);
-    if (linkedLectureId || sourceMaterial) {
+    if (sourceMaterial) {
+      // ⛔ مسار النداء الواحد على المادة كلها اتشال (إصلاح 500/504 من إنتاج:
+      //    46 صفحة في برومبت واحد = أطول من مهلة الـ serverless 504 / ردود
+      //    مقطوعة 500). التوليد بقى **لكل وحدة** عبر action: "explain_unit" —
+      //    نداء صغير سريع لكل شريحة + تخزين `unit_explanations`.
+      return NextResponse.json(
+        {
+          error: {
+            message:
+              "المادة بتتشرح وحدة وحدة (شريحة/صفحة) — اختار الشريحة من شريط الـ Slides أو اضغط «اشرح الكل».",
+            code: "MATERIAL_PER_UNIT",
+          },
+        },
+        { status: 400 }
+      );
+    }
+    if (linkedLectureId) {
       let segments: TimedSegment[] = [];
       let transcriptFromLecture = false;
 
-      if (sourceMaterial) {
-        // مادة الطالب المرفوعة — أولوية على التفريغ (قرار المستخدم: الشرح يلتزم بمادتها).
-        segments = materialToSegments(sourceMaterial);
-      } else {
-        segments = row?.transcript ? extractSegments(row.transcript) : [];
+      // التفريغ المرتبط — المادة المرفوعة بتاخد مسار شرح الوحدات (فوق).
+      segments = row?.transcript ? extractSegments(row.transcript) : [];
 
-        // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
-        if (segments.length === 0) {
-          const { data: lecture } = await supabase
-            .from("lectures")
-            .select("transcript_data")
-            .eq("id", linkedLectureId!)
-            .eq("user_id", user.id)
-            .maybeSingle();
-          segments = extractSegments(lecture?.transcript_data);
-          transcriptFromLecture = segments.length > 0;
-        }
+      // التفريغ مش محفوظ في الصف (حالة قديمة) → نجيبه من المحاضرة مرة ونحفظه.
+      if (segments.length === 0) {
+        const { data: lecture } = await supabase
+          .from("lectures")
+          .select("transcript_data")
+          .eq("id", linkedLectureId!)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        segments = extractSegments(lecture?.transcript_data);
+        transcriptFromLecture = segments.length > 0;
       }
 
       if (segments.length > 0) {
@@ -1802,9 +2169,13 @@ export async function POST(req: Request) {
           let completion;
           try {
             completion = await aiRouter.completeChat("chat", {
-              messages: sourceMaterial
-                ? buildMaterialMessages({ topic, subject: subjectName, material: sourceMaterial, description })
-                : buildCitedMessages({ topic, subject: subjectName, description, segments }),
+              messages: buildCitedMessages({
+                topic,
+                subject: subjectName,
+                description,
+                segments,
+                languageHint: explanationLanguageInstruction(lang),
+              }),
               temperature: 0.3,
               maxTokens: 4096,
               usage,
@@ -1821,8 +2192,7 @@ export async function POST(req: Request) {
             parsedReason = parsed.reason;
             return { ok: false, response: citedInvalid() };
           }
-          // مادة الطالب: المرجع بيتعرض «صفحة/شريحة/فقرة» بدل التوقيت.
-          const finalCited = sourceMaterial ? attachUnitLabels(parsed.cited, sourceMaterial) : parsed.cited;
+          const finalCited = parsed.cited;
 
           void recordAiOperation(supabase, {
             userId: user.id,
@@ -1875,7 +2245,7 @@ export async function POST(req: Request) {
             return NextResponse.json({
               ok: true,
               linked: true,
-              source: sourceMaterial ? "material" : "transcript",
+              source: "transcript",
               mode,
               explanationMode: mode,
               modeLabel: EXPLANATION_MODE_LABELS.summary,
@@ -1894,7 +2264,7 @@ export async function POST(req: Request) {
             return NextResponse.json({
               ok: true,
               linked: true,
-              source: sourceMaterial ? "material" : "transcript",
+              source: "transcript",
               mode,
               explanationMode: mode,
               modeLabel: EXPLANATION_MODE_LABELS[mode],
@@ -1913,21 +2283,14 @@ export async function POST(req: Request) {
           let completion;
           try {
             completion = await aiRouter.completeChat("chat", {
-              messages: sourceMaterial
-                ? buildMaterialMessages({
-                    topic,
-                    subject: subjectName,
-                    material: sourceMaterial,
-                    description,
-                    modeHint: CITED_MODE_HINTS[mode],
-                  })
-                : buildCitedMessages({
-                    topic,
-                    subject: subjectName,
-                    description,
-                    segments,
-                    modeHint: CITED_MODE_HINTS[mode],
-                  }),
+              messages: buildCitedMessages({
+                topic,
+                subject: subjectName,
+                description,
+                segments,
+                modeHint: CITED_MODE_HINTS[mode],
+                languageHint: explanationLanguageInstruction(lang),
+              }),
               temperature: 0.3,
               maxTokens: 4096,
               usage,
@@ -1943,7 +2306,7 @@ export async function POST(req: Request) {
             parsedReason = parsed.reason;
             return citedInvalid();
           }
-          const overlayCited = sourceMaterial ? attachUnitLabels(parsed.cited, sourceMaterial) : parsed.cited;
+          const overlayCited = parsed.cited;
 
           void recordAiOperation(supabase, {
             userId: user.id,
@@ -1976,7 +2339,7 @@ export async function POST(req: Request) {
           return NextResponse.json({
             ok: true,
             linked: true,
-            source: sourceMaterial ? "material" : "transcript",
+            source: "transcript",
             mode,
             explanationMode: mode,
             modeLabel: EXPLANATION_MODE_LABELS[mode],
@@ -1998,7 +2361,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           ok: true,
           linked: true,
-          source: sourceMaterial ? "material" : "transcript",
+          source: "transcript",
           cached: base.cached,
           saved: base.saved,
           cited: base.cited,
@@ -2037,8 +2400,8 @@ export async function POST(req: Request) {
     try {
       completion = await aiRouter.completeChat("chat", {
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu)) },
+          { role: "system", content: systemPromptFor(lang) },
+          { role: "user", content: `${MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu))}\n\n${explanationLanguageInstruction(lang)}` },
         ],
         temperature: 0.7,
         usage,
