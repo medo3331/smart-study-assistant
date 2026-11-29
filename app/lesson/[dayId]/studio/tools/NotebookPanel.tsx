@@ -1,14 +1,14 @@
 "use client";
 
 import React, { useRef } from "react";
-import { useLessonStudio, useNotebook, MAX_NOTE_DRAFT_CHARS } from "../LessonStudioProvider";
-import FloatingWindow from "../FloatingWindow";
+import { useNotebook, MAX_NOTE_DRAFT_CHARS } from "../LessonStudioProvider";
+import DockPanel from "../DockPanel";
 
 /* ==========================================================================
-   NotebookPanel (§4.3) — النوتة المرتبطة بالدرس: **نافذة عائمة** عبر
-   FloatingWindow المشتركة (مطلب «إعادة هيكلة مساحة العمل»).
-   - Desktop (lg+): سحب من الهيدر + resize من الحواف + تصغير pill + إغلاق
-     مع زر استعادة عائم — الموضع والحجم محفوظين لكل درس في localStorage.
+   NotebookPanel (§4.3) — النوتة المرتبطة بالدرس: **لوحة مقسومة ثابتة** عبر
+   DockPanel المشتركة (بديل النافذة العائمة — إلغاء التراكب).
+   - Desktop (lg+): منطقة المحتوى بتتقلص 60/40 — اللوحة جنب الشرح مش فوقه
+     + زر ملء الشاشة (⤢) يقلبها 100%.
    - Mobile (< lg): bottom sheet زي ما هي.
    مسار الإضافة (قرار مقفول §7.1-2 — postMessage مباشر — زي ما هو بالظبط):
      queueNotebookDraft ⇒ Preview ⇒ موافقة الطالب ⇒ postMessage للـ iframe
@@ -16,8 +16,7 @@ import FloatingWindow from "../FloatingWindow";
    ========================================================================== */
 
 export default function NotebookPanel() {
-  const { lesson } = useLessonStudio();
-  const { notebook, openNotebook, closeNotebook, approvePendingDraft, dismissPendingDraft, undoLastAppend } = useNotebook();
+  const { notebook, closeNotebook, approvePendingDraft, dismissPendingDraft, undoLastAppend } = useNotebook();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
 
   /** إرسال حدث للنوتة — نفس الأوريجين فقط، بلا هدف ⇒ تجاهل صامت. */
@@ -56,20 +55,12 @@ export default function NotebookPanel() {
   };
 
   return (
-    <FloatingWindow
+    <DockPanel
       id="notebook"
-      dayId={lesson.dayId}
       title="النوتة المرتبطة بالدرس"
       icon="📝"
       open={notebook.open}
-      onOpen={() => openNotebook()}
       onClose={closeNotebook}
-      width={560}
-      height={520}
-      minWidth={340}
-      minHeight={280}
-      mobile="sheet"
-      restoreLabel="النوتة"
       ariaLabel="النوتة المرتبطة بالدرس"
       headerExtra={
         <button
@@ -111,9 +102,9 @@ export default function NotebookPanel() {
           ref={frameRef}
           src="/notes?beside=1"
           title="النوتة — مرتبطة بالدرس"
-          className="w-full flex-1 min-h-[45vh] border-0 block"
+          className="w-full flex-1 min-h-0 border-0 block"
         />
       </div>
-    </FloatingWindow>
+    </DockPanel>
   );
 }

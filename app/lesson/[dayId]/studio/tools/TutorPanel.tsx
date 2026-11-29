@@ -6,24 +6,23 @@ import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explana
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
 import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
-import FloatingWindow from "../FloatingWindow";
+import DockPanel from "../DockPanel";
 
 /* ==========================================================================
-   TutorPanel — UnifiedChat واحد بحجمين (مطلب «إعادة هيكلة مساحة العمل»):
-   **نافذة عائمة** (قبل كده: عمود جانبي ثابت بياخد من عرض المحتوى) + تاب Tutor
-   بحجم كامل. **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة واحدة جوه
-   TutorChatHost، والـ DOM node بتاعه بيتنقّل بين سلوتي النافذة العائمة
-   والتاب (نقل DOM خارج React ⇒ صفر فقدان state).
-   النافذة: سحب + resize + تصغير + إغلاق مع زر استعادة — محفوظة لكل درس.
+   TutorPanel — UnifiedChat واحد بحجمين (لوحة مقسومة — بديل النافذة العائمة):
+   **لوحة Dock ثابتة** (المحتوى بيتقلص 60/40 — مش overlay) + ملء الشاشة.
+   **المحادثة واحدة**: UnifiedChat بيتعمله mount مرة واحدة جوه TutorChatHost،
+   والـ DOM node بتاعه بيتنقّل بين سلوتة اللوحة وسلوتة أي سطح تاني — صفر فقدان state.
+   خانة الكتابة ظاهرة دايمًا: ارتفاع اللوحة = كامل منطقة المحتوى.
    ========================================================================== */
 
-/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة التاب وسلوتة النافذة. */
+/** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { activeTab, setExplanationMode, tutorAsk, clearTutorSelection, tutorPanelShown, studioSourceMaterial, lastUnitNumber } =
+  const { dockId, dockFull, setExplanationMode, tutorAsk, clearTutorSelection, studioSourceMaterial, lastUnitNumber } =
     useLessonStudio();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
-  const inTab = activeTab === "tutor";
+  const inDock = dockId === "tutor";
 
   // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
   // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
@@ -92,22 +91,20 @@ export function TutorChatHost() {
   useEffect(() => {
     const holder = holderRef.current;
     if (!holder) return;
-    const target = inTab
-      ? document.getElementById("studio-tutor-tab-slot")
-      : document.getElementById("studio-tutor-panel-slot");
+    const target = document.getElementById("studio-tutor-dock-slot");
     // نقل الـ DOM node من غير لمس React — الـ state بتاع الشات بيفضل زي ما هو.
     if (target && holder.parentElement !== target) target.appendChild(holder);
-    // tutorPanelShown: النافذة العائمة اتفتحت/اتقفلت ⇒ أعِد المحاولة (السلوتة بتتركيب/بتتفصل).
-  }, [inTab, tutorPanelShown]);
+    // dockId/dockFull: اللوحة اتفتحت/اتقلبت ملء شاشة ⇒ أعِد المحاولة (السلوتة بتتركيب).
+  }, [inDock, dockFull]);
 
   const tc = tutorContext();
 
   return (
-    /* الغلاف الأصلي مخفي — الـ holder بيتنقل لسلوته في أول effect (قبل الرسم البصري عمليًا). */
+    /* الغلاف الأصلي مخفي — الـ holder بيتنقل لسلوتة اللوحة في أول effect (قبل الرسم البصري عمليًا). */
     <div style={{ display: "none" }}>
       <div ref={holderRef} className="h-full">
         <UnifiedChat
-          compact={!inTab}
+          compact={inDock && !dockFull}
           quickPrompts={quickPrompts}
           augmentContext={augmentContext}
           initialContext={{
@@ -127,40 +124,25 @@ export function TutorChatHost() {
   );
 }
 
-/** النافذة العائمة للمساعد — مكان الـ panel الجانبي القديم (xl+ بس؛
- *  الموبايل والتاب هو السطح عبر زر ✨ العائم والـ bottom bar). */
+/** لوحة المساعد المقسومة — بديل النافذة العائمة (ديسكتوب) / bottom sheet (موبايل). */
 export default function TutorPanel() {
-  const { lesson, setTutorPanelShown, activeTab } = useLessonStudio();
-  const chatInTab = activeTab === "tutor";
+  const { dockId, closeDock } = useLessonStudio();
 
   return (
-    <FloatingWindow
+    <DockPanel
       id="tutor"
-      dayId={lesson.dayId}
       title="مساعد Magic — واعي بالدرس"
       icon="✨"
-      open
-      onVisibleChange={setTutorPanelShown}
-      /* 📐 مقاس مريح للشات كامل (إصلاح «مكان الكتابة مش بيظهر»): الأرضية
-         العالية بتمنع انضغاط النافذة، ومكان الإدخال ثابت باين دايمًا. */
-      width={440}
-      height={640}
-      minWidth={360}
-      minHeight={480}
-      mobile="desktop-only"
-      ariaLabel="مساعد Magic AI — نافذة عائمة"
+      open={dockId === "tutor"}
+      onClose={closeDock}
+      ariaLabel="مساعد Magic AI — لوحة مقسومة"
     >
       <div dir="rtl" className="h-full flex flex-col overflow-hidden">
         {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}
         <VoiceTutorBar />
-        {chatInTab && (
-          <p className="px-4 py-3 text-xs text-ink-soft leading-relaxed border-b border-[var(--border)] shrink-0">
-            المحادثة مفتوحة دلوقتي في تاب «مساعد الدرس» بحجم كامل — رجّع أي تاب تاني وهترجع هنا مصغّرة بنفس الرسائل.
-          </p>
-        )}
-        {/* سلوتة النافذة — الـ holder بيجي هنا لما التاب النشط مش tutor */}
-        <div id="studio-tutor-panel-slot" className="flex-1 min-h-0" />
+        {/* سلوتة اللوحة — الـ holder بيجي هنا لما اللوحة تفتح */}
+        <div id="studio-tutor-dock-slot" className="flex-1 min-h-0" />
       </div>
-    </FloatingWindow>
+    </DockPanel>
   );
 }

@@ -4,7 +4,8 @@ import { useLessonStudio, type StudioTab } from "./LessonStudioProvider";
 
 /* ==========================================================================
    StudioTabs — شريط التابات: علوي (ديسكتوب + موبايل scrollable)
-   + Bottom Action Bar ثابت على الموبايل (< lg) بخمس أيقونات + زر AI عائم.
+   + Bottom Action Bar ثابت على الموبايل (< lg) + زر AI عائم.
+   «tutor» مش تاب بقى — المساعد لوحة مقسومة (DockPanel): الزر العائم بيفتحها.
    ========================================================================== */
 
 export const STUDIO_TABS: { id: StudioTab; label: string; icon: string }[] = [
@@ -13,7 +14,6 @@ export const STUDIO_TABS: { id: StudioTab; label: string; icon: string }[] = [
   { id: "notes", label: "النوتة", icon: "📝" },
   { id: "practice", label: "التطبيق", icon: "🧪" },
   { id: "finish", label: "إنهاء الدرس", icon: "🏁" },
-  { id: "tutor", label: "مساعد الدرس", icon: "✨" },
 ];
 
 export function StudioTabsBar() {
@@ -47,18 +47,18 @@ export function StudioTabsBar() {
   );
 }
 
-/** Bottom Action Bar — موبايل بس (< lg): خمس أيقونات + زر AI عائم فوقه. */
+/** Bottom Action Bar — موبايل بس (< lg): خمس أيقونات + زر المساعد العائم فوقها. */
 export function StudioBottomBar() {
-  const { activeTab, setActiveTab } = useLessonStudio();
+  const { activeTab, setActiveTab, dockId, toggleDock } = useLessonStudio();
 
   return (
     <>
-      {/* زر الـ AI العائم — فوق الـ bar */}
+      {/* زر المساعد العائم — بيفتح اللوحة (bottom sheet على الموبايل) */}
       <button
-        onClick={() => setActiveTab("tutor")}
+        onClick={() => toggleDock("tutor")}
         aria-label="افتح مساعد الدرس"
         className={`lg:hidden fixed bottom-[4.5rem] left-4 z-[60] h-12 w-12 rounded-full shadow-[0_8px_24px_var(--shadow)] border flex items-center justify-center text-lg transition ${
-          activeTab === "tutor"
+          dockId === "tutor"
             ? "bg-[var(--accent)] text-[var(--on-marker)] border-[var(--accent)]"
             : "bg-[var(--card-primary)] border-[var(--border)] text-ink"
         }`}
