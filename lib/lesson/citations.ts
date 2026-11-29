@@ -161,7 +161,9 @@ export const CITED_MODE_HINTS: Record<"general" | "detailed", string> = {
     "الوضع المطلوب: **شرح تفصيلي كامل بعمق** — قسّم الشرح لأقسام أكثر، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، واذكر الأمثلة والأرقام اللي في التفريغ. الالتزام بقواعد المرجع زي ما هي.",
 };
 
-/** بنبني رسائل التوليد (نظام + مستخدم) من التفريغ والموضوع. */
+/** بنبني رسائل التوليد (نظام + مستخدم) من التفريغ والموضوع.
+ *  `languageHint` — تعليمة لغة صريحة (مطلب «الشرح واعي بلغة المادة»):
+ *  المادة إنجليزي ⇒ الشرح كله بالإنجليزي، والاقتباس حرفي من التفريغ زي ما هو. */
 export function buildCitedMessages(input: {
   topic: string;
   subject: string;
@@ -170,8 +172,10 @@ export function buildCitedMessages(input: {
   segments: TimedSegment[];
   /** تلميح وضع الشرح (شرح عام/تفصيلي فوق التفريغ — P2) — اختياري. */
   modeHint?: string;
+  /** تعليمة لغة الشرح (explanationLanguageInstruction) — اختياري. */
+  languageHint?: string;
 }): AiChatMessage[] {
-  const { topic, subject, description, modeHint } = input;
+  const { topic, subject, description, modeHint, languageHint } = input;
   const segments = capSegmentsForPrompt(input.segments);
 
   const lines = segments.map((segment) => `[S${segment.index}] ${segment.text}`);
@@ -180,6 +184,7 @@ export function buildCitedMessages(input: {
     `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
     description ? `وصف الدرس: ${description.slice(0, 500)}` : "",
     modeHint ?? "",
+    languageHint ?? "",
     "هذا تفريغ المحاضرة (كل سطر: رقم المقطع S<رقم> ثم النص):",
     "استخدم الأرقام دي بالظبط في `seg`.",
   ]

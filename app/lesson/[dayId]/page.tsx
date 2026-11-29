@@ -187,6 +187,21 @@ export default function LessonDetailPage() {
     await supabase.from("study_days").update({ learning_style: style }).eq("id", dayRow.id);
   };
 
+  // ✏️ إعادة تسمية الدرس (مطلب 3): study_days جدول per-user (user_id + RLS
+  // owner-only) — التعديل مباشر على title و topic (الاتنين بيتعرضوا في صفحات
+  // مختلفة) بدون migration وبدون override في lesson_content.
+  const renameLesson = async (newTitle: string): Promise<boolean> => {
+    const title = newTitle.trim().slice(0, 200);
+    if (!dayRow || !title || title === dayRow.topic) return false;
+    const { error } = await supabase
+      .from("study_days")
+      .update({ title, topic: title })
+      .eq("id", dayRow.id);
+    if (error) return false;
+    setDayRow((prev) => (prev ? { ...prev, title, topic: title } : prev));
+    return true;
+  };
+
   const handleShareLesson = async () => {
     const text = `📚 بذاكر "${dayRow?.topic}" في ${config?.subject}! 🔥`;
     if (typeof navigator !== "undefined" && (navigator as any).share) {
@@ -270,6 +285,7 @@ export default function LessonDetailPage() {
           isFavorite={isBookmarked}
           onToggleFavorite={() => setIsBookmarked((v) => !v)}
           onShare={handleShareLesson}
+          onRename={renameLesson}
           examHref={`/exams?gen=1${config?.subject ? `&subject=${encodeURIComponent(config.subject)}` : ""}&dayId=${encodeURIComponent(dayId)}`}
           unitDays={unitDays}
           planProgress={planProgress}

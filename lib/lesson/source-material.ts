@@ -220,8 +220,10 @@ export function buildMaterialMessages(input: {
   modeHint?: string;
   /** وصف الدرس من study_days — سياق إضافي (اختياري). */
   description?: string;
+  /** تعليمة لغة الشرح الصريحة (مطلب «الشرح واعي بلغة المادة») — اختياري. */
+  languageHint?: string;
 }): AiChatMessage[] {
-  const { topic, subject, material, modeHint, description } = input;
+  const { topic, subject, material, modeHint, description, languageHint } = input;
 
   // نفس منطق capSegmentsForPrompt — ميزانية المدخل.
   const maxPromptChars = 16_000;
@@ -241,6 +243,8 @@ export function buildMaterialMessages(input: {
     `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
     description ? `وصف الدرس: ${description.slice(0, 500)}` : "",
     modeHint ?? "",
+    // تعليمة لغة الشرح — فوق نص المادة مباشرة عشان تحكم الشرح كله.
+    languageHint ?? "",
     `هذه مادة الدرس المرفوعة (${material.fileName} — ${material.units.length} وحدة؛ كل سطر: رقم الوحدة U<رقم> ثم النص):`,
     "استخدم أرقام الوحدات دي بالظبط في `seg`.",
   ]

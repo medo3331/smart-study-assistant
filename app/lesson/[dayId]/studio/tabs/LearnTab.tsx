@@ -26,6 +26,12 @@ import {
   type ExplanationMode,
   type ExplanationVersion,
 } from "@/lib/lesson/explanations";
+import {
+  EXPLANATION_LANGUAGE_CHOICES,
+  EXPLANATION_LANGUAGE_LABELS,
+  isContentLanguage,
+  type ExplanationLanguageChoice,
+} from "@/lib/lesson/language";
 import { citedToText } from "@/lib/lesson/cited-derive";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
@@ -36,7 +42,7 @@ import CompareCard from "../tools/CompareCard";
 import LessonPrintExport from "@/components/lesson/LessonPrintExport";
 import MindMapView from "../tools/MindMap";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type LessonSummaries, type SummaryKind } from "@/lib/lesson/summaries";
-import { useLessonStudio } from "../LessonStudioProvider";
+import { useLessonStudio, useStudioLanguage } from "../LessonStudioProvider";
 
 /** 📚 ملف مساحة العمل مرشح كمصدر للدرس — مطابق لمادة الدرس. */
 type WorkspaceFileOption = {
@@ -137,6 +143,8 @@ function renderMarkdownLite(text: string, headingStartIndex = 0) {
 function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; subject: string; edu?: { stage?: string; grade?: string; track?: string; faculty?: string }; dayId: string }) {
   const router = useRouter();
   const studio = useLessonStudio();
+  // 🌐 لغة الشرح (مطلب «الشرح واعي بلغة المادة») — اختيار المستخدم + لغة المادة.
+  const { explanationLangChoice, detectedLanguage, setLanguageState, setExplanationLangChoice } = useStudioLanguage();
   const [activeMode, setActiveMode] = useState<SmartViewMode>(null);
   const [loading, setLoading] = useState(false);
   // كاش الزيارة الحالية — الحفظ الدائم في `lesson_content` على السيرفر
@@ -422,6 +430,21 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
     else void fetchContent(activeMode, { force: true });
   };
 
+  /** 🌐 تغيير لغة الشرح (مطلب اللغة): الاختيار بيتحفظ لكل درس، والشرح المعروض
+   *  بيتولّد من جديد بلغة الاختيار — الكاش القديم بلغة تانية بينمسح محليًا. */
+  const handleLanguageChange = (choice: ExplanationLanguageChoice) => {
+    if (choice === explanationLangChoice) return;
+    setExplanationLangChoice(choice);
+    setModeContent({});
+    setLinkedModes({});
+    if (link) {
+      if (activeMode && isExplanationMode(activeMode)) void fetchLinkedMode(activeMode, { force: true });
+      else void generateCited(true);
+    } else {
+      void fetchContent(activeMode && isExplanationMode(activeMode) ? activeMode : "simple", { force: true });
+    }
+  };
+
   /** 📚 فتح ملف مصدر — رابط قراءة موقّع من /api/files (نفس عقود مساحة العمل). */
   const openWorkspaceFile = async (fileId: string) => {
     setOpeningFileId(fileId);
@@ -665,6 +688,13 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) throw new Error("READ_FAILED");
         applyLinkState(data);
+        // 🌐 لغة الشرح — اختيار المستخدم المخزَّن + لغة المادة المكتشفة (مطلب اللغة).
+        if (data.explanationLang !== undefined || data.detectedLanguage !== undefined) {
+          setLanguageState({
+            stored: isContentLanguage(data.explanationLang) ? data.explanationLang : null,
+            detected: isContentLanguage(data.detectedLanguage) ? data.detectedLanguage : null,
+          });
+        }
         // مصادر الدرس — ملفات مساحة العمل المرتبطة بالمادة (best-effort).
         if (Array.isArray(data.workspaceFiles)) setWorkspaceFiles(data.workspaceFiles as WorkspaceFileOption[]);
         // محاذاة الأقسام بتوقيت التفريغ (P3) + الفيديو المحفوظ.
@@ -885,6 +915,54 @@ function SmartContentViewer({ topic, subject, edu, dayId }: { topic: string; sub
           </button>
         )}
       </div>
+      {/* 🌐 لغة الشرح (مطلب «الشرح واعي بلغة المادة»): نفس المادة / العربية / English —
+          الاختيار بيتحفظ لكل درس في lesson_content.explanation_lang */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-bold text-ink-soft shrink-0">لغة الشرح:</span>
+        {EXPLANATION_LANGUAGE_CHOICES.map((choice) => (
+          <button
+            key={choice}
+            onClick={() => handleLanguageChange(choice)}
+            aria-pressed={explanationLangChoice === choice}
+            className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition ${
+              explanationLangChoice === choice
+                ? "bg-ink text-paper-2 border-ink"
+                : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+            }`}
+          >
+            {EXPLANATION_LANGUAGE_LABELS[choice]}
+          </button>
+        ))}
+        {explanationLangChoice === "auto" && detectedLanguage && (
+          <span className="tag tag-quiet">
+            لغة المادة: {detectedLanguage === "en" ? "English" : "العربية"} — الشرح هيتولّد بنفس لغتها
+          </span>
+        )}
+      </div>
+      {/* ❓ سؤال اللغة — أول ما نكتشف مادة غير عربية والمستخدم مختارش حاجة */}
+      {detectedLanguage === "en" && explanationLangChoice === "auto" && (
+        <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3 space-y-2">
+          <p className="text-[12px] font-bold text-ink">المادة دي بالإنجليزي — تحب الشرح إزاي؟</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => handleLanguageChange("en")}
+              disabled={loading}
+              className="btn btn-marker text-[11px] px-3 py-1.5"
+              title="الشرح بيتولّد بالإنجليزي — نفس لغة المادة"
+            >
+              English — نفس المادة
+            </button>
+            <button
+              onClick={() => handleLanguageChange("ar")}
+              disabled={loading}
+              className="btn btn-quiet text-[11px] px-3 py-1.5"
+              title="الشرح بيتولّد بالعربي مع المصطلحات التقنية بالإنجليزية"
+            >
+              بالعربي
+            </button>
+          </div>
+        </div>
+      )}
       {/* 🏷️ شفافية المصدر — الطالب عارف الشرح جاي منين دايمًا */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="tag tag-quiet">المصدر: {sourceLabel}</span>
