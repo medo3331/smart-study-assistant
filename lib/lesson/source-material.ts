@@ -160,6 +160,18 @@ export function readSourceMaterial(raw: unknown): LessonSourceMaterial | null {
   };
 }
 
+/**
+ * دمج `fileId` في الشكل المخزَّن (raw jsonb) — للتحديث السيرفري best-effort
+ * (fallback المواد المرفوعة قبل إضافة fileId). بيرجّع null لو raw مش كائن صالح
+ * أو المعرّف فاضي — ولا بيغيّر في الأصل (نسخة جديدة).
+ */
+export function materialWithFileId(raw: unknown, fileId: string): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const id = fileId.trim().slice(0, 64);
+  if (!id) return null;
+  return { ...(raw as Record<string, unknown>), fileId: id };
+}
+
 /* ═════════════════════ التحويل لمقاطع citations ═════════════════════ */
 
 /**

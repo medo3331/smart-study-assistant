@@ -149,9 +149,15 @@ type LessonStudioContextValue = {
   requestExamMode: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
-  // ── النافذة العائمة للمساعد — ظاهرة فعلًا (لإعادة توجيه سلوتة الشات) ──
-  tutorPanelShown: boolean;
-  setTutorPanelShown: (shown: boolean) => void;
+  // ── اللوحات المقسومة (Dock — بديل النوافذ العائمة) ──
+  /** اللوحة المفتوحة: tutor | notebook | null — واحدة بس في نفس الوقت. */
+  dockId: "tutor" | "notebook" | null;
+  /** ملء الشاشة — اللوحة 100% والمحتوى مخفي مؤقتًا (بيفضل mounted). */
+  dockFull: boolean;
+  openDock: (id: "tutor" | "notebook") => void;
+  toggleDock: (id: "tutor" | "notebook") => void;
+  closeDock: () => void;
+  setDockFull: (full: boolean) => void;
   // ── مستكشف الـ Slides (شرح الوحدات لوحدها) ──
   /** مادة الدرس المرفوعة — مصدر كتالوج الوحدات للـ Tutor وأزرار «اشرح Slide». */
   studioSourceMaterial: LessonSourceMaterial | null;
@@ -182,6 +188,33 @@ export function LessonStudioProvider({
   // ── التنقل ──
   const [activeTab, setActiveTabState] = useState<StudioTab>("learn");
   const [navigatorOpen, setNavigatorOpen] = useState(false);
+
+  // ── اللوحات المقسومة (Dock — بديل النوافذ العائمة): لوحة واحدة مفتوحة ──
+  //   tutor | notebook | null · dockFull = ملء الشاشة (المحتوى مخفي مؤقتًا).
+  const [dockId, setDockId] = useState<"tutor" | "notebook" | null>(null);
+  const [dockFull, setDockFull] = useState(false);
+
+  const closeDock = useCallback(() => {
+    setDockId(null);
+    setDockFull(false);
+  }, []);
+
+  const openDock = useCallback((id: "tutor" | "notebook") => {
+    setDockId(id);
+    setDockFull(false);
+  }, []);
+
+  /** زر الهيدر: ضغطة على اللوحة النشطة تقفلها (toggle واضح). */
+  const toggleDock = useCallback((id: "tutor" | "notebook") => {
+    setDockId((prev) => {
+      if (prev === id) {
+        setDockFull(false);
+        return null;
+      }
+      setDockFull(false);
+      return id;
+    });
+  }, []);
 
   // ── الأقسام + القسم الحالي ──
   const [outline, setOutline] = useState<OutlineSection[]>([]);
@@ -321,8 +354,8 @@ export function LessonStudioProvider({
     setMiniPlayerOn(false);
   }, []);
 
-  // ── النوتة ──
-  const [notebookOpen, setNotebookOpen] = useState(false);
+  // ── النوتة — تعيش في اللوحة المقسومة (dockId === "notebook") ──
+  const notebookOpen = dockId === "notebook";
   const [pendingDraft, setPendingDraft] = useState<NotebookDraft | null>(null);
   const [lastAppended, setLastAppended] = useState<NotebookDraft | null>(null);
 
@@ -345,21 +378,27 @@ export function LessonStudioProvider({
     setLastAppended(draft);
   }, []);
 
-  const openNotebook = useCallback((draft?: NotebookDraft) => {
-    if (draft) setPendingDraft(draft);
-    setNotebookOpen(true);
-  }, []);
+  const openNotebook = useCallback(
+    (draft?: NotebookDraft) => {
+      if (draft) setPendingDraft(draft);
+      openDock("notebook");
+    },
+    [openDock]
+  );
 
   const closeNotebook = useCallback(() => {
-    setNotebookOpen(false);
+    if (dockId === "notebook") closeDock();
     setPendingDraft(null);
     setLastAppended(null);
-  }, []);
+  }, [dockId, closeDock]);
 
-  const queueNotebookDraft = useCallback((draft: NotebookDraft) => {
-    setPendingDraft(draft);
-    setNotebookOpen(true);
-  }, []);
+  const queueNotebookDraft = useCallback(
+    (draft: NotebookDraft) => {
+      setPendingDraft(draft);
+      openDock("notebook");
+    },
+    [openDock]
+  );
 
   const dismissPendingDraft = useCallback(() => setPendingDraft(null), []);
 
@@ -382,9 +421,6 @@ export function LessonStudioProvider({
 
   // ── مستوى الشرح ──
   const [explanationLevel, setExplanationLevel] = useState<ExplanationLevel>("standard");
-
-  // ── النافذة العائمة للمساعد — ظاهرة فعلًا؟ (لإعادة توجيه سلوتة الشات) ──
-  const [tutorPanelShown, setTutorPanelShown] = useState(true);
   // مستكشف الـ Slides: مادة الدرس (كتالوج الوحدات) + آخر وحدة فتحها الطالب.
   const [studioSourceMaterial, setStudioSourceMaterial] = useState<LessonSourceMaterial | null>(null);
   const [lastUnitNumber, setLastUnitNumber] = useState<number | null>(null);
@@ -405,7 +441,8 @@ export function LessonStudioProvider({
     if (!trimmed) return;
     tutorAskNonceRef.current += 1;
     setTutorAsk({ text: trimmed.slice(0, 4000), nonce: tutorAskNonceRef.current });
-    setActiveTabState("tutor");
+    // المساعد بتعيش في اللوحة المقسومة — مفيش تاب منفصل.
+    setDockId("tutor");
   }, []);
 
   const askTutorAbout = useCallback(
@@ -514,16 +551,21 @@ export function LessonStudioProvider({
     };
   }, [activeTab, currentSectionId, videoActive?.id, dayId]);
 
-  /** تبديل التاب — مع منطق الـ Mini Player: ساب تاب الفيديو والفيديو شغّال ⇒ Mini Player. */
+  /** تبديل التاب — مع منطق الـ Mini Player: ساب تاب الفيديو والفيديو شغّال ⇒ Mini Player.
+   *  «tutor» مش تاب بقى — المساعد بيتفتح في اللوحة المقسومة (resume قديم/نداء خارجي). */
   const setActiveTab = useCallback(
     (tab: StudioTab) => {
+      if (tab === "tutor") {
+        openDock("tutor");
+        return;
+      }
       setActiveTabState((prev) => {
         if (prev === "video" && tab !== "video" && videoOpen) setMiniPlayerOn(true);
         if (tab === "video") setMiniPlayerOn(false);
         return tab;
       });
     },
-    [videoOpen]
+    [videoOpen, openDock]
   );
 
   const toggleNavigator = useCallback(() => setNavigatorOpen((v) => !v), []);
@@ -612,8 +654,12 @@ export function LessonStudioProvider({
       examModeNonce,
       requestExamMode,
       tutorContext,
-      tutorPanelShown,
-      setTutorPanelShown,
+      dockId,
+      dockFull,
+      openDock,
+      toggleDock,
+      closeDock,
+      setDockFull,
       studioSourceMaterial,
       setStudioSourceMaterial,
       lastUnitNumber,
@@ -630,7 +676,7 @@ export function LessonStudioProvider({
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
-      tutorPanelShown, studioSourceMaterial, lastUnitNumber, lessonCompletion,
+      dockId, dockFull, openDock, toggleDock, closeDock, studioSourceMaterial, lastUnitNumber, lessonCompletion,
     ]
   );
 
