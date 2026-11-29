@@ -7,6 +7,7 @@ import { Star, LogOut, MessageCircle, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useTheme, THEME_META, type ThemeId } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
+import MagicPersonaPicker from "@/components/MagicPersonaPicker";
 import type { ThemeColor, ThemeStyles } from "../components/types";
 import { THEME_STYLES } from "../components/theme-helpers";
 
@@ -496,6 +497,17 @@ export default function SettingsPage() {
           <p className="mono text-[11px] text-ink-soft m-0">
             الحالي: {THEME_SWATCHES.find((t) => t.id === activeTheme)?.label ?? THEME_META[activeTheme as ThemeId]?.label ?? activeTheme}
           </p>
+        </section>
+
+        {/* ---- شخصية ماجيك والصوت — اختيار الطالب ---- */}
+        <section className={CARD} aria-label="شخصية ماجيك">
+          <p className={SECTION_TITLE}>مساعدك الشخصي ماجيك</p>
+          <p className="text-xs leading-5 text-ink-soft m-0">
+            اختار مين اللي بيساعدك وبيتكلم معاك — نفس العقل والذكاء، بس الطباع والصوت على ذوقك.
+          </p>
+          <div className="mt-3">
+            <MagicPersonaPicker />
+          </div>
         </section>
 
         {/* ---- التنبيهات — نفس اللوحة القديمة ---- */}
