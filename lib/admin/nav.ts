@@ -89,6 +89,13 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: "Scale",
   },
   {
+    href: "/admin/football",
+    label: "⚽ Football",
+    description: "رؤية شاملة على بيانات كرة القدم: النوادي واللاعبين والجنيه والمواسم — قراءة فقط",
+    permission: "users.read",
+    icon: "Users",
+  },
+  {
     href: "/admin/store-items",
     label: "عناصر المتجر",
     description: "إضافة وحذف عناصر مخصصة في المتجر: صور رمزية، ألقاب، رفقاء — بدون كود",

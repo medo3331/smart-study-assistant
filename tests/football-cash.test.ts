@@ -121,40 +121,40 @@ describe("db/151 — الدوال: definer + صلاحيات", () => {
   });
 });
 
-describe("db/151 — تحويل القيم SQL↔lib", () => {
-  /** band بالمليون: [lowOvr, highOvr, lowM, highM] — من السطر الحرفي في SQL */
+describe("db/155 rebalance — تحويل القيم SQL↔lib (المقياس الجديد هو العقد)", () => {
+  const rebalance = readFileSync(join(root, "db", "155-rebalance.sql"), "utf8").replace(/\r\n/g, "\n");
+  /** band بالمليون: [lowOvr, highOvr, lowM, highM] — المقياس الجديد (db/155) */
   const bandLines: Record<string, [number, number, number, number]> = {
-    common: [45, 59, 3, 8],
-    uncommon: [60, 69, 10, 20],
-    rare: [70, 79, 25, 45],
-    epic: [80, 87, 50, 90],
-    legendary: [88, 93, 100, 250],
-    mythic: [94, 97, 300, 450],
+    common: [45, 59, 0.8, 2],
+    uncommon: [60, 69, 2.5, 5],
+    rare: [70, 79, 6, 11],
+    epic: [80, 87, 12, 22],
+    legendary: [88, 93, 25, 45],
+    mythic: [94, 97, 60, 90],
   };
 
   it("جدول التحويل في football_egp_value مطابق للمرآة في lib", () => {
     for (const [rarity, [lowOvr, highOvr, lowM, highM]] of Object.entries(bandLines)) {
-      // السطر في SQL: when 'common'    then 3   + (p_overall - 45)::numeric / 14 * 5
+      // السطر في SQL: when 'common'    then 0.8 + (p_overall - 45)::numeric / 14 * 1.2
       const re = new RegExp(
-        `when\\s+'${rarity}'\\s+then\\s+${lowM}\\s+\\+\\s*\\(p_overall - ${lowOvr}\\)::numeric\\s+/\\s*(\\d+)\\s*\\*\\s*(\\d+)`,
+        `when\\s+'${rarity}'\\s+then\\s+${lowM}\\s+\\+\\s*\\(p_overall - ${lowOvr}\\)::numeric\\s+/\\s*(\\d+)\\s*\\*\\s*${highM - lowM}\\b`,
       );
-      const m = sql.match(re);
-      expect(m, `سطر ${rarity} في football_egp_value`).toBeTruthy();
+      const m = rebalance.match(re);
+      expect(m, `سطر ${rarity} في football_egp_value (db/155)`).toBeTruthy();
       const span = highOvr - lowOvr;
       expect(Number(m![1])).toBe(span);
-      expect(Number(m![2])).toBe(highM - lowM);
     }
-    // الحاصل × 1,000,000 (جنيه كامل)
-    expect(sql).toContain("::bigint * 1000000");
+    // الحاصل × 1,000,000 (جنيه كامل) — جوه الـ case قبل الـ cast
+    expect(rebalance).toContain("end * 1000000");
   });
 
   it("المرآة في lib بنفس أرقام جدول SQL", () => {
-    expect(lib).toContain('common: [45, 59, 3, 8]');
-    expect(lib).toContain('uncommon: [60, 69, 10, 20]');
-    expect(lib).toContain('rare: [70, 79, 25, 45]');
-    expect(lib).toContain('epic: [80, 87, 50, 90]');
-    expect(lib).toContain('legendary: [88, 93, 100, 250]');
-    expect(lib).toContain('mythic: [94, 97, 300, 450]');
+    expect(lib).toContain("common: [45, 59, 0.8, 2]");
+    expect(lib).toContain("uncommon: [60, 69, 2.5, 5]");
+    expect(lib).toContain("rare: [70, 79, 6, 11]");
+    expect(lib).toContain("epic: [80, 87, 12, 22]");
+    expect(lib).toContain("legendary: [88, 93, 25, 45]");
+    expect(lib).toContain("mythic: [94, 97, 60, 90]");
   });
 
   it("أعمدة value_egp / price_egp / ask_price_egp + backfill في migration واحدة", () => {

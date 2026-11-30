@@ -15,7 +15,8 @@
  *
  * القيم الفعلية كلها من السيرفر (value_egp / price_egp / ask_price_egp
  * على الجداول، و football_egp_value هي مصدر الحقيقة) — الجدول هنا مرآة
- * مطابقة لجدول التحويل في db/151-cash.ts واختبارات tests/football-cash.test.ts
+ * مطابقة لجدول التحويل في db/155-rebalance.sql واختبارات
+ * tests/football-rebalance.test.ts + tests/football-cash.test.ts
  * بتضمن تطابق SQL↔lib.
  */
 
@@ -29,23 +30,26 @@ import type { Rarity } from "./football";
 export type EgpBand = readonly [number, number, number, number];
 
 /**
- * جدول التحويل (مليون جنيه) — interpolation خطي للـ Overall جوه band الندرة:
- *   common    (45–59) → 3–8م · uncommon (60–69) → 10–20م
- *   rare      (70–79) → 25–45م · epic (80–87) → 50–90م
- *   legendary (88–93) → 100–250م · mythic (94–97) → 300–450م
+ * جدول التحويل (مليون جنيه) — interpolation خطي للـ Overall جوه band الندرة
+ * (⚖️ db/155 rebalance — بدل مقياس db/151 المتضخم قصاد مكاسب الماتش):
+ *   common    (45–59) → 0.8–2م · uncommon (60–69) → 2.5–5م
+ *   rare      (70–79) → 6–11م · epic (80–87) → 12–22م
+ *   legendary (88–93) → 25–45م · mythic (94–97) → 60–90م
  * المعادلة: value_egp = (lowM + (ovr − lowOvr) / (highOvr − lowOvr)
  *                        × (highM − lowM)) × 1,000,000
+ * بالكسب المتوسط ≈ ٣٫٥م لكل ماتش فوز: rare ≈ ٢–٣ ماتشات، epic ≈ ٥،
+ * legendary ≈ ١٠، mythic ≈ ٢١ (عينات في tests/football-rebalance.test.ts).
  */
 export const EGP_VALUE_BANDS_M: Record<Rarity, EgpBand> = {
-  common: [45, 59, 3, 8],
-  uncommon: [60, 69, 10, 20],
-  rare: [70, 79, 25, 45],
-  epic: [80, 87, 50, 90],
-  legendary: [88, 93, 100, 250],
-  mythic: [94, 97, 300, 450],
+  common: [45, 59, 0.8, 2],
+  uncommon: [60, 69, 2.5, 5],
+  rare: [70, 79, 6, 11],
+  epic: [80, 87, 12, 22],
+  legendary: [88, 93, 25, 45],
+  mythic: [94, 97, 60, 90],
 };
 
-/** القيمة السوقية بالجنيه — نفس معادلة football_egp_value في db/151 */
+/** القيمة السوقية بالجنيه — نفس معادلة football_egp_value في db/155 */
 export function egpValue(rarity: Rarity, overall: number): number {
   const [lowOvr, highOvr, lowM, highM] = EGP_VALUE_BANDS_M[rarity] ?? EGP_VALUE_BANDS_M.common;
   const span = Math.max(1, highOvr - lowOvr);
