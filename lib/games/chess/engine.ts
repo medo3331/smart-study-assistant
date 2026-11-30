@@ -66,7 +66,7 @@ export function isAttacked(board: (Piece | null)[], sq: number, by: Color): bool
       if (p && p.c === by && p.t === "p") return true;
     }
   }
-  // فرسان
+  // الأحصنة
   const KNIGHT = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
   for (const [dr, df] of KNIGHT) {
     const nr = r + dr, nf = f + df;

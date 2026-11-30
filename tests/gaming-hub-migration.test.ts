@@ -150,9 +150,9 @@ describe("الشطرنج UX — نمط chess.com", () => {
     expect(chess).toContain("overflow-x-auto"); // التمرير على الصفحة الغلاف
   });
 
-  it("تلوين مربعات الحركة (أخضر) والأكل (أحمر) بنمط chess.com", () => {
-    expect(board).toContain('!bg-[#a3c98a]');
-    expect(board).toContain('!bg-[#d98d7c]');
+  it("مؤشرات الحركة والأكل بنمط chess.com (نقطة + حلقة) وآخر نقلة صفرا", () => {
+    expect(board).toContain("bg-[#3f6212]/45"); // نقطة النقلة الفاضية
+    expect(board).toContain("ring-[#a04b38]/70"); // حلقة الأكل
     expect(board).toContain("!bg-[#f2e394]"); // آخر نقلة
   });
 

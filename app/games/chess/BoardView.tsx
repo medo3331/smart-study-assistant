@@ -2,18 +2,20 @@
 
 import { useEffect, useRef } from "react";
 import { sqName, type GameState, type Piece } from "@/lib/games/chess/engine";
-import {
-  type BoardTheme, type PieceSet, glyphFor, pieceStyleFor,
-} from "@/lib/games/chess/boards";
+import { type BoardTheme, type PieceSet } from "@/lib/games/chess/boards";
+import { PieceSvg } from "./PieceSvg";
 
 /**
  * ♟️ BoardView — لوحة الشطرنج المشتركة (اللعب ضد الكمبيوتر + الأونلاين).
  *
  * السلاسة (بنمط chess.com):
+ *   - القطع **SVG حقيقية** (PieceSvg) — حادة على أي شاشة وبألوان كل طقم،
+ *     مش رموز Unicode اللي شكلها بيختلف بين الأجهزة.
  *   - القطعة المتحركة **بتزحلق** من مربعها لمربعها الجديد (Web Animations API
  *     — من غير أي CSS خارجي)، والأكل بتعمل "pop" على الآكل.
- *   - **أسهم SVG** فوق الرقعة: سهم أصفر لآخر نقلة + أسهم خضرا للنقلات
- *     الممكنة من القطعة المختارة.
+ *   - مؤشرات النقلات الممكنة بنمط chess.com: **نقطة** في المربع الفاضي
+ *     و**حلقة** حوالين القطعة اللي هتتاكل — وسهم أصفر لآخر نقلة
+ *     + سهم أزرق لأفضل نقلة في المراجعة.
  *   - نفس عقد اللوحة الثابتة: مربعات 57/64px بألوان إبراز ثابتة.
  */
 
@@ -94,11 +96,8 @@ function AnimatedPiece({ piece, pieceSet, slide, capture }: {
       ref={ref}
       className="pointer-events-none absolute inset-0 flex items-center justify-center"
     >
-      <span
-        className="pointer-events-none text-[40px] leading-none sm:text-[44px]"
-        style={pieceStyleFor(pieceSet, piece.c)}
-      >
-        {glyphFor(pieceSet, piece)}
+      <span className="pointer-events-none block h-[46px] w-[46px] sm:h-[52px] sm:w-[52px]">
+        <PieceSvg piece={piece} set={pieceSet} />
       </span>
     </span>
   );
@@ -124,13 +123,7 @@ export default function BoardView({
     const t = displayPos(bestArrow.to, flipped);
     arrows.push({ fx: f.col + 0.5, fy: f.row + 0.5, tx: t.col + 0.5, ty: t.row + 0.5, color: "#2563eb", width: 0.14, opacity: 0.95 });
   }
-  if (showLegal && selected !== null) {
-    const f = displayPos(selected, flipped);
-    for (const to of targets) {
-      const t = displayPos(to, flipped);
-      arrows.push({ fx: f.col + 0.5, fy: f.row + 0.5, tx: t.col + 0.5, ty: t.row + 0.5, color: "#4d7c0f", width: 0.1, opacity: 0.55 });
-    }
-  }
+  // النقلات الممكنة بنمط chess.com: نقط وحلقات على المربعات نفسها (مش أسهم)
 
   const lastRow = 7;
 
@@ -164,8 +157,6 @@ export default function BoardView({
                   key={i}
                   onClick={() => onSquare?.(sq)}
                   className={`relative flex h-[57px] w-[57px] items-center justify-center transition-[background-color,box-shadow] duration-100 sm:h-16 sm:w-16 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
-                    isTarget ? "!bg-[#a3c98a] ring-1 ring-inset ring-[#6f9e55]" : ""
-                  } ${capture ? "!bg-[#d98d7c] ring-2 ring-inset ring-[#a04b38]" : ""} ${
                     mine ? "cursor-pointer hover:brightness-110" : "cursor-default"
                   }`}
                   style={{ backgroundColor: dark ? theme.dark : theme.light }}
@@ -179,6 +170,14 @@ export default function BoardView({
                       slide={slide}
                       capture={Boolean(isDest && lastMove?.capture)}
                     />
+                  )}
+                  {/* نقلة فاضية → نقطة (chess.com style) */}
+                  {isTarget && !capture && (
+                    <span className="pointer-events-none absolute left-1/2 top-1/2 z-10 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#3f6212]/45 sm:h-5 sm:w-5" />
+                  )}
+                  {/* أكل → حلقة حوالين القطعة اللي هتتاكل */}
+                  {capture && (
+                    <span className="pointer-events-none absolute inset-1 z-10 rounded-full ring-[3px] ring-inset ring-[#a04b38]/70" />
                   )}
                   {isCheck && (
                     <span className="pointer-events-none absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-inset ring-red-600/80" />

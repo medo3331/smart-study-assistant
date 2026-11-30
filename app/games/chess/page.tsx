@@ -1,5 +1,6 @@
 "use client";
 
+import { PieceSvg } from "./PieceSvg";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { PageShell, DataNotice } from "@/app/dashboard/components/PageShell";
@@ -10,7 +11,7 @@ import {
 } from "@/lib/games/chess/engine";
 import { AI_LEVELS, AI_PERSONALITIES, chooseAiMove, type Difficulty, type Personality } from "@/lib/games/chess/ai";
 import {
-  BOARD_THEMES, PIECE_SETS, boardThemeById, glyphFor, pieceStyleFor,
+  BOARD_THEMES, PIECE_SETS, boardThemeById,
   loadSettings, saveSettings, DEFAULT_SETTINGS, CHESS_SHOP, CHESS_CHARACTERS, characterById,
   type ChessSettings, type ChessShopItem, type PieceSet,
 } from "@/lib/games/chess/boards";
@@ -34,11 +35,11 @@ type HistoryEntry = {
 };
 
 const HISTORY_KEY = "magic-chess-history";
-const AR_NAME: Record<PieceType, string> = { p: "بيدق", n: "فرس", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
+const AR_NAME: Record<PieceType, string> = { p: "بيدق", n: "حصان", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
 
 const PIECE_RULES: { g: PieceType; text: string }[] = [
   { g: "p", text: "البيدق — خطوة واحدة لقدام (اتنين من بدايته) ويأكل بالتراخي، ولو وصلك آخر صف بيتحوّل ملكة" },
-  { g: "n", text: "الفرس — حركة حرف L وبيقدر ينط فوق القطع" },
+  { g: "n", text: "الحصان — حركة حرف L وبيقدر ينط فوق القطع" },
   { g: "b", text: "الفيل — قطرية بس، وبيلون واحد طول حياته" },
   { g: "r", text: "الرخ — خطوط مستقيمة طولية وعرضية" },
   { g: "q", text: "الملكة — مستقيم وقطرية (أقوى قطعة في اللعبة)" },
@@ -333,7 +334,7 @@ export default function ChessPage() {
           emoji="🤖"
           sub={personality !== "default" ? personalityInfo.desc : "بيفكر بالحساب مش بالإحساس"}
           captured={captured.byAi.map((t) => (
-            <span key={t} style={pieceStyleFor(settings.pieceSet, "w")}>{glyphFor(settings.pieceSet, { t, c: "w" })}</span>
+            <span key={t} className="inline-block h-[26px] w-[26px]"><PieceSvg piece={{ t, c: "w" }} set={settings.pieceSet} /></span>
           ))}
           material={-Math.max(0, materialDiff)}
           active={game.turn === "b" && !finished}
@@ -429,13 +430,13 @@ export default function ChessPage() {
             <h3 className="text-sm font-bold text-ink-soft">الأسرى والميزان</h3>
             <div className="flex flex-wrap items-center gap-1 text-xl">
               {captured.byPlayer.length
-                ? captured.byPlayer.map((t, i) => <span key={i} style={pieceStyleFor(settings.pieceSet, "b")}>{glyphFor(settings.pieceSet, { t, c: "b" })}</span>)
+                ? captured.byPlayer.map((t, i) => <span key={i} className="inline-block h-[26px] w-[26px]"><PieceSvg piece={{ t, c: "b" }} set={settings.pieceSet} /></span>)
                 : <span className="text-xs text-ink-soft">—</span>}
               {materialDiff > 0 && <span className="mono ml-auto text-xs font-bold text-marker">+{materialDiff}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-1 text-xl">
               {captured.byAi.length
-                ? captured.byAi.map((t, i) => <span key={i} style={pieceStyleFor(settings.pieceSet, "w")}>{glyphFor(settings.pieceSet, { t, c: "w" })}</span>)
+                ? captured.byAi.map((t, i) => <span key={i} className="inline-block h-[26px] w-[26px]"><PieceSvg piece={{ t, c: "w" }} set={settings.pieceSet} /></span>)
                 : <span className="text-xs text-ink-soft">—</span>}
               {materialDiff < 0 && <span className="mono ml-auto text-xs font-bold text-ink-soft">+{-materialDiff}</span>}
             </div>
@@ -557,7 +558,7 @@ export default function ChessPage() {
         emoji={characterById(settings.character).emoji}
         sub="الأبيض — دوس على قطعة وابدأ"
         captured={captured.byPlayer.map((t) => (
-          <span key={t} style={pieceStyleFor(settings.pieceSet, "b")}>{glyphFor(settings.pieceSet, { t, c: "b" })}</span>
+          <span key={t} className="inline-block h-[26px] w-[26px]"><PieceSvg piece={{ t, c: "b" }} set={settings.pieceSet} /></span>
         ))}
         material={Math.max(0, materialDiff)}
         active={game.turn === "w" && !finished}
@@ -573,7 +574,7 @@ export default function ChessPage() {
           <li>المربع <span className="mx-1 inline-block h-3 w-3 rounded-sm bg-[#f2e394] align-middle" /> الأصفر = آخر نقلة اتحركت — تابعها.</li>
           <li>الدايرة الحمرا حوالين الملك = <strong>كش</strong> — لازم تنقذه فورًا.</li>
           <li>الفوز = <strong>كش مات</strong> (الملك مهدد ومفيش مخرج). تعادل بالحصر لو مفيش حركات ومفيش كش.</li>
-          <li>ملحوظة: <strong>غالبًا ما تنسّلش ملكتك</strong> في البداية — طلّع الفيل والفرس الأول، وبيّت (Castling) بيوفر ملكك بسرعة.</li>
+          <li>ملحوظة: <strong>غالبًا ما تنسّلش ملكتك</strong> في البداية — طلّع الفيل والحصان الأول، وبيّت (Castling) بيوفر ملكك بسرعة.</li>
         </ol>
         <details className="group mt-2">
           <summary className="cursor-pointer list-none text-sm font-bold text-ink-soft">
@@ -582,7 +583,7 @@ export default function ChessPage() {
           <div className="mt-3 space-y-2 text-sm text-ink">
             {PIECE_RULES.map(({ g, text }) => (
               <p key={g} className="flex items-start gap-2">
-                <span className="text-xl leading-none" style={pieceStyleFor("classic", "w")}>{glyphFor("classic", { t: g, c: "w" })}</span>
+                <span className="inline-block h-6 w-6 shrink-0"><PieceSvg piece={{ t: g, c: "w" }} set="classic" /></span>
                 <span>{text}</span>
               </p>
             ))}

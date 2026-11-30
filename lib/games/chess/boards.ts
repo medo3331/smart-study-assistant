@@ -60,6 +60,41 @@ export function glyphFor(set: PieceSet, piece: Piece): string {
   return set === "minimal" ? GLYPH_OUTLINE[piece.t] : glyphOf(piece);
 }
 
+/* ------------------------------------------------------------------ */
+/* ألوان القطع الـ SVG — PieceSvg بيرسم بيها (بنمط المنصات العالمية)   */
+/* ------------------------------------------------------------------ */
+
+export type PieceColors = {
+  fill: string;
+  stroke: string;
+  /** توهج اختياري (drop-shadow) — للنيون والفرعوني */
+  glow?: string;
+  strokeWidth?: number;
+};
+
+/** ألوان القطعة حسب الطقم ولونها — للرسم SVG */
+export function pieceColorsFor(set: PieceSet, c: Piece["c"]): PieceColors {
+  switch (set) {
+    case "neon":
+      return c === "w"
+        ? { fill: "#083344", stroke: "#67e8f9", glow: "rgba(103,232,249,.6)" }
+        : { fill: "#4a044e", stroke: "#f0abfc", glow: "rgba(240,171,252,.6)" };
+    case "pharaoh":
+      // ذهب ملكي × لازورد — مستوحاة من كنوز توت عنخ آمون
+      return c === "w"
+        ? { fill: "#f0cf6e", stroke: "#6b4a12", glow: "rgba(240,207,110,.35)" }
+        : { fill: "#1e3a5f", stroke: "#c9a24b", glow: "rgba(30,58,95,.4)" };
+    case "minimal":
+      return c === "w"
+        ? { fill: "#fafaf9", stroke: "#57534e", strokeWidth: 1.2 }
+        : { fill: "#1c1917", stroke: "#e7e5e4", strokeWidth: 1.2 };
+    default: // classic
+      return c === "w"
+        ? { fill: "#fdfdfb", stroke: "#3f3f46" }
+        : { fill: "#3a3b3f", stroke: "#d6d3d1" };
+  }
+}
+
 /** ستايل القطعة حسب الطقم ولونها */
 export function pieceStyleFor(set: PieceSet, c: Piece["c"]): CSSProperties {
   switch (set) {

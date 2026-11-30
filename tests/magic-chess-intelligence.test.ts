@@ -183,8 +183,7 @@ describe("عقود الصفحات — Review + Puzzles (Phase 5)", () => {
     expect(src).toContain("bestArrow");
     expect(src).toContain("#2563eb"); // السهم الأزرق لأحسن نقلة
     expect(src).toContain("h-[57px] w-[57px]");
-    expect(src).toContain("!bg-[#a3c98a]");
-    expect(src).toContain("!bg-[#d98d7c]");
+    expect(src).toContain("ring-[#a04b38]/70"); // حلقة الأكل (نمط chess.com)
     expect(src).toContain("!bg-[#f2e394]");
   });
 });

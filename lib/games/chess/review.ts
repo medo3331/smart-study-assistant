@@ -61,7 +61,7 @@ export type GameReview = {
 
 export const REVIEW_DEPTH = 3;
 
-const AR_PIECE: Record<PieceType, string> = { p: "بيدق", n: "فرس", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
+const AR_PIECE: Record<PieceType, string> = { p: "بيدق", n: "حصان", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
 
 /** قيمة البحث بعد النقلة — من منظور الأبيض (مطابق لـ ai.ts) */
 function evalAfterMove(state: GameState, depth: number): number {
