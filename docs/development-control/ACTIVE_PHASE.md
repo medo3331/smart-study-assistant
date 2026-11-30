@@ -90,3 +90,4 @@
 | 2026-11-28 | Gaming Hub Revamp جزء ٣: Magic Run 🏃 تحكم وstability — Pause/Resume (زرار P/Escape + أوفرلاي استئناف) + اهتزاز هاتف عند التصادم (navigator.vibrate) + تعليمات لعب كاملة أول مرة بس (localStorage) |
 | 2026-11-28 | Gaming Hub Revamp جزء ٤: الشطرنج 🟢 حركة بالسحب (drag & drop) بنمط chess.com — شد القطعة وإفلتها مع شبح بيلحق الإيد + pointer capture، جنب الضغطتين · db/139 سجّل pool في قيد game_profiles |
 | 2026-11-28 | Gaming Hub Revamp جزء ٥: Hub متطور — مكتبة ألعاب موحدة بتصنيفات (أركيد/استراتيجية/رياضة) + شرائط «اللعبت مؤخرًا» من localStorage (lib/games/recent.ts) + Blocks وPool كألعاب شغالة في المكتبة وشيلناها من «قريبًا» |
+| 2026-11-28 | Gaming Hub Revamp — المراجعة النهائية (docs/development-control/phases/dev-m3-part22-games-revamp-final.md): كل الألعاب ما عدا Football متطورة ومختبَرة — Audit + Blocks + Pool + Run polish + Chess drag + Hub جديد | ✅ |
