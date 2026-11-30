@@ -9,6 +9,7 @@ import {
   ATTR_META, RARITY_META, rarityColor,
   type FootballPlayerRow,
 } from "@/lib/games/football";
+import { formatEgp, playerEgpValue } from "@/lib/games/football-cash";
 import {
   PROGRAMS, FOOTBALL_PROGRAM_IDS, FOOTBALL_PROGRAM_WEEKLY_CAP,
   programCost, programStatBonus,
@@ -233,6 +234,8 @@ export default function TrainingPage() {
                   </span>
                   <span className="font-black">{p.name}</span>
                   <span className="text-xs fb-muted">{p.position} · {p.age} سنة · Pot. {p.potential}</span>
+                  {/* 💵 القيمة بالجنيه المصري (db/151) — عملة داخل اللعبة، عرض فقط */}
+                  <span className="text-xs font-bold fb-gold">القيمة: {formatEgp(playerEgpValue(p))}</span>
                   {p.squad_slot && (
                     <span className="fb-pill" style={{ background: "rgba(245,197,24,0.15)", color: "var(--fb-gold)" }}>
                       أساسي

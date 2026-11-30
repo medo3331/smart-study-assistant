@@ -10,13 +10,15 @@ import {
   FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, teamRating,
   type FootballClubRow, type FootballPlayerRow,
 } from "@/lib/games/football";
+import { formatEgp, playerEgpValue } from "@/lib/games/football-cash";
 
 /**
  * 👥 Squad & Tactics — الملعب البصري (Phase 1) — هوية Magic Football Night.
  *
  * اختيار التشكيل + توزيع اللاعبين على الـ slots (كل slot بيقبل لاعبين من
  * نفس المجموعة: GK/DEF/MID/ATT — نفس تحقق السيرفر في db/137)، والاحتياطي
- * تحت الملعب مع زر بيع (نص القيمة — السيرفر هو اللي بيحسب ويكتب السجل).
+ * تحت الملعب مع زر بيع (نص القيمة بالجنيه المصري — عملة داخل اللعبة مش
+ * فلوس حقيقية — السيرفر هو اللي بيحسب ويكتب السجل في db/151).
  * اللاعبون على الملعب أفاتارات كاملة (وش + قميص ناديك بألوانه ورقم الـ
  * Overall) وتحته الاسم، والضغط يفتح قائمة اختيار (select شفاف فوق الأفاتار).
  */
@@ -102,13 +104,15 @@ export default function SquadPage() {
 
   const sell = async (p: FootballPlayerRow) => {
     if (!supabase || !club) return;
-    if (!window.confirm(`بيع ${p.name}؟ هترجع بنص قيمته (🪙 ${Math.max(10, Math.round(p.value / 2))})`)) return;
+    // 💵 db/151: البيع بالجنيه المصري — السيرفر بيدفع نص القيمة (value_egp)
+    const refund = Math.max(500_000, Math.round(playerEgpValue(p) / 2));
+    if (!window.confirm(`بيع ${p.name}؟ هترجع بنص قيمته (${formatEgp(refund)})`)) return;
     setBusy(true); setNote("");
-    const { error } = await supabase.rpc("football_market_sell", { p_player_id: p.id });
+    const { data, error } = await supabase.rpc("football_market_sell", { p_player_id: p.id });
     setBusy(false);
     if (error) { setNoteKind("err"); setNote(error.message); return; }
     setNoteKind("ok");
-    setNote(`تم بيع ${p.name} 🪙`);
+    setNote(`تم بيع ${p.name} — وصلت الخزينة ${formatEgp(Number(data) || refund)} 💵`);
     await load();
   };
 
@@ -234,16 +238,18 @@ export default function SquadPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {bench.map((p) => (
               <div key={p.id} className="flex flex-col gap-2">
-                <PlayerCard player={p} compact clubColors={{ primary: club.primary_color, secondary: club.secondary_color }} />
+                {/* القيمة بالجنيه تحت الكارت — من غير سعر كوينز */}
+                <PlayerCard player={{ ...p, value: undefined }} compact clubColors={{ primary: club.primary_color, secondary: club.secondary_color }} />
+                <p className="text-[11px] fb-muted text-center">القيمة: {formatEgp(playerEgpValue(p))}</p>
                 <button onClick={() => sell(p)} disabled={busy} className="fb-btn fb-btn-danger text-sm">
-                  بيع — 🪙 {Math.max(10, Math.round(p.value / 2))}
+                  بيع — {formatEgp(Math.max(500_000, Math.round(playerEgpValue(p) / 2)))}
                 </button>
               </div>
             ))}
           </div>
         )}
         <p className="text-xs fb-muted">
-          البيع بيرجع نص القيمة، والسيرفر بيمنع الفريق ينزل تحت ١٤ لاعبًا أو حارسين 💪
+          البيع بيرجع نص القيمة بالجنيه المصري (عملة داخل اللعبة)، والسيرفر بيمنع الفريق ينزل تحت ١٤ لاعبًا أو حارسين 💪
         </p>
       </section>
     </FootballShell>

@@ -8,6 +8,7 @@ import {
   FORMATIONS, POSITION_LABELS, teamRating,
   type FootballClubRow, type FootballPlayerRow,
 } from "@/lib/games/football";
+import { formatEgp } from "@/lib/games/football-cash";
 
 /**
  * ⚽ Magic Football — Dashboard النادي.
@@ -15,6 +16,8 @@ import {
  * أول ما المدير يدخل ومالوش نادي → نموذج إنشاء النادي (اسم/اختصار/ألوان/
  * موتّو/ملعب). أول ما يعمل نادي، السيرفر بيولّد له تشكيلة بداية ١٦ لاعب.
  * كل الكتابة عبر RPCs (db/137) — الواجهة للعرض والقرار بس.
+ * 💵 الخزينة = الجنيه المصري — عملة كرة القدم داخل اللعبة (مش فلوس حقيقية
+ * ولا شرا بالفلوس) — db/151. الكوينز فضلهم للمتجر التجميلي والأركيد.
  * الهوية: Magic Football Night (football.css + FootballShell).
  */
 
@@ -29,6 +32,7 @@ export default function FootballPage() {
   const [club, setClub] = useState<FootballClubRow | null>(null);
   const [players, setPlayers] = useState<FootballPlayerRow[]>([]);
   const [balance, setBalance] = useState<number | null>(null);
+  const [cash, setCash] = useState<number | null>(null); // خزينة الجنيه (عملة داخل اللعبة)
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -43,14 +47,16 @@ export default function FootballPage() {
 
   const load = useCallback(async () => {
     if (!supabase || session.status !== "ready") return;
-    const [c, p, b] = await Promise.all([
+    const [c, p, b, cb] = await Promise.all([
       supabase.from("football_clubs").select("*").maybeSingle(),
       supabase.from("football_players").select("*").order("overall", { ascending: false }),
       supabase.rpc("coin_balance"),
+      supabase.rpc("football_cash_balance"),
     ]);
     if (!c.error) setClub((c.data as FootballClubRow | null) ?? null);
     if (!p.error) setPlayers((p.data as FootballPlayerRow[]) ?? []);
     if (!b.error) setBalance((b.data as number) ?? 0);
+    if (!cb.error) setCash(Number((cb.data as bigint | number) ?? 0));
     setReady(true);
   }, [supabase, session.status]);
 
@@ -170,7 +176,8 @@ export default function FootballPage() {
                 </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-px sm:grid-cols-3" style={{ background: "rgba(255,255,255,0.08)" }}>
+            <div className="grid grid-cols-2 gap-px sm:grid-cols-4" style={{ background: "rgba(255,255,255,0.08)" }}>
+              <Stat label="الخزينة (الجنيه)" value={cash != null ? formatEgp(cash) : "—"} />
               <Stat label="الرصيد" value={balance != null ? `🪙 ${balance.toLocaleString("en")}` : "—"} />
               <Stat label="القائمة" value={`${players.length} لاعب`} />
               <Stat label="التشكيلة" value={`${xiCount}/11 أساسي`} />
@@ -200,7 +207,7 @@ export default function FootballPage() {
             <NavCard href="/games/football/match" emoji="⚔️" title="Match Center"
               desc="محاكاة ٩٠ دقيقة بعرض حي متحرك — سكوربورد وكرة بتتحرك وفلاش أهداف" />
             <NavCard href="/games/football/market" emoji="🛒" title="Transfer Market"
-              desc="سوق سريع — اشترِ لاعبين جدد بالكوينز وبِع اللي مش محتاجه" />
+              desc="سوق سريع — اشترِ لاعبين جدد بالجنيه المصري وبِع اللي مش محتاجه" />
             <NavCard href="/games/football/training" emoji="📈" title="Training & Academy"
               desc="درّب لاعبيك لحد الـ Potential — واكتشف مواهب شباب جديدة" />
             <NavCard href="/games/football/league" emoji="🏆" title="Magic League"
