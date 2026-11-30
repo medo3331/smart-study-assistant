@@ -5,7 +5,7 @@ import { cardKey, dueCardKeys, readSrsState, reviewCard, SRS_BOXES, SRS_INTERVAL
 import type { LessonFlashcard } from "@/lib/lesson/flashcards";
 
 /* ==========================================================================
-   SrsReview — المراجعة المتباعدة (Leitner) لكروت الدرس:
+   SrsReview — المراجعة الذكية (Leitner) لكروت الدرس:
    بتعرض الكروت **المستحقة النهاردة بس**، والتقييم (عرفتها/معرفتهاش) بيحرّك
    الصندوق (٥ صناديق — الفترات ١/٣/٧/١٦/٣٥ يوم) وبيتخزن في
    `lesson_content.srs` (action: srs_review — نفس الراوت، «ولّد مرة وخزّن»).
@@ -93,7 +93,7 @@ export default function SrsReview({ dayId }: { dayId: string }) {
     <div className="sheet-card p-5 sm:p-6 space-y-3" dir="rtl">
       <div className="flex flex-wrap items-center gap-2">
         <div>
-          <p className="eyebrow eyebrow-flush mb-1">مراجعة متباعدة</p>
+          <p className="eyebrow eyebrow-flush mb-1">مراجعة ذكية</p>
           <h2 className="h3">كروت النهاردة بس</h2>
         </div>
         {cards.length > 0 && (
@@ -107,7 +107,7 @@ export default function SrsReview({ dayId }: { dayId: string }) {
         <p className="text-[11.5px] text-ink-soft">بيفحص الكروت المستحقة…</p>
       ) : cards.length === 0 ? (
         <p className="text-[11.5px] text-ink-soft leading-relaxed">
-          مفيش كروت لسه — جهّز الفلاش كاردز من تاب «الكروت» الأول.
+          مفيش كروت لسه — جهّز كروت المراجعة من خطوة «اختبر فهمك» الأول.
         </p>
       ) : dueKeys.length === 0 ? (
         <p className="text-[11.5px] text-ink-soft leading-relaxed">

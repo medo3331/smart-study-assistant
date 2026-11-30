@@ -5,7 +5,7 @@ import { useNotebook } from "../LessonStudioProvider";
 import { MAX_FLASHCARDS, type LessonFlashcard } from "@/lib/lesson/flashcards";
 
 /* ==========================================================================
-   FlashcardsPractice (P5) — فلاش كاردز الدرس:
+   FlashcardsPractice (P5) — كروت المراجعة:
    تتولّد من الشرح المخزّن (action flashcards في /api/lesson-content —
    «ولّد مرة وخزّن») وكل كارت يتقلب بضغطة، ويتحوّل للنوتة كنص منسق
    عبر نفس مسار الـ postMessage الموجود — بدون أي نداء إضافي.
@@ -31,12 +31,12 @@ export default function FlashcardsPractice({ dayId, topic }: { dayId: string; to
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) {
-          throw new Error(data?.error?.message || "توليد الفلاش كاردز فشل — جرّب تاني.");
+          throw new Error(data?.error?.message || "توليد كروت المراجعة فشل — جرّب تاني.");
         }
         setCards(Array.isArray(data.flashcards) ? (data.flashcards as LessonFlashcard[]) : []);
         setFlipped(new Set());
       } catch (err) {
-        setError(err instanceof Error ? err.message : "توليد الفلاش كاردز فشل — جرّب تاني.");
+        setError(err instanceof Error ? err.message : "توليد كروت المراجعة فشل — جرّب تاني.");
       } finally {
         setLoading(false);
         setGenerating(false);
@@ -73,8 +73,8 @@ export default function FlashcardsPractice({ dayId, topic }: { dayId: string; to
 
   const cardToNote = (card: LessonFlashcard) => ({
     title: topic,
-    body: `🃏 فلاش كارد\n\n**السؤال:** ${card.front}\n\n**الإجابة:** ${card.back}`,
-    source: "فلاش كارد",
+    body: `🃏 كارت مراجعة\n\n**السؤال:** ${card.front}\n\n**الإجابة:** ${card.back}`,
+    source: "كارت مراجعة",
   });
 
   return (
@@ -82,7 +82,7 @@ export default function FlashcardsPractice({ dayId, topic }: { dayId: string; to
       <div className="flex flex-wrap items-center gap-2">
         <div>
           <p className="eyebrow eyebrow-flush mb-1">مراجعة سريعة</p>
-          <h2 className="h3">فلاش كاردز الدرس</h2>
+          <h2 className="h3">كروت المراجعة</h2>
         </div>
         {cards.length > 0 ? (
           <button

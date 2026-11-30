@@ -8,11 +8,12 @@ import { useLessonStudio } from "./LessonStudioProvider";
    • Desktop (lg+): لوحة داخل سيل الصفحة نفسه — منطقة المحتوى بتنقسم 60/40
      والمحتوى مايتغطيش، و«ملء الشاشة» بقلبها 100% (المحتوى مخفي مؤقتًا بـ CSS
      hidden فبيفضل mounted). مفيش أي fixed overlay فوق منطقة المحتوى.
-   • Mobile (< lg): bottom sheet ثابت — نفس سلوك النوافذ القديمة.
-   • لوحة واحدة مفتوحة في نفس الوقت (tutor | notebook) — الحالة في الـ provider.
+   • Mobile (< lg): **ملء الشاشة** (جولة إعادة التصميم — النوتة والمساعد مش
+     نافذة صغيرة) — نفس اللوحة بتفوز على الشاشة كلها.
+   • لوحة واحدة مفتوحة في نفس الوقت (tutor | notebook | tools) — في الـ provider.
    ========================================================================== */
 
-export type DockId = "tutor" | "notebook";
+export type DockId = "tutor" | "notebook" | "tools";
 
 export default function DockPanel({
   id,
@@ -47,8 +48,8 @@ export default function DockPanel({
       role="complementary"
       aria-label={ariaLabel ?? title}
       className={[
-        // الموبايل: bottom sheet ثابت.
-        "fixed inset-x-0 bottom-0 z-[65] flex h-[72dvh] flex-col rounded-t-2xl border-t border-x border-[var(--border)] bg-[var(--card-primary)] shadow-[0_-8px_40px_var(--shadow)]",
+        // الموبايل: ملء الشاشة (جولة إعادة التصميم — مش نافذة صغيرة).
+        "fixed inset-0 z-[65] flex h-[100dvh] flex-col bg-[var(--card-primary)]",
         // الديسكتوب: لوحة في السيل — منطقة المحتوى بتتقلص 60/40 (أو ملء الشاشة).
         "lg:static lg:z-auto lg:rounded-2xl lg:border lg:shadow-[0_8px_40px_var(--shadow)]",
         dockFull ? "lg:w-full" : "lg:w-[40%] lg:min-w-[360px]",
