@@ -37,7 +37,7 @@
 
 - `npx vitest run`: ٣٣٢٧ ناجح — الفشل الوحيد (٨) بره النطاق: profile-whatsapp (٣) + exams-runtime-guards (٢) + daily-maintenance (١) + football (٢، جلسة موازية)
 - `npx tsc --noEmit`: صفر أخطاء غير football/
-- db/139 جاهزة للتطبيق على الإنتاج
+- **db/139 اتطبّقت على الإنتاج** ✅ — القيد بقى فيه `'pool'`، واتأكدنا بـ insert حقيقي على بروفايل موجود (نجح + اتنضف)
 
 ## الباقي (جولات قادمة مقترحة)
 
