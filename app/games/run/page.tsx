@@ -43,6 +43,12 @@ type Sparkle = { x: number; y: number; life: number };
 type Phase = "ready" | "playing" | "over";
 
 const MAGNET_RANGE = 130;
+const TUTORIAL_KEY = "magic-run-tutorial";
+
+// اهتزاز بسيط على الموبايل عند التصادم — بيتجاهل بصمت على الأجهزة اللي مبتدعمهوش
+function buzz(ms: number) {
+  try { navigator.vibrate?.(ms); } catch { /* مش مدعوم */ }
+}
 
 export default function RunPage() {
   const { supabase, session } = useAuthUser();
@@ -51,7 +57,20 @@ export default function RunPage() {
   const [hud, setHud] = useState({ score: 0, coins: 0 });
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [note, setNote] = useState("");
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
   const submitted = useRef(false);
+
+  // تعليمات أول مرة بس — بعد أول جولة بتختصر لسطر واحد
+  const [firstTime] = useState(() => {
+    try { return !localStorage.getItem(TUTORIAL_KEY); } catch { return true; }
+  });
+
+  const togglePause = useCallback((v?: boolean) => {
+    const next = v ?? !pausedRef.current;
+    pausedRef.current = next;
+    setPaused(next);
+  }, []);
 
   // حالة الجولة — refs عشان حلقة الرسم ما توجّعش الريندر
   const state = useRef({
@@ -89,7 +108,13 @@ export default function RunPage() {
     setHud({ score: 0, coins: 0 });
   }, []);
 
-  const start = () => { reset(); setPhase("playing"); };
+  const start = () => {
+    reset();
+    pausedRef.current = false;
+    setPaused(false);
+    try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch { /* مش متاح */ }
+    setPhase("playing");
+  };
 
   // تسجيل النتيجة عند النهاية — مرة واحدة
   const finish = useCallback(async (score: number) => {
@@ -127,6 +152,8 @@ export default function RunPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (phase !== "playing") return;
+      if (e.code === "KeyP" || e.code === "Escape") { e.preventDefault(); togglePause(); return; }
+      if (pausedRef.current) return;
       if (e.code === "ArrowLeft" || e.code === "KeyA") act("left");
       else if (e.code === "ArrowRight" || e.code === "KeyD") act("right");
       else if (e.code === "ArrowUp" || e.code === "Space" || e.code === "KeyW") act("jump");
@@ -136,7 +163,7 @@ export default function RunPage() {
     };
     window.addEventListener("keydown", onKey, { passive: false });
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, act]);
+  }, [phase, act, togglePause]);
 
   // إيماءات السحب على الكانفس — للموبايل
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -252,14 +279,15 @@ export default function RunPage() {
         const jumpedOver = (s.yAir ?? 0) > o.h + 18 && o.kind !== "overhead";
         const slidUnder = s.sliding > 0 && o.kind === "overhead";
         if (jumpedOver || slidUnder) continue;
-        if (s.shield) { s.shield = false; o.y = H + 999; s.shake = 12; }
-        else { s.dead = true; void finish(s.score); return; }
+        if (s.shield) { s.shield = false; o.y = H + 999; s.shake = 12; buzz(50); }
+        else { s.dead = true; buzz(140); void finish(s.score); return; }
       }
     };
 
     const loop = (now: number) => {
       const s = state.current;
       if (s.dead) { draw(ctx, s); return; }
+      if (pausedRef.current) { last = now; acc = 0; draw(ctx, s); raf = requestAnimationFrame(loop); return; }
       if (!last) last = now;
       // كل فريم رسم ممكن يشغّل أكتر من خطوة فيزياء ثابتة —
       // السرعة ثابتة على أي شاشة (60Hz / 120Hz / 144Hz)
@@ -307,6 +335,20 @@ export default function RunPage() {
             onPointerDown={onPointerDown}
             onPointerUp={onPointerUp}
           />
+          {phase === "playing" && !paused && (
+            <button
+              className="absolute top-2 left-2 rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold text-white backdrop-blur-sm"
+              onClick={() => togglePause(true)}
+            >⏸</button>
+          )}
+          {paused && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-paper/90 p-6 text-center">
+              <h2 className="h2 font-extrabold">⏸ اللعبة متوقفة</h2>
+              <p className="text-sm text-ink-soft">خد نفسك 🍵 — الرقعة مستنياك في نفس المكان</p>
+              <button className="btn btn-marker" onClick={() => togglePause(false)}>▶ استئناف</button>
+              <button className="btn text-sm" onClick={start}>↺ ابدأ من الأول</button>
+            </div>
+          )}
           {phase !== "playing" && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-paper/85 p-6 text-center">
               {phase === "over" && (
@@ -325,8 +367,21 @@ export default function RunPage() {
               {phase === "ready" && (
                 <>
                   <h2 className="h2 font-extrabold">🏃‍♂️ Magicly Run</h2>
-                  <p className="text-sm text-ink-soft">اسحب على الشاشة (يمين/شمال/فوق/تحت) · أو الأسهم/WASD · مسافة للنط</p>
-                  <p className="text-xs text-ink-soft">💡 دوس فوق وقرب من الأرض = نط تلقائي · دوس تحت في الهوا = هبوط سريع</p>
+                  {firstTime ? (
+                    <div className="text-sm leading-7 text-ink-soft">
+                      <p className="font-bold text-ink">إزاي تلعب؟</p>
+                      <p>1️⃣ اسحب يمين/شمال = تغيير حارة · اسحب فوق = نط · اسحب تحت = زحف</p>
+                      <p>2️⃣ على الكمبيوتر: الأسهم أو WASD · مسافة للنط</p>
+                      <p>3️⃣ اعبر العقبات: نط فوق الحاجز · زحف تحت البار المعلّق · بلوك عالي = غيّر حارة</p>
+                      <p>4️⃣ اجمع 🪙 الكوينز ولوّصل للـ Power-ups: 🛡️ درع بيصّي ضربة · 🧲 مغناطيس بيسحب الكوينز</p>
+                      <p className="text-xs">⏸ تعليق اللعبة: زرار P أو زرار ⏸ فوق على الشمال</p>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm text-ink-soft">اسحب على الشاشة (يمين/شمال/فوق/تحت) · أو الأسهم/WASD · مسافة للنط</p>
+                      <p className="text-xs text-ink-soft">💡 دوس فوق وقرب من الأرض = نط تلقائي · دوس تحت في الهوا = هبوط سريع</p>
+                    </>
+                  )}
                 </>
               )}
               <button className="btn btn-marker" onClick={start}>{phase === "over" ? "جولة جديدة" : "ابدأ الجري"}</button>
