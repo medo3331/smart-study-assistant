@@ -186,6 +186,296 @@
   z-index: 5;
 }
 
+/* ---------------- العرض الحي v2 — بث OSM ---------------- */
+
+/* شريط البث (السكوربورد) — خلفية شبكية بثّية */
+.fb-broadcast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 1.25rem;
+  border-bottom: 1px solid var(--fb-line);
+  background:
+    repeating-linear-gradient(45deg,
+      rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 8px,
+      transparent 8px, transparent 16px),
+    rgba(0, 0, 0, 0.4);
+}
+.fb-broadcast-team {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1;
+}
+.fb-broadcast-team-end { justify-content: flex-end; }
+.fb-broadcast-name {
+  font-weight: 900;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fb-broadcast-mid {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+.fb-crest {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+}
+.fb-score-live { font-size: 1.9rem; color: #fff; transition: transform 0.15s ease; }
+
+/* الدقيقة الحمراء — وميض بث حي خفيف */
+@keyframes fb-clock-flicker {
+  0%, 100% { opacity: 1; text-shadow: 0 0 6px rgba(248, 113, 113, 0.6); }
+  50% { opacity: 0.72; text-shadow: 0 0 2px rgba(248, 113, 113, 0.2); }
+}
+.fb-clock-live {
+  color: #fca5a5;
+  background: rgba(220, 38, 38, 0.16);
+  border-color: rgba(248, 113, 113, 0.45);
+  animation: fb-clock-flicker 1.6s ease-in-out infinite;
+}
+
+/* تكبير السكوربورد لحظيًا عند الهدف */
+@keyframes fb-score-bump {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.45); text-shadow: 0 0 22px rgba(245, 197, 24, 0.9); }
+  100% { transform: scale(1); }
+}
+.fb-score-bump { animation: fb-score-bump 1.2s cubic-bezier(0.22, 1.2, 0.36, 1); }
+
+/* المدرجات — نسيج جمهور متدرج فوق وتحت الملعب */
+.fb-stadium { display: flex; flex-direction: column; }
+.fb-crowd {
+  height: 16px;
+  border-radius: 10px 10px 0 0;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.16) 1px, transparent 1.6px) 0 0 / 7px 6px,
+    radial-gradient(circle, rgba(245, 197, 24, 0.1) 1px, transparent 1.6px) 3px 3px / 9px 7px,
+    linear-gradient(180deg, #1b2438, #10182b);
+  border: 1px solid var(--fb-line);
+  border-bottom: none;
+  filter: saturate(0.8);
+}
+.fb-crowd-bottom {
+  border-radius: 0 0 10px 10px;
+  border-bottom: 1px solid var(--fb-line);
+  border-top: none;
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.16) 1px, transparent 1.6px) 0 0 / 7px 6px,
+    radial-gradient(circle, rgba(245, 197, 24, 0.1) 1px, transparent 1.6px) 3px 3px / 9px 7px,
+    linear-gradient(0deg, #1b2438, #10182b);
+}
+
+/* الملعب الليلي — توهج وعمق فوق الشرائط */
+.fb-pitch-live { box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.55), 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 3px rgba(0, 0, 0, 0.3); }
+.fb-pitch-dot {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+  transform: translate(-50%, -50%);
+}
+.fb-goal-frame {
+  position: absolute;
+  width: 4px;
+  height: 14%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.45));
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+}
+
+/* اللاعبون — أفاتارات صغيرة بأرقام، بتتحرك بنعومة (بث OSM) */
+.fb-player {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -50%);
+  transition: left 0.9s ease-in-out, top 0.9s ease-in-out;
+  z-index: 4;
+  will-change: left, top;
+}
+/* الأفاتار نفسه دائري فوق النقطة */
+.fb-player > svg {
+  width: 22px;
+  height: 22px;
+  border-radius: 50% !important;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+}
+.fb-player-num {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 1px;
+  font-size: 7px;
+  font-weight: 900;
+  color: #ffffff;
+  line-height: 1;
+  background: rgba(0, 0, 0, 0.62);
+  border-radius: 5px;
+  padding: 1px 3px;
+  text-shadow: none;
+  white-space: nowrap;
+  z-index: 5;
+}
+.fb-player[data-role="GK"] > svg {
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.3);
+}
+
+/* ظل الكرة */
+.fb-ball::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 12px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  transform: translateX(-50%);
+  filter: blur(1px);
+}
+
+/* لافتة الهدف باسم المسجّل */
+@keyframes fb-goal-banner-in {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); }
+  30% { transform: translate(-50%, -50%) scale(1); }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -60%) scale(1); }
+}
+.fb-goal-banner {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0.55rem 1.6rem;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.78);
+  border: 1px solid rgba(245, 197, 24, 0.6);
+  box-shadow: 0 0 30px rgba(245, 197, 24, 0.35);
+  pointer-events: none;
+  z-index: 30;
+  animation: fb-goal-banner-in 2s ease-out forwards;
+}
+.fb-goal-banner-title {
+  font-size: 1.6rem;
+  font-weight: 900;
+  color: var(--fb-gold);
+  white-space: nowrap;
+}
+.fb-goal-banner-scorer {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+}
+
+/* صافرة النهاية — بانر FT */
+@keyframes fb-ft-in {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.8); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+.fb-ft-banner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0.9rem 2.2rem;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(245, 197, 24, 0.55);
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  z-index: 30;
+  animation: fb-ft-in 0.6s ease-out forwards;
+}
+.fb-ft-title { font-size: 1.25rem; font-weight: 900; color: var(--fb-gold); }
+.fb-ft-score { font-size: 2rem; font-weight: 900; color: #fff; letter-spacing: 0.1em; }
+
+/* إحصاءات البث: حيازة + شوتات + زخم */
+.fb-live-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.85rem 1.25rem 0;
+}
+.fb-stat { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 4px; }
+.fb-stat-label { font-size: 0.66rem; font-weight: 800; color: var(--fb-muted); letter-spacing: 0.04em; }
+.fb-stat-val { font-size: 0.85rem; font-weight: 900; }
+.fb-stat-sub { font-size: 0.62rem; color: var(--fb-muted); }
+.fb-poss {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.09);
+}
+.fb-poss-seg { height: 100%; transition: width 0.5s ease; }
+.fb-momentum {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background:
+    linear-gradient(90deg, rgba(248, 113, 113, 0.25), rgba(255, 255, 255, 0.07) 50%, rgba(74, 222, 128, 0.25));
+}
+.fb-momentum::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.3);
+}
+.fb-momentum-marker {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.6);
+  transform: translate(-50%, -50%);
+  transition: left 0.5s ease, background 0.3s ease;
+}
+
+/* تظليل أحداث الشريط: جول ذهبي، كارت أصفر/أحمر، إصابة حمراء خافتة */
+.fb-feed li {
+  border-right: 3px solid transparent;
+  border-radius: 8px;
+  padding: 0.15rem 0.55rem 0.15rem 0.25rem;
+  transition: background 0.3s ease;
+}
+.fb-feed li[data-kind="goal"] { background: rgba(245, 197, 24, 0.12); border-right-color: var(--fb-gold); }
+.fb-feed li[data-kind="yellow"] { background: rgba(250, 204, 21, 0.09); border-right-color: #facc15; }
+.fb-feed li[data-kind="red"] { background: rgba(248, 113, 113, 0.12); border-right-color: var(--fb-danger); }
+.fb-feed li[data-kind="injury"] { background: rgba(248, 113, 113, 0.06); border-right-color: rgba(248, 113, 113, 0.45); }
+
 /* ---------------- السكوربورد ---------------- */
 
 .fb-score {

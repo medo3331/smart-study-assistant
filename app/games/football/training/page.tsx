@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PlayerAvatar from "@/app/games/football/components/PlayerAvatar";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   ATTR_META, RARITY_META, rarityColor,
@@ -223,6 +224,7 @@ export default function TrainingPage() {
                 style={{ borderInlineStart: `3px solid ${rarityColor(p.rarity)}` }}
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  <PlayerAvatar seed={p.id} primary={rarityColor(p.rarity)} size={34} position={p.position} />
                   <span
                     className="fb-score rounded-lg px-2 py-0.5 text-sm text-white"
                     style={{ background: rarityColor(p.rarity), boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }}

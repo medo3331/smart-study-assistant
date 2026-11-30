@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PlayerAvatar from "@/app/games/football/components/PlayerAvatar";
 import PlayerCard from "../components/PlayerCard";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
-  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, rarityColor, teamRating,
+  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, teamRating,
   type FootballClubRow, type FootballPlayerRow,
 } from "@/lib/games/football";
 
@@ -16,8 +17,8 @@ import {
  * اختيار التشكيل + توزيع اللاعبين على الـ slots (كل slot بيقبل لاعبين من
  * نفس المجموعة: GK/DEF/MID/ATT — نفس تحقق السيرفر في db/137)، والاحتياطي
  * تحت الملعب مع زر بيع (نص القيمة — السيرفر هو اللي بيحسب ويكتب السجل).
- * اللاعبون على الملعب قمصان fb-jersey: الرقم = Overall وتحته الاسم، والضغط
- * يفتح قائمة اختيار (select شفاف فوق القميص).
+ * اللاعبون على الملعب أفاتارات كاملة (وش + قميص ناديك بألوانه ورقم الـ
+ * Overall) وتحته الاسم، والضغط يفتح قائمة اختيار (select شفاف فوق الأفاتار).
  */
 
 export default function SquadPage() {
@@ -177,7 +178,7 @@ export default function SquadPage() {
             <div className="fb-pitch-line" style={{ left: "24%", right: "24%", top: "3%", height: "13%", borderTop: 0, borderRadius: 0 }} />
             <div className="fb-pitch-line" style={{ left: "24%", right: "24%", bottom: "3%", height: "13%", borderBottom: 0, borderRadius: 0 }} />
 
-            {/* القمصان — select شفاف فوق القميص */}
+            {/* الأفاتارات — select شفاف فوق الأفاتار */}
             {slots.map((s) => {
               const p = bySlot[s.slot];
               return (
@@ -188,7 +189,14 @@ export default function SquadPage() {
                 >
                   {p ? (
                     <>
-                      <div className="fb-jersey-num" style={{ background: rarityColor(p.rarity) }}>{p.overall}</div>
+                      <PlayerAvatar
+                        seed={p.id}
+                        primary={club.primary_color}
+                        secondary={club.secondary_color}
+                        size={54}
+                        number={p.overall}
+                        position={p.position}
+                      />
                       <div className="fb-jersey-name">{p.name}</div>
                     </>
                   ) : (
@@ -226,7 +234,7 @@ export default function SquadPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {bench.map((p) => (
               <div key={p.id} className="flex flex-col gap-2">
-                <PlayerCard player={p} compact />
+                <PlayerCard player={p} compact clubColors={{ primary: club.primary_color, secondary: club.secondary_color }} />
                 <button onClick={() => sell(p)} disabled={busy} className="fb-btn fb-btn-danger text-sm">
                   بيع — 🪙 {Math.max(10, Math.round(p.value / 2))}
                 </button>
