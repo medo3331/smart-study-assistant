@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageShell } from "@/app/dashboard/components/PageShell";
+import { recordGamePlay } from "@/lib/games/recent";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   N, type Cell, type PieceShape,
@@ -59,6 +60,7 @@ export default function BlocksPage() {
 
   const start = useCallback(() => {
     submitted.current = false;
+    recordGamePlay("blocks");
     setResult(null);
     setScore(0); setCombo(0); setFlash(null);
     setGrid(emptyGrid());

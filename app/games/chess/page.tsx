@@ -16,6 +16,7 @@ import {
   type ChessSettings, type ChessShopItem, type PieceSet,
 } from "@/lib/games/chess/boards";
 import { playSound } from "@/lib/games/chess/sounds";
+import { recordGamePlay } from "@/lib/games/recent";
 import BoardView, { type BoardLastMove } from "@/app/games/chess/BoardView";
 
 /**
@@ -68,6 +69,7 @@ export default function ChessPage() {
   const [personality, setPersonality] = useState<Personality>("default");
   const [settings, setSettings] = useState<ChessSettings>(DEFAULT_SETTINGS);
   useEffect(() => { setSettings(loadSettings()); }, []); // إعدادات اللاعب — بعد التحميل (client-only)
+  useEffect(() => { recordGamePlay("chess"); }, []); // سجل «اللعبت مؤخرًا» للـ Hub
   const updateSettings = useCallback((patch: Partial<ChessSettings>) => {
     setSettings((s) => {
       const next = { ...s, ...patch };

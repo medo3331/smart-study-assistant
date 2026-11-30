@@ -89,3 +89,4 @@
 | 2026-11-28 | Gaming Hub Revamp جزء ٢: Magic Pool 🎱 مبنية من الصفر — فيزياء بلياردو pure في lib/games/pool.ts (تصادم مرن بكتل متساوية + احتكاك + كوشions + ٦ جيوب) + صفحة /games/pool بslingshot تصويب وكرة شبح وعصا + ضد الكمبيوتر بقواعد 8-ball مبسطة (foul + حسم السودا) + مسجلة في ARCADE_GAMES (`arcade_submit_score pool`) |
 | 2026-11-28 | Gaming Hub Revamp جزء ٣: Magic Run 🏃 تحكم وstability — Pause/Resume (زرار P/Escape + أوفرلاي استئناف) + اهتزاز هاتف عند التصادم (navigator.vibrate) + تعليمات لعب كاملة أول مرة بس (localStorage) |
 | 2026-11-28 | Gaming Hub Revamp جزء ٤: الشطرنج 🟢 حركة بالسحب (drag & drop) بنمط chess.com — شد القطعة وإفلتها مع شبح بيلحق الإيد + pointer capture، جنب الضغطتين · db/139 سجّل pool في قيد game_profiles |
+| 2026-11-28 | Gaming Hub Revamp جزء ٥: Hub متطور — مكتبة ألعاب موحدة بتصنيفات (أركيد/استراتيجية/رياضة) + شرائط «اللعبت مؤخرًا» من localStorage (lib/games/recent.ts) + Blocks وPool كألعاب شغالة في المكتبة وشيلناها من «قريبًا» |

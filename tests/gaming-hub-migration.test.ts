@@ -114,8 +114,12 @@ describe("Gaming Hub", () => {
     expect(hubPage).toContain("Magicly Chess");
   });
 
-  it("لينك الشطرنج متاح في الـ Hub", () => {
-    expect(hubPage).toContain('href="/games/chess"');
+  it("لينك الشطرنج متاح في الـ Hub (مكتبة الألعاب)", () => {
+    // الشطرنج في مكتبة الألعاب (LIBRARY) — اللينك من الداتا
+    expect(hubPage).toContain('href: "/games/chess"');
+    // ومكتبة الألعاب نفسها فيها البلوكات والبلياردو كألعاب شغالة
+    expect(hubPage).toContain('href: "/games/blocks"');
+    expect(hubPage).toContain('href: "/games/pool"');
   });
 
   it("إنجازات الواجهة نفس معرفات السيرفر", () => {

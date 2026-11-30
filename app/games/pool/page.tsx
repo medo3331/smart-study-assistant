@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageShell } from "@/app/dashboard/components/PageShell";
+import { recordGamePlay } from "@/lib/games/recent";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   W, H, BALL_R, POCKET_R, MAX_SHOT, POCKETS, rackBalls, stepPhysics, anyMoving, type Ball,
@@ -72,6 +73,7 @@ export default function PoolPage() {
 
   const start = useCallback(() => {
     submitted.current = false;
+    recordGamePlay("pool");
     balls.current = rackBalls();
     setResult(null); setStatus(""); setNote("");
     aimGuide.current = null; aiming.current = null; awaitingResolve.current = false;

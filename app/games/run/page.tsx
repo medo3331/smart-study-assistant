@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PageShell } from "@/app/dashboard/components/PageShell";
+import { recordGamePlay } from "@/lib/games/recent";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 
 /**
@@ -110,6 +111,7 @@ export default function RunPage() {
 
   const start = () => {
     reset();
+    recordGamePlay("run");
     pausedRef.current = false;
     setPaused(false);
     try { localStorage.setItem(TUTORIAL_KEY, "1"); } catch { /* مش متاح */ }
