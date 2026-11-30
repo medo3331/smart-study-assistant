@@ -150,10 +150,10 @@ describe("الشطرنج UX — نمط chess.com", () => {
     expect(chess).toMatch(/aiTurn\(\); \/\/ ← الباج القديم: الكش كان بيوقف الكمبيوتر — اتصلح/);
   });
 
-  it("مربعات ثابتة (مش بتصغر وتكبر) ولوحة أكبر", () => {
-    expect(board).toContain("h-[57px] w-[57px]");
-    expect(board).toContain("sm:h-16 sm:w-16");
-    expect(chess).toContain("overflow-x-auto"); // التمرير على الصفحة الغلاف
+  it("لوحة متجاوبة بمربعات مربعة دايمًا (aspect-square) — بتحترم كل الشاشات", () => {
+    expect(board).toContain("aspect-square"); // المربعات دايمًا مربعة — بتتحرك مع الشاشة
+    expect(board).toContain("max-w-[512px]"); // سقف الحجم على الكبيرة
+    expect(chess).toContain("max-w-[512px]"); // الصفحة بتظبط اللوحة في نصها
   });
 
   it("مؤشرات الحركة والأكل بنمط chess.com (نقطة + حلقة) وآخر نقلة صفرا", () => {

@@ -371,7 +371,7 @@ export default function ChessOnlinePage() {
             />
           </div>
 
-          <div className="overflow-x-auto pb-1" dir="ltr">
+          <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
             <BoardView
               state={game.state as unknown as GameState}
               theme={theme}

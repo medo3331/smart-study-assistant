@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { PageShell, DataNotice } from "@/app/dashboard/components/PageShell";
+import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   initialGame, status, findKing,
   type GameState,
@@ -42,6 +44,8 @@ function accuracy(reviews: ReviewedMove[], side: "w" | "b"): number {
 }
 
 export default function ChessReviewPage() {
+  const { supabase, session } = useAuthUser();
+  const searchParams = useSearchParams();
   const [payload, setPayload] = useState<ReviewPayload | null>(null);
   const [phase, setPhase] = useState<"ready" | "analyzing" | "done">("ready");
   const [progress, setProgress] = useState(0);
@@ -58,6 +62,22 @@ export default function ChessReviewPage() {
     } catch { /* مفيش مباراة */ }
     setSettings(loadSettings());
   }, []);
+
+  // مراجعة مباراة أونلاين بالـ id — ?game=<uuid> من صفحة «مبارياتي»
+  const gameId = searchParams.get("game");
+  useEffect(() => {
+    if (!gameId || !supabase || session.status !== "ready") return;
+    void (async () => {
+      const { data, error } = await supabase
+        .from("chess_games")
+        .select("moves")
+        .eq("id", gameId)
+        .single();
+      if (error || !data) return;
+      const moves = ((data as { moves: unknown }).moves ?? []) as ReviewPayload["moves"];
+      if (moves.length > 0) setPayload({ moves });
+    })();
+  }, [gameId, supabase, session]);
 
   const runAnalysis = useCallback(async (moves: ReviewPayload["moves"]) => {
     setPhase("analyzing");
@@ -172,7 +192,7 @@ export default function ChessReviewPage() {
           )}
 
           {/* الرقعة + التحكم */}
-          <div className="overflow-x-auto pb-1" dir="ltr">
+          <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
             <BoardView
               state={shownState}
               theme={settings ? boardThemeById(settings.theme) : BOARD_THEMES[0]}

@@ -182,7 +182,7 @@ describe("عقود الصفحات — Review + Puzzles (Phase 5)", () => {
     const src = read("app/games/chess/BoardView.tsx");
     expect(src).toContain("bestArrow");
     expect(src).toContain("#2563eb"); // السهم الأزرق لأحسن نقلة
-    expect(src).toContain("h-[57px] w-[57px]");
+    expect(src).toContain("aspect-square"); // مربعات مربعة متجاوبة
     expect(src).toContain("ring-[#a04b38]/70"); // حلقة الأكل (نمط chess.com)
     expect(src).toContain("!bg-[#f2e394]");
   });

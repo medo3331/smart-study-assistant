@@ -99,7 +99,7 @@ function AnimatedPiece({ piece, pieceSet, slide, capture }: {
       ref={ref}
       className="pointer-events-none absolute inset-0 flex items-center justify-center"
     >
-      <span className="pointer-events-none block h-[46px] w-[46px] sm:h-[52px] sm:w-[52px]">
+      <span className="pointer-events-none block h-[78%] w-[78%]">
         <PieceSvg piece={piece} set={pieceSet} />
       </span>
     </span>
@@ -116,6 +116,7 @@ export default function BoardView({
 
   // السحب — شد القطعة وإفلتها (بنمط chess.com)
   const [dragSq, setDragSq] = useState<number | null>(null);
+  const [dragSize, setDragSize] = useState(57);
   const dragRef = useRef<number | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +143,9 @@ export default function BoardView({
     if (!onSquare || !piece || (myColor && piece.c !== myColor)) return;
     dragRef.current = sq;
     setDragSq(sq);
+    // حجم المربع الفعلي دلوقتي (اللوحة متجاوبة) — عشان الشبح يطابق المربعات
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (rect?.width) setDragSize(rect.width / 8);
     onSquare(sq); // نفس سلوك الضغطة — بختار القطعة
     moveGhost(e.clientX, e.clientY);
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* مش مدعوم */ }
@@ -179,7 +183,7 @@ export default function BoardView({
   const lastRow = 7;
 
   return (
-    <div className="w-[456px] sm:w-[512px]">
+    <div className="w-full max-w-[512px]">
       <div className="overflow-hidden rounded-xl border-4 shadow-lg" style={{ borderColor: theme.frame }}>
         <div ref={boardRef} className="relative">
           <div className="grid grid-cols-8 select-none">
@@ -211,7 +215,7 @@ export default function BoardView({
                   onPointerMove={onDragMove}
                   onPointerUp={onDragEnd}
                   onPointerCancel={onDragEnd}
-                  className={`relative flex h-[57px] w-[57px] touch-none items-center justify-center transition-[background-color,box-shadow] duration-100 sm:h-16 sm:w-16 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
+                  className={`relative flex aspect-square w-full touch-none items-center justify-center transition-[background-color,box-shadow] duration-100 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
                     mine ? "cursor-pointer hover:brightness-110" : "cursor-default"
                   }`}
                   style={{ backgroundColor: dark ? theme.dark : theme.light }}
@@ -260,14 +264,15 @@ export default function BoardView({
             </svg>
           )}
 
-          {/* شبح القطعة أثناء السحب — بيلحق المؤشر */}
+          {/* شبح القطعة أثناء السحب — بيلحق المؤشر بحجم المربع الحقيقي */}
           {dragSq !== null && state.board[dragSq] && (
             <div
               ref={ghostRef}
-              className="pointer-events-none fixed left-0 top-0 z-50 flex h-[57px] w-[57px] items-center justify-center drop-shadow-xl sm:h-16 sm:w-16"
+              className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center drop-shadow-xl"
+              style={{ width: dragSize, height: dragSize }}
               aria-hidden="true"
             >
-              <span className="block h-[52px] w-[52px] sm:h-[58px] sm:w-[58px]">
+              <span className="block h-[86%] w-[86%]">
                 <PieceSvg piece={state.board[dragSq]} set={pieceSet} />
               </span>
             </div>

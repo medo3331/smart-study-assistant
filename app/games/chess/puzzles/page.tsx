@@ -222,7 +222,7 @@ export default function ChessPuzzlesPage() {
             <p className="text-sm font-bold">{puzzle.type} — {puzzle.mateIn === 1 ? "مات في نقلة" : "مات في نقلتين"} · الأبيض/الأسود: {state.turn === "w" ? "عليك انت تلعب بالأبيض" : "عليك تلعب بالأسود"}</p>
           </section>
 
-          <div className="overflow-x-auto pb-1" dir="ltr">
+          <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
             <BoardView
               state={state}
               theme={settings ? boardThemeById(settings.theme) : BOARD_THEMES[0]}

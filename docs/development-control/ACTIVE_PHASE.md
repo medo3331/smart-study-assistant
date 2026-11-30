@@ -92,3 +92,4 @@
 | 2026-11-28 | Gaming Hub Revamp جزء ٥: Hub متطور — مكتبة ألعاب موحدة بتصنيفات (أركيد/استراتيجية/رياضة) + شرائط «اللعبت مؤخرًا» من localStorage (lib/games/recent.ts) + Blocks وPool كألعاب شغالة في المكتبة وشيلناها من «قريبًا» |
 | 2026-11-28 | Gaming Hub Revamp — المراجعة النهائية (docs/development-control/phases/dev-m3-part22-games-revamp-final.md): كل الألعاب ما عدا Football متطورة ومختبَرة — Audit + Blocks + Pool + Run polish + Chess drag + Hub جديد | ✅ |
 | 2026-11-28 | db/139 اتطبّقت على الإنتاج ✅ — قيد game_profiles بقى يقبل pool (اتأكدنا بـ insert حقيقي على بروفايل موجود + تنضيف) | ✅ |
+| 2026-11-28 | الشطرنج: رقعة متجاوبة (aspect-square + max-w-512) في كل الصفحات الخمس + سجل مباريات الأونلاين من السيرفر (chess_games) في «مبارياتي» + مراجعة ماتش أونلاين بـ ?game=ID | ✅ |

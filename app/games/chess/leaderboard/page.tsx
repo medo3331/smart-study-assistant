@@ -137,7 +137,7 @@ export default function ChessLeaderboardPage() {
             {CATEGORY_NAMES[spectating.category]} · {Math.round(spectating.initial_seconds / 60)}+{spectating.increment_seconds}
             {spectating.status === "finished" && " · انتهت المباراة"}
           </p>
-          <div className="overflow-x-auto pb-1" dir="ltr">
+          <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
             <BoardView
               state={spectating.state as unknown as GameState}
               theme={theme}

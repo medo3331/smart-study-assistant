@@ -408,9 +408,9 @@ export default function ChessPage() {
         </section>
       )}
 
-      <div className="mx-auto grid w-fit max-w-full gap-3 lg:grid-cols-[auto_240px]">
+      <div className="mx-auto grid w-full max-w-[764px] gap-3 lg:grid-cols-[minmax(0,1fr)_240px]">
         {/* اللوحة — BoardView المشترك: زحلقة + أكل + أسهم */}
-        <div className="overflow-x-auto pb-1" dir="ltr">
+        <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
           <BoardView
             state={game}
             theme={theme}

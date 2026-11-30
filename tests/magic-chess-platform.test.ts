@@ -112,8 +112,8 @@ describe("صفحة الشطرنج — تكامل Phase 1", () => {
     expect(chessPage).toContain('p_game: "chess"');
     // اللوحة بقت في BoardView المشترك (Phase 3) — والصفحة بتستخدمه
     expect(chessPage).toContain("BoardView");
-    expect(boardView).toContain("h-[57px] w-[57px]");
-    expect(boardView).toContain("sm:h-16 sm:w-16");
+    expect(boardView).toContain("aspect-square"); // مربعات مربعة متجاوبة
+    expect(boardView).toContain("max-w-[512px]");
     // النقلات الممكنة بنمط chess.com: نقطة + حلقة أكل (من غير تلوين المربع كله)
     expect(boardView).toContain("bg-[#3f6212]/45");
     expect(boardView).toContain("ring-[#a04b38]/70");
