@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sqName, type GameState, type Piece } from "@/lib/games/chess/engine";
 import { type BoardTheme, type PieceSet } from "@/lib/games/chess/boards";
 import { PieceSvg } from "./PieceSvg";
@@ -13,6 +13,9 @@ import { PieceSvg } from "./PieceSvg";
  *     مش رموز Unicode اللي شكلها بيختلف بين الأجهزة.
  *   - القطعة المتحركة **بتزحلق** من مربعها لمربعها الجديد (Web Animations API
  *     — من غير أي CSS خارجي)، والأكل بتعمل "pop" على الآكل.
+ *   - حركة القطع بطريقتين زي chess.com: **ضغطتين** (اختار القطعة → دوس
+ *     المربع) أو **سحب** (شد القطعة وإفلتها على المربع — مع شبح القطعة
+ *     بيلحق إيدك)، والاتنين بيستخدموا نفس onSquare فالقوانين واحدة.
  *   - مؤشرات النقلات الممكنة بنمط chess.com: **نقطة** في المربع الفاضي
  *     و**حلقة** حوالين القطعة اللي هتتاكل — وسهم أصفر لآخر نقلة
  *     + سهم أزرق لأفضل نقلة في المراجعة.
@@ -111,6 +114,54 @@ export default function BoardView({
 }: BoardViewProps) {
   const targets = targetSet ?? new Set<number>();
 
+  // السحب — شد القطعة وإفلتها (بنمط chess.com)
+  const [dragSq, setDragSq] = useState<number | null>(null);
+  const dragRef = useRef<number | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+
+  const moveGhost = (x: number, y: number) => {
+    ghostRef.current?.style.setProperty("transform", `translate(${x}px, ${y}px) translate(-50%, -50%)`);
+  };
+
+  /** المربع اللي تحت المؤشر — بإحداثيات العرض (بيقبل القلب) */
+  const squareFromPoint = (x: number, y: number): number | null => {
+    const el = boardRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const col = Math.floor(((x - r.left) / r.width) * 8);
+    const row = Math.floor(((y - r.top) / r.height) * 8);
+    if (col < 0 || col > 7 || row < 0 || row > 7) return null;
+    const i = row * 8 + col;
+    return flipped ? 63 - i : i;
+  };
+
+  const onPiecePointerDown = (e: React.PointerEvent<HTMLButtonElement>, sq: number) => {
+    const piece = state.board[sq];
+    // من غير onSquare أو قطعة مش بتاعتي → الضغطة العادية بس (مراجعة/مشاهدة)
+    if (!onSquare || !piece || (myColor && piece.c !== myColor)) return;
+    dragRef.current = sq;
+    setDragSq(sq);
+    onSquare(sq); // نفس سلوك الضغطة — بختار القطعة
+    moveGhost(e.clientX, e.clientY);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* مش مدعوم */ }
+  };
+
+  const onDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragRef.current === null) return;
+    moveGhost(e.clientX, e.clientY);
+  };
+
+  const onDragEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const from = dragRef.current;
+    dragRef.current = null;
+    setDragSq(null);
+    if (from === null) return;
+    const to = squareFromPoint(e.clientX, e.clientY);
+    // إفلات على نقلتي قانوية = تنفيذها · غير كده القطعة بترجع مكانها محددة
+    if (to !== null && to !== from && targets.has(to)) onSquare?.(to);
+  };
+
   // الأسهم — بالعرض (display) مش بإحداثيات اللوحة الخام
   const arrows: { fx: number; fy: number; tx: number; ty: number; color: string; width: number; opacity: number }[] = [];
   if (lastMove) {
@@ -130,7 +181,7 @@ export default function BoardView({
   return (
     <div className="w-[456px] sm:w-[512px]">
       <div className="overflow-hidden rounded-xl border-4 shadow-lg" style={{ borderColor: theme.frame }}>
-        <div className="relative">
+        <div ref={boardRef} className="relative">
           <div className="grid grid-cols-8 select-none">
             {Array.from({ length: 64 }, (_, i) => {
               const sq = flipped ? 63 - i : i;
@@ -156,13 +207,17 @@ export default function BoardView({
                 <button
                   key={i}
                   onClick={() => onSquare?.(sq)}
-                  className={`relative flex h-[57px] w-[57px] items-center justify-center transition-[background-color,box-shadow] duration-100 sm:h-16 sm:w-16 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
+                  onPointerDown={(e) => onPiecePointerDown(e, sq)}
+                  onPointerMove={onDragMove}
+                  onPointerUp={onDragEnd}
+                  onPointerCancel={onDragEnd}
+                  className={`relative flex h-[57px] w-[57px] touch-none items-center justify-center transition-[background-color,box-shadow] duration-100 sm:h-16 sm:w-16 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
                     mine ? "cursor-pointer hover:brightness-110" : "cursor-default"
                   }`}
                   style={{ backgroundColor: dark ? theme.dark : theme.light }}
                   aria-label={`${sqName(sq)}${piece ? ` ${piece.c === "w" ? "أبيض" : "أسود"}` : ""}`}
                 >
-                  {piece && (
+                  {piece && dragSq !== sq && (
                     <AnimatedPiece
                       key={`${sq}-${piece.c}${piece.t}-${isDest ? `m${lastMove?.from}` : ""}`}
                       piece={piece}
@@ -203,6 +258,19 @@ export default function BoardView({
                 </g>
               ))}
             </svg>
+          )}
+
+          {/* شبح القطعة أثناء السحب — بيلحق المؤشر */}
+          {dragSq !== null && state.board[dragSq] && (
+            <div
+              ref={ghostRef}
+              className="pointer-events-none fixed left-0 top-0 z-50 flex h-[57px] w-[57px] items-center justify-center drop-shadow-xl sm:h-16 sm:w-16"
+              aria-hidden="true"
+            >
+              <span className="block h-[52px] w-[52px] sm:h-[58px] sm:w-[58px]">
+                <PieceSvg piece={state.board[dragSq]} set={pieceSet} />
+              </span>
+            </div>
           )}
         </div>
       </div>
