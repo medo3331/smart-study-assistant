@@ -12,7 +12,7 @@
  */
 
 export const ARCADE_GAMES = [
-  "chess", "memory", "reaction", "quiz", "penalty", "blocks", "run",
+  "chess", "memory", "reaction", "quiz", "penalty", "blocks", "pool", "run",
   "football_penalty",
 ] as const;
 export type ArcadeGame = (typeof ARCADE_GAMES)[number];
@@ -24,6 +24,7 @@ export const ARCADE_GAME_NAMES: Record<ArcadeGame, string> = {
   quiz: "Quiz Rush 🏃",
   penalty: "جول ولا لا؟ ⚽",
   blocks: "Magic Blocks 🧱",
+  pool: "Magic Pool 🎱",
   run: "Magicly Run 🏃‍♂️",
   football_penalty: "Magic Penalty ⚽",
 };
