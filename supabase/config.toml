@@ -1,0 +1,20 @@
+# Supabase local/CLI config — Magicly Send Email Hook.
+# القرار المعماري v2: Resend هو المزود الوحيد (لا Brevo ولا fallback).
+# الربط: npx supabase link --project-ref dhtzygcsylbetggamppe (Magiclly-Staging)
+# رفع الأسرار (أسماء متطلبة — القيم لا توضع في هذا الملف أبدًا):
+#   SEND_EMAIL_HOOK_SECRET, RESEND_API_KEY, EMAIL_SENDER_ADDRESS
+#   (+ EMAIL_SENDER_NAME اختياري)
+
+project_id = "magicly"
+
+[functions.send-email]
+# الـHook يسبق إصدار أي JWT — الأصالة من توقيع Standard Webhooks فقط.
+verify_jwt = false
+
+# ── تفعيل الـHook محليًا (supabase start فقط) ────────────────────────────────
+# يُفعَّل في Staging/Production من Dashboard → Authentication → Hooks (وليس هنا).
+#
+# [auth.hook.send_email]
+# enabled = true
+# uri = "http://127.0.0.1:54321/functions/v1/send-email"
+# secrets = ["SEND_EMAIL_HOOK_SECRET"]
