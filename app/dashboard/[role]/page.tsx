@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { personaToRole, roleHome, safeNext } from "@/lib/auth-roles";
+import { personaToRole, safeNext } from "@/lib/auth-roles";
 
 /** الأدوار المعروفة فقط — أي segment تاني تحت /dashboard يرجع 404
     زي ما كان قبل وجود المسار الديناميكي ده (بدون regression). */
