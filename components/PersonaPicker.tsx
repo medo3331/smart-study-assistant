@@ -130,7 +130,7 @@ export function PersonaPicker() {
         window.localStorage.setItem('pendingSemesterId', selectedSemester || '');
       }
     }
-    router.push('/login?next=/assessment');
+    router.push('/login?next=/onboarding');
   }
 
   return (

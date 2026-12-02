@@ -1092,7 +1092,7 @@ export default function DashboardPage() {
           <p className="text-xs text-ink-soft leading-relaxed">
             بروفايلك محفوظ وجاهز — ابنِ خطتك في أي وقت يناسبك.
           </p>
-          <Link href="/assessment" className="btn btn-marker btn-block text-sm">
+          <Link href="/onboarding?step=assess" className="btn btn-marker btn-block text-sm">
             ابنِ خطتك دلوقتي
           </Link>
         </div>
@@ -1530,7 +1530,7 @@ export default function DashboardPage() {
         <MagicWelcome />
 
 
-      <div className="max-w-6xl mx-auto space-y-10">
+      <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
           <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة">
               <div className="motion-safe:group-open:animate-[mw-spin-in_700ms_cubic-bezier(0.22,1,0.36,1)]">
               <MagicWheelDashboard
@@ -1662,14 +1662,14 @@ export default function DashboardPage() {
                 <span aria-hidden>ًںژ¯</span>
                 <span className="font-semibold">اعمل تشخيص سريع</span>
               </span>
-              <span className="text-sm text-[var(--muted-foreground)]">
+              <span className="min-w-0 truncate text-sm text-[var(--muted-foreground)]">
                 ١ظ  أسئلة آ· خطتك تتظبط على أساس النتيجة
               </span>
             </Link>
           )}
         </div>
 
-        <div className="space-y-10 dashboard-entrance" style={{ animationDelay: "40ms" }}>
+        <div className="space-y-6 sm:space-y-10 dashboard-entrance" style={{ animationDelay: "40ms" }}>
           <DashboardSection id="missions" title="مهام اليوم" defaultOpen>
             <TodayMissionsCard streak={streak} />
             <MagicLeague />
@@ -1815,7 +1815,7 @@ export default function DashboardPage() {
             >
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--info)]/15 text-[var(--info)] text-xl">ًں•Œ</span>
               <div className="min-w-0">
-                <h3 className="font-bold text-white leading-snug">عباداتي — Worship Center</h3>
+                <h3 className="font-bold text-[var(--white)] leading-snug">عباداتي — Worship Center</h3>
                 <p className="text-sm text-[var(--interactive-ink)]">مواقيت الصلاة آ· الأذكار آ· القرآن آ· التسبيح</p>
               </div>
               <ArrowLeft size={18} className="mr-auto text-[var(--text-muted)] shrink-0" aria-hidden />

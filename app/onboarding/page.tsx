@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
+import AssessmentFlow from "@/components/assessment/AssessmentFlow";
 import {
   ROLE_HOMES,
   personaToRole,
@@ -15,7 +16,7 @@ import {
 } from "@/lib/auth-roles";
 
 type Role = "student" | "graduate" | "freelancer";
-type StepKey = "role" | "stage" | "grade" | "track" | "done";
+type StepKey = "role" | "stage" | "grade" | "track" | "assess";
 
 /* Canonical taxonomy records read from DB — not hardcoded names */
 interface StageRow { id: string; name: string; code: string; order_index: number };
@@ -58,6 +59,13 @@ export default function OnboardingPage() {
   const [semesterId, setSemesterId] = useState<string | null>(null);
   const [uniData, setUniData] = useState<{ universities: any[]; faculties: any[]; departments: any[]; levels: any[]; semesters: any[] }>({ universities: [], faculties: [], departments: [], levels: [], semesters: [] });
   const [uniLoading, setUniLoading] = useState(false);
+  /* إدخال حر: لو الجامعة/الكلية/التخصص مش موجودين في الـtaxonomy — المستخدم يكتبهم بنفسه */
+  const [customUniversity, setCustomUniversity] = useState("");
+  const [customFaculty, setCustomFaculty] = useState("");
+  const [customDepartment, setCustomDepartment] = useState("");
+  const [showCustomUniversity, setShowCustomUniversity] = useState(false);
+  const [showCustomFaculty, setShowCustomFaculty] = useState(false);
+  const [showCustomDepartment, setShowCustomDepartment] = useState(false);
 
   /* ---- Read pending student type from PersonaPicker ---- */
   useEffect(() => {
@@ -134,7 +142,17 @@ export default function OnboardingPage() {
           .eq("id", user.id)
           .maybeSingle();
 
+        /* Deep link ?step=assess — إعادة تحديد المستوى من الداشبورد: نفس الصفحة الموحدة، الكويز على طول */
+        const deepAssess = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "assess";
+
         if (!cancelled && profile?.onboarded_at) {
+          if (deepAssess) {
+            const doneRole = personaToRole(profile.persona);
+            if (doneRole) setRole(doneRole);
+            setStep("assess");
+            setChecking(false);
+            return;
+          }
           const doneRole = personaToRole(profile.persona);
           router.replace(doneRole ? roleHome(doneRole) : "/dashboard");
           return;
@@ -146,21 +164,28 @@ export default function OnboardingPage() {
             /* If previous onboarding partial (e.g., role saved but stage not), resume from stage for students */
             const stageSet = !!profile?.education_stage_id;
             const gradeSet = !!profile?.education_grade_id;
-            if (existing === "student" && profile?.university_id) {
+            if (deepAssess) {
+              /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول */
+              setStep("assess");
+            } else if (existing === "student" && profile?.university_id) {
               /* جامعي متوقف في نص التدفّق — الجامعة محفوظة، مكانه بيانات الجامعة مش الصف */
               setStudentType("university");
               setUniversityId(profile.university_id);
               setStep("stage");
             } else if (existing === "student" && stageSet && !gradeSet) {
+              setStudentType("school");
               setStageId(profile.education_stage_id || null);
               setStep("grade");
             } else if (existing === "student" && stageSet && gradeSet) {
+              setStudentType("school");
               setStageId(profile.education_stage_id || null);
               setGradeId(profile.education_grade_id || null);
               setStep("track");
             } else {
-              setStep(existing === "student" ? "stage" : "done");
+              setStep(existing === "student" ? "stage" : "assess");
             }
+          } else if (deepAssess) {
+            setStep("assess");
           }
         }
       }
@@ -247,6 +272,10 @@ export default function OnboardingPage() {
     departmentId?: string | null;
     academicLevelId?: string | null;
     semesterId?: string | null;
+    /** إدخال حر — لما الجامعة/الكلية/التخصص مش موجودين في الـtaxonomy */
+    customUniversity?: string | null;
+    customFaculty?: string | null;
+    customDepartment?: string | null;
     onboardedAtIso: string;
     /** تخطي: حفظ persona + onboarded_at بس — بدون تحقق من التصنيفات وبدون بيانات دراسية. */
     minimal?: boolean;
@@ -332,14 +361,20 @@ export default function OnboardingPage() {
       fields.department_id = null;
       fields.academic_level_id = null;
       fields.semester_id = null;
+      fields.custom_university = null;
+      fields.custom_faculty = null;
+      fields.custom_department = null;
     }
-    // University student: university taxonomy (new in 2.6B)
+    // University student: university taxonomy (new in 2.6B) + free-text fallbacks (157)
     if (data.persona === "student" && data.studentType === 'university') {
       fields.university_id = data.universityId ?? null;
       fields.faculty_id = data.facultyId ?? null;
       fields.department_id = data.departmentId ?? null;
       fields.academic_level_id = data.academicLevelId ?? null;
       fields.semester_id = data.semesterId ?? null;
+      fields.custom_university = data.customUniversity?.trim() || null;
+      fields.custom_faculty = data.customFaculty?.trim() || null;
+      fields.custom_department = data.customDepartment?.trim() || null;
       // Keep old fields null for university students to avoid cross-contamination
       fields.education_stage_id = null;
       fields.education_grade_id = null;
@@ -355,6 +390,9 @@ export default function OnboardingPage() {
       fields.department_id = null;
       fields.academic_level_id = null;
       fields.semester_id = null;
+      fields.custom_university = null;
+      fields.custom_faculty = null;
+      fields.custom_department = null;
     }
 
     const { error: upErr } = await supabase
@@ -377,8 +415,8 @@ export default function OnboardingPage() {
     const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
     if (role === "student" && studentTypeParam !== 'university' && !stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
     if (role === "student" && studentTypeParam !== 'university' && stageId && !gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam === 'university' && !universityId) { setError(locale === "ar" ? "اختر الجامعة." : "Select university."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam === 'university' && !(facultyId && departmentId && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة." : "Complete university details."); setSaving(false); return; }
+    if (role === "student" && studentTypeParam === 'university' && !(universityId || customUniversity.trim())) { setError(locale === "ar" ? "اختر الجامعة أو اكتب اسمها." : "Select a university or type its name."); setSaving(false); return; }
+    if (role === "student" && studentTypeParam === 'university' && !((facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
     const iso = new Date().toISOString();
     const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
     /* بيانات الجامعة من الحالة مباشرة — التخزين fallback للتوافق مع PersonaPicker */
@@ -399,13 +437,16 @@ export default function OnboardingPage() {
       departmentId: studentTypeParam === 'university' ? departmentIdFinal : null,
       academicLevelId: studentTypeParam === 'university' ? academicLevelIdFinal : null,
       semesterId: studentTypeParam === 'university' ? semesterIdFinal : null,
+      customUniversity: studentTypeParam === 'university' ? customUniversity : null,
+      customFaculty: studentTypeParam === 'university' ? customFaculty : null,
+      customDepartment: studentTypeParam === 'university' ? customDepartment : null,
       onboardedAtIso: iso,
     });
     if (!ok) {
       setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
       setSaving(false); return;
     }
-    setStep("done");
+    setStep("assess");
   }
 
   /**
@@ -445,14 +486,14 @@ export default function OnboardingPage() {
     if (step === "stage") { setStep("role"); setStageId(null); }
     else if (step === "grade") { setStep("stage"); setGradeId(null); }
     else if (step === "track") { setStep("grade"); setTrackId(null); }
-    else if (step === "done") { setStep(role === "student" ? (studentType === 'university' ? "stage" : (stages.find(s => s.id === stageId)?.code === "BACCALAUREATE" ? "track" : "grade")) : "role"); }
+    else if (step === "assess") { setStep(role === "student" ? "stage" : "role"); }
   }
 
   /* ---- Progress indicator: ٣ خطوات معنونة — تعليمات واضحة للطالب وهو بيسجل ---- */
   const progressSteps: { key: string; labelAr: string; labelEn: string; covers: StepKey[] }[] = [
     { key: "who", labelAr: "إنت إيه؟", labelEn: "Who you are", covers: ["role"] },
     { key: "academic", labelAr: "بياناتك الدراسية", labelEn: "Academic info", covers: ["stage", "grade", "track"] },
-    { key: "assess", labelAr: "تحديد مستواك", labelEn: "Assessment", covers: ["done"] },
+    { key: "assess", labelAr: "تحديد مستواك", labelEn: "Assessment", covers: ["assess"] },
   ];
   const visibleProgress = progressSteps.filter((s) => {
     if (role !== "student" && s.key === "academic") return false;
@@ -468,51 +509,39 @@ export default function OnboardingPage() {
     );
   }
 
-  if (step === "done") {
+  /* الخطوة ٣ — تحديد المستوى: الأسسمنت مدموج هنا (نفس الصفحة — مفيش صفحة assessment منفصلة) */
+  if (step === "assess") {
     return (
       <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
         <aside className="auth-aside ruled"><BrandLock /></aside>
         <div className="auth-main">
-          <div className="auth-form stack" style={{ gap: "18px", textAlign: "center" }}>
-            {/* الدمج: done مش نهاية — دي الخطوة ٣ من ٣ (الأسسمنت) */}
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <p className="small muted" style={{ margin: 0 }}>
               {locale === "ar" ? "الخطوة ٣ من ٣ — تحديد مستواك" : "Step 3 of 3 — Assessment"}
             </p>
-            <h1 className="h3">🎉 {locale === "ar" ? "حسابك جاهز!" : "Your account is ready!"}</h1>
-            <p className="lede">{t.onboard_done_lede}</p>
-            <button
-              type="button"
-              className="btn btn-marker btn-block"
-              disabled={saving}
-              onClick={() => {
-                const next = currentNext();
-                router.replace(`/assessment?from=onboarding${next ? `&next=${encodeURIComponent(next)}` : ""}`);
-              }}
-            >
-              {locale === "ar" ? "ابدأ تحديد مستواك (دقيقة واحدة) ⚡" : "Start assessment (1 minute) ⚡"}
-            </button>
             <button
               type="button"
               className="small muted"
-              style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
-              disabled={saving}
+              style={{ background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
               onClick={() => {
                 const next = currentNext();
                 router.push(next || roleHome(role));
                 router.refresh();
               }}
             >
-              {locale === "ar" ? "مش دلوقتي — ادخل الداشبورد على طول" : "Not now — go to dashboard"}
+              {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
             </button>
           </div>
+          <AssessmentFlow embedded />
         </div>
       </div>
     );
   }
 
+
   const isStudent = role === "student";
   const baccStageCode = stages.find((s) => s.id === stageId)?.code;
-  const showTrack = isStudent && !!stageId && baccStageCode === "BACCALAUREATE" && ((step as string) === "track" || (step as string) === "done");
+  const showTrack = isStudent && !!stageId && baccStageCode === "BACCALAUREATE" && (step as string) === "track";
 
   return (
     <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
@@ -585,22 +614,29 @@ export default function OnboardingPage() {
                 {locale === "ar" ? "👋 خلينا نجهز Magiclly ليك" : "👋 Let’s set up Magiclly for you"}
               </h2>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar" ? "إنت إيه؟ اختر الدور المناسب." : "What are you? Choose your role."}
+                {locale === "ar" ? "إنت إيه؟ اختر اللي يناسبك." : "What are you? Choose what fits you."}
               </p>
               <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "الدور" : "Role"}>
                 {[
-                  { id: "student" as Role, emoji: "🎓", label: locale === "ar" ? "طالب" : "Student", desc: locale === "ar" ? "مرحلة دراسية + صف" : "Education stage + grade" },
-                  { id: "graduate" as Role, emoji: "🎓", label: locale === "ar" ? "خريج" : "Graduate", desc: locale === "ar" ? "المرحلة التالية مباشرة" : "Next step directly" },
+                  { id: "school", emoji: "🏫", label: locale === "ar" ? "طالب مدرسة" : "School student", desc: locale === "ar" ? "مرحلة + صف" : "Stage + grade" },
+                  { id: "university", emoji: "🎓", label: locale === "ar" ? "طالب جامعة" : "University student", desc: locale === "ar" ? "جامعة + كلية + تخصص" : "University + faculty + major" },
+                  { id: "graduate" as Role, emoji: "🎓", label: locale === "ar" ? "خريج" : "Graduate", desc: locale === "ar" ? "تحديد مستوى على طول" : "Straight to assessment" },
                   { id: "freelancer" as Role, emoji: "💻", label: "Freelancer", desc: locale === "ar" ? "بدون مرحلة دراسية" : "No education stage" },
                 ].map((opt) => {
-                  const selected = role === opt.id;
+                  const optRole: Role = (opt.id === "school" || opt.id === "university") ? "student" : (opt.id as Role);
+                  const selected = role === optRole && (optRole !== "student" || studentType === opt.id);
                   return (
                     <button
                       key={opt.id}
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      onClick={() => setRole(opt.id)}
+                      onClick={() => {
+                        setRole(optRole);
+                        if (opt.id === "school") setStudentType("school");
+                        else if (opt.id === "university") setStudentType("university");
+                        else setStudentType(null);
+                      }}
                       className="row"
                       style={{
                         gap: "12px", padding: "14px 16px",
@@ -625,33 +661,17 @@ export default function OnboardingPage() {
                 })}
               </div>
 
-              <button type="button" className="btn btn-marker btn-block" onClick={() => setStep(isStudent ? "stage" : "done")}>
-                {locale === "ar" ? "استمر" : "Continue"}
+              <button
+                type="button"
+                className="btn btn-marker btn-block"
+                onClick={() => {
+                  if (role === "student") { setStep("stage"); }
+                  else { void finish(); }
+                }}
+                disabled={saving}
+              >
+                {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
               </button>
-              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
-                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
-              </button>
-            </>
-          )}
-
-          {/* STEP 2A — نوع الدراسة (مدرسة ولا جامعة؟) — جوّه الأونبوردنج نفسه عشان مش بيتحدد من PersonaPicker بس */}
-          {step === "stage" && isStudent && !studentType && (
-            <>
-              <h2 className="h3" style={{ margin: 0 }}>
-                {locale === "ar" ? "بتدرس إيه؟" : "What do you study?"}
-              </h2>
-              <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar" ? "اختار نوع دراستك عشان نظهر لك البيانات المناسبة." : "Pick your study type so we show the right details."}
-              </p>
-              <div className="row" style={{ gap: "10px", flexWrap: "wrap" }} role="radiogroup" aria-label={locale === "ar" ? "نوع الدراسة" : "Study type"}>
-                <button type="button" className="chip" aria-pressed={false} onClick={() => setStudentType("school")} style={{ padding: "12px 22px", borderRadius: "999px", border: "1.5px solid var(--rule-strong)", background: "var(--paper)", color: "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
-                  🏫 {locale === "ar" ? "مدرسة" : "School"}
-                </button>
-                <button type="button" className="chip" aria-pressed={false} onClick={() => setStudentType("university")} style={{ padding: "12px 22px", borderRadius: "999px", border: "1.5px solid var(--rule-strong)", background: "var(--paper)", color: "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
-                  🎓 {locale === "ar" ? "جامعة" : "University"}
-                </button>
-              </div>
-              <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
                 {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
               </button>
@@ -659,7 +679,7 @@ export default function OnboardingPage() {
           )}
 
           {/* STEP 2 — STAGE (school student only — الجامعي له شاشة بيانات الجامعة لوحده) */}
-          {step === "stage" && isStudent && studentType === 'school' && (
+          {step === "stage" && isStudent && studentType !== 'university' && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
                 {locale === "ar" ? "إيه مرحلتك الدراسية؟" : "What is your education stage?"}
@@ -712,37 +732,76 @@ export default function OnboardingPage() {
                 {locale === "ar" ? "من قاعدة البيانات — لا تعتمد على أسماء ثابتة." : "From the database — verified taxonomy."}
               </p>
               <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "الجامعة" : "University"}>
-                {/* University */}
+                {/* University — قايمة من الداتابيز + إدخال حر لو مش موجودة */}
                 <div>
                   <b className="small">{locale === "ar" ? "الجامعة" : "University"}</b>
                   <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
                     {uniData.universities.map((u: any) => (
-                      <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id} onClick={() => setUniversityId(u.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id ? "var(--ink)" : "var(--paper)", color: universityId === u.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
+                      <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id && !customUniversity.trim()} onClick={() => { setUniversityId(u.id); setCustomUniversity(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--paper)", color: universityId === u.id && !customUniversity.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
                     ))}
                   </div>
+                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomUniversity((v) => !v)}>
+                    {locale === "ar" ? "جامعتك مش موجودة؟ اكتبها بنفسك ✍️" : "University not listed? Type it ✍️"}
+                  </button>
+                  {showCustomUniversity && (
+                    <input
+                      className="field"
+                      style={{ marginTop: "8px" }}
+                      value={customUniversity}
+                      onChange={(e) => setCustomUniversity(e.target.value)}
+                      placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
+                      maxLength={120}
+                    />
+                  )}
                 </div>
-                {/* Faculty */}
-                {universityId && (
-                  <div>
-                    <b className="small">{locale === "ar" ? "الكلية" : "Faculty"}</b>
+                {/* Faculty — قايمة + إدخال حر (شغال حتى مع جامعة مكتوبة حرًا) */}
+                <div>
+                  <b className="small">{locale === "ar" ? "الكلية" : "Faculty"}</b>
+                  {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
                       {uniData.faculties.filter((f: any) => f.university_id === universityId).map((f: any) => (
-                        <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id} onClick={() => setFacultyId(f.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${facultyId === f.id ? "var(--ink)" : "var(--rule-strong)"}`, background: facultyId === f.id ? "var(--ink)" : "var(--paper)", color: facultyId === f.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{f.name}</button>
+                        <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id && !customFaculty.trim()} onClick={() => { setFacultyId(f.id); setCustomFaculty(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--paper)", color: facultyId === f.id && !customFaculty.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{f.name}</button>
                       ))}
                     </div>
-                  </div>
-                )}
-                {/* Department */}
-                {facultyId && (
-                  <div>
-                    <b className="small">{locale === "ar" ? "القسم" : "Department"}</b>
+                  )}
+                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomFaculty((v) => !v)}>
+                    {locale === "ar" ? "كليتك مش موجودة؟ اكتبها بنفسك ✍️" : "Faculty not listed? Type it ✍️"}
+                  </button>
+                  {showCustomFaculty && (
+                    <input
+                      className="field"
+                      style={{ marginTop: "8px" }}
+                      value={customFaculty}
+                      onChange={(e) => setCustomFaculty(e.target.value)}
+                      placeholder={locale === "ar" ? "اكتب اسم كليتك" : "Type your faculty name"}
+                      maxLength={120}
+                    />
+                  )}
+                </div>
+                {/* Department / التخصص — قايمة + إدخال حر */}
+                <div>
+                  <b className="small">{locale === "ar" ? "القسم / التخصص" : "Department / Major"}</b>
+                  {facultyId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
                       {uniData.departments.filter((d: any) => d.faculty_id === facultyId).map((d: any) => (
-                        <button key={d.id} type="button" className="chip" aria-pressed={departmentId === d.id} onClick={() => setDepartmentId(d.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${departmentId === d.id ? "var(--ink)" : "var(--rule-strong)"}`, background: departmentId === d.id ? "var(--ink)" : "var(--paper)", color: departmentId === d.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{d.name}</button>
+                        <button key={d.id} type="button" className="chip" aria-pressed={departmentId === d.id && !customDepartment.trim()} onClick={() => { setDepartmentId(d.id); setCustomDepartment(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--paper)", color: departmentId === d.id && !customDepartment.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{d.name}</button>
                       ))}
                     </div>
-                  </div>
-                )}
+                  )}
+                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomDepartment((v) => !v)}>
+                    {locale === "ar" ? "تخصصك مش موجود؟ اكتبه بنفسك ✍️" : "Major not listed? Type it ✍️"}
+                  </button>
+                  {showCustomDepartment && (
+                    <input
+                      className="field"
+                      style={{ marginTop: "8px" }}
+                      value={customDepartment}
+                      onChange={(e) => setCustomDepartment(e.target.value)}
+                      placeholder={locale === "ar" ? "اكتب اسم تخصصك" : "Type your major"}
+                      maxLength={120}
+                    />
+                  )}
+                </div>
                 {/* Level */}
                 {departmentId && (
                   <div>
@@ -767,8 +826,8 @@ export default function OnboardingPage() {
                 )}
               </div>
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => { if (universityId && facultyId && departmentId && academicLevelId && semesterId) { setStep("done"); } else { setError(locale === "ar" ? "أكمل بيانات الجامعة." : "Complete university details."); } }} disabled={saving || !(universityId && facultyId && departmentId && academicLevelId && semesterId)}>
-                  {locale === "ar" ? "استمر" : "Continue"}
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving || !((universityId || customUniversity.trim()) && (facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)}>
+                  {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
@@ -809,9 +868,9 @@ export default function OnboardingPage() {
                 <button type="button" className="btn btn-marker btn-block" onClick={() => {
                   if (!gradeId) { setError(locale === "ar" ? "اختر صف." : "Select grade."); return; }
                   const stageCode = stages.find((s) => s.id === stageId)?.code;
-                  setStep(stageCode === "BACCALAUREATE" ? "track" : "done");
+                  if (stageCode === "BACCALAUREATE") { setStep("track"); } else { void finish(); }
                 }} disabled={saving || !gradeId}>
-                  {locale === "ar" ? "استمر" : "Continue"}
+                  {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
@@ -852,8 +911,8 @@ export default function OnboardingPage() {
                 </div>
               )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => setStep("done")} disabled={saving}>
-                  {locale === "ar" ? "ابدأ Magiclly" : "Start Magiclly"}
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving}>
+                  {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
@@ -867,7 +926,7 @@ export default function OnboardingPage() {
           {step === "grade" && !isStudent && (
             <>
               <h2 className="h3">{locale === "ar" ? "الخريج / Freelancer — لا تحتاج اختيار مرحلة." : "Graduate / Freelancer — no stage needed."}</h2>
-              <button type="button" className="btn btn-marker btn-block" onClick={() => setStep("done")}>{locale === "ar" ? "ابدأ Magiclly" : "Start Magiclly"}</button>
+              <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving}>{saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}</button>
               <button type="button" className="btn btn-secondary" onClick={goBack}>← {locale === "ar" ? "رجوع" : "Back"}</button>
             </>
           )}

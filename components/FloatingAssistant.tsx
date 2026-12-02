@@ -114,7 +114,7 @@ function useQuickStats(enabled: boolean): QuickStats | null {
 const pageHint = (pathname: string): string => {
   if (pathname.startsWith("/lesson/")) return "في نقطة مش واضحة في الدرس؟";
   if (pathname.startsWith("/dashboard")) return "عشان نراجع خطتك النهارده؟";
-  if (pathname.startsWith("/assessment")) return "محتاج مساعدة في بناء الخطة؟";
+  if (pathname.startsWith("/assessment") || (pathname.startsWith("/onboarding") && new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("step") === "assess")) return "محتاج مساعدة في بناء الخطة؟";
   if (pathname.startsWith("/exams")) return "محتاج مساعدة في الامتحانات؟";
   if (pathname.startsWith("/notes")) return "مساعدة في نوتاتك؟";
   if (pathname.startsWith("/missions")) return "نرتب مهامك النهارده؟";
@@ -506,7 +506,7 @@ export function FloatingAssistant() {
         >
           {/* الهيدر — شخصية Magic (طباعها اختيار الطالب) */}
           <div
-            className="flex items-center gap-2 px-3 py-2.5 text-white"
+            className="flex items-center gap-2 px-3 py-2.5 text-[var(--on-accent)]"
             style={{
               background: `linear-gradient(90deg, ${MAGIC_STYLES[personaStyle].colors[0]}, ${MAGIC_STYLES[personaStyle].colors[1]})`,
             }}
