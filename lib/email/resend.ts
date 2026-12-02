@@ -21,6 +21,8 @@ export async function sendResendEmail(input: {
   html: string;
   text: string;
   from?: string | null;
+  /** رؤوس إضافية — أهمها List-Unsubscribe (شرط Gmail للمُرسلين بالجملة ضد الـSpam). */
+  headers?: Record<string, string>;
 }): Promise<ResendSendResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const envFrom =
@@ -49,6 +51,7 @@ export async function sendResendEmail(input: {
         subject: input.subject,
         html: input.html,
         text: input.text,
+        ...(input.headers && Object.keys(input.headers).length > 0 ? { headers: input.headers } : {}),
       }),
     });
 

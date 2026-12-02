@@ -124,6 +124,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         html: email.html,
         text: email.text,
         from: fromSender,
+        // Gmail (منذ 2024) يشترط List-Unsubscribe على البريد الجماعي — غيابه
+        // عامل Spam مباشر. mailto لغاية ما نبنى صفحة إلغاء اشتراك.
+        headers: {
+          "List-Unsubscribe": `<mailto:${process.env.OWNER_EMAIL?.trim() || "no-reply@magiclly.com"}?subject=unsubscribe>`,
+        },
       });
 
       if (result.ok) {
