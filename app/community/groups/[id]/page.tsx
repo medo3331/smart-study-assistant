@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Lock, Globe, Users, ImagePlus, Check, X, UserPlus, Crown, Shield } from "lucide-react";
 import PostCard from "@/components/community/PostCard";
 import type { CommunityPostRow } from "@/lib/community/types";
@@ -58,6 +59,7 @@ const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-s
 
 export default function GroupPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
   const [group, setGroup] = useState<GroupDetails | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -85,7 +87,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
   const loadDetails = useCallback(async () => {
     const res = await fetch(`/api/community/groups/${id}`).catch(() => null);
     if (res?.status === 401) {
-      window.location.href = "/login?next=/community/groups/" + id;
+      router.push("/login?next=/community/groups/" + id);
       return;
     }
     const data = res?.ok ? await res.json().catch(() => null) : null;
@@ -96,7 +98,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
     }
     setGroup(data.group as GroupDetails);
     setLoading(false);
-  }, [id]);
+  }, [id, router]);
 
   const loadMembers = useCallback(async () => {
     setMembersLoading(true);

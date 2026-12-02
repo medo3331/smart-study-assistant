@@ -171,10 +171,14 @@ async function loadFfmpeg(onProgress?: (ratio: number) => void) {
   if (ffmpegSingleton) return ffmpegSingleton;
 
   onProgress?.(0.02);
-  const { FFmpeg } = await import("@ffmpeg/ffmpeg");
+  // ⚠️ **نسخة vendored من @ffmpeg/ffmpeg@0.12.15** (lib/media/vendor/ffmpeg/) —
+  // مش من node_modules. السبب: Turbopack (next 16.4+) بيفشل على
+  // `new URL(<dynamic>, import.meta.url)` بتاع الـ worker في النسخة الأصلية.
+  // النسخة المرقّعة بتستخدم مسار worker ثابت بيتحل وقت البناء.
+  const { FFmpeg } = await import("./vendor/ffmpeg/index.js");
 
   const ffmpeg = new FFmpeg();
-  ffmpeg.on("progress", ({ progress }) => {
+  ffmpeg.on("progress", ({ progress }: { progress: number }) => {
     onProgress?.(Math.min(1, Math.max(0, progress)));
   });
 

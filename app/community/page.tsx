@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame } from "lucide-react";
 import type { SocialProfileSummary, CommunityPostRow } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
@@ -79,6 +80,7 @@ const TABS: { id: Tab; label: string; icon: typeof Search }[] = [
 ];
 
 export default function CommunityHubPage() {
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("feed");
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -327,7 +329,7 @@ export default function CommunityHubPage() {
         setActionError(data?.error || "تعذّر بدء المحادثة.");
         return;
       }
-      window.location.assign("/inbox");
+      router.push("/inbox");
     } catch {
       setActionError("مشكلة شبكة — حاول تاني.");
     }

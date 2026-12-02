@@ -16,7 +16,8 @@ const h = vi.hoisted(() => ({
   outputLadder: null as number[] | null,
 }));
 
-vi.mock("@ffmpeg/ffmpeg", () => ({
+// نسخة vendored: المسار الجديد بعد إزالة الاستيراد الديناميكي المتوافق مع Turbopack
+vi.mock("../vendor/ffmpeg/index.js", () => ({
   FFmpeg: class {
     on() {}
     async load() {
