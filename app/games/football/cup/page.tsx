@@ -59,6 +59,7 @@ export default function CupPage() {
     }
   }, [supabase]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadList is shared with join/play refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadList(); }, [loadList]);
 
   const join = async (cupId: string | null) => {

@@ -68,6 +68,7 @@ export default function TrainingPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with program-start refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const activeProgram: FootballProgram = program?.program ?? "balanced";

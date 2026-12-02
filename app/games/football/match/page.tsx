@@ -63,6 +63,7 @@ export default function MatchPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with play-match refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const setTactic = async (key: TacticKey, value: string) => {

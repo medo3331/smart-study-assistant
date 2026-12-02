@@ -352,6 +352,83 @@
   filter: blur(1px);
 }
 
+/* الحكم (المزيع) — دائرة فيروزي فاتح فاقع بشرايط، بعيد عن ألوان الفريقين،
+   بيتحرك توازي مجرى اللعب على مسافة */
+.fb-ref {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: repeating-linear-gradient(90deg, #b8e6de 0 3px, #93d4c8 3px 6px);
+  border: 1.5px solid rgba(23, 94, 84, 0.55);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+  transition: left 0.9s ease-in-out, top 0.9s ease-in-out;
+  z-index: 6;
+  will-change: left, top;
+}
+/* صافرة صغيرة بيده */
+.fb-ref::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+}
+.fb-ref[data-busy="true"] {
+  box-shadow: 0 0 0 3px rgba(147, 212, 200, 0.5), 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+/* لافتة الكارت اللي بيرفعها الحكم لما يقرب من اللاعب */
+@keyframes fb-card-pop {
+  0% { opacity: 0; transform: translate(-50%, -100%) scale(0.4) rotate(-14deg); }
+  22% { opacity: 1; transform: translate(-50%, -100%) scale(1.15) rotate(6deg); }
+  34% { transform: translate(-50%, -100%) scale(1) rotate(0deg); }
+  100% { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+}
+.fb-ref-card {
+  position: absolute;
+  width: 11px;
+  height: 15px;
+  border-radius: 2.5px;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -100%);
+  z-index: 7;
+  pointer-events: none;
+  animation: fb-card-pop 2.4s ease-out forwards;
+}
+.fb-ref-card[data-kind="yellow"] { background: #facc15; }
+.fb-ref-card[data-kind="red"] { background: #ef4444; }
+
+/* بانر استراحة الشوط الأول + ملخص الشوط */
+.fb-ht-banner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0.9rem 2rem;
+  border-radius: 18px;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid rgba(147, 212, 200, 0.65);
+  box-shadow: 0 0 40px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  z-index: 30;
+  animation: fb-ft-in 0.5s ease-out forwards;
+  max-width: 86%;
+}
+.fb-ht-title { font-size: 1.1rem; font-weight: 900; color: #a7e0d4; white-space: nowrap; }
+.fb-ht-score { font-size: 1.7rem; font-weight: 900; color: #fff; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+.fb-ht-sub { font-size: 0.72rem; font-weight: 700; color: var(--fb-muted); text-align: center; }
+
 /* لافتة الهدف باسم المسجّل */
 @keyframes fb-goal-banner-in {
   0% { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }

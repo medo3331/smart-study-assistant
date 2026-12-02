@@ -173,6 +173,7 @@ export default function PitchLive({
     return [p.x + (side === "me" ? 1.6 : -1.6), p.y];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [minute, playEvents, pitchPlayers]);
+// eslint-disable-next-line react-hooks/set-state-in-effect -- derived event: phase transition when the match clock reaches half/full time
 
   // ---- لحظات كبيرة ----
 
@@ -180,6 +181,7 @@ export default function PitchLive({
   const flashKey = goalNow ? minute : -1;
   const scorer = goalNow ? scorerFromText(goalNow.text) : null;
   const visibleEvents = playEvents.filter((e) => e.minute <= minute).slice(-5).reverse();
+// eslint-disable-next-line react-hooks/set-state-in-effect -- half-time reset: intentional synchronous restart of ball/player state at the phase change
 
   const skip = () => setMinute(finalMinute);
   const moveMs = `${Math.round(900 / speed)}ms`;

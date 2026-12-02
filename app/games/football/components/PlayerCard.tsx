@@ -1,6 +1,6 @@
 "use client";
 
-import { ATTR_META, RARITY_META, type FootballPlayerRow, type FootballMarketRow, type Rarity } from "@/lib/games/football";
+import { ATTR_META, RARITY_META, type FootballPlayerRow, type Rarity } from "@/lib/games/football";
 import PlayerAvatar from "./PlayerAvatar";
 
 /**

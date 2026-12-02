@@ -49,6 +49,7 @@ export default function SquadPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with save-lineup refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   // عند تغيير التشكيل: حافظ على اللاعبين اللي مراكزهم متوافقة مع الـ slots الجديدة
