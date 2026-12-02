@@ -56,7 +56,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!announcement) return NextResponse.json({ success: false, error: "Announcement not found." }, { status: 404 });
 
     // claim recipients
-    let statusFilter = retryFailed ? ["failed"] : ["queued"];
+    const statusFilter = retryFailed ? ["failed"] : ["queued"];
     const { data: toSend, error: rErr } = await service
       .from("announcement_email_recipients")
       .select("*")
@@ -79,7 +79,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }).eq("id", id).eq("status", campaign.status).select("id").maybeSingle();
     if (claimError || !claimed) return NextResponse.json({ success: false, error: "Campaign is already being processed." }, { status: 409 });
 
-    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://magicly.app").replace(/\/$/, "");
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://magiclly.com").replace(/\/$/, "");
     const email = buildAnnouncementEmail({
       title: announcement.title,
       body: announcement.body,
