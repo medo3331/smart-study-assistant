@@ -119,35 +119,6 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
     }
   }, [chatMessages, activeAiLesson, configId]);
 
-  if (!activeAiLesson) return null;
-
-  const getChatHistoryDays = (): { day: number; topic: string; lastMessage: string; lastTimestamp: number }[] => {
-    if (typeof window === "undefined" || !configId) return [];
-    const result: { day: number; topic: string; lastMessage: string; lastTimestamp: number }[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !key.startsWith(`chat_${configId}_`)) continue;
-      const dayNum = parseInt(key.replace(`chat_${configId}_`, ""), 10);
-      if (isNaN(dayNum)) continue;
-      try {
-        const saved = JSON.parse(localStorage.getItem(key) || "[]");
-        if (Array.isArray(saved) && saved.length > 0) {
-          const last = saved[saved.length - 1];
-          const dayInfo = days.find((d) => d.day === dayNum);
-          result.push({
-            day: dayNum,
-            topic: dayInfo?.topic || `اليوم ${dayNum}`,
-            lastMessage: last.text,
-            lastTimestamp: last.timestamp || 0,
-          });
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    return result.sort((a, b) => b.lastTimestamp - a.lastTimestamp);
-  };
-
   useEffect(() => {
     let cancelled = false;
     const loadLectures = async () => {
@@ -188,6 +159,35 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
       cancelled = true;
     };
   }, []);
+
+  if (!activeAiLesson) return null;
+
+  const getChatHistoryDays = (): { day: number; topic: string; lastMessage: string; lastTimestamp: number }[] => {
+    if (typeof window === "undefined" || !configId) return [];
+    const result: { day: number; topic: string; lastMessage: string; lastTimestamp: number }[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(`chat_${configId}_`)) continue;
+      const dayNum = parseInt(key.replace(`chat_${configId}_`, ""), 10);
+      if (isNaN(dayNum)) continue;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || "[]");
+        if (Array.isArray(saved) && saved.length > 0) {
+          const last = saved[saved.length - 1];
+          const dayInfo = days.find((d) => d.day === dayNum);
+          result.push({
+            day: dayNum,
+            topic: dayInfo?.topic || `اليوم ${dayNum}`,
+            lastMessage: last.text,
+            lastTimestamp: last.timestamp || 0,
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    return result.sort((a, b) => b.lastTimestamp - a.lastTimestamp);
+  };
 
   const handleClearChat = () => {
     if (!activeAiLesson || !configId) return;

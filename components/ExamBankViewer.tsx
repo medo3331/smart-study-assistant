@@ -129,7 +129,7 @@ export default function ExamBankViewer({ examId }: { examId?: string }) {
             {q.options.map((opt, i) => (
               <button
                 key={i}
-                className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] hover:text-white text-right"
+                className="p-3 rounded-lg border border-[var(--border)] hover:bg-[var(--accent)] hover:text-[var(--on-accent)] text-right"
                 aria-label={`Option ${OPTION_LETTERS[i] ?? i + 1}`}
               >
                 {OPTION_LETTERS[i] ?? i + 1}. {opt}
@@ -152,7 +152,7 @@ export default function ExamBankViewer({ examId }: { examId?: string }) {
       <div className="text-center pt-4">
         <button
           type="button"
-          className="px-8 py-3 rounded-lg bg-[var(--accent)] text-white font-bold"
+          className="px-8 py-3 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] font-bold"
           title="التسليم بيتم على السيرفر"
         >
           تسليم الإجابات

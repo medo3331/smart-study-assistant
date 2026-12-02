@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/api-guard";
+import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
 
@@ -13,8 +13,13 @@ export async function POST(req: Request) {
     const { user, response: authError } = await requireUser("message");
     if (authError) return authError;
 
+    // الراوت مش بياخد كريدت من الطالب — فحد الاستخدام هو الحماية الوحيدة
+    // من استنزاف فاتورة المزوّد (10 طلبات/دقيقة لكل مستخدم).
+    const limited = await checkRateLimit(`magic-assist:${user.id}`, 10, 60_000, "message");
+    if (limited) return limited;
+
     const body = await req.json();
-    const userMessage = body?.text || body?.content || "";
+    const userMessage = clampText(body?.text ?? body?.content ?? "", 2000);
 
     // === تحقق من أن المستخدم سأل سؤالاً دراسياً (ليه ناعتذر) ===
     const studyKeywords = ["فيزياء", "رياضيات", "كيمياء", "معادلة", "تفاضل", "تكامل", "حل"];

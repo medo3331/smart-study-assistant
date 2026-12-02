@@ -18,7 +18,6 @@ import type { UnifiedAIInput, UnifiedAIResult, UnifiedChatTurn } from "./types";
 import { routerSelectAgent } from "./router";
 import { extractTextFromFile, ExtractError } from "../extract-text";
 import { GeminiProvider } from "../ai/gemini";
-import { GroqProvider } from "../ai/groq";
 import { OpenRouterProvider } from "../ai/openrouter";
 import { NvidiaProvider } from "../ai/nvidia";
 import { detectFileKind } from "../extract-text";
@@ -498,7 +497,6 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
          console.error("Extraction error:", ocrErr instanceof Error ? ocrErr.message : String(ocrErr));
          const isPdf = detectFileKind(file.type, file.name) === "pdf";
          if (isPdf) {
-           const message = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
            const code = ocrErr instanceof ExtractError ? ocrErr.code : undefined;
            return {
              ok: false,

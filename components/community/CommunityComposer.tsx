@@ -204,7 +204,7 @@ export default function CommunityComposer({
             aria-pressed={kind === k.id}
             className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
               kind === k.id
-                ? "bg-marker text-white"
+                ? "bg-marker text-[var(--on-accent)]"
                 : "border border-rule bg-paper text-ink-soft hover:border-marker/50"
             }`}
           >
@@ -240,7 +240,7 @@ export default function CommunityComposer({
           onClick={() => setAiOpen((v) => !v)}
           disabled={aiBusy !== null}
           aria-expanded={aiOpen}
-          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-l from-violet-600 to-marker px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-l from-violet-600 to-marker px-3 py-1.5 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50"
         >
           {aiBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           Magic AI
@@ -349,7 +349,7 @@ export default function CommunityComposer({
           <button
             onClick={() => void publish()}
             disabled={publishing || !body.trim()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-4 py-1.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-4 py-1.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50"
           >
             {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             نشر

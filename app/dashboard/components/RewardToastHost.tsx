@@ -119,7 +119,7 @@ export default function RewardToastHost() {
   if (!current) {
     // Still need to keep AnimatePresence for exit animation, but return placeholder
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 lg:bottom-6 z-50 flex justify-center px-4">
         <AnimatePresence>
           {null}
         </AnimatePresence>
@@ -133,7 +133,7 @@ export default function RewardToastHost() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-24 lg:bottom-6 z-50 flex justify-center px-4"
       role="status"
       aria-live="polite"
     >

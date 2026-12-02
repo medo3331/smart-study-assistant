@@ -102,13 +102,13 @@ export default function ModerationStatus() {
                     rows={3}
                     maxLength={1000}
                     placeholder="اكتب اعتراضك — ليه تعتقد إن الإجراء لازم يتزحزح؟ (10–1000 حرف)"
-                    className="w-full rounded border border-red-200 bg-white p-2 text-xs"
+                    className="w-full rounded border border-[var(--line)] bg-[var(--surface-1)] p-2 text-xs"
                   />
                   <div className="mt-2 flex items-center gap-2">
                     <button
                       onClick={() => void submitAppeal()}
                       disabled={busy || appealText.trim().length < 10}
-                      className="inline-flex items-center gap-1 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] hover:bg-red-700 disabled:opacity-50"
                     >
                       {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                       إرسال الاعتراض
@@ -121,7 +121,7 @@ export default function ModerationStatus() {
               ) : (
                 <button
                   onClick={() => setAppealOpen(true)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] hover:bg-red-700"
                 >
                   <Gavel className="h-3.5 w-3.5" />
                   تقديم اعتراض

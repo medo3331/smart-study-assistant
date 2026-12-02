@@ -71,7 +71,7 @@ function showcaseItem(row: ShowcaseRow) {
 
 export default async function UserPublicPage({ params }: { params: Promise<{ code?: string }> }) {
   const sp = await params;
-  let code = sp?.code || "";
+  const code = sp?.code || "";
 
   // 1) لو الرابط جاي بالـUUID (روابط قديمة أو fallback) — نجيب كود MAG الكانوني
   //    ونرديركت له، بدل ما الصفحة ترمّي «كود غير صالح» على الرئيسية.

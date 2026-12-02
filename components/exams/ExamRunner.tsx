@@ -91,13 +91,12 @@ export function ExamRunner({
   // ⚠️ عدّاد ضغط الخدمة: كل 503 متتالي = محاولة تانية مجاندة، بعدين بنوقف
   //    ونعرض رسالة واضحة + زرار إعادة (مش حلقة لا نهائية).
   const busyStreakRef = useRef(0);
-  /** 🔁 عدّاد محاولات البحث عن الجلسة بعد 404 (تأخّر الـreplica). */
-  let missingSessionTries = 0;
 
   useEffect(() => {
     stopRef.current = false;
     let cancelled = false;
-
+    /** 🔁 عدّاد محاولات البحث عن الجلسة بعد 404 (تأخّر الـreplica) — جوّه الـeffect لأنه بيتصفّر مع كل تشغيل للـeffect. */
+    let missingSessionTries = 0;
     void (async () => {
       setPhase("loading");
       setErrorMessage(null);

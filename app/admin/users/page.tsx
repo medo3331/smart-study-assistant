@@ -117,7 +117,7 @@ export default async function AdminUsersPage({
 
       <AdminNotice tone="emerald" title="الفجوة الموثقة أُغلقت (المرحلة 4.4)">
         حالة الحظر الآن حقيقية من الداتابيز: <code>banUser</code> يكتب <code>is_banned/banned_at/ban_reason</code> في
-        <code>profiles</code>، و<code>searchUsers</code> يقرأها. فلتر "محظور" يعرض المحظورين فعلًا.
+        <code>profiles</code>، و<code>searchUsers</code> يقرأها. فلتر «محظور» يعرض المحظورين فعلًا.
       </AdminNotice>
 
       <AdminCard

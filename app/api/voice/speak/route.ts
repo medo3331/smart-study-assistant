@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
-import { requireUser } from "@/lib/api-guard";
+import { requireUser, checkRateLimit } from "@/lib/api-guard";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic-styles";
 
@@ -57,6 +57,10 @@ function ttsCacheSet(key: string, entry: TtsCacheEntry): void {
 export async function POST(req: Request) {
   const { user, supabase, response: authError } = await requireUser("message");
   if (authError) return authError;
+
+  // TTS مكلف على المزوّد (ElevenLabs بيتحاسب بالحرف) — حد 20 طلب/ساعة لكل مستخدم.
+  const limited = await checkRateLimit(`voice-speak:${user.id}`, 20, 3_600_000, "message");
+  if (limited) return limited;
 
   let body: { text?: unknown; voiceId?: unknown; style?: unknown } = {};
   try {

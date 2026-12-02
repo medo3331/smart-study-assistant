@@ -16,8 +16,8 @@ interface IconBadgeProps {
  */
 export function IconBadge({
   icon: Icon,
-  color = "text-[#6EE7B7]",
-  bg = "bg-[#10B981]/15",
+  color = "text-[var(--success-ink)]",
+  bg = "bg-[color-mix(in_srgb,var(--success)_15%,transparent)]",
   size = 40,
   className,
 }: IconBadgeProps) {

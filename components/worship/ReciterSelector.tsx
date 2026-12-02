@@ -91,7 +91,7 @@ export function ReciterSelector() {
       <button
         onClick={() => setOpen(!open)}
         className={cn(
-          "flex w-full items-center gap-3 rounded-2xl bg-white/[0.04] border border-white/[0.08] px-4 py-3 text-right transition-colors hover:bg-white/[0.06]"
+          "flex w-full items-center gap-3 rounded-2xl bg-[var(--tag-bg)] border border-[var(--line)] px-4 py-3 text-right transition-colors hover:bg-[var(--bar-track)]"
         )}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -104,7 +104,7 @@ export function ReciterSelector() {
             size={36}
           />
           <div className="min-w-0 text-right">
-            <p className="text-sm font-medium text-white truncate">
+            <p className="text-sm font-medium text-[var(--white)] truncate">
               {selected?.arabicName || "اختر القارئ"}
             </p>
             <p className="text-xs text-[var(--text-muted)] truncate">
@@ -135,7 +135,7 @@ export function ReciterSelector() {
             <GlassCard className="p-2 w-full max-h-80">
               {/* مبدّل الأداء: مرتل (الأداء العادي) / مجوّد (التجويد الكامل) */}
               <div
-                className="flex items-center gap-1 mb-2 rounded-xl bg-white/[0.04] border border-white/[0.08] p-1"
+                className="flex items-center gap-1 mb-2 rounded-xl bg-[var(--tag-bg)] border border-[var(--line)] p-1"
                 role="radiogroup"
                 aria-label="أداء التلاوة"
               >
@@ -163,7 +163,7 @@ export function ReciterSelector() {
                         "flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors",
                         active
                           ? "bg-[var(--success)]/20 text-[var(--success-ink)]"
-                          : "text-[var(--text-muted)] hover:text-white",
+                          : "text-[var(--text-muted)] hover:text-[var(--white)]",
                         unavailable && "opacity-40 cursor-not-allowed hover:text-[var(--text-muted)]"
                       )}
                     >
@@ -192,7 +192,7 @@ export function ReciterSelector() {
                   placeholder="ابحث عن قارئ..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50"
+                  className="w-full h-10 pl-10 pr-4 rounded-xl bg-[var(--tag-bg)] border border-[var(--line)] text-[var(--white)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50"
                   dir="rtl"
                 />
               </div>
@@ -235,7 +235,7 @@ export function ReciterSelector() {
                             "w-full flex items-center justify-between gap-3 rounded-xl px-3 py-3 text-right transition-colors",
                             isSelected
                               ? "bg-[var(--success)]/10 text-[var(--success-ink)]"
-                              : "hover:bg-white/[0.04] text-[var(--text)]"
+                              : "hover:bg-[var(--tag-bg)] text-[var(--text)]"
                           )}
                           role="option"
                           aria-selected={isSelected}

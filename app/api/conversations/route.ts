@@ -59,9 +59,9 @@ export async function GET(req: Request) {
 
     // أسماء المشاركين الآخرين (RLS: قراءة عضويات محادثاتي فقط)
     type MemberInfo = { display_name: string | null; avatar_url: string | null; last_active_at: string | null };
-    let otherByConv = new Map<string, MemberInfo>();
-    let memberListByConv = new Map<string, (MemberInfo & { user_id: string })[]>();
-    let lastMsgByConv = new Map<string, string>();
+    const otherByConv = new Map<string, MemberInfo>();
+    const memberListByConv = new Map<string, (MemberInfo & { user_id: string })[]>();
+    const lastMsgByConv = new Map<string, string>();
     const lastTypeByConv = new Map<string, string>();
     const unreadByConv = new Map<string, number>();
     const myStateByConv = new Map<string, { is_archived: boolean; is_muted: boolean }>();

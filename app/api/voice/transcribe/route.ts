@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/api-guard";
+import { requireUser, checkRateLimit } from "@/lib/api-guard";
 
 // 🎙️ Speech-to-Text — Whisper large-v3 عبر Groq (مجاني).
 //
@@ -14,8 +14,12 @@ const GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024; // 15MB — دقايق تسجيل كفاية لسؤال صوتي
 
 export async function POST(req: Request) {
-  const { response: authError } = await requireUser("message");
+  const { user, response: authError } = await requireUser("message");
   if (authError) return authError;
+
+  // Whisper عبر Groq — حد 10 طلبات/دقيقة لكل مستخدم لمنع استنزاف حصة الحساب.
+  const limited = await checkRateLimit(`voice-transcribe:${user.id}`, 10, 60_000, "message");
+  if (limited) return limited;
 
   const key = process.env.GROQ_API_KEY || "";
   if (!key) {

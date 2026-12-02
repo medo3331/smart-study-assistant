@@ -563,7 +563,7 @@ export function FirstSession({
           type="button"
           onClick={handleDismissMini}
           aria-label="إخفاء شريط الاختيار السريع"
-          className="hidden h-7 w-7 items-center justify-center rounded-full text-xs transition hover:bg-white/10 sm:inline-flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-full text-xs transition hover:bg-[var(--panel-tint)] sm:inline-flex"
           style={{ color: "var(--muted)", border: "1px solid transparent" }}
           title="إخفاء"
         >

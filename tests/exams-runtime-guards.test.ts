@@ -61,8 +61,13 @@ describe("المساعد — طلب امتحان بينفّذ فورًا (من �
     const route = read("app/api/unified-ai/route.ts");
     expect(route).toContain("detectExamRequestFromHistory(examTurns)");
     expect(route).toContain("loadConversationTurns");
-    expect(route).toContain("saveTurn");
-    expect(route).toContain("افتح مولّد الامتحان");
+    // ⚠️ بعد refactor: الحفظ بقى inline عبر `persistConversation` (مش نسخة
+    //    `saveTurn` بتاعة chat/route.ts) — والهدف نفسه: دور المستخدم
+    //    والرد بيتحفظوا في chat_messages بعد نجاح الرد.
+    expect(route).toContain("persistConversation");
+    // ⚠️ بعد refactor: طلب الامتحان في unified-ai بينفّذ فورًا عبر كتلة
+    //    magic-action (EXAM_ACTION_DIRECTIVE) بدل روابط «افتح مولّد الامتحان».
+    expect(route).toContain("EXAM_ACTION_DIRECTIVE");
     expect(route).toContain("EXAM_REQUEST_PROMPT_RULES");
   });
 
@@ -382,8 +387,11 @@ describe("🌍 المولّد الذكي — مصدر «موضوع عام» + ر
     expect(sources).toContain("userHasExamSources");
     const chat = read("app/api/chat/route.ts");
     expect(chat).toContain("userHasExamSources");
-    const unified = read("app/api/unified-ai/route.ts");
-    expect(unified).toContain("userHasExamSources");
+    // ⚠️ بعد refactor: unified-ai ما بياخدش `userHasExamSources` مباشرة —
+    //    الحالة «مافيش ملفات ⇒ معلومات عامة» بتتوجّه عبر EXAM_ACTION_DIRECTIVE
+    //    (الوكيل بيعمل quiz من محتوى الملفات أو معلومات عامة في المادة).
+    expect(read("lib/agent/actions.ts")).toContain("لو مفيش اعتمد على معلومات عامة صحيحة في المادة");
+    expect(read("app/api/unified-ai/route.ts")).toContain("EXAM_ACTION_DIRECTIVE");
   });
 
   it("قاعدة البيانات: استعلامات مستقلة عن الـschema (topic ناقص ⇒ fallback)", () => {

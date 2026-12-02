@@ -49,8 +49,8 @@ function distanceKm(lat: number, lng: number): number {
 function KaabaIcon() {
   return (
     <svg width={12} height={12} viewBox="0 0 12 12" aria-hidden>
-      <rect x={2} y={3} width={8} height={7} rx={1} fill="#E7E9F5" />
-      <rect x={2} y={5} width={8} height={1.4} fill="#B5905A" />
+      <rect x={2} y={3} width={8} height={7} rx={1} fill="var(--white)" />
+      <rect x={2} y={5} width={8} height={1.4} fill="var(--gold)" />
     </svg>
   );
 }

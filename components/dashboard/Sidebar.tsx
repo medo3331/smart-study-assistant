@@ -21,16 +21,16 @@ export function Sidebar({ items, user, className, subtitle, footer }: SidebarPro
   return (
     <aside
       className={cn(
-        "hidden w-64 shrink-0 flex-col gap-6 border-l border-white/[0.06] bg-[#0D1029]/40 p-6 md:flex",
+        "hidden w-64 shrink-0 flex-col gap-6 border-l border-[var(--line)] bg-[var(--surface-1)]/40 p-6 md:flex",
         className
       )}
     >
       {/* Brand */}
       <div className="flex items-center gap-2 px-1">
-        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#10B981] font-bold text-white">
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent)] font-bold text-[var(--on-accent)]">
           M
         </span>
-        <span className="text-lg font-bold text-white">Magicly</span>
+        <span className="text-lg font-bold text-[var(--white)]">Magicly</span>
       </div>
 
       {/* Nav */}
@@ -45,8 +45,8 @@ export function Sidebar({ items, user, className, subtitle, footer }: SidebarPro
               className={cn(
                 "flex h-11 items-center gap-3 rounded-2xl px-3 text-sm font-medium transition-colors",
                 item.active
-                  ? "bg-[#10B981]/15 text-[#6EE7B7]"
-                  : "text-[#9AA0C0] hover:bg-white/[0.04] hover:text-[#E7E9F5]"
+                  ? "bg-[var(--accent)]/15 text-[var(--accent-ink)]"
+                  : "text-[var(--muted)] hover:bg-[var(--panel-tint)] hover:text-[var(--white)]"
               )}
             >
               <Icon size={18} aria-hidden />
@@ -60,14 +60,14 @@ export function Sidebar({ items, user, className, subtitle, footer }: SidebarPro
       {footer}
 
       {/* User chip at the bottom */}
-      <div className="mt-auto flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#10B981]/20 font-bold text-[#6EE7B7]">
+      <div className="mt-auto flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--panel-tint)] p-3">
+        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent)]/20 font-bold text-[var(--accent-ink)]">
           {user.initials}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-white">{user.name}</p>
+          <p className="truncate text-sm font-semibold text-[var(--white)]">{user.name}</p>
           {subtitle && (
-            <p className="truncate text-xs text-[#9AA0C0]">{subtitle}</p>
+            <p className="truncate text-xs text-[var(--muted)]">{subtitle}</p>
           )}
         </div>
       </div>

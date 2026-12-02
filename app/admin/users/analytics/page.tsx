@@ -11,7 +11,7 @@ export default async function AdminUsersAnalyticsPage() {
   await requireAdminPermission("users.read");
 
   let profiles: ProfileRow[] = [];
-  let counts: Record<string, { total: number; ok: number; fail: number }> = {};
+  const counts: Record<string, { total: number; ok: number; fail: number }> = {};
   let dbError: string | null = null;
 
   const hasPg = isPgConfigured();

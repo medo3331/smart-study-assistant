@@ -84,7 +84,7 @@ export function SecondaryDashboard({
               </div>
             </div>
             <div className="flex sm:flex-col gap-2 shrink-0">
-              <button type="button" onClick={() => onOpenLesson?.()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ink px-5 py-3 text-sm font-bold text-white hover:bg-ink/90">
+              <button type="button" onClick={() => onOpenLesson?.()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-ink px-5 py-3 text-sm font-bold text-paper hover:bg-ink/90">
                 دخول الدرس <span aria-hidden>→</span>
               </button>
               <button type="button" onClick={() => onOpenAi?.(currentDayObj.topic)} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper-2 px-5 py-3 text-sm font-bold text-ink hover:bg-paper-3">
@@ -120,7 +120,7 @@ export function SecondaryDashboard({
           <SecondaryProgress completed={completed} total={total} progressPct={progressPct} currentDay={currentDay} />
           <section aria-label="توجيه أكاديمي" className="sheet-card p-5 bg-gradient-to-br from-slate-50 to-white border-slate-200">
             <div className="flex gap-3">
-              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink text-white">◆</span>
+              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink text-paper">◆</span>
               <div>
                 <p className="text-sm font-semibold text-ink">تركيز ثانوي</p>
                 <p className="mt-1 text-sm leading-6 text-ink-soft">اعمل على مادة واحدة بعمق، ثم انتقل. الامتحانات تحتاج فهم + تدريب مستمر، ليس حفظاً فقط.</p>

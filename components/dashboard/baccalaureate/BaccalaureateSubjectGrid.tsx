@@ -102,7 +102,7 @@ export function BaccalaureateSubjectGrid({
             aria-label={`افتح ${s.name}`}
             className="group flex flex-col gap-2.5 rounded-xl border border-amber-200/50 bg-gradient-to-br from-white to-amber-50/30 p-4 text-right hover:border-amber-300 hover:shadow-sm active:scale-[0.98] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
           >
-            <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-white text-sm font-bold">
+            <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-onmarker text-sm font-bold">
               {iconFor(s.name)}
             </span>
             <span className="font-display font-semibold text-[13px] leading-5 text-ink">{s.name}</span>

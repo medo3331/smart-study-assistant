@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { notFound } from "next/navigation";
 
@@ -21,7 +22,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
   return (
     <main dir="rtl" className="min-h-screen bg-[var(--surface-2)] text-[var(--text)] font-sans p-6 md:p-10">
       <div className="max-w-3xl mx-auto">
-        <a href="/exams" className="text-sm text-amber-300 hover:underline mb-4 inline-block">← العودة لبنك الامتحانات</a>
+        <Link href="/exams" className="text-sm text-amber-300 hover:underline mb-4 inline-block">← العودة لبنك الامتحانات</Link>
         <article className="rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-1)] shadow-xl p-6 md:p-8">
           <header className="mb-6">
             <h1 className="text-3xl font-extrabold leading-snug mb-3">{ex.title}</h1>

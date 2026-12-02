@@ -157,7 +157,7 @@ export default function NotificationsPage() {
             <Bell className="h-6 w-6 text-marker" />
             الإشعارات
             {unread > 0 && (
-              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-xs font-bold text-white">{unread}</span>
+              <span className="rounded-full bg-rose-600 px-2 py-0.5 text-xs font-bold text-[var(--on-accent)]">{unread}</span>
             )}
           </h1>
           <p className="mt-1 text-sm text-ink-soft">كل حاجة حصلت في المنصة — تفاعلات، رسايل، دعم، وإعلانات.</p>
@@ -188,7 +188,7 @@ export default function NotificationsPage() {
             key={t.id}
             onClick={() => setCat(t.id)}
             className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
-              cat === t.id ? "bg-marker text-white" : "bg-paper-2 text-ink-soft hover:text-ink"
+              cat === t.id ? "bg-marker text-[var(--on-accent)]" : "bg-paper-2 text-ink-soft hover:text-ink"
             }`}
           >
             {t.label}

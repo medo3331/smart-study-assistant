@@ -134,7 +134,7 @@ export default function ProfilePage() {
 
   if (loading) {
     return (
-      <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-4">
+      <div className="max-w-3xl mx-auto p-4 pb-24 md:p-6 md:pb-24 lg:pb-6 space-y-4">
         <div className="h-32 rounded-[var(--r-lg)] bg-[var(--color-surface-2)] animate-pulse" />
         <div className="h-40 rounded-[var(--r-lg)] bg-[var(--color-surface-2)] animate-pulse" />
         <div className="h-44 rounded-[var(--r-lg)] bg-[var(--color-surface-2)] animate-pulse" />
@@ -161,7 +161,7 @@ export default function ProfilePage() {
   });
 
   return (
-    <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-6 text-[var(--color-text-primary)]">
+    <div className="max-w-3xl mx-auto p-4 pb-24 md:p-6 md:pb-24 lg:pb-6 space-y-6 text-[var(--color-text-primary)]">
       <header className="flex items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl md:text-3xl font-bold">الملف الشخصي</h1>

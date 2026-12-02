@@ -370,7 +370,7 @@ export default function ChessPage() {
           <button
             key={p.id}
             title={p.desc}
-            className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${personality === p.id ? "bg-marker/20 text-marker ring-1 ring-marker" : "bg-black/5 text-ink-soft hover:bg-black/10"}`}
+            className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${personality === p.id ? "bg-marker/20 text-marker ring-1 ring-marker" : "bg-[var(--panel-tint)] text-ink-soft hover:bg-[var(--tag-bg)]"}`}
             onClick={() => setPersonality(p.id)}
           >
             {p.emoji} {p.label}
@@ -385,7 +385,7 @@ export default function ChessPage() {
           <button
             key={c.id}
             title={c.name}
-            className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${settings.character === c.id ? "bg-marker/20 text-marker ring-1 ring-marker" : "bg-black/5 text-ink-soft hover:bg-black/10"}`}
+            className={`rounded-full px-2.5 py-1 text-xs font-bold transition ${settings.character === c.id ? "bg-marker/20 text-marker ring-1 ring-marker" : "bg-[var(--panel-tint)] text-ink-soft hover:bg-[var(--tag-bg)]"}`}
             onClick={() => updateSettings({ character: c.id })}
           >
             {c.emoji} {c.name}

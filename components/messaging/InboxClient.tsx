@@ -120,6 +120,8 @@ export default function InboxClient() {
   const [requests, setRequests] = useState<MsgRequest[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // مرجع زمني ثابت للرندر — Date.now()/new Date() أثناء الرندر مخالفة لقواعد purity
+  const [renderNow] = useState(() => new Date());
 
   // نافذة محادثة جديدة
   const [newConvOpen, setNewConvOpen] = useState(false);
@@ -240,14 +242,6 @@ export default function InboxClient() {
     return () => clearInterval(t);
   }, [loadConversations]);
 
-  useEffect(() => {
-    if (!selectedConv) return;
-    const t = setInterval(() => { void openConversation(selectedConv, true); }, 5_000);
-    return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-
-  }, [selectedConv]);
-
   // اللايف شات — استقبال الرسايل لحظيًا عبر Realtime (مع البولينج كشبكة أمان)
   useEffect(() => {
     if (!selectedConv) return;
@@ -316,6 +310,13 @@ export default function InboxClient() {
     } catch { if (!silent) setError("مشكلة شبكة."); }
     finally { setMsgLoading(false); }
   }, []);
+
+  // تحديث الرسايل المفتوحة دوريًا كل 5 ثواني
+  useEffect(() => {
+    if (!selectedConv) return;
+    const t = setInterval(() => { void openConversation(selectedConv, true); }, 5_000);
+    return () => clearInterval(t);
+  }, [selectedConv]);
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -686,10 +687,10 @@ export default function InboxClient() {
   const activityLabel = (lastActive: string | null | undefined): { text: string; online: boolean } | null => {
     if (!lastActive) return null;
     const t = new Date(lastActive);
-    const diffMin = (Date.now() - t.getTime()) / 60_000;
+    const diffMin = (renderNow.getTime() - t.getTime()) / 60_000;
     const time = t.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
     if (diffMin < 2) return { text: "متصل الآن", online: true };
-    const d = new Date();
+    const d = renderNow;
     const isToday = t.toDateString() === d.toDateString();
     const isYesterday = new Date(d.getTime() - 86_400_000).toDateString() === t.toDateString();
     if (isToday) return { text: `آخر ظهور اليوم الساعة ${time}`, online: false };
@@ -727,7 +728,7 @@ export default function InboxClient() {
       // eslint-disable-next-line @next/next/no-img-element
       <img src={url} alt="" className={`${cls} shrink-0 rounded-full object-cover`} />
     ) : (
-      <div className={`${cls} flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-marker to-amber-600 font-bold text-white`}>
+      <div className={`${cls} flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-marker to-amber-600 font-bold text-[var(--on-accent)]`}>
         {(name ?? "؟").trim().charAt(0)}
       </div>
     );
@@ -752,7 +753,7 @@ export default function InboxClient() {
               </button>
               <button
                 onClick={() => { setNewConvOpen(true); setRequestNote(null); setSearchInput(""); setResults([]); }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3 py-1.5 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90"
               >
                 <Plus className="h-3.5 w-3.5" />
                 محادثة جديدة
@@ -993,7 +994,7 @@ export default function InboxClient() {
               </p>
               <button
                 onClick={() => { setTab("chats"); setNewConvOpen(true); }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-4 py-2 text-sm font-bold text-[var(--on-accent)] hover:opacity-90"
               >
                 <Plus className="h-4 w-4" /> ابدأ محادثة
               </button>
@@ -1217,7 +1218,7 @@ export default function InboxClient() {
                         className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
                           deleted
                             ? "border border-dashed border-rule/60 bg-paper-2/50 italic text-slate-400"
-                            : mine ? "bg-marker text-white" : "border border-rule/50 bg-paper-2 text-ink"
+                            : mine ? "bg-marker text-[var(--on-accent)]" : "border border-rule/50 bg-paper-2 text-ink"
                         }`}
                       >
                         {deleted ? (
@@ -1236,7 +1237,7 @@ export default function InboxClient() {
                               className="w-full resize-none rounded-lg border border-rule/50 bg-paper px-2 py-1.5 text-sm text-ink outline-none focus:border-marker"
                             />
                             <div className="mt-1.5 flex gap-1.5">
-                              <button onClick={() => void saveEdit()} className="rounded-md bg-marker px-2.5 py-1 text-xs font-bold text-white">حفظ</button>
+                              <button onClick={() => void saveEdit()} className="rounded-md bg-marker px-2.5 py-1 text-xs font-bold text-[var(--on-accent)]">حفظ</button>
                               <button onClick={() => { setEditingId(null); setEditDraft(""); }} className="rounded-md bg-paper-3 px-2.5 py-1 text-xs text-ink-soft">إلغاء</button>
                             </div>
                           </div>
@@ -1244,7 +1245,7 @@ export default function InboxClient() {
                           <>
                             {/* C20 — اقتباس الرسالة المُردّ عليها */}
                             {m.reply_to_id && (
-                              <div className="mb-1.5 rounded-lg border-r-2 border-marker bg-black/5 px-2 py-1">
+                              <div className="mb-1.5 rounded-lg border-r-2 border-marker bg-[var(--panel-tint)] px-2 py-1">
                                 <p className="text-[10px] font-bold text-marker">
                                   {replyTarget
                                     ? (replyTarget.sender_id === me ? "رسالتك" : (selectedConvMeta?.members?.find((mm) => mm.user_id === replyTarget.sender_id)?.display_name ?? "طالب"))
@@ -1269,12 +1270,12 @@ export default function InboxClient() {
                             ) : null}
                             {m.message_type === "file" && m.media_url ? (
                               <a href={m.media_url} target="_blank" rel="noopener noreferrer"
-                                className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-black/10 px-2.5 py-1.5 text-xs font-semibold underline">
+                                className="mb-1.5 flex items-center gap-1.5 rounded-lg bg-[var(--tag-bg)] px-2.5 py-1.5 text-xs font-semibold underline">
                                 <FileIcon className="h-3.5 w-3.5" /> فتح المرفق
                               </a>
                             ) : null}
                             {m.body && m.body !== " " ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
-                            <p className={`mt-1 text-[10px] ${mine ? "text-white/70" : "text-slate-400"}`}>
+                            <p className={`mt-1 text-[10px] ${mine ? "text-[var(--on-accent)]/70" : "text-slate-400"}`}>
                               {new Date(m.created_at).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
                               {m.edited_at ? " · عدّلت" : ""}
                               {mine && (
@@ -1362,7 +1363,7 @@ export default function InboxClient() {
                   بيسجل… <span className="ltr-num tnum">{recordSeconds}</span> ثانية
                 </span>
                 <button onClick={() => stopRecording(false)} className="rounded-lg bg-paper px-3 py-2 text-xs font-medium text-ink-soft hover:bg-paper-3">إلغاء</button>
-                <button onClick={() => stopRecording(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3.5 py-2 text-xs font-bold text-white hover:opacity-90">
+                <button onClick={() => stopRecording(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-3.5 py-2 text-xs font-bold text-[var(--on-accent)] hover:opacity-90">
                   <Square className="h-3.5 w-3.5" /> إرسال التسجيل
                 </button>
               </div>
@@ -1418,7 +1419,7 @@ export default function InboxClient() {
                 <button
                   type="submit"
                   disabled={(!draft.trim() && !pendingMedia) || sending || uploadingMedia}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-marker text-white transition hover:opacity-90 disabled:opacity-40"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-marker text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
                   aria-label="إرسال"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -1449,14 +1450,14 @@ export default function InboxClient() {
             ) : groupGate.requestStatus === "rejected" ? (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
                 طلبك السابق اترفض — تقدر تبعت طلب جديد لو ظروفك اتغيرت.
-                <button onClick={() => void sendGroupRequest()} className="mt-2 block w-full rounded-lg bg-marker py-2 text-xs font-bold text-white hover:opacity-90">
+                <button onClick={() => void sendGroupRequest()} className="mt-2 block w-full rounded-lg bg-marker py-2 text-xs font-bold text-[var(--on-accent)] hover:opacity-90">
                   إعادة إرسال الطلب
                 </button>
               </div>
             ) : (
               <button
                 onClick={() => void sendGroupRequest()}
-                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90"
+                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90"
               >
                 ابعت طلب الموافقة 🚀
               </button>
@@ -1514,7 +1515,7 @@ export default function InboxClient() {
               <button
                 onClick={() => void createGroup()}
                 disabled={!groupName.trim() || groupPicked.size === 0 || groupCreating}
-                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40"
+                className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
               >
                 {groupCreating ? <Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> : null}
                 إنشاء الجروب

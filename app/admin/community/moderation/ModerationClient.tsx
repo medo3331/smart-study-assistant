@@ -81,6 +81,8 @@ export default function AdminModerationClient() {
   const [groupRequests, setGroupRequests] = useState<{ id: string; user_id: string; status: string; note: string | null; created_at: string; profile: { display_name: string | null; public_user_code: string | null } | null }[]>([]);
   const [aiSuggestion, setAiSuggestion] = useState<Record<string, AiSuggestion | "loading" | "error">>({});
   const [loading, setLoading] = useState(true);
+  // طابع زمني ثابت للرندر — مقارنة restriction_until بـ Date.now() أثناء الرندر مخالفة لقواعد purity
+  const [nowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -464,7 +466,7 @@ export default function AdminModerationClient() {
           ) : (
             <ul className="divide-y divide-slate-100">
               {bannedProfiles.map((p) => {
-                const restricted = !p.is_banned && p.restriction_until && new Date(p.restriction_until).getTime() > Date.now();
+                const restricted = !p.is_banned && p.restriction_until && new Date(p.restriction_until).getTime() > nowMs;
                 return (
                   <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <div className="min-w-0">

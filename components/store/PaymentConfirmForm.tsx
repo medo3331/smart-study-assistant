@@ -45,11 +45,11 @@ export default function PaymentConfirmForm({
   return (
     <div className="space-y-3">
       <div>
-        <label className="block text-sm text-[#9AA0C0] mb-1">وسيلة الدفع</label>
+        <label className="block text-sm text-[var(--muted)] mb-1">وسيلة الدفع</label>
         <select
           value={method}
           onChange={(e) => setMethod(e.target.value)}
-          className="w-full rounded-xl border border-[#2A3050] bg-[#0B0F1E] p-3 text-[#E7E9F5]"
+          className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-1)] p-3 text-[var(--white)]"
         >
           {METHODS.map((m) => (
             <option key={m.value} value={m.value}>{m.label}</option>
@@ -57,7 +57,7 @@ export default function PaymentConfirmForm({
         </select>
       </div>
       <div>
-        <label className="block text-sm text-[#9AA0C0] mb-1">
+        <label className="block text-sm text-[var(--muted)] mb-1">
           رقم العملية / المرجع <span className="text-rose-400">*</span>
         </label>
         <input
@@ -66,17 +66,17 @@ export default function PaymentConfirmForm({
           placeholder="مثال: آخر 4 أرقام أو رقم العملية من تطبيق الدفع"
           maxLength={120}
           dir="ltr"
-          className="w-full rounded-xl border border-[#2A3050] bg-[#0B0F1E] p-3 text-[#E7E9F5] placeholder:text-[#5A6180]"
+          className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-1)] p-3 text-[var(--white)] placeholder:text-[var(--muted-2)]"
         />
       </div>
       <div>
-        <label className="block text-sm text-[#9AA0C0] mb-1">ملاحظة (اختياري)</label>
+        <label className="block text-sm text-[var(--muted)] mb-1">ملاحظة (اختياري)</label>
         <textarea
           value={note}
           onChange={(e) => setNote(e.target.value)}
           rows={2}
           maxLength={500}
-          className="w-full rounded-xl border border-[#2A3050] bg-[#0B0F1E] p-3 text-[#E7E9F5] placeholder:text-[#5A6180]"
+          className="w-full rounded-xl border border-[var(--line)] bg-[var(--surface-1)] p-3 text-[var(--white)] placeholder:text-[var(--muted-2)]"
         />
       </div>
       {error && (
@@ -98,7 +98,7 @@ export default function PaymentConfirmForm({
             type="button"
             onClick={onCancel}
             disabled={submitting}
-            className="rounded-xl border border-[#2A3050] px-5 text-[#9AA0C0] hover:text-white disabled:opacity-50"
+            className="rounded-xl border border-[var(--line)] px-5 text-[var(--muted)] hover:text-[var(--white)] disabled:opacity-50"
           >
             لاحقًا
           </button>

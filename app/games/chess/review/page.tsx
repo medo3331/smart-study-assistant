@@ -134,7 +134,7 @@ export default function ChessReviewPage() {
         <section className="sheet-card space-y-3 p-8 text-center">
           <p className="animate-pulse text-4xl">🧠</p>
           <p className="font-bold">ماجِك بيحلل المباراة… {progress}%</p>
-          <div className="mx-auto h-2 w-64 overflow-hidden rounded-full bg-black/10">
+          <div className="mx-auto h-2 w-64 overflow-hidden rounded-full bg-[var(--tag-bg)]">
             <div className="h-full bg-marker transition-all" style={{ width: `${progress}%` }} />
           </div>
         </section>
@@ -180,7 +180,7 @@ export default function ChessReviewPage() {
               {worst.map((r) => (
                 <button
                   key={r.ply}
-                  className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-right transition hover:bg-black/5"
+                  className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-right transition hover:bg-[var(--panel-tint)]"
                   onClick={() => { setCursor(r.ply); setOpenPly(r.ply); }}
                 >
                   <span>{CLASS_EMOJI[r.cls]}</span>

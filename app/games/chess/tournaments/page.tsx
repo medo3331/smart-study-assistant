@@ -47,11 +47,14 @@ export default function ChessTournamentsPage() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ChessCategory>("blitz");
   const [hours, setHours] = useState(24);
+  // طابع زمني للرندر — Date.now() أثناء الرندر مخالف لقواعد purity؛ بيتحدّث مع كل تحميل للبطولات
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc("chess_tournament_list");
     if (error) { setNote(error.message); return; }
     setTournaments((data ?? []) as TournamentRow[]);
+    setNowMs(Date.now());
   }, [supabase]);
 
   useEffect(() => {
@@ -147,7 +150,7 @@ export default function ChessTournamentsPage() {
         ) : (
           <div className="divide-y">
             {tournaments.map((t) => {
-              const active = t.status === "active" && new Date(t.ends_at).getTime() > Date.now();
+              const active = t.status === "active" && new Date(t.ends_at).getTime() > nowMs;
               return (
                 <div key={t.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-3">

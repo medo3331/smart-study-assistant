@@ -18,7 +18,7 @@ import { providerConfigStatus, getProviderHealth, getProviderStats } from "@/lib
 import { refreshModelStateCache, getAllRuntimeModelStates } from "@/lib/ai/model-state";
 import { getAiOverview } from "@/lib/admin/ai-overview";
 import { toggleModelFormAction, updateModelPriorityFormAction, updateModelLimitFormAction } from "@/app/admin/actions/ai-models-form-action";
-import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap } from "@/components/admin/ui";
+import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap, type AdminTone } from "@/components/admin/ui";
 
 /**
  * 🧠 نماذج الذكاء الاصطناعي — المرحلة 2 (تفعيل حقيقي).
@@ -36,6 +36,21 @@ import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap 
  * من الجلسة على السيرفر + hasPermission("models.manage") + audit_log
  * (PASS/FAIL/BLOCKED).
  */
+/** اشتقاق كارت المزوّد — بره نطاق الكومبوننت لأنه server component (الرندر لكل request) و Date.now() مش مسموح جوّه نطاق الكومبوننت بقواعد react-hooks/purity. */
+function deriveProviderCard(p: "groq" | "nvidia" | "openrouter" | "gemini"): { value: string; tone: AdminTone; hint: string } {
+  const st = providerConfigStatus(p);
+  // Phase 2: الحالة التشغيلية اللحظية — مش نص ثابت
+  const runtime = getProviderHealth(p);
+  const stats = getProviderStats(p);
+  const inCooldown = stats.cooldownUntil > Date.now();
+  const value = st === "NOT_CONFIGURED" ? "NOT_CONFIGURED" : runtime;
+  const tone = st === "NOT_CONFIGURED" ? "rose" : runtime === "AVAILABLE" ? "emerald" : runtime === "DEGRADED" ? "amber" : "rose";
+  const hint = st === "NOT_CONFIGURED"
+    ? "مفيش مفتاح → المزوّد مستثنى من الراوتر"
+    : `نجاح ${stats.successCount} / فشل ${stats.failureCount} · زمن ${stats.averageLatencyMs}ms${inCooldown ? " · في cooldown" : ""}${stats.lastError ? ` · آخر خطأ: ${stats.lastError.slice(0, 40)}` : ""}`;
+  return { value, tone, hint };
+}
+
 export default async function AdminModelsPage({
   searchParams,
 }: {
@@ -73,16 +88,7 @@ export default async function AdminModelsPage({
       <AdminCard title="حالة المزوّدين (تهيئة + صحة تشغيلية لحظية)" description="المصدر: lib/ai/health.ts — providerConfigStatus() للتهيئة + getProviderHealth()/getProviderStats() للحالة التشغيلية بعد أول نتيجة فعلية." tone="purple">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {(["groq", "nvidia", "openrouter", "gemini"] as const).map((p) => {
-            const st = providerConfigStatus(p);
-            // Phase 2: الحالة التشغيلية اللحظية — مش نص ثابت
-            const runtime = getProviderHealth(p);
-            const stats = getProviderStats(p);
-            const inCooldown = stats.cooldownUntil > Date.now();
-            const value = st === "NOT_CONFIGURED" ? "NOT_CONFIGURED" : runtime;
-            const tone = st === "NOT_CONFIGURED" ? "rose" : runtime === "AVAILABLE" ? "emerald" : runtime === "DEGRADED" ? "amber" : "rose";
-            const hint = st === "NOT_CONFIGURED"
-              ? "مفيش مفتاح → المزوّد مستثنى من الراوتر"
-              : `نجاح ${stats.successCount} / فشل ${stats.failureCount} · زمن ${stats.averageLatencyMs}ms${inCooldown ? " · في cooldown" : ""}${stats.lastError ? ` · آخر خطأ: ${stats.lastError.slice(0, 40)}` : ""}`;
+            const { value, tone, hint } = deriveProviderCard(p);
             return (
               <AdminStatCard
                 key={p}

@@ -131,7 +131,7 @@ export async function searchUsers(
     }
     // Enrich emails from auth.users (profiles.email is often NULL).
     // مسح دفعي واحد (صفحات 1000) بدل نداء getUserById لكل صف — يسمح بجلب كل المسجلين بسرعة.
-    let emailMap: Record<string, string> = {};
+    const emailMap: Record<string, string> = {};
     try {
       const wanted = new Set<string>(searchRows.map((row: any) => row.id).filter(Boolean));
       for (let page = 1; page <= 100 && wanted.size > 0; page++) {

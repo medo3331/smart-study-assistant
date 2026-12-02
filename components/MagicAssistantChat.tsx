@@ -94,7 +94,7 @@ export function MagicAssistantChat({ isOpen, onClose }: MagicAssistantChatProps)
         <button
           onClick={sendMessage}
           disabled={!input.trim()}
-          className="px-4 py-2 bg-emerald-600 text-white rounded-[var(--r-sm)] hover:bg-emerald-700 transition"
+          className="px-4 py-2 bg-emerald-600 text-[var(--on-accent)] rounded-[var(--r-sm)] hover:bg-emerald-700 transition"
           aria-label="إرسال"
         >
           أرسل

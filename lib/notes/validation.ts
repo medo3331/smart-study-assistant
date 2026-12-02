@@ -6,10 +6,6 @@
 import type {
   NotesTemplate,
   PageFormat,
-  StorageNotebook,
-  StoragePage,
-  StorageBackup,
-  StorageMeta,
   ValidationResult,
 } from "./types";
 

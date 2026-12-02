@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useLanguage } from '@/lib/i18n/LanguageProvider';
+import Link from 'next/link';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
 import styles from './ExamShowcase.module.css';
 
@@ -152,9 +153,9 @@ export default function ExamShowcase() {
       </div>
 
       <div className={styles.ctaRow}>
-        <a href="/exams?gen=1" className={styles.cta}>
+        <Link href="/exams?gen=1" className={styles.cta}>
           {t.examsh_cta}
-        </a>
+        </Link>
       </div>
     </section>
   );

@@ -139,7 +139,7 @@ function SettingsHome() {
       <Reveal index={0}>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-white">إعدادات العبادات</h1>
+            <h1 className="text-2xl font-bold text-[var(--white)]">إعدادات العبادات</h1>
             <p className="mt-1 text-[var(--text-muted)]">
               تخصيص مواقيت الصلاة والأذكار والقرآن
               {shared.profile && !shared.profile.isAnonymous
@@ -184,7 +184,7 @@ function SettingsHome() {
                 />
               </Field>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="خط العرض">
                   <input
                     type="number"
@@ -372,7 +372,7 @@ function SettingsHome() {
                 onChange={(e) =>
                   handleDailyTargetChange(parseInt(e.target.value))
                 }
-                className="h-2 w-full appearance-none rounded-full bg-white/[0.06] accent-[var(--success-ink)]"
+                className="h-2 w-full appearance-none rounded-full bg-[var(--bar-track)] accent-[var(--success-ink)]"
               />
             </Field>
 
@@ -451,14 +451,14 @@ function SettingsHome() {
                 },
               );
             }}
-            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] px-4 py-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-white/[0.04] hover:text-[var(--text)]"
+            className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--tag-bg)] hover:text-[var(--text)]"
           >
             <RotateCcw size={16} aria-hidden />
             إعادة تعيين
           </button>
           <Link
             href="/worship"
-            className="flex flex-1 items-center justify-center rounded-2xl bg-[var(--success)] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)]"
+            className="flex flex-1 items-center justify-center rounded-2xl bg-[var(--success)] px-4 py-3 text-sm font-bold text-[var(--white)] transition-colors hover:bg-[var(--success-hover)]"
           >
             العودة لعباداتي
           </Link>
@@ -473,9 +473,9 @@ function SettingsHome() {
 /* -------------------------------------------------------------------------- */
 
 const inputClass =
-  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06]";
+  "w-full h-11 px-4 rounded-2xl bg-[var(--tag-bg)] border border-[var(--line)] text-[var(--white)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-[var(--bar-track)]";
 const selectClass =
-  "w-full h-11 px-4 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06] appearance-none";
+  "w-full h-11 px-4 rounded-2xl bg-[var(--tag-bg)] border border-[var(--line)] text-[var(--white)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-[var(--bar-track)] appearance-none";
 
 function Field({
   label,
@@ -511,7 +511,7 @@ function SectionHeader({
     <div className="flex items-center gap-3">
       <IconBadge icon={Icon} color={color} bg={bg} size={40} />
       <div>
-        <h3 className="text-lg font-bold text-white">{title}</h3>
+        <h3 className="text-lg font-bold text-[var(--white)]">{title}</h3>
         <p className="text-sm text-[var(--text-muted)]">{description}</p>
       </div>
     </div>
@@ -575,12 +575,12 @@ function NotificationPermissionRow() {
   const state = PERMISSION_LABELS[permission];
 
   return (
-    <div className="rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
+    <div className="rounded-2xl border border-[var(--line)] bg-[var(--panel-tint)] p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="flex flex-1 items-center gap-3">
           <BellRing size={20} className="flex-shrink-0 text-[var(--success)]" aria-hidden />
           <div className="flex-1">
-            <p className="font-medium text-white">{state.label}</p>
+            <p className="font-medium text-[var(--white)]">{state.label}</p>
             <p className="mt-0.5 text-sm text-[var(--text-muted)]">{state.description}</p>
           </div>
         </div>
@@ -593,7 +593,7 @@ function NotificationPermissionRow() {
               setPermission(await requestNotificationPermission());
               setRequesting(false);
             }}
-            className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
+            className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-[var(--white)] transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
           >
             {requesting ? "جاري التفعيل…" : state.action}
           </button>
@@ -602,7 +602,7 @@ function NotificationPermissionRow() {
 
       {/* حالة المنع: المتصفح هو اللي قفل الإشعارات — نعرض خطوات فتحها بدل زرار ميت. */}
       {state.help && (
-        <div className="mt-3 border-t border-white/[0.06] pt-3">
+        <div className="mt-3 border-t border-[var(--line)] pt-3">
           <button
             type="button"
             onClick={() => setShowHelp((v) => !v)}
@@ -636,9 +636,9 @@ function SettingToggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-2xl border border-white/[0.04] bg-white/[0.02] p-4">
+    <div className="flex items-center justify-between rounded-2xl border border-[var(--line)] bg-[var(--panel-tint)] p-4">
       <div className="flex-1">
-        <p className="font-medium text-white">{label}</p>
+        <p className="font-medium text-[var(--white)]">{label}</p>
         <p className="mt-0.5 text-sm text-[var(--text-muted)]">{description}</p>
       </div>
       <button
@@ -649,7 +649,7 @@ function SettingToggle({
         aria-label={label}
         className={
           "relative h-6 w-11 flex-shrink-0 rounded-full transition-colors " +
-          (checked ? "bg-[var(--success)]" : "bg-white/[0.1]")
+          (checked ? "bg-[var(--success)]" : "bg-[var(--bar-track)]")
         }
       >
         <span

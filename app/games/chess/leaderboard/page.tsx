@@ -168,7 +168,7 @@ export default function ChessLeaderboardPage() {
             {live.map((g) => (
               <button
                 key={g.game_id}
-                className="flex w-full items-center gap-3 px-1 py-2.5 text-right transition hover:bg-black/5"
+                className="flex w-full items-center gap-3 px-1 py-2.5 text-right transition hover:bg-[var(--panel-tint)]"
                 onClick={() => {
                   void (async () => {
                     const { data } = await supabase.from("chess_games").select("*").eq("id", g.game_id).maybeSingle();

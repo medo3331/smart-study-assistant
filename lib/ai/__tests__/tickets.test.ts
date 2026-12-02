@@ -110,7 +110,7 @@ class FakeChain {
       this.rows.push(...inserted);
       return inserted;
     }
-    let out = [...this.matched()];
+    const out = [...this.matched()];
     if (this.orderCol) {
       out.sort((a, b) => String(a[this.orderCol!]).localeCompare(String(b[this.orderCol!])));
       if (!this.orderAsc) out.reverse();

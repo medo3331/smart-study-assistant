@@ -17,6 +17,7 @@
 
 import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import type { RelationState } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import ReportPanel from "@/components/community/ReportPanel";
@@ -121,15 +122,15 @@ export default function ProfileActions({
     );
 
   const btn = "rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
-  const primary = `${btn} bg-marker text-white hover:opacity-90`;
+  const primary = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
   const ghost = `${btn} border border-rule text-ink hover:bg-paper-2`;
   const danger = `${btn} border border-red-200 text-red-600 hover:bg-red-50`;
 
   if (state === "self") {
     return (
-      <a href="/dashboard/profile" className={ghost}>
+      <Link href="/dashboard/profile" className={ghost}>
         تعديل ملفك
-      </a>
+      </Link>
     );
   }
 

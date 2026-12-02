@@ -76,7 +76,7 @@ export async function getWorkspaceOverview(
 
   // 5. Message counts per chat (single query, not N+1)
   const chatIds = (chats ?? []).map((c) => c.id);
-  let messageStats: Record<string, { count: number; lastPreview: string | null }> = {};
+  const messageStats: Record<string, { count: number; lastPreview: string | null }> = {};
 
   if (chatIds.length > 0) {
     const { data: messages } = await supabase

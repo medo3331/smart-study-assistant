@@ -288,7 +288,7 @@ export function ReligiousChat({
     return (
       <GlassCard className="p-8 text-center">
         <IconBadge icon={MessagesSquare} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" className="mx-auto mb-4" size={56} />
-        <h2 className="mb-2 text-xl font-bold text-white">سجّل حساب وابدأ المحادثة</h2>
+        <h2 className="mb-2 text-xl font-bold text-[var(--white)]">سجّل حساب وابدأ المحادثة</h2>
         <p className="mx-auto max-w-md leading-relaxed text-[var(--text-muted)]">
           الشات الديني ووضع «اختبرني» متاحين لأصحاب الحسابات — سجّل دخولك
           واسأل أي سؤال ديني واكسب كوينز مع كل جولة مكتملة.
@@ -302,11 +302,11 @@ export function ReligiousChat({
       {/* ── الشات ── */}
       <GlassCard className="flex flex-col overflow-hidden" glow>
         {/* شريط الأدوات */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] p-4">
           <div className="flex items-center gap-3">
             <IconBadge icon={MessagesSquare} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" />
             <div>
-              <h2 className="text-lg font-bold text-white">الشات الديني</h2>
+              <h2 className="text-lg font-bold text-[var(--white)]">الشات الديني</h2>
               <p className="text-sm text-[var(--text-muted)]">اسأل أي سؤال — والإجابات بمصادر موثوقة</p>
             </div>
           </div>
@@ -334,7 +334,7 @@ export function ReligiousChat({
           {messages.length === 0 && !busy && (
             <div className="my-auto flex flex-col items-center gap-3 py-10 text-center">
               <IconBadge icon={Brain} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={48} />
-              <p className="font-bold text-white">ابدأ المحادثة</p>
+              <p className="font-bold text-[var(--white)]">ابدأ المحادثة</p>
               <p className="max-w-sm text-sm leading-relaxed text-[var(--text-muted)]">
                 اسأل عن آية أو حديث أو عبادة — والمساعد بيجاوب بمصادر موثوقة
                 (آيات بأسماء السور وأرقامها، وأحاديث من الصحيحين والكتب الستة).
@@ -350,7 +350,7 @@ export function ReligiousChat({
                     onClick={() => {
                       setInput(suggestion);
                     }}
-                    className="rounded-full border border-[var(--success)]/30 bg-[var(--success)]/[0.08] px-4 py-2 text-xs text-[var(--success-ink)] transition-colors hover:bg-[var(--success)]/[0.18] hover:text-white"
+                    className="rounded-full border border-[var(--success)]/30 bg-[var(--success)]/[0.08] px-4 py-2 text-xs text-[var(--success-ink)] transition-colors hover:bg-[var(--success)]/[0.18] hover:text-[var(--white)]"
                   >
                     {suggestion}
                   </button>
@@ -364,8 +364,8 @@ export function ReligiousChat({
               key={m.id}
               className={`max-w-[85%] whitespace-pre-wrap rounded-2xl border p-4 text-sm leading-relaxed md:text-[15px] ${
                 m.role === "user"
-                  ? "self-end border-[var(--success)]/30 bg-[var(--success)]/[0.12] text-white"
-                  : "self-start border-white/[0.06] bg-[var(--surface-1)]/70 text-[var(--text)]"
+                  ? "self-end border-[var(--success)]/30 bg-[var(--success)]/[0.12] text-[var(--white)]"
+                  : "self-start border-[var(--line)] bg-[var(--surface-1)]/70 text-[var(--text)]"
               }`}
             >
               {m.content}
@@ -375,7 +375,7 @@ export function ReligiousChat({
           {/* مؤشر الكتابة أثناء انتظار الرد */}
           {busy && (
             <div
-              className="flex items-center gap-2 self-start rounded-2xl border border-white/[0.06] bg-[var(--surface-1)]/70 px-4 py-3"
+              className="flex items-center gap-2 self-start rounded-2xl border border-[var(--line)] bg-[var(--surface-1)]/70 px-4 py-3"
               role="status"
               aria-label="المساعد بيكتب"
             >
@@ -395,7 +395,7 @@ export function ReligiousChat({
 
         {/* حقل الإدخال */}
         <form
-          className="flex items-end gap-2 border-t border-white/[0.06] p-4"
+          className="flex items-end gap-2 border-t border-[var(--line)] p-4"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -416,7 +416,7 @@ export function ReligiousChat({
             placeholder={quiz ? "اكتب إجابتك…" : "اكتب سؤالك الديني…"}
             disabled={busy}
             aria-label="حقل المحادثة"
-            className="max-h-32 min-h-[44px] flex-1 resize-y rounded-2xl border border-white/[0.08] bg-[var(--surface-1)]/60 p-3 text-[15px] text-white placeholder:text-[var(--text-muted)] focus:border-[var(--success)]/50 focus:outline-none disabled:opacity-50"
+            className="max-h-32 min-h-[44px] flex-1 resize-y rounded-2xl border border-[var(--line)] bg-[var(--surface-1)]/60 p-3 text-[15px] text-[var(--white)] placeholder:text-[var(--text-muted)] focus:border-[var(--success)]/50 focus:outline-none disabled:opacity-50"
           />
           <Button type="submit" icon={Send} disabled={busy || !input.trim()} loading={busy}>
             إرسال
@@ -429,7 +429,7 @@ export function ReligiousChat({
         <div className="mb-4 flex items-center gap-3">
           <IconBadge icon={Trophy} color="text-[var(--warning)]" bg="bg-[var(--warning)]/15" />
           <div>
-            <h2 className="text-lg font-bold text-white">المسابقات 🏆</h2>
+            <h2 className="text-lg font-bold text-[var(--white)]">المسابقات 🏆</h2>
             <p className="text-sm text-[var(--text-muted)]">أعلى نتائج «اختبرني» في آخر ٧ أيام</p>
           </div>
         </div>
@@ -449,14 +449,14 @@ export function ReligiousChat({
             {leaderboard.map((row, i) => (
               <li
                 key={row.userId}
-                className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-[var(--surface-1)]/60 p-3"
+                className="flex items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface-1)]/60 p-3"
               >
                 <span
                   className={`inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-xl text-sm font-bold ${
                     i === 0
                       ? "bg-[var(--warning)]/20 text-[var(--warning)]"
                       : i === 1
-                        ? "bg-white/15 text-[var(--text)]"
+                        ? "bg-[var(--line-strong)] text-[var(--text)]"
                         : i === 2
                           ? "bg-[var(--warning)]/20 text-[var(--warning)]"
                           : "bg-[var(--success)]/15 text-[var(--success-ink)]"
@@ -464,7 +464,7 @@ export function ReligiousChat({
                 >
                   <bdi>{i + 1}</bdi>
                 </span>
-                <span className="min-w-0 flex-1 truncate font-bold text-white">
+                <span className="min-w-0 flex-1 truncate font-bold text-[var(--white)]">
                   {row.playerName}
                 </span>
                 <span className="flex-shrink-0 text-sm font-bold text-[var(--success-ink)]">

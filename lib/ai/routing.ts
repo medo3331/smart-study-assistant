@@ -12,6 +12,7 @@ import type {
   AiTextProvider,
 } from "./types";
 import { AiProviderError } from "./types";
+import OpenAI from "openai";
 import type { AiCapability } from "./health";
 import { getProviderHealth, isConfigured, isUsable, recordProviderResult } from "./health";
 import {
@@ -762,9 +763,6 @@ export class AiRouter {
     }
   }
 }
-
-// Phase G append
-const OpenAI = require("openai") as any;
 
 export type MultiProviderConfig = {
   name: string;

@@ -261,7 +261,7 @@ export default async function PricingPage() {
                 {tier.originalPrice && tier.discount ? (
                   <div className="mb-1 text-sm text-ink-soft">
                     <span className="line-through">{String(tier.originalPrice)}</span>
-                    <span className="ml-2 rounded bg-rose-600 px-2 py-0.5 text-xs font-bold text-white">-{tier.discount}%</span>
+                    <span className="ml-2 rounded bg-rose-600 px-2 py-0.5 text-xs font-bold text-[var(--on-accent)]">-{tier.discount}%</span>
                   </div>
                 ) : null}
                 <span className="text-4xl font-extrabold">{tier.price}</span>

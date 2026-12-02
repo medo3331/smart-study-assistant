@@ -5,10 +5,10 @@
 // Note: These are basic unit tests. Integration tests require a running
 // Supabase instance with test data.
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { db } from '@/lib/db';
 import { support_tickets, support_ticket_attachments, support_ticket_events, support_ticket_ratings, support_messages, support_ticket_assignments } from '@/lib/db/schema';
-import { eq, desc, and, or, sql } from 'drizzle-orm';
+import { eq, desc, and } from 'drizzle-orm';
 
 // هذه اختبارات تكاملية تحتاج قاعدة بيانات حقيقية (DATABASE_URL) —
 // من غير DB بنعمل skip عشان ماتلوّش نتيجة الـ CI في البيئات من غير قاعدة.
@@ -280,7 +280,7 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
       // In a real test, this would be an API call by user B
       // Should be rejected due to authorization
       // This is a server-side protection
-      const ticketB = await createTestTicket({ user_id: 'user-b' });
+      await createTestTicket({ user_id: 'user-b' });
 
       // Verify ticket B is not accessible to user A in API context
       // (simulated by checking the data)
@@ -291,7 +291,9 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
       // This is a static check - the actual enforcement is in the API route
       // and RLS policies
       const validRoles = ['admin', 'support_manager', 'support_agent', 'owner'];
-      for (const role of validRoles) {
+      // The role binding is intentionally unused: the loop only repeats the
+      // insert once per valid role. Keep for-of so each insert is awaited.
+      for (const role of validRoles) { // eslint-disable-line @typescript-eslint/no-unused-vars
         const [ticket] = await db
           .insert(support_tickets)
           .values({ user_id: 'test', subject: 'Test', category: 'bug', status: 'open', description: 'Test' })

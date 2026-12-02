@@ -1266,7 +1266,7 @@ export default function WorkspacePage() {
                     />
                   )}
 
-                  <div className="flex items-center justify-end gap-2 border-t border-rule pt-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
                     {/* 🚀 كل ملف له نص مستخرج → درس في مساحة التعلّم */}
                     {material.content.trim() && (
                       <Link

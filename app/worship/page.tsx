@@ -65,6 +65,10 @@ function WorshipHome() {
   }, []);
 
   const settings = shared?.settings;
+  // قيم فردية مشتقة — الـuseCallbacks التالية بتقرأها، ومطابقة الـdeps للمشتقات
+  // الفعلية (بدل القراءة عبر settings!) بتخلي React Compiler يحافظ على الـmemoization.
+  const timezone = settings?.timezone;
+  const quranDailyTarget = settings?.quranDailyTarget;
   const settingsLoaded = !!settings;
 
   /* المواقيت الحيّة (useLivePrayerTimes): إعادة حساب كل دقيقة + تعويض
@@ -83,7 +87,7 @@ function WorshipHome() {
   const completePrayer = useCallback(
     async (prayerId: string) => {
       if (!shared || !shared.user || shared.user.is_anonymous) return;
-      const day = localWorshipDate(new Date(), settings!.timezone);
+      const day = localWorshipDate(new Date(), timezone);
       await shared.recordEvent(
         (d) => ({ ...d, prayers: { ...d.prayers, [prayerId]: true } }),
         "worship_prayer",
@@ -92,14 +96,14 @@ function WorshipHome() {
         (reward) => showReward(reward.coins),
       );
     },
-    [shared, showReward, settings?.timezone],
+    [shared, showReward, timezone],
   );
 
   /** إتمام هدف ذكر (تصنيف كامل): +٣ لكل تصنيف (سقف ٣/يوم). */
   const completeDhikrTarget = useCallback(
     async (category: string, count: number) => {
       if (!shared || !shared.user || shared.user.is_anonymous) return;
-      const day = localWorshipDate(new Date(), settings!.timezone);
+      const day = localWorshipDate(new Date(), timezone);
       await shared.recordEvent(
         (day2) => ({
           ...day2,
@@ -114,15 +118,15 @@ function WorshipHome() {
         (reward) => showReward(reward.coins),
       );
     },
-    [shared, showReward, settings?.timezone],
+    [shared, showReward, timezone],
   );
 
   /** إكمال ورد القرآن من قائمة المهام — نفس مرجع اليوم عشان مفيش صرف مزدوج. */
   const completeQuranWird = useCallback(
     async () => {
       if (!shared || !shared.user || shared.user.is_anonymous) return;
-      const day = localWorshipDate(new Date(), settings!.timezone);
-      const target = settings?.quranDailyTarget ?? 10;
+      const day = localWorshipDate(new Date(), timezone);
+      const target = quranDailyTarget ?? 10;
       await shared.recordEvent(
         (d) => ({
           ...d,
@@ -137,7 +141,7 @@ function WorshipHome() {
         (reward) => showReward(reward.coins),
       );
     },
-    [shared, showReward, settings?.quranDailyTarget, settings?.timezone],
+    [shared, showReward, quranDailyTarget, timezone],
   );
 
   /** معالج الأزرار في «إنجازاتك اليوم». */
@@ -397,7 +401,7 @@ function WorshipHome() {
       </Reveal>
 
       {/* Tasbih counter + Qibla direction */}
-      <div id="tasbih" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div id="tasbih" className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
         <TasbihCounter index={7} />
         <QiblaCard index={8} />
       </div>

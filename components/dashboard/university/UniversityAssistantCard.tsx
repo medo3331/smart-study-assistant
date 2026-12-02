@@ -24,13 +24,13 @@ export function UniversityAssistantCard({ context, displayName = "صديقي", f
     <section aria-label="المساعد الجامعي" className="sheet-card overflow-hidden border border-slate-200">
       <div className="relative p-5 sm:p-6">
         <div className="flex items-center gap-4">
-          <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white" role="img" aria-label="مساعدك الجامعي">
+          <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-ink" role="img" aria-label="مساعدك الجامعي">
             <span aria-hidden className="text-xl">🎓</span>
           </div>
           <div className="min-w-0 flex flex-col gap-1.5">
             <h2 className="font-display text-[1.08rem] font-bold leading-relaxed text-ink">{briefing.greeting}</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white">جامعة</span>
+              <span className="inline-flex items-center rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-ink">جامعة</span>
               {facultyName && <span className="tag">{facultyName}</span>}
               {departmentName && <span className="tag bg-sky-50 border-sky-200 text-sky-900">{departmentName}</span>}
               {typeof subjectsCount === "number" && subjectsCount > 0 && <span className="mono text-[11px] text-ink-soft">{subjectsCount} مواد</span>}

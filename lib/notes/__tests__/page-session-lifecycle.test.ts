@@ -6,19 +6,8 @@
  * conditions without requiring a real browser IndexedDB environment.
  */
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { PageSession } from "../page-session";
-
-// Helper: create a deferred (resolvable) Promise pair
-function createDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: any) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 // Helper: wait for a Promise to settle, with timeout
 async function waitSettled(promise: Promise<any>, timeout = 5000) {

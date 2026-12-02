@@ -77,7 +77,7 @@ export function CurriculumCoverageCard({
     return (
       <section
         aria-label="بطاقة تغطية المنهج — تحميل"
-        className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-6 shadow-sm"
+        className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-6 shadow-sm"
         dir="rtl"
       >
         <div className="flex items-center gap-3 mb-4">
@@ -94,7 +94,7 @@ export function CurriculumCoverageCard({
     return (
       <section
         aria-label="تغطية المنهج — حالة خطأ"
-        className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-6 shadow-sm"
+        className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-6 shadow-sm"
         dir="rtl"
       >
         <div className="flex items-center gap-2 mb-3">
@@ -107,7 +107,7 @@ export function CurriculumCoverageCard({
         {onRefresh && (
           <button
             onClick={onRefresh}
-            className="mt-4 px-4 py-2 rounded-lg bg-stone-900 text-[#fdfbf7] text-sm hover:bg-stone-800 transition-colors"
+            className="mt-4 px-4 py-2 rounded-lg bg-[var(--surface-2)] text-[var(--white)] text-sm hover:bg-[var(--line-strong)] transition-colors"
           >
             إعادة المحاولة
           </button>
@@ -121,7 +121,7 @@ export function CurriculumCoverageCard({
     return (
       <section
         aria-label="تغطية المنهج — إعداد السياق الأكاديمي"
-        className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-6 shadow-sm"
+        className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-6 shadow-sm"
         dir="rtl"
       >
         <div className="flex items-center gap-3 mb-4">
@@ -177,17 +177,17 @@ export function CurriculumCoverageCard({
   return (
     <section
       aria-label="تغطية المنهج"
-      className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-6 shadow-sm"
+      className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-6 shadow-sm"
       dir="rtl"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-5">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-[#2a2320] flex items-center justify-center shadow-md shadow-stone-300/50">
-            <BookOpen className="w-5 h-5 text-[#f5f0eb]" aria-hidden="true" />
+          <div className="w-9 h-9 rounded-full bg-[var(--surface-2)] flex items-center justify-center shadow-md shadow-[var(--card-shadow)]">
+            <BookOpen className="w-5 h-5 text-[var(--white)]" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-[#2a2320] leading-tight">تغطية المنهج</h2>
+            <h2 className="text-base font-bold text-[var(--white)] leading-tight">تغطية المنهج</h2>
             <p className="text-xs text-stone-500">
               {coverage.curriculumName || coverage.curriculumCode
                 ? `${coverage.curriculumName || coverage.curriculumCode} · ${coverage.stageName ?? ""}`
@@ -204,7 +204,7 @@ export function CurriculumCoverageCard({
 
       {/* State note */}
       {coverage.coverageState === "no_data" || coverage.coverageState === "partially_mapped" ? (
-        <div className="rounded-xl bg-stone-50 border border-stone-200 p-4 mb-5">
+        <div className="rounded-xl bg-stone-50 border border-[var(--line)] p-4 mb-5">
           <p className="text-sm text-stone-600 leading-relaxed">{coverageMessage()}</p>
           {coverage.coverageState === "partially_mapped" && coverage.unmappedContentCount > 0 && (
             <p className="text-xs text-stone-500 mt-2">
@@ -221,7 +221,7 @@ export function CurriculumCoverageCard({
         <>
           <div className="mb-3 flex items-end justify-between">
             <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-[#2a2320] tracking-tight">
+              <span className="text-3xl font-extrabold text-[var(--white)] tracking-tight">
                 {coverage.coveragePercent}%
               </span>
               <span className="text-xs text-stone-400 font-medium">تغطية</span>
@@ -269,10 +269,10 @@ export function CurriculumCoverageCard({
             {subjectsWithData.map((subj) => (
               <div
                 key={subj.subjectId}
-                className="rounded-xl bg-white border border-stone-200 p-3 shadow-sm hover:shadow-md transition-shadow"
+                className="rounded-xl bg-[var(--surface-2)] border border-[var(--line)] p-3 shadow-sm hover:shadow-md transition-shadow"
               >
                 <div className="flex items-center justify-between mb-1.5">
-                  <h4 className="text-sm font-bold text-[#2a2320] truncate">{subj.subjectName}</h4>
+                  <h4 className="text-sm font-bold text-[var(--white)] truncate">{subj.subjectName}</h4>
                   <span className="text-xs font-extrabold text-emerald-700">{subj.percent}%</span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-stone-200 overflow-hidden">
@@ -294,7 +294,7 @@ export function CurriculumCoverageCard({
 
       {/* Exam countdown section (if available) */}
       {coverage.nextExam && (
-        <div className="rounded-xl bg-[#2a2320] text-[#fdfbf7] p-4 shadow-md shadow-stone-300/30">
+        <div className="rounded-xl bg-[var(--surface-2)] text-[var(--white)] p-4 shadow-md shadow-[var(--card-shadow)]">
           <div className="flex items-center gap-2 mb-2">
             <Clock className="w-4 h-4 text-amber-300" aria-hidden="true" />
             <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wide">الأمتحان القادم</h3>
@@ -317,7 +317,7 @@ export function CurriculumCoverageCard({
 
       {/* No verified exam — safe message */}
       {!coverage.nextExam && coverage.hasAcademicContext && (
-        <div className="rounded-xl bg-stone-50 border border-stone-200 p-3">
+        <div className="rounded-xl bg-stone-50 border border-[var(--line)] p-3">
           <p className="text-xs text-stone-500">موعد الأمتحان غير محدد حاليًا</p>
         </div>
       )}
@@ -345,7 +345,7 @@ export interface ExamCountdownProps {
 export function ExamCountdown({ exam, loading }: ExamCountdownProps) {
   if (loading) {
     return (
-      <div className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-5 shadow-sm" dir="rtl">
+      <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-5 shadow-sm" dir="rtl">
         <div className="h-3 w-20 bg-stone-200 rounded animate-pulse mb-3" />
         <div className="h-16 bg-stone-100 rounded-xl animate-pulse" />
       </div>
@@ -354,8 +354,8 @@ export function ExamCountdown({ exam, loading }: ExamCountdownProps) {
 
   if (!exam) {
     return (
-      <section aria-label="العد التنازلي للامتحان" className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-5 shadow-sm" dir="rtl">
-        <h3 className="text-sm font-bold text-[#2a2320] mb-2">العد التنازلي للامتحان</h3>
+      <section aria-label="العد التنازلي للامتحان" className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-5 shadow-sm" dir="rtl">
+        <h3 className="text-sm font-bold text-[var(--white)] mb-2">العد التنازلي للامتحان</h3>
         <p className="text-xs text-stone-400">موعد الأمتحان غير محدد حاليًا</p>
       </section>
     );
@@ -365,18 +365,18 @@ export function ExamCountdown({ exam, loading }: ExamCountdownProps) {
   const isPast = exam.countdownState === "past";
 
   return (
-    <section aria-label={`العد التنازلي للامتحان: ${exam.examTitle}`} className="rounded-2xl border border-stone-200 bg-[#fdfbf7] p-5 shadow-sm" dir="rtl">
+    <section aria-label={`العد التنازلي للامتحان: ${exam.examTitle}`} className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-5 shadow-sm" dir="rtl">
       <div className="flex items-center gap-2 mb-3">
         <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center">
           <Clock className="w-4 h-4 text-amber-700" aria-hidden="true" />
         </div>
-        <h3 className="text-sm font-bold text-[#2a2320]">العد التنازلي للامتحان</h3>
+        <h3 className="text-sm font-bold text-[var(--white)]">العد التنازلي للامتحان</h3>
         {isToday && (
           <span className="text-[10px] font-extrabold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">اليوم</span>
         )}
       </div>
 
-      <div className="rounded-xl bg-[#2a2320] text-[#fdfbf7] p-4 mb-3 shadow-md shadow-stone-300/20">
+      <div className="rounded-xl bg-[var(--surface-2)] text-[var(--white)] p-4 mb-3 shadow-md shadow-[var(--card-shadow)]">
         <p className="text-sm font-bold leading-snug">{exam.examTitle}</p>
         {exam.subjectName && <p className="text-xs text-stone-300">{exam.subjectName}</p>}
         <div className="flex items-baseline gap-2 mt-3">

@@ -858,7 +858,7 @@ export async function POST(req: Request) {
         } catch (e) {
           console.error("[UNIFIED-AI DEBUG] recent questions failed:", e);
         }
-        let magiclySystem = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions);
+        const magiclySystem = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions);
         let personaPrompt = "";
         try {
           personaPrompt = await buildSystemPrompt(userId);

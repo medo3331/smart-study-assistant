@@ -117,8 +117,8 @@ function PageContent() {
 
         <AdminCard title="مقترحات المعرفة (AI)" description="مقترحات AI لمقالات جديدة، متوفرة للمراجعة فقط">
           <ol className="list-decimal list-inside text-sm text-ink space-y-2">
-            <li>مقترح "ما وصل رصيدي" — draft</li>
-            <li>مقترح "صعوبات تسجيل الدخول" — draft</li>
+            <li>مقترح «ما وصل رصيدي» — draft</li>
+            <li>مقترح «صعوبات تسجيل الدخول» — draft</li>
             <li>أعمال أخرى — draft</li>
           </ol>
           <div className="mt-3 flex gap-2">

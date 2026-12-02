@@ -51,7 +51,7 @@ const KIND_AR: Record<string, string> = {
 };
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
-const primaryBtn = `${btn} bg-marker text-white hover:opacity-90`;
+const primaryBtn = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
 const ghostBtn = `${btn} border border-rule text-ink hover:bg-paper-2`;
 const smallBtn = "inline-flex items-center gap-1.5 rounded-lg border border-rule px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-paper-2 disabled:opacity-50";
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
@@ -408,7 +408,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={postImage} alt="صورة المنشور" className="max-h-40 rounded-xl" />
                   <button
-                    className="absolute -left-2 -top-2 rounded-full bg-danger p-1 text-white"
+                    className="absolute -left-2 -top-2 rounded-full bg-danger p-1 text-[var(--on-danger)]"
                     onClick={() => setPostImage(null)}
                     aria-label="إزالة الصورة"
                   >

@@ -77,12 +77,12 @@ export function BaccalaureateDashboard({
               <p className="mt-1 text-sm leading-6 text-ink-soft line-clamp-2">{currentDayObj.description}</p>
               <div className="mt-2 flex items-center gap-2">
                 <span className="tag">اليوم {currentDayObj.day}</span>
-                {trackName && <span className="tag bg-amber-500 text-white border-amber-600">{trackName}</span>}
+                {trackName && <span className="tag bg-amber-500 text-onmarker border-amber-600">{trackName}</span>}
                 {currentDayObj.isCompleted && <span className="tag bg-emerald-100 border-emerald-200 text-emerald-800">مكتمل</span>}
               </div>
             </div>
             <div className="flex sm:flex-col gap-2 shrink-0">
-              <button type="button" onClick={() => onOpenLesson?.()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-5 py-3 text-sm font-bold text-white hover:bg-amber-700">
+              <button type="button" onClick={() => onOpenLesson?.()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-5 py-3 text-sm font-bold text-onmarker hover:bg-amber-700">
                 دخول الدرس <span aria-hidden>→</span>
               </button>
               <button type="button" onClick={() => onOpenAi?.(currentDayObj.topic)} className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-paper-2 px-5 py-3 text-sm font-bold text-ink hover:bg-paper-3">
@@ -118,7 +118,7 @@ export function BaccalaureateDashboard({
           <BaccalaureateProgress completed={completed} total={total} progressPct={progressPct} currentDay={currentDay} />
           <section aria-label="توجيه جامعي" className="sheet-card p-5 bg-gradient-to-br from-amber-50 to-orange-50/40 border-amber-200">
             <div className="flex gap-3">
-              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">🎯</span>
+              <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-onmarker">🎯</span>
               <div>
                 <p className="text-sm font-semibold text-ink">طريق الجامعة</p>
                 <p className="mt-1 text-sm leading-6 text-ink-soft">ركز على مواد مسارك الأساسية. كل درس تتقنه الآن هو خطوة نحو التخصص الذي تحلم به.</p>

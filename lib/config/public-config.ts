@@ -55,7 +55,7 @@ export function buildPublicPlans(
 export type UpgradeTarget = { targetKey: "basic" | "pro" | "ultra"; label: string };
 
 /**
- * الباقة التالية للترقية. free → pro، pro → ultra، ultra → لا شيء.
+ * الباقة التالية للترقية. free → basic، basic → pro، pro → ultra، ultra → لا شيء.
  * `premium` (ميراث) تُعامَل كـ pro حتى يُنظّف الترحيل.
  */
 export function nextUpgrade(plan: string | null | undefined): UpgradeTarget | null {

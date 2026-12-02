@@ -742,7 +742,7 @@ export function UnifiedChat({
                   <button
                     key={f.id}
                     onClick={() => { setInput(`اشرح لي الملف «${name}» اللي رفعته في مساحة العمل`); setSidebarOpen(false); }}
-                    className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-black/5 transition flex items-center gap-1.5"
+                    className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--panel-tint)] transition flex items-center gap-1.5"
                     title={`اسأل عن: ${name}`}
                   >
                     <FileText size={12} className="shrink-0 text-ink-soft" />
@@ -755,7 +755,7 @@ export function UnifiedChat({
                 <button
                   key={rec.id}
                   onClick={() => { setInput(`اشرح لي المحاضرة الصوتية «${rec.title}» — وقفز على أهم اللحظات فيها`); setSidebarOpen(false); }}
-                  className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-black/5 transition flex items-center gap-1.5"
+                  className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--panel-tint)] transition flex items-center gap-1.5"
                   title={`اسأل عن: ${rec.title}`}
                 >
                   <span className="shrink-0" aria-hidden>🎧</span>
@@ -772,7 +772,7 @@ export function UnifiedChat({
         <div className="overflow-y-auto flex-1 min-h-0 space-y-1">
           {loadingConversations && <p className="text-xs text-ink-soft">جارٍ التحميل...</p>}
           {conversations.map((c) => (
-            <div key={c.id} className={`group rounded-xl px-2 py-2 text-sm cursor-pointer ${conversationId === c.id ? "bg-[var(--accent)]/10" : "hover:bg-black/5"}`}>
+            <div key={c.id} className={`group rounded-xl px-2 py-2 text-sm cursor-pointer ${conversationId === c.id ? "bg-[var(--accent)]/10" : "hover:bg-[var(--panel-tint)]"}`}>
               {renamingId === c.id ? (
                 <input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onBlur={() => renameConversation(c.id)} onKeyDown={(e) => e.key === "Enter" && renameConversation(c.id)} className="w-full text-xs border rounded px-1" autoFocus />
               ) : (
@@ -872,20 +872,20 @@ export function UnifiedChat({
                 </>
               )}
               {msg.attachmentName && (
-                <span className="inline-block mt-2 text-[10px] opacity-80 bg-black/10 rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
+                <span className="inline-block mt-2 text-[10px] opacity-80 bg-[var(--tag-bg)] rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
               )}
               {(msg.sourceTitle || typeof msg.creditsUsed === "number" || (msg.persona && msg.persona !== "magic")) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft">
                   {msg.persona && msg.persona !== "magic" && isMagicPersonaId(msg.persona) && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">
                       🤖 Magic Agent
                     </span>
                   )}
                   {msg.sourceTitle && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
                   )}
                   {typeof msg.creditsUsed === "number" && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
                   )}
                 </div>
               )}
@@ -1186,7 +1186,7 @@ export function UnifiedChat({
             </div>
             <button
               onClick={() => setRateLimitInfo(null)}
-              className="shrink-0 p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-amber-700 dark:text-amber-300"
+              className="shrink-0 p-1 rounded-lg hover:bg-[var(--panel-tint)] text-[var(--warning-ink)]"
               aria-label="إغلاق"
             >
               <X size={16} />

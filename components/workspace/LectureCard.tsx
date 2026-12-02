@@ -14,7 +14,7 @@ export function LectureCard({ lecture }: { lecture: LectureCardType }) {
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4" dir="rtl">
       <div className="flex items-start justify-between gap-2">
-        <h3 className="font-bold text-white truncate">
+        <h3 className="font-bold text-[var(--white)] truncate">
           {lecture.title || lecture.originalFilename || "محاضرة بدون عنوان"}
         </h3>
         <span className={`text-xs px-2 py-0.5 rounded ${statusColors[lecture.status] || statusColors.pending}`}>
@@ -28,7 +28,7 @@ export function LectureCard({ lecture }: { lecture: LectureCardType }) {
       <div className="flex gap-2 mt-3">
         <Link
           href={`/lectures`}
-          className="text-xs rounded bg-slate-800 px-3 py-1.5 text-white hover:bg-slate-700"
+          className="text-xs rounded bg-[var(--surface-2)] px-3 py-1.5 text-[var(--white)] hover:bg-[var(--line-strong)]"
         >
           افتح المحاضرة
         </Link>

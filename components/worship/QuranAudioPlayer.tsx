@@ -155,7 +155,7 @@ export function QuranAudioPlayer() {
       >
         <GlassCard
           className={cn(
-            "mx-auto w-full max-w-5xl border-white/[0.06] shadow-[0_-8px_30px_rgba(0,0,0,0.4)]",
+            "mx-auto w-full max-w-5xl border-[var(--line)] shadow-[0_-8px_30px_rgba(0,0,0,0.4)]",
             expanded ? "p-4" : "p-2"
           )}
         >
@@ -194,7 +194,7 @@ export function QuranAudioPlayer() {
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white truncate">
+                    <p className="text-sm font-medium text-[var(--white)] truncate">
                       {reciter?.arabicName || "القرآن الكريم"}
                     </p>
                     <p className="text-xs text-[var(--text-muted)]">
@@ -213,7 +213,7 @@ export function QuranAudioPlayer() {
                     {/* إغلاق سريع من الشريط المصغّر — نفس سلوك الـ X الموسّع. */}
                     <button
                       onClick={handleClose}
-                      className="text-[var(--text-muted)] hover:text-white"
+                      className="text-[var(--text-muted)] hover:text-[var(--white)]"
                       aria-label="إغلاق المشغل"
                     >
                       <X size={16} />
@@ -235,7 +235,7 @@ export function QuranAudioPlayer() {
                         size={44}
                       />
                       <div className="min-w-0">
-                        <p className="font-bold text-white">
+                        <p className="font-bold text-[var(--white)]">
                           {getSurahName(currentSurahId)}
                         </p>
                         <p className="text-sm text-[var(--text-muted)] truncate">
@@ -247,7 +247,7 @@ export function QuranAudioPlayer() {
 
                     <button
                       onClick={() => setExpanded(false)}
-                      className="flex-shrink-0 text-[var(--text-muted)] hover:text-white"
+                      className="flex-shrink-0 text-[var(--text-muted)] hover:text-[var(--white)]"
                       aria-label="طي المشغل"
                     >
                       <ChevronUp size={20} />
@@ -257,7 +257,7 @@ export function QuranAudioPlayer() {
                   {/* مبدّل الأداء السريع: مرتل / مجوّد — التبديل بيبدّل الملف
                       ويبدأ من أول السورة (شوف setStyle في useQuranAudio). */}
                   <div
-                    className="flex items-center gap-1 mx-auto w-fit rounded-xl bg-white/[0.04] border border-white/[0.08] p-1"
+                    className="flex items-center gap-1 mx-auto w-fit rounded-xl bg-[var(--tag-bg)] border border-[var(--line)] p-1"
                     role="radiogroup"
                     aria-label="أداء التلاوة"
                   >
@@ -286,7 +286,7 @@ export function QuranAudioPlayer() {
                             "rounded-lg px-4 py-1 text-xs font-medium transition-colors",
                             active
                               ? "bg-[var(--success)]/20 text-[var(--success-ink)]"
-                              : "text-[var(--text-muted)] hover:text-white",
+                              : "text-[var(--text-muted)] hover:text-[var(--white)]",
                             disabled &&
                               "opacity-40 cursor-not-allowed hover:text-[var(--text-muted)]"
                           )}
@@ -299,11 +299,11 @@ export function QuranAudioPlayer() {
 
                   {/* Progress bar */}
                   <div
-                    className="relative h-1.5 cursor-pointer rounded-full bg-white/[0.06] overflow-hidden"
+                    className="relative h-1.5 cursor-pointer rounded-full bg-[var(--bar-track)] overflow-hidden"
                     onClick={handleSeek}
                   >
                     <div
-                      className="absolute inset-0 h-full bg-white/[0.04] rounded-full"
+                      className="absolute inset-0 h-full bg-[var(--tag-bg)] rounded-full"
                       style={{ width: `${progress * 100}%` }}
                     >
                       <motion.div
@@ -328,7 +328,7 @@ export function QuranAudioPlayer() {
                           if (volume < 0.01) setVolume(0.5);
                           else setVolume(0);
                         }}
-                        className="p-2 text-[var(--text-muted)] hover:text-white"
+                        className="p-2 text-[var(--text-muted)] hover:text-[var(--white)]"
                         aria-label={volume < 0.01 ? "تشغيل الصوت" : "كتم الصوت"}
                       >
                         {volume < 0.01 ? <VolumeX size={18} /> : <Volume2 size={18} />}
@@ -351,7 +351,7 @@ export function QuranAudioPlayer() {
                         onClick={prevSurah}
                         disabled={currentSurahId <= 1}
                         className={cn(
-                          "p-2 text-[var(--text-muted)] hover:text-white disabled:opacity-30"
+                          "p-2 text-[var(--text-muted)] hover:text-[var(--white)] disabled:opacity-30"
                         )}
                         aria-label="السورة السابقة"
                       >
@@ -367,7 +367,7 @@ export function QuranAudioPlayer() {
                             "flex h-10 w-10 items-center justify-center rounded-full transition-colors",
                             isPlaying
                               ? "bg-[var(--success)]/15 text-[var(--success-ink)]"
-                              : "bg-[var(--success)] text-white hover:bg-[#0EA56F]"
+                              : "bg-[var(--success)] text-[var(--on-accent)] hover:bg-[var(--success-hover)]"
                           )}
                           aria-label={isPlaying ? "إيقاف" : "تشغيل"}
                         >
@@ -379,7 +379,7 @@ export function QuranAudioPlayer() {
                         onClick={nextSurah}
                         disabled={currentSurahId >= 114}
                         className={cn(
-                          "p-2 text-[var(--text-muted)] hover:text-white disabled:opacity-30"
+                          "p-2 text-[var(--text-muted)] hover:text-[var(--white)] disabled:opacity-30"
                         )}
                         aria-label="السورة التالية"
                       >
@@ -390,7 +390,7 @@ export function QuranAudioPlayer() {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={handleClose}
-                        className="text-xs text-[var(--text-muted)] hover:text-white"
+                        className="text-xs text-[var(--text-muted)] hover:text-[var(--white)]"
                         aria-label="إغلاق المشغل"
                       >
                         <X size={16} />

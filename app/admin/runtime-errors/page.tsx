@@ -19,7 +19,7 @@ export default async function RuntimeErrorsPage({
         <div className="rounded border border-rose-500/30 bg-rose-500/10 p-4 text-rose-200">
           <p className="font-bold">{report.reason}</p>
           <p>{report.message}</p>
-          <p className="text-xs mt-2">هذا ليس "لا توجد أخطاء" — التسجيل غير مفعّل أو غير قابل للقراءة.</p>
+          <p className="text-xs mt-2">هذا ليس «لا توجد أخطاء» — التسجيل غير مفعّل أو غير قابل للقراءة.</p>
         </div>
       ) : (
         <>

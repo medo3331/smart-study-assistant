@@ -93,3 +93,7 @@ test-insert-first*.json
 *.bak
 .worktrees/
 .tmp/
+tmp/
+
+# Supabase CLI metadata (login state, latest version)
+supabase/.temp/

@@ -119,8 +119,8 @@ export default function MagicPersonaPicker({
               aria-pressed={selected}
               className={`rounded-xl border p-2 text-start transition ${
                 selected
-                  ? "border-transparent text-white shadow"
-                  : "border-rule bg-paper text-ink hover:border-[#7C3AED]/40"
+                  ? "border-transparent text-[var(--on-accent)] shadow"
+                  : "border-rule bg-paper text-ink hover:border-[var(--accent)]/40"
               }`}
               style={
                 selected
@@ -131,7 +131,7 @@ export default function MagicPersonaPicker({
               <span className={`${compact ? "text-xs" : "text-sm"} font-black`}>
                 {s.emoji} {s.name}
               </span>
-              <p className={`mt-0.5 text-[9px] leading-snug ${selected ? "text-white/85" : "text-ink-soft"}`}>
+              <p className={`mt-0.5 text-[9px] leading-snug ${selected ? "text-[var(--on-accent)]/85" : "text-ink-soft"}`}>
                 {s.tagline}
               </p>
             </button>
@@ -153,12 +153,12 @@ export default function MagicPersonaPicker({
                   compact ? "text-[10px]" : "text-xs"
                 } font-bold transition ${
                   selected
-                    ? "border-[#7C3AED] bg-[#F5F3FF] text-ink"
+                    ? "border-[var(--accent)] bg-[var(--panel-tint)] text-ink"
                     : "border-rule bg-paper text-ink-soft hover:text-ink"
                 }`}
               >
                 {v.label} <span className="font-normal">— {v.desc}</span>
-                {selected && <span className="ms-1 text-[#7C3AED]">✓</span>}
+                {selected && <span className="ms-1 text-[var(--accent)]">✓</span>}
               </button>
               <button
                 type="button"

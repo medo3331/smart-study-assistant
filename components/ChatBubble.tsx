@@ -15,7 +15,7 @@ export default function ChatBubble({ message, isAdmin, isRead, time }: ChatBubbl
       <div
         className={`max-w-[80%] rounded-2xl p-3 text-sm ${
           isAdmin
-            ? "bg-blue-500 text-white text-left rounded-tl-none"
+            ? "bg-blue-500 text-[var(--on-accent)] text-left rounded-tl-none"
             : "bg-paper-2 text-ink border border-rule rounded-tr-none"
         }`}
       >

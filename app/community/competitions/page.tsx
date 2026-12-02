@@ -63,6 +63,8 @@ export default function CommunityPage() {
 
   const [activeTab, setActiveTab] = useState<"leaderboard" | "competition" | "challenges" | "customs">("leaderboard");
   const [timeLeft, setTimeLeft] = useState(getTimeUntilWeekEnd());
+  // طابع زمني للرندر — Date.now() أثناء الرندر مخالف لقواعد purity؛ بيتحدّث مع نبضة الدقيقة
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // لوحة الصدارة الرئيسية (XP) — مستخدمين حقيقيين من profiles
   const [board, setBoard] = useState<LeaderboardEntry[]>([]);
@@ -265,7 +267,7 @@ export default function CommunityPage() {
 
   // ⏳ تحديث العدّاد كل دقيقة
   useEffect(() => {
-    const interval = setInterval(() => setTimeLeft(getTimeUntilWeekEnd()), 60 * 1000);
+    const interval = setInterval(() => { setTimeLeft(getTimeUntilWeekEnd()); setNowMs(Date.now()); }, 60 * 1000);
     return () => clearInterval(interval);
   }, []);
 
@@ -308,7 +310,7 @@ export default function CommunityPage() {
         </div>
 
         {/* تبديل العرض */}
-        <div className="flex bg-paper-2 border border-rule p-1 rounded-[var(--r-sm)] gap-1">
+        <div className="grid grid-cols-2 sm:flex bg-paper-2 border border-rule p-1 rounded-[var(--r-sm)] gap-1">
           {([
             { id: "leaderboard", label: "الصدارة" },
             { id: "competition", label: "المسابقة" },
@@ -417,7 +419,7 @@ export default function CommunityPage() {
                 </div>
               ) : (
                 challenges.map((ch) => {
-                  const endIn = new Date(ch.ends_at).getTime() - Date.now();
+                  const endIn = new Date(ch.ends_at).getTime() - nowMs;
                   const daysLeft = Math.max(0, Math.floor(endIn / 86_400_000));
                   const hoursLeft = Math.max(0, Math.floor((endIn % 86_400_000) / 3_600_000));
                   const myStatus = ch.my_entry?.status;
@@ -445,7 +447,7 @@ export default function CommunityPage() {
                         <span>📨 <span className="ltr-num tnum">{ch.entries}</span> مشاركة</span>
                       </div>
 
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {!myStatus ? (
                           <button
                             onClick={() => void joinChallenge(ch.id)}

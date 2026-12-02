@@ -110,7 +110,7 @@ function HadithHome() {
       <Reveal index={0}>
         <div className="mb-6">
           <p className="text-sm text-[var(--text-muted)]">مركز العبادات</p>
-          <h1 className="mt-1 text-2xl font-bold text-white md:text-3xl">
+          <h1 className="mt-1 text-2xl font-bold text-[var(--white)] md:text-3xl">
             الأحاديث الشريفة
           </h1>
           <p className="mt-2 text-sm text-[var(--text-muted)]">
@@ -129,10 +129,10 @@ function HadithHome() {
               <p className="text-sm font-bold text-[var(--success-ink)]">{dailyHadith.source}</p>
             </div>
           </div>
-          <p className="text-lg leading-loose text-white whitespace-pre-wrap" dir="rtl">
+          <p className="text-lg leading-loose text-[var(--white)] whitespace-pre-wrap" dir="rtl">
             {dailyHadith.text}
           </p>
-          <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[var(--text-muted)]">
+          <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--text-muted)]">
             <span>الراوي: {dailyHadith.narrator} رضي الله عنه</span>
             <a
               href={dailyHadith.sourceUrl}
@@ -161,7 +161,7 @@ function HadithHome() {
               setOpenIndex(null);
             }}
             placeholder="ابحث في نصوص الأحاديث والراويين…"
-            className="w-full rounded-2xl border border-white/[0.06] bg-[var(--surface-1)]/70 px-12 py-3 text-white placeholder:text-[var(--text-muted)]/70 outline-none focus:border-[var(--success)]/40"
+            className="w-full rounded-2xl border border-[var(--line)] bg-[var(--surface-1)]/70 px-12 py-3 text-[var(--white)] placeholder:text-[var(--text-muted)]/70 outline-none focus:border-[var(--success)]/40"
             aria-label="البحث في الأحاديث"
           />
         </div>
@@ -195,13 +195,13 @@ function HadithHome() {
         <Reveal index={3}>
           <GlassCard className="p-6 mb-8">
             <div className="mb-4 flex items-center justify-between">
-              <span className="rounded-full bg-white/[0.04] px-3 py-1 text-xs text-[var(--text-muted)]">
+              <span className="rounded-full bg-[var(--tag-bg)] px-3 py-1 text-xs text-[var(--text-muted)]">
                 {(openIndex as number) + 1} / {filtered.length}
               </span>
               <button
                 type="button"
                 onClick={() => setOpenIndex(null)}
-                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
+                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[var(--text-muted)] hover:bg-[var(--tag-bg)] hover:text-[var(--white)]"
                 aria-label="إغلاق القارئ"
               >
                 <X size={16} aria-hidden />
@@ -209,11 +209,11 @@ function HadithHome() {
               </button>
             </div>
 
-            <p className="text-lg leading-loose text-white whitespace-pre-wrap" dir="rtl">
+            <p className="text-lg leading-loose text-[var(--white)] whitespace-pre-wrap" dir="rtl">
               {currentHadith.text}
             </p>
 
-            <div className="mt-4 flex items-center justify-between border-t border-white/[0.06] pt-3 text-xs text-[var(--text-muted)]">
+            <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--text-muted)]">
               <span>
                 {HADITH_CATEGORY_INFO[currentHadith.category].label} — الراوي:{" "}
                 {currentHadith.narrator} رضي الله عنه
@@ -233,7 +233,7 @@ function HadithHome() {
                 type="button"
                 onClick={() => setOpenIndex((prev) => (prev === null ? null : Math.min((prev as number) + 1, filtered.length - 1)))}
                 disabled={openIndex === filtered.length - 1}
-                className="flex items-center gap-1 rounded-xl border border-white/[0.06] px-4 py-2 text-sm text-white disabled:opacity-40 hover:bg-white/[0.04]"
+                className="flex items-center gap-1 rounded-xl border border-[var(--line)] px-4 py-2 text-sm text-[var(--white)] disabled:opacity-40 hover:bg-[var(--tag-bg)]"
               >
                 <ChevronLeft size={16} aria-hidden />
                 التالي
@@ -242,7 +242,7 @@ function HadithHome() {
                 type="button"
                 onClick={() => setOpenIndex((prev) => (prev === null ? null : Math.max((prev as number) - 1, 0)))}
                 disabled={openIndex === 0}
-                className="flex items-center gap-1 rounded-xl border border-white/[0.06] px-4 py-2 text-sm text-white disabled:opacity-40 hover:bg-white/[0.04]"
+                className="flex items-center gap-1 rounded-xl border border-[var(--line)] px-4 py-2 text-sm text-[var(--white)] disabled:opacity-40 hover:bg-[var(--tag-bg)]"
               >
                 السابق
                 <ChevronRight size={16} aria-hidden />
@@ -268,14 +268,14 @@ function HadithHome() {
                       bg={CATEGORY_STYLE[hadith.category].bg}
                       size={36}
                     />
-                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
+                    <span className="rounded-full bg-[var(--tag-bg)] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
                       {HADITH_CATEGORY_INFO[hadith.category].label}
                     </span>
                   </div>
-                  <p className="leading-relaxed text-white line-clamp-3" dir="rtl">
+                  <p className="leading-relaxed text-[var(--white)] line-clamp-3" dir="rtl">
                     {hadithPreview(hadith.text)}
                   </p>
-                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[var(--text-muted)]">
+                  <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--text-muted)]">
                     <span>{hadith.narrator} رضي الله عنه</span>
                     <span>{hadith.source}</span>
                   </div>
@@ -298,7 +298,7 @@ function HadithHome() {
             <div className="mb-4 flex items-center gap-2">
               <IconBadge icon={BookOpen} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={40} />
               <div>
-                <p className="text-lg font-bold text-white">إضافات من الموسوعة</p>
+                <p className="text-lg font-bold text-[var(--white)]">إضافات من الموسوعة</p>
                 <p className="text-xs text-[var(--text-muted)]">أحاديث أخرى من الصحيحين تُجاب عبر بروكسي مع كاش أسبوعي.</p>
               </div>
             </div>
@@ -312,14 +312,14 @@ function HadithHome() {
                       bg={CATEGORY_STYLE[hadith.category].bg}
                       size={36}
                     />
-                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
+                    <span className="rounded-full bg-[var(--tag-bg)] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
                       {HADITH_CATEGORY_INFO[hadith.category].label}
                     </span>
                   </div>
-                  <p className="leading-relaxed text-white line-clamp-4" dir="rtl">
+                  <p className="leading-relaxed text-[var(--white)] line-clamp-4" dir="rtl">
                     {hadithPreview(hadith.text, 220)}
                   </p>
-                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.04] pt-3 text-xs text-[var(--text-muted)]">
+                  <div className="mt-4 flex items-center justify-between border-t border-[var(--line)] pt-3 text-xs text-[var(--text-muted)]">
                     <span>{hadith.narrator} رضي الله عنه</span>
                     <a
                       href={hadith.sourceUrl}
@@ -342,7 +342,7 @@ function HadithHome() {
         <div className="mt-10 flex justify-center">
           <Link
             href="/worship"
-            className="flex items-center gap-2 rounded-2xl border border-white/[0.06] px-5 py-2.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
+            className="flex items-center gap-2 rounded-2xl border border-[var(--line)] px-5 py-2.5 text-sm text-[var(--text-muted)] hover:bg-[var(--tag-bg)] hover:text-[var(--white)]"
           >
             <ChevronRight size={16} aria-hidden />
             رجوع إلى مركز العبادات
@@ -375,7 +375,7 @@ function CategoryChip({
         "rounded-full border px-4 py-1.5 text-sm transition-all",
         active
           ? "border-[var(--success)]/50 bg-[var(--success)]/15 text-[var(--success-ink)]"
-          : "border-white/[0.06] bg-white/[0.02] text-[var(--text-muted)] hover:text-white",
+          : "border-[var(--line)] bg-[var(--panel-tint)] text-[var(--text-muted)] hover:text-[var(--white)]",
       )}
     >
       {label}

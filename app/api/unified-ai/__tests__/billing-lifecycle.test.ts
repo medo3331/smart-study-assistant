@@ -4,13 +4,14 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextResponse } from "next/server";
+import * as supabaseMod from "@/lib/supabase/server";
 
 // ─────────────────────────────────────────────────────────────────────
 // MOCKED SUPABASE SERVER CLIENT (via vi.mock)
 // ─────────────────────────────────────────────────────────────────────
 
-let testRpc = vi.fn();
-let testFrom = vi.fn();
+const testRpc = vi.fn();
+const testFrom = vi.fn();
 
 vi.mock("@/lib/supabase/server", () => {
   return {
@@ -33,7 +34,7 @@ vi.mock("@/lib/supabase/server", () => {
 // MOCKED UNIFIED AI MODULE
 // ─────────────────────────────────────────────────────────────────────
 
-let testUnifiedAI = vi.fn((input?: unknown): {
+const testUnifiedAI = vi.fn((input?: unknown): {
   ok: boolean;
   answer?: string;
   attempts?: unknown[];
@@ -71,8 +72,8 @@ function createMockRequest(body: object = {}, headers: Record<string, string> = 
 }
 
 function getMockRpc() {
-  const supabaseMod = require("@/lib/supabase/server") as { __mockRpc: () => typeof testRpc };
-  return supabaseMod.__mockRpc();
+  // __mockRpc comes from the vi.mock factory above, so it's not on the real module's type.
+  return (supabaseMod as unknown as { __mockRpc: () => typeof testRpc }).__mockRpc();
 }
 
 describe("Phase 3.2d — Route Billing Lifecycle", () => {

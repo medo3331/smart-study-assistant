@@ -59,7 +59,7 @@ export default function ReportPanel({
             className={`rounded-full border px-2.5 py-1 text-xs transition ${
               reason === r.id
                 ? "border-amber-500 bg-amber-500/10 font-semibold text-amber-800"
-                : "border-slate-200 bg-white text-ink-soft hover:border-amber-300"
+                : "border-[var(--line)] bg-[var(--surface-1)] text-ink-soft hover:border-[var(--accent)]"
             }`}
           >
             {r.label}
@@ -72,7 +72,7 @@ export default function ReportPanel({
         placeholder="تفاصيل إضافية (اختياري، حتى 500 حرف)"
         rows={2}
         maxLength={500}
-        className="mt-2 w-full rounded border border-amber-200 bg-white p-2 text-xs"
+        className="mt-2 w-full rounded border border-[var(--line)] bg-[var(--surface-1)] p-2 text-xs"
       />
       <div className="mt-2 flex items-center justify-end gap-2">
         <button onClick={onCancel} className="rounded px-3 py-1 text-xs text-ink-soft hover:bg-amber-100">
@@ -81,7 +81,7 @@ export default function ReportPanel({
         <button
           onClick={() => void submit()}
           disabled={!reason || busy}
-          className="inline-flex items-center gap-1 rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-onmarker hover:bg-amber-700 disabled:opacity-50"
         >
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           إرسال الإبلاغ
