@@ -162,6 +162,15 @@ export default function RegisterPage() {
       return;
     }
 
+    /* Supabase بيرد نجاح وهمي (identities فاضية) ومابيتبعتش أي إيميل لو
+       الإيميل ده مسجّل ومؤكّد قبل كده — حماية من كشف الحسابات. من غير
+       الرصد ده الطالب يفضل مستني كود عمره ما هيوصل. */
+    if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      setLoading(false);
+      setMessage({ type: "error", text: t.login_err_exists });
+      return;
+    }
+
     if (data.session) {
       // تأكيد الإيميل متجاوز أو الرابط سبق أكّده → جلسة جاهزة: يلا للأونبوردنج.
       // ملحوظة: كنا بنستخدم router.push() + router.refresh() مع بعض، وده كان بيسبق
