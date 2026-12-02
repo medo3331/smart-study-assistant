@@ -4,8 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { authCallbackUrl, resolveNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
-import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
@@ -23,9 +21,29 @@ import { saveLastAccount } from "@/lib/auth/last-account";
  *   → شاشة «افحص بريدك» — والـproxy بيرجّعه للأونبوردنج أول ما يأكّد.
  */
 
-/** الصفحة دي fallback الـnext بتاعها /onboarding — المنطق المشترك في lib/auth/signup-flow. */
-function currentNext(): string {
-  return resolveNext("/onboarding");
+function safeNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/onboarding";
+  return raw;
+}
+
+/** قراءة next وقت الضغط — نفس نمط resolveNext في صفحة اللوجين. */
+function currentNext(fallback = "/onboarding"): string {
+  if (typeof window === "undefined") return fallback;
+  return safeNext(new URLSearchParams(window.location.search).get("next"));
+}
+
+/** رابط واحد لكل رسائل Supabase — نفس منطق authCallbackUrl في اللوجين. */
+function authCallbackUrl(next: string): string {
+  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
+  const appUrl = configuredSiteUrl || window.location.origin;
+  return `${appUrl}/auth/callback?next=${encodeURIComponent(next)}`;
+}
+
+/** فشل إرسال إيميل التأكيد (SMTP) بيرجّع 500 غامض — الطالب يستاهل رسالة تقوله إيه بالظبط. */
+function mapSignupError(t: { login_err_send_email: string; login_err_exists: string; login_err_signup: string }, message: string): string {
+  if (/confirmation email/i.test(message)) return t.login_err_send_email;
+  if (message.includes("already")) return t.login_err_exists;
+  return t.login_err_signup;
 }
 
 export default function RegisterPage() {
@@ -43,8 +61,6 @@ export default function RegisterPage() {
   const [otpCode, setOtpCode] = useState("");
   /** كود دعوة/برومو — متعبّي مسبقًا من ?ref= في الرابط، وممكن المستخدم يكتبه بإيده. */
   const [promoCode, setPromoCode] = useState("");
-  /** تهدئة زرار «إعادة إرسال الكود» — Supabase بيرفض العناد، والـHook بيكلّف رسالة فعلية. */
-  const { remaining: resendRemaining, canResend: canResendCode, start: startResendCooldown } = useResendCooldown(60);
 
   useEffect(() => {
     const stored = readStoredReferralCode();
@@ -55,12 +71,6 @@ export default function RegisterPage() {
 
   /** حساب حقيقي داخل بالفعل؟ منسيبوش نعمل redirect صامت — المستخدم يقرر: يكمّل على حسابه أو يعمل خروج ويبدأ جديد. */
   const [existingAccount, setExistingAccount] = useState<string | null>(null);
-
-  /** العدّاد يبدأ أول ما شاشة الكود تظهر — مش عند أول ضغطة بس. */
-  useEffect(() => {
-    if (!pendingVerify) return;
-    startResendCooldown();
-  }, [pendingVerify, startResendCooldown]);
 
   useEffect(() => {
     let cancelled = false;
@@ -110,23 +120,49 @@ export default function RegisterPage() {
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
 
-    /* تسجيل جديد أو ترقية حساب زائر — المنطق موحّد في lib/auth/signup-flow
-       (نفسه المستخدم في /login) عشان المسارين ما يتفكّوش تاني. */
-    const outcome = await signUpOrUpgrade(supabase, {
-      email,
-      password,
-      fullName,
-      next: currentNext(),
-      errorText: { sendEmail: t.login_err_send_email, exists: t.login_err_exists, signup: t.login_err_signup },
-    });
-
-    if (outcome.kind === "error") {
+    /* رقّية الزائر: نفس سلوك اللوجين الحالي — الجلسة تفضل شغالة. */
+    const { data: userData } = await supabase.auth.getUser();
+    if (userData.user?.is_anonymous) {
+      const { error } = await supabase.auth.updateUser(
+        { email, password, data: { full_name: fullName } },
+        { emailRedirectTo: authCallbackUrl(currentNext()) },
+      );
       setLoading(false);
-      setMessage({ type: "error", text: outcome.message });
+      if (error) {
+        setMessage({ type: "error", text: mapSignupError(t, error.message) });
+        return;
+      }
+      // لو إعدادات Supabase مش محتاجة تأكيد لتغيير الإيميل، الحساب بقى حقيقي فورًا —
+      // نكمّل على طول بدل ما نعلّق المستخدم على شاشة كود عمره ما هيوصله.
+      const { data: afterData } = await supabase.auth.getUser();
+      if (afterData.user && !afterData.user.is_anonymous) {
+        window.location.href = currentNext();
+        return;
+      }
+      // تحديث إيميل حساب زائر = تأكيد من نوع email_change مش signup —
+      // استخدام النوع الغلط كان بيفشّل الكود دايمًا ويحبس المستخدم في حلقة مقفولة.
+      setMessage({ type: "success", text: t.login_ok_linked });
+      setPendingVerify("email_change");
+      setOtpCode("");
       return;
     }
 
-    if (outcome.kind === "session") {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: { full_name: fullName },
+        emailRedirectTo: authCallbackUrl(currentNext()),
+      },
+    });
+
+    if (error) {
+      setLoading(false);
+      setMessage({ type: "error", text: mapSignupError(t, error.message) });
+      return;
+    }
+
+    if (data.session) {
       // تأكيد الإيميل متجاوز أو الرابط سبق أكّده → جلسة جاهزة: يلا للأونبوردنج.
       // ملحوظة: كنا بنستخدم router.push() + router.refresh() مع بعض، وده كان بيسبق
       // أحيانًا مزامنة كوكي الجلسة بتاعة Supabase SSR فيحصل خطأ غير متوقع في الصفحة
@@ -138,13 +174,10 @@ export default function RegisterPage() {
       window.location.href = currentNext();
       return;
     }
-
-    // تأكيد البريد مفعّل → مفيش جلسة. الرسالة هي الشاشة المؤقتة لحد الضغط/الكود.
+    // تأكيد البريد مفعّل → مفيش جلسة. الرسالة هي الشاشة المؤقتة لحد الضغط.
     setLoading(false);
-    // تحديث إيميل حساب زائر = تأكيد من نوع email_change مش signup —
-    // استخدام النوع الغلط كان بيفشّل الكود دايمًا ويحبس المستخدم في حلقة مقفولة.
-    setMessage({ type: "success", text: outcome.kind === "verify_email_change" ? t.login_ok_linked : t.login_otp_sent });
-    setPendingVerify(outcome.kind === "verify_email_change" ? "email_change" : "signup");
+    setMessage({ type: "success", text: t.login_otp_sent });
+    setPendingVerify("signup");
     setOtpCode("");
   }
 
@@ -184,10 +217,9 @@ export default function RegisterPage() {
   };
 
   const handleResendCode = async (): Promise<void> => {
-    if (loading || !canResendCode) return;
+    if (loading) return;
     setLoading(true);
     setMessage(null);
-    startResendCooldown();
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
     const { error } = await supabase.auth.resend(
@@ -273,11 +305,11 @@ export default function RegisterPage() {
                 <button
                   type="button"
                   onClick={handleResendCode}
-                  disabled={loading || !canResendCode}
+                  disabled={loading}
                   className="small muted"
                   style={{ background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
                 >
-                  {t.login_otp_resend}{resendRemaining > 0 ? ` (${resendRemaining}s)` : ""}
+                  {t.login_otp_resend}
                 </button>
                 <button
                   type="button"
