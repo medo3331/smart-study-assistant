@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/cn";
@@ -71,9 +71,12 @@ export function QuranAudioPlayer() {
   const trackKey = currentReciterId
     ? `${currentReciterId}-${currentSurahId}`
     : null;
-  useEffect(() => {
+  // إعادة إظهار المشغّل عند تغيّر التراك — ضبط أثناء الرندر (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevTrackKey, setPrevTrackKey] = useState(trackKey);
+  if (prevTrackKey !== trackKey) {
+    setPrevTrackKey(trackKey);
     setDismissed(false);
-  }, [trackKey]);
+  }
 
   const handleClose = () => {
     // الإغلاق بيفصل الصوت فعلاً: إيقاف + إخفاء — مش إخفاء بس.

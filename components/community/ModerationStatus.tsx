@@ -9,11 +9,6 @@ import { Loader2, ShieldAlert, Gavel } from "lucide-react";
 import type { ModerationStatus } from "@/lib/community/types";
 import { modErrorAr } from "@/lib/community/types";
 
-const ACTION_AR: Record<string, string> = {
-  warning: "تحذير",
-  restrict: "تقييد مؤقت",
-  suspend: "إيقاف",
-};
 
 export default function ModerationStatus() {
   const [status, setStatus] = useState<ModerationStatus | null>(null);
@@ -35,6 +30,7 @@ export default function ModerationStatus() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with appeal refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const submitAppeal = async () => {

@@ -3,8 +3,6 @@
 // Run: npx vitest run app/api/unified-ai/__tests__/billing-lifecycle.test.ts
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { NextResponse } from "next/server";
-import * as supabaseMod from "@/lib/supabase/server";
 
 // ─────────────────────────────────────────────────────────────────────
 // MOCKED SUPABASE SERVER CLIENT (via vi.mock)
@@ -71,18 +69,13 @@ function createMockRequest(body: object = {}, headers: Record<string, string> = 
   } as unknown as Request;
 }
 
-function getMockRpc() {
-  // __mockRpc comes from the vi.mock factory above, so it's not on the real module's type.
-  return (supabaseMod as unknown as { __mockRpc: () => typeof testRpc }).__mockRpc();
-}
-
 describe("Phase 3.2d — Route Billing Lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // ⚠️ clearAllMocks يمسح الاستدعاءات فقط ولا يمسح الـ implementations —
     // فبدون السطر ده mockResolvedValue({ok:false}) من اختبار فاشل بيفضل
     // عالقًا في كل الاختبارات اللي بعده (سبب فشل 11/17 في الـ baseline).
-    testUnifiedAI.mockImplementation((input) => ({
+    testUnifiedAI.mockImplementation(() => ({
       ok: true,
       answer: "Mocked AI response",
       attempts: [],
@@ -95,15 +88,10 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     vi.resetModules();
   });
 
-  // Helper to import the route module fresh (prevents module caching)
-  async function importRoute() {
-    return import("../route");
-  }
-
   // A. Initial provider success
   it("successful initial provider (lifecycle: reserve → call → settle)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -135,7 +123,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // B. Failed initial provider followed by successful fallback
   it("provider retry/fallback (lifecycle: reserve → failed → fallback → settle)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -157,7 +145,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     expect(result.ok).toBe(true);
     // Verify reserve was called once (idempotent)
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     expect(reserveCalls).toHaveLength(1);
   });
@@ -165,7 +153,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // C. Multiple failed attempts followed by success
   it("multiple provider failures then success", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -190,7 +178,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // D. All providers fail
   it("all providers fail → refund reservation", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -216,7 +204,6 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Fail all" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(502);
     // Verify refund was called
@@ -228,7 +215,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // E. Unknown execution status
   it("unknown provider execution status (pending_reconcile)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -255,7 +242,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // F. Unknown provider rate after successful execution
   it("successful execution with unknown provider rate (keep reservation pending)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -271,7 +258,6 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Test unknown rate" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     // Verify settlement was called
@@ -281,7 +267,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // G. Duplicate operation request — verify idempotent reservation
   it("duplicate request (same idempotency key) → no double reservation", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -297,12 +283,11 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Duplicate test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     // Verify reserve was called and returned already_existed: true
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     expect(reserveCalls).toHaveLength(1);
   });
@@ -310,7 +295,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // H. Concurrent duplicate requests — server-generated idempotency key
   it("concurrent duplicate requests (server-generated idempotency key)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -326,11 +311,10 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Concurrent test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     // Server generates new UUIDs, so each duplicate request is a new operation
     expect(reserveCalls.length).toBeGreaterThanOrEqual(1);
@@ -339,7 +323,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // I. Settlement failure after provider success
   it("settlement failure after provider success", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -370,7 +354,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // J. Client disconnect during streaming
   it("client disconnect during streaming (graceful degradation)", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -395,7 +379,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // K. Verify only one reservation per logical operation
   it("only one reservation per logical operation", async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -411,11 +395,10 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Single authority test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     expect(reserveCalls.length).toBe(1);
   });
@@ -423,7 +406,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // L. Verify failed attempts do not charge the student
   it("failed attempts do not charge the student", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -449,7 +432,6 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Failed attempts test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(502);
     // Verify refund was called (release reservation)
@@ -461,7 +443,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // M. Verify settled cost equals reservation (1 credit held, 1 consumed)
   it("settled cost equals reservation (1 credit held, 1 consumed)", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -480,12 +462,11 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Settled cost test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     // Verify reserve called once
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     expect(reserveCalls.length).toBe(1);
     // Verify balance was checked
@@ -495,7 +476,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // N. Verify failed initial provider → refund after all attempts fail
   it("failed initial provider → refund after all attempts fail", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -521,7 +502,6 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Retry fail test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(502);
     // Verify refund was called (release reservation)
@@ -531,7 +511,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // O. Verify pending reconciliation keeps reservation held
   it("pending reconciliation keeps reservation held (no refund)", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -547,12 +527,11 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Pending reconcile test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     // Verify no refund was called (pending_reconcile keeps reservation)
     const refundCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "refund_ai_credit"
+      (c: unknown[]) => c[0] === "refund_ai_credit"
     );
     expect(refundCalls.length).toBe(0);
     // Verify balance was checked
@@ -562,7 +541,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   // P. Duplicate HTTP request — verify idempotent reservation is called once
   it("duplicate HTTP request → idempotent reservation (no double debit)", async () => {
     // Set up the mock RPC behavior
-    testRpc.mockImplementation((fn, params) => {
+    testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
         return true;
       }
@@ -578,11 +557,10 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     const { POST } = await import("../route");
     const req = createMockRequest({ prompt: "Dup test" });
     const response = await POST(req);
-    const result = await response.json();
 
     expect(response.status).toBe(200);
     const reserveCalls = testRpc.mock.calls.filter(
-      (c: any) => c[0] === "reserve_ai_credit"
+      (c: unknown[]) => c[0] === "reserve_ai_credit"
     );
     // Reservation is idempotent: only 1 reservation created
     expect(reserveCalls.length).toBe(1);

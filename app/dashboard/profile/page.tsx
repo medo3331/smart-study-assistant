@@ -19,7 +19,13 @@ export default function ProfilePage() {
   const [code, setCode] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [plan, setPlan] = useState<string>("free");
-  const [quota, setQuota] = useState<any>(null);
+  /** شكل رد /api/usage — الصفحة بتعرض عدادات اليوم والشهر بس. */
+  interface UsageQuota {
+    planKey?: string;
+    daily: { used: number; limit: number };
+    monthly: { used: number; limit: number };
+  }
+  const [quota, setQuota] = useState<UsageQuota | null>(null);
   const [uploading, setUploading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -47,14 +53,16 @@ export default function ProfilePage() {
           .maybeSingle();
         if (!cancelled) {
           setEmail(user.email ?? null);
+          const profRow = prof as { display_name?: string | null } | null;
           setName(
-            (((prof as any)?.display_name as string | null) ?? null) ||
+            (profRow?.display_name ?? null) ||
               ((user.user_metadata?.full_name as string) ?? null)
           );
         }
         if (!cancelled && prof) {
-          setCode((prof as any).public_user_code ?? null);
-          setAvatarUrl((prof as any).avatar_url ?? null);
+          const profRow = prof as { public_user_code?: string | null; avatar_url?: string | null };
+          setCode(profRow.public_user_code ?? null);
+          setAvatarUrl(profRow.avatar_url ?? null);
         }
         const res = await fetch("/api/usage", { credentials: "include" });
         if (res.ok) {
@@ -86,7 +94,8 @@ export default function ProfilePage() {
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
-  }, []);
+    // createBrowserClient عميل singleton — الـdep ثابت فمفيش إعادة تشغيل.
+  }, [supabase]);
 
   async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -114,8 +123,8 @@ export default function ProfilePage() {
       }
       setAvatarUrl(url);
       setMsg("Avatar updated.");
-    } catch (err: any) {
-      setMsg(err?.message ?? "Upload failed.");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setUploading(false);
     }

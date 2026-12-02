@@ -65,6 +65,7 @@ export default function ChessLeaderboardPage() {
     setLive((data ?? []) as LiveRow[]);
   }, [supabase]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadTop is shared with the category switcher; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadTop(category); }, [category, loadTop]);
 
   const loadWeekly = useCallback(async (c: ChessCategory) => {
@@ -73,6 +74,7 @@ export default function ChessLeaderboardPage() {
     setWeekly((data ?? []) as WeeklyRow[]);
   }, [supabase]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadWeekly is shared with the category switcher; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadWeekly(category); }, [category, loadWeekly]);
 
   /** 🗓️ موسم الشهر — Top 10 live + جوائز آخر موسم مقفول (الإغلاق lazy من السيرفر) */
@@ -87,9 +89,12 @@ export default function ChessLeaderboardPage() {
     setSeasonWinners(((data ?? []) as unknown) as SeasonWinnersRow[]);
   }, [supabase]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadSeason is shared with the category switcher; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadSeason(category); }, [category, loadSeason]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadSeasonWinners is shared with refresh flows; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadSeasonWinners(); }, [loadSeasonWinners]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial live poll before the interval tick; all setStates resolve after await (async) — the rule cannot see await
     void loadLive();
     const id = window.setInterval(() => void loadLive(), 5000);
     return () => window.clearInterval(id);
@@ -288,7 +293,7 @@ export default function ChessLeaderboardPage() {
             🏅 جوائز موسم {String(seasonWinners[0].season_month).padStart(2, "0")}/{seasonWinners[0].season_year} — اتمنحت بالكامل 🎉
           </h2>
           <div className="grid gap-1.5 sm:grid-cols-2">
-            {seasonWinners.map((w, i) => (
+            {seasonWinners.map((w) => (
               <p key={`${w.category}-${w.rank}-${w.season_month}`} className="text-sm">
                 <span className="font-bold">{w.rank === 1 ? "🥇" : w.rank === 2 ? "🥈" : "🥉"} {CATEGORY_NAMES[w.category]}</span>
                 {" "}{w.display_name ?? "لاعب"} <span className="text-xs text-ink-soft">· +{w.coins} 🪙</span>

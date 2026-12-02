@@ -402,7 +402,7 @@ export async function POST(request: NextRequest) {
  * GET /api/demo — إرجاع عدد التجارب المتبقية للزائر الحالي.
  * تُستخدم من الواجهة الأمامية لعرض العداد قبل أي رفع ملف.
  */
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const isProduction = process.env.NODE_ENV === "production";
     const cookieStore = await cookies();

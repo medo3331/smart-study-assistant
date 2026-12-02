@@ -1,35 +1,46 @@
 import { describe, it, expect } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { resolveWorkspaceSource } from "../workspace-source-resolver";
 
-function makeSupabase(tables: Record<string, any[]>) {
+type MockRow = Record<string, unknown>;
+
+// A minimal thenable query-builder mock. It is structurally widened to
+// SupabaseClient at the boundary because the real client type is not
+// satisfiable by a hand-rolled builder; resolveWorkspaceSource only touches
+// from/select/eq/order/maybeSingle/then on it.
+function makeSupabase(tables: Record<string, MockRow[]>): SupabaseClient {
   return {
     from(table: string) {
       let rows = [...(tables[table] ?? [])];
-      const chain: any = {
+      const chain = {
         select() { return chain; },
-        eq(col: string, val: any) {
+        eq(col: string, val: unknown) {
           rows = rows.filter((r) => r[col] === val);
           return chain;
         },
         order(col: string, opts?: { ascending?: boolean }) {
           const asc = opts?.ascending !== false;
           rows.sort((a, b) => {
-            if (a[col] < b[col]) return asc ? -1 : 1;
-            if (a[col] > b[col]) return asc ? 1 : -1;
-            return 0;
+            const av = a[col];
+            const bv = b[col];
+            const cmp =
+              typeof av === "number" && typeof bv === "number"
+                ? av < bv ? -1 : av > bv ? 1 : 0
+                : String(av) < String(bv) ? -1 : String(av) > String(bv) ? 1 : 0;
+            return asc ? cmp : -cmp;
           });
           return chain;
         },
         maybeSingle() {
           return Promise.resolve({ data: rows[0] ?? null, error: null });
         },
-        then(resolve: any) {
-          resolve({ data: rows, error: null });
+        then(resolve: (v: { data: MockRow[]; error: null }) => unknown) {
+          return resolve({ data: rows, error: null });
         },
       };
       return chain;
     },
-  } as any;
+  } as unknown as SupabaseClient;
 }
 
 const USER = "user-1";

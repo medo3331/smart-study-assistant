@@ -14,7 +14,7 @@
 // ============================================================================
 
 import { NextResponse } from "next/server";
-import { processSupportEvent, isEventEligibleForSupport } from "@/lib/ai/support-orchestrator";
+import { processSupportEvent, isEventEligibleForSupport, type SupportEventSource } from "@/lib/ai/support-orchestrator";
 import { sanitizeInput, sanitizeErrorMessage } from "@/lib/ai/support-sanitization";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -46,7 +46,6 @@ export async function POST(req: Request) {
       eventSource,               // "support_message" | "admin_message" | "support_reply" | "admin_reply"
       messageText,
       externalEventId,           // معرف خارجي حدد (مثلاً: ID في تذكرة)
-      ticketId,
       conversationId,
       relatedUserIds,
       implicitRef,
@@ -55,7 +54,6 @@ export async function POST(req: Request) {
       eventSource: string;
       messageText: string;
       externalEventId?: string;
-      ticketId?: string;
       conversationId?: string;
       relatedUserIds?: string[];
       implicitRef?: string;
@@ -91,7 +89,7 @@ export async function POST(req: Request) {
 
     // 2.3 فحص الأهلية لاستقبال الحدث
     const isEligible = await isEventEligibleForSupport(
-      eventSource as any,
+      eventSource as SupportEventSource,
       user.id,
       relatedUserIds ?? [],
       recipientId,
@@ -107,7 +105,7 @@ export async function POST(req: Request) {
 
     // 3. معالجة الحدث عبر Orchestrator
     const result = await processSupportEvent({
-      eventSource: eventSource as any,
+      eventSource: eventSource as SupportEventSource,
       externalEventId: externalEventId ?? "",
       messageText: sanitizedMessage,
       userId: user.id,

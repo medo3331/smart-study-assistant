@@ -97,6 +97,7 @@ export default function CommunityGroupsPage() {
   }, [kindFilter, query]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loader (re-runs on filter change and after group actions); setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 

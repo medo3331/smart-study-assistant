@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -9,7 +9,6 @@ import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import AssessmentFlow from "@/components/assessment/AssessmentFlow";
 import {
-  ROLE_HOMES,
   personaToRole,
   roleHome,
   safeNext,
@@ -22,6 +21,8 @@ type StepKey = "role" | "stage" | "grade" | "track" | "assess";
 interface StageRow { id: string; name: string; code: string; order_index: number };
 interface GradeRow { id: string; stage_id: string; name: string; code: string; order_index: number };
 interface TrackRow { id: string; stage_id: string; grade_id: string | null; name: string; code: string };
+/** صف taxonomy جامعي (universities/faculties/departments/levels/semesters) — الحقول المشتركة المستخدمة. */
+interface UniTaxonomyRow { id: string; name: string; code?: string | null; university_id?: string | null; faculty_id?: string | null };
 
 function currentNext(): string {
   if (typeof window === "undefined") return "";
@@ -57,8 +58,7 @@ export default function OnboardingPage() {
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [academicLevelId, setAcademicLevelId] = useState<string | null>(null);
   const [semesterId, setSemesterId] = useState<string | null>(null);
-  const [uniData, setUniData] = useState<{ universities: any[]; faculties: any[]; departments: any[]; levels: any[]; semesters: any[] }>({ universities: [], faculties: [], departments: [], levels: [], semesters: [] });
-  const [uniLoading, setUniLoading] = useState(false);
+  const [uniData, setUniData] = useState<{ universities: UniTaxonomyRow[]; faculties: UniTaxonomyRow[]; departments: UniTaxonomyRow[]; levels: UniTaxonomyRow[]; semesters: UniTaxonomyRow[] }>({ universities: [], faculties: [], departments: [], levels: [], semesters: [] });
   /* إدخال حر: لو الجامعة/الكلية/التخصص مش موجودين في الـtaxonomy — المستخدم يكتبهم بنفسه */
   const [customUniversity, setCustomUniversity] = useState("");
   const [customFaculty, setCustomFaculty] = useState("");
@@ -71,6 +71,7 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const raw = window.localStorage.getItem('pendingStudentType');
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reading pending student type from localStorage after mount — intentional external-store sync (SSR-safe)
     if (raw === 'university') setStudentType('university');
     else if (raw === 'school') setStudentType('school');
     if (raw === 'university') {
@@ -214,8 +215,15 @@ export default function OnboardingPage() {
   }, [stages.length]);
 
   /* ---- Load grades when stage selected ---- */
+  // ضبط أثناء الرندر عند تغيّر المرحلة (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevStageId, setPrevStageId] = useState(stageId);
+  if (prevStageId !== stageId) {
+    setPrevStageId(stageId);
+    if (!stageId) { setGrades([]); setGradeId(null); }
+  }
+
   useEffect(() => {
-    if (!stageId) { setGrades([]); setGradeId(null); return; }
+    if (!stageId) return;
     void (async () => {
       setLoadingTax(true);
       try {
@@ -233,32 +241,32 @@ export default function OnboardingPage() {
   }, [stageId]);
 
   /* ---- Load tracks when Baccalaureate stage + grade selected ---- */
-  const loadTracks = useCallback(async () => {
-    if (!stageId || !gradeId) { setTracks([]); return; }
-    /* Only show tracks for Baccalaureate; guard via stage code read from stage row */
-    const stage = stages.find((s) => s.id === stageId);
-    if (!stage || stage.code !== "BACCALAUREATE") { setTracks([]); setTrackId(null); return; }
-    setLoadingTax(true);
-    try {
-      if (!supabaseRef.current) supabaseRef.current = createClient();
-      const supabase = supabaseRef.current;
-      const { data } = await supabase
-        .from("education_tracks")
-        .select("id, stage_id, grade_id, name, code")
-        .eq("stage_id", stageId)
-        .order("name", { ascending: true });
-      /* Prefer tracks linked to selected grade; if none linked, show all for stage */
-      let filtered = (data || []) as TrackRow[];
-      const linked = filtered.filter((t) => t.grade_id === gradeId);
-      if (linked.length > 0) filtered = linked;
-      setTracks(filtered);
-    } catch {}
-    setLoadingTax(false);
-  }, [stageId, gradeId, stages]);
-
+  // الجلب داخل الـeffect مباشرة (نمط React الموثّق) — مفيش setState متزامن بره مسار الجلب
   useEffect(() => {
-    if (step === "track") loadTracks();
-  }, [step, loadTracks]);
+    if (step !== "track") return;
+    void (async () => {
+      if (!stageId || !gradeId) { setTracks([]); return; }
+      /* Only show tracks for Baccalaureate; guard via stage code read from stage row */
+      const stage = stages.find((s) => s.id === stageId);
+      if (!stage || stage.code !== "BACCALAUREATE") { setTracks([]); setTrackId(null); return; }
+      setLoadingTax(true);
+      try {
+        if (!supabaseRef.current) supabaseRef.current = createClient();
+        const supabase = supabaseRef.current;
+        const { data } = await supabase
+          .from("education_tracks")
+          .select("id, stage_id, grade_id, name, code")
+          .eq("stage_id", stageId)
+          .order("name", { ascending: true });
+        /* Prefer tracks linked to selected grade; if none linked, show all for stage */
+        let filtered = (data || []) as TrackRow[];
+        const linked = filtered.filter((t) => t.grade_id === gradeId);
+        if (linked.length > 0) filtered = linked;
+        setTracks(filtered);
+      } catch {}
+      setLoadingTax(false);
+    })();
+  }, [step, stageId, gradeId, stages]);
 
   /* ---- Persist (server-side) ---- */
   async function persist(data: {
@@ -736,7 +744,7 @@ export default function OnboardingPage() {
                 <div>
                   <b className="small">{locale === "ar" ? "الجامعة" : "University"}</b>
                   <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                    {uniData.universities.map((u: any) => (
+                    {uniData.universities.map((u) => (
                       <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id && !customUniversity.trim()} onClick={() => { setUniversityId(u.id); setCustomUniversity(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--paper)", color: universityId === u.id && !customUniversity.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
                     ))}
                   </div>
@@ -759,7 +767,7 @@ export default function OnboardingPage() {
                   <b className="small">{locale === "ar" ? "الكلية" : "Faculty"}</b>
                   {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.faculties.filter((f: any) => f.university_id === universityId).map((f: any) => (
+                      {uniData.faculties.filter((f) => f.university_id === universityId).map((f) => (
                         <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id && !customFaculty.trim()} onClick={() => { setFacultyId(f.id); setCustomFaculty(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--paper)", color: facultyId === f.id && !customFaculty.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{f.name}</button>
                       ))}
                     </div>
@@ -783,7 +791,7 @@ export default function OnboardingPage() {
                   <b className="small">{locale === "ar" ? "القسم / التخصص" : "Department / Major"}</b>
                   {facultyId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.departments.filter((d: any) => d.faculty_id === facultyId).map((d: any) => (
+                      {uniData.departments.filter((d) => d.faculty_id === facultyId).map((d) => (
                         <button key={d.id} type="button" className="chip" aria-pressed={departmentId === d.id && !customDepartment.trim()} onClick={() => { setDepartmentId(d.id); setCustomDepartment(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--paper)", color: departmentId === d.id && !customDepartment.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{d.name}</button>
                       ))}
                     </div>
@@ -807,7 +815,7 @@ export default function OnboardingPage() {
                   <div>
                     <b className="small">{locale === "ar" ? "المستوى" : "Academic Level"}</b>
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.levels.map((l: any) => (
+                      {uniData.levels.map((l) => (
                         <button key={l.id} type="button" className="chip" aria-pressed={academicLevelId === l.id} onClick={() => setAcademicLevelId(l.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${academicLevelId === l.id ? "var(--ink)" : "var(--rule-strong)"}`, background: academicLevelId === l.id ? "var(--ink)" : "var(--paper)", color: academicLevelId === l.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{l.name}</button>
                       ))}
                     </div>
@@ -818,7 +826,7 @@ export default function OnboardingPage() {
                   <div>
                     <b className="small">{locale === "ar" ? "الترم" : "Semester"}</b>
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.semesters.map((s: any) => (
+                      {uniData.semesters.map((s) => (
                         <button key={s.id} type="button" className="chip" aria-pressed={semesterId === s.id} onClick={() => setSemesterId(s.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${semesterId === s.id ? "var(--ink)" : "var(--rule-strong)"}`, background: semesterId === s.id ? "var(--ink)" : "var(--paper)", color: semesterId === s.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{s.name}</button>
                       ))}
                     </div>

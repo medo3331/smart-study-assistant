@@ -25,17 +25,6 @@ import {
 
 type Direction = "coins_to_credits" | "credits_to_coins";
 
-const DEFAULT_SETTINGS: ExchangeSettings = {
-  coins_to_credits_enabled: false,
-  credits_to_coins_enabled: false,
-  rate_coins_per_credit: 10,
-  rate_coins_per_credit_out: 8,
-  min_coins: 50,
-  min_credits: 10,
-  daily_cap_coins: 3000,
-  daily_cap_credits: 300,
-};
-
 export function ExchangeWidget({
   supabase,
   coinBalance,

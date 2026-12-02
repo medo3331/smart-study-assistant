@@ -3,18 +3,19 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { hasPermission } from "@/lib/auth-roles";
 import { recordAuditLog } from "@/lib/admin/audit-log-record";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
 
-const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AUDIENCES=new Set(["all","student","graduate","freelancer"]);
 const STATUSES=new Set(["draft","published","archived"]);
 const MAX_TITLE=200, MAX_BODY=10000;
-function isUuid(v:any){return typeof v==="string"&&UUID_RE.test(v);}
-function parseDate(v:any):Date|null|undefined{
+/** صف جدول announcements كما يُرجعه select("*") */
+type AnnouncementRow = { audience: string; [key: string]: unknown };
+function parseDate(v:unknown):Date|null|undefined{
  if(v===null)return null; if(v===undefined)return undefined;
  if(typeof v!=="string"||!v.trim())return undefined;
  const d=new Date(v); return Number.isNaN(d.getTime())?undefined:d;
 }
-function activeQuery(supabase:any){
+function activeQuery(supabase:SupabaseClient){
  const now=new Date().toISOString();
  return supabase.from("announcements").select("*").eq("status","published").or(`publish_at.is.null,publish_at.lte.${now}`).or(`expires_at.is.null,expires_at.gt.${now}`);
 }
@@ -35,11 +36,12 @@ export async function GET(req: Request){
   const {data,error}=await activeQuery(supabase).order("created_at",{ascending:false});
   if(error){console.error("[announcements] GET",error.message);return NextResponse.json({success:false,error:"Failed to load announcements."},{status:500});}
   const { data: profile } = await supabase.from("profiles").select("persona").eq("id",user.id).maybeSingle();
-  const visible = (data ?? []).filter((announcement: any) => announcement.audience === "all" || (announcement.audience === "student" && profile?.persona === "student") || (announcement.audience === "graduate" && profile?.persona === "grad") || (announcement.audience === "freelancer" && profile?.persona === "freelancer"));
+  const rows = (data ?? []) as AnnouncementRow[];
+  const visible = rows.filter((announcement) => announcement.audience === "all" || (announcement.audience === "student" && profile?.persona === "student") || (announcement.audience === "graduate" && profile?.persona === "grad") || (announcement.audience === "freelancer" && profile?.persona === "freelancer"));
   return NextResponse.json({success:true,announcements:visible});
  }catch(e){console.error("[announcements] GET",e);return NextResponse.json({success:false,error:"Unexpected error."},{status:500});}
 }
-async function adminAllowed(user:any){
+async function adminAllowed(user:User){
  if(!user)return false;
  const service=createServiceClient();
  return hasPermission(service,user.id,user.email??null,"announcements.manage");

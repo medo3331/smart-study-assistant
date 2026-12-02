@@ -3375,7 +3375,7 @@ export default function NotebookEditor({
     setTextSize(element.size);
     setTextFont(element.font ?? FONT_OPTIONS[0].id);
     setColor(element.color);
-  }, [selection]);
+  }, [selection, multiCount]);
 
   /** 📁 رفع ملف على النوته مباشرة — يوزع حسب النوع:
    *  صورة → عنصر صورة على الصفحة · PDF → منتقي صفحات الخلفية ·

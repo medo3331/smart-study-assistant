@@ -1,5 +1,6 @@
 import type {
   AiChatMessage,
+  AiChatPayload,
   AiChatRequest,
   AiChatResponse,
   AiImageGenerationRequest,
@@ -798,9 +799,10 @@ export async function completeChatWithProviderFallback(
     const startedAt = Date.now();
     try {
       const client = new OpenAI({ apiKey, baseURL: cfg.baseURL });
+      type OpenAiChatMessages = Parameters<typeof client.chat.completions.create>[0]["messages"];
       const completion = await client.chat.completions.create({
         model: input.model ?? cfg.model,
-        messages: input.messages as any,
+        messages: input.messages as unknown as OpenAiChatMessages,
         temperature: input.temperature ?? 0.7,
       });
       const content = completion.choices?.[0]?.message?.content;
@@ -811,7 +813,7 @@ export async function completeChatWithProviderFallback(
         provider: cfg.name as AiProviderName,
         model: typeof completion.model === "string" ? completion.model : cfg.model,
         content,
-        payload: completion as any,
+        payload: completion as unknown as AiChatPayload,
         usage: {
           promptTokens: completion.usage?.prompt_tokens,
           completionTokens: completion.usage?.completion_tokens,
@@ -838,7 +840,6 @@ export async function completeChatWithProviderFallback(
       }
       return response;
     } catch (error) {
-      const message = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
       if (ctx) {
         await scheduleUsageRecording(() =>
           recordAiUsage({

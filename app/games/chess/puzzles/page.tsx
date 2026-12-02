@@ -66,6 +66,7 @@ export default function ChessPuzzlesPage() {
   const puzzle: Puzzle = PUZZLES[index % PUZZLES.length];
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating settings/stats from localStorage after mount — intentional external-store sync (SSR-safe)
     setSettings(loadSettings());
     setStats(loadStats());
   }, []);
@@ -81,7 +82,12 @@ export default function ChessPuzzlesPage() {
     setLastMove(null);
   }, []);
 
-  useEffect(() => { loadPuzzle(puzzle); }, [puzzle, loadPuzzle]);
+  // ضبط حالة الغز أثناء الرندر عند تغيّر الغز (نمط React الموصى به بدل effect)
+  const [prevPuzzle, setPrevPuzzle] = useState<Puzzle | null>(null);
+  if (prevPuzzle !== puzzle) {
+    setPrevPuzzle(puzzle);
+    loadPuzzle(puzzle);
+  }
 
   const advance = useCallback((correct: boolean) => {
     setStats((s) => {

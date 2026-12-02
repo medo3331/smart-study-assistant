@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
 
 // هذا المسار مخصص لـ Magic Assistant (مرشد المنصة)
 // مصمم لا يستهلك من كوتة AI Credits الطالب
@@ -22,7 +21,6 @@ export async function POST(req: Request) {
     const userMessage = clampText(body?.text ?? body?.content ?? "", 2000);
 
     // === تحقق من أن المستخدم سأل سؤالاً دراسياً (ليه ناعتذر) ===
-    const studyKeywords = ["فيزياء", "رياضيات", "كيمياء", "معادلة", "تفاضل", "تكامل", "حل"];
     const studyRegex = /(?:فيزياء|رياضيات|كيمياء|معادلة|تفاضل|تكامل|الحل|السؤال|تمرين)/i;
 
     if (studyRegex.test(userMessage)) {

@@ -79,16 +79,16 @@ export async function updateBillingSettings(
       result: "PASS",
     }).catch(() => {});
     return { ok: true, freePeriodEnabled: freeVal, paymentsEnabled: payVal };
-  } catch (e: any) {
+  } catch (e) {
     await recordAuditLog({
       actor: user.id,
       actor_email: user.email ?? null,
       action: "plans.manage",
       resource_type: "billing_settings",
       resource_id: "app_settings",
-      details: { reason: "db_write_failed", error: e?.message || String(e) },
+      details: { reason: "db_write_failed", error: e instanceof Error ? e.message : String(e) },
       result: "FAIL",
     }).catch(() => {});
-    throw new Error("خطأ في حفظ الإعدادات: " + (e?.message || String(e)));
+    throw new Error("خطأ في حفظ الإعدادات: " + (e instanceof Error ? e.message : String(e)));
   }
 }

@@ -6,15 +6,6 @@ export type ResendSendResult = {
   error: string | null;
 };
 
-function getSender(): string | null {
-  const from =
-    process.env.FEEDBACK_EMAIL_FROM?.trim() ||
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    process.env.RESEND_FROM?.trim();
-  if (!from) return null;
-  return `ماجيكلي <${from}>`;
-}
-
 export async function sendResendEmail(input: {
   to: string;
   subject: string;

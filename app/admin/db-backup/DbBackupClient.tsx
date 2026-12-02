@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { listTables, exportTable } from "@/app/admin/actions/db-backup";
+import { exportTable } from "@/app/admin/actions/db-backup";
 
 export default function DbBackupClient({ initialTables }: { initialTables: string[] }) {
   const [tables] = useState(initialTables);

@@ -118,7 +118,7 @@ function buildResult(
 }
 
 export async function POST(req: Request) {
-  const { user, supabase, response: authError } = await requireUser("message");
+  const { supabase, response: authError } = await requireUser("message");
   if (authError) return authError;
 
   // 1) Shape validation — before any DB work.

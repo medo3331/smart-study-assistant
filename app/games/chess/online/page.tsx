@@ -56,6 +56,7 @@ export default function ChessOnlinePage() {
 
   const [lastMove, setLastMove] = useState<BoardLastMove>(null);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating settings from localStorage after mount — intentional external-store sync (SSR-safe)
   useEffect(() => { setSettings(loadSettings()); }, []);
 
   /** لوني في المباراة */
@@ -105,6 +106,7 @@ export default function ChessOnlinePage() {
     if (data) setMyRatings(data as ChessRatingsRow);
   }, [supabase, userId]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshRatings is shared with game-end flows; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void refreshRatings(); }, [refreshRatings]);
 
   const enterGame = useCallback(async (gid: string) => {
@@ -130,6 +132,7 @@ export default function ChessOnlinePage() {
 
   useEffect(() => {
     if (phase !== "queue") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial queue poll before the interval tick; all setStates resolve after await (async) — the rule cannot see await
     void pollQueue();
     const id = window.setInterval(() => void pollQueue(), 2500);
     return () => window.clearInterval(id);
@@ -150,6 +153,7 @@ export default function ChessOnlinePage() {
 
   useEffect(() => {
     if (phase !== "roomWait" || !room) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial room poll before the interval tick; all setStates resolve after await (async) — the rule cannot see await
     void pollRoom(room.id);
     const id = window.setInterval(() => void pollRoom(room.id), 2500);
     return () => window.clearInterval(id);

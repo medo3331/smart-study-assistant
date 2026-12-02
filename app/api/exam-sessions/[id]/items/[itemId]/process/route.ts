@@ -2,10 +2,9 @@ import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/api-guard";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AiProviderError } from "@/lib/ai/types";
 import { summarizeProviderFailure } from "@/lib/ai/errors";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { chunkTranscript, DEFAULT_CHUNK_CHARS } from "@/lib/ai/lecture-prompts";
+import { DEFAULT_CHUNK_CHARS } from "@/lib/ai/lecture-prompts";
 import { runAiTask } from "@/lib/ai/tasks/runner";
 import {
   claimItem,
@@ -296,7 +295,7 @@ export async function POST(
   // ⚠️ **مستقل عن الـschema**: لو الـmigration 49 (عمود `document_id`) لسه
   //    متطبّقةش ⇒ PostgREST بيرجّع 42703 ⇒ كان 500 في **كل** عملية
   //    معالجة. دلوقتي بنرجع للاستعلام القديم بدل ما نكسر المسار.
-  const { item, error: itemError, documentSupport } = await selectExamItem(supabase, {
+  const { item, error: itemError } = await selectExamItem(supabase, {
     sessionId,
     itemId,
     userId: user.id,
@@ -463,7 +462,6 @@ export async function POST(
 
   const estimate = estimateItemBudget(chunks.length, spec.count);
 
-  const totalLectures = Math.max(1, Number(session.total_lectures) || 1);
   /**
    * ⚠️ **السقف بيتحسب من حجم الجلسة الحقيقي** (مش رقم ثابت):
    *    لقط المصدر بقى 3000 حرف (بدل 6000) ⇒ القطع بضعف ⇒ نداءات

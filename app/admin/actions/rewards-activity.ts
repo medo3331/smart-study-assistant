@@ -60,8 +60,8 @@ export async function getMostActiveUsers(limitRaw = 10): Promise<ActivityRow[]> 
     }
     result.sort((a, b) => b.total_activity_score - a.total_activity_score);
     return result.slice(0, limit);
-  } catch (e: any) {
-    console.error("[rewards-activity] DB unavailable — returning empty:", e?.message || e);
+  } catch (e: unknown) {
+    console.error("[rewards-activity] DB unavailable — returning empty:", e instanceof Error ? e.message || e : e);
     return [];
   }
 }

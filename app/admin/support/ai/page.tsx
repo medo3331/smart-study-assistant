@@ -17,7 +17,6 @@ import type { AdminPermissionKey } from "@/lib/auth-roles";
 import {
   AdminPageHeader,
   AdminCard,
-  AdminNotice,
   AdminTableWrap,
   AdminStatCard,
 } from "@/components/admin/ui";

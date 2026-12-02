@@ -80,7 +80,7 @@ class FakeChain {
     this.limitCount = n;
     return this;
   }
-  select(_columns: string) {
+  select() {
     return this;
   }
 

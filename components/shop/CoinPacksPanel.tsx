@@ -72,6 +72,7 @@ export function CoinPacksPanel({
       .then(({ data }) => {
         if (alive) setPacks((data ?? []) as CoinPack[]);
       });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshRequests is shared with the order flow; setState is part of the async fetch lifecycle, not render sync
     void refreshRequests();
     return () => { alive = false; };
   }, [supabase, refreshRequests]);

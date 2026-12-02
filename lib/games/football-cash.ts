@@ -143,7 +143,6 @@ import type {
   FootballPlayerRow,
 } from "./football";
 import type {
-  TransferBidRow,
   TransferListingRow,
   WorldPlayerRow,
 } from "./football-transfer";

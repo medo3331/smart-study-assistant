@@ -10,51 +10,6 @@
      signal    → إجراء محتاج حالة الداشبورد نفسها (مودال)
    ========================================================================== */
 
-import {
-  AlertTriangle,
-  BookMarked,
-  BookOpen,
-  Bot,
-  BrainCircuit,
-  Briefcase,
-  CalendarDays,
-  ChartNoAxesColumn,
-  ClipboardList,
-  Coffee,
-  Coins,
-  CreditCard,
-  FileText,
-  Files,
-  FolderOpen,
-  Gift,
-  GraduationCap,
-  Headphones,
-  Layers,
-  LayoutDashboard,
-  LifeBuoy,
-  ListChecks,
-  Medal,
-  MessageCircle,
-  Mic,
-  Moon,
-  NotebookPen,
-  Package,
-  Presentation,
-  Puzzle,
-  Settings,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Target,
-  TrendingUp,
-  Trophy,
-  User,
-  Users,
-  Wallet,
-  Wand2,
-  type LucideIcon,
-} from "lucide-react";
-
 /* ⚠️ الليستة دي هي المرجع لـ `isNavSignal` تحت. أي إشارة جديدة تتزوّد هنا
    وبس — التحقق من النية المحفوظة بيتولّد منها، فمافيش مكان تاني تنساه. */
 export const NAV_SIGNALS = [

@@ -127,6 +127,8 @@ export function convertProviderCostToCredits(
   providerCost: number,
   operationType?: string,
 ): CreditConversionResult {
+  // operationType محجوز لسياسات الحد الأدنى المستقبلية — غير مستخدم حاليًا (توقيع عام متعمد).
+  void operationType;
   if (providerCost < 0) {
     return {
       credits: 0,
@@ -474,5 +476,10 @@ export async function reserveCredits(
   operationId: string,
   providerCost?: number,
 ): Promise<{ ok: boolean; error?: string }> {
+  // توقيع placeholder موثّق للمرحلة 4 — الباراميترات محجوزة وغير مستخدمة بعد.
+  void userId;
+  void credits;
+  void operationId;
+  void providerCost;
   throw new Error("Reserved for Phase 4 — credit recharge logic not yet implemented.");
 }

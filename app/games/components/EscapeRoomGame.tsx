@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable react-hooks/set-state-in-effect -- Syncing with external system is intentional */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DataNotice, LoadingSheets } from "@/app/dashboard/components/PageShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 
@@ -19,16 +19,16 @@ export default function EscapeRoomGame() {
   const [started] = useState(() => Date.now());
   const [elapsed, setElapsed] = useState(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const { data, error } = await supabase.rpc("escape_room_status");
     if (error) {
       setNote(`غرفة الهروب غير مفعّلة: ${error.message.split("\n")[0]}.`);
       return;
     }
     setRoom((Array.isArray(data) ? data[0] : data) as Room);
-  };
+  }, [supabase]);
 
-  useEffect(() => { if (session.status === "ready") void load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [session.status]);
+  useEffect(() => { if (session.status === "ready") void load(); }, [session.status, load]);
 
   useEffect(() => {
     const id = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);

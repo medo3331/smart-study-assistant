@@ -18,7 +18,7 @@ import { NextResponse } from "next/server";
  * Service role is NOT used — all access is RLS-enforced via authenticated
  * server client.
  */
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const serverClient = await (await import("@/lib/supabase/server")).createClient();
     const { data: { user }, error: authError } = await serverClient.auth.getUser();
@@ -55,7 +55,18 @@ export async function GET(req: Request) {
     }
 
     // Attach participant count + unread count per conversation
-    const convIds = conversations.map((c: any) => c.id);
+    type ConversationRow = {
+      id: string;
+      title: string | null;
+      status: string | null;
+      created_at: string;
+      updated_at: string;
+      is_group: boolean | null;
+      group_name: string | null;
+      messages?: { id: string }[];
+    };
+    const convRows = (conversations ?? []) as ConversationRow[];
+    const convIds = convRows.map((c) => c.id);
 
     // أسماء المشاركين الآخرين (RLS: قراءة عضويات محادثاتي فقط)
     type MemberInfo = { display_name: string | null; avatar_url: string | null; last_active_at: string | null };
@@ -86,14 +97,13 @@ export async function GET(req: Request) {
           myStateByConv.set(p.conversation_id, { is_archived: p.is_archived, is_muted: p.is_muted });
         }
       }
-      const otherIds = [...new Set(parts.filter((p) => p.participant_id !== user.id).map((p) => p.participant_id))];
       const profIds = [...new Set(parts.map((p) => p.participant_id))];
       const profsRes = profIds.length > 0
         ? await serverClient
             .from("social_profiles")
             .select("user_id, display_name, avatar_url, last_active_at")
             .in("user_id", profIds)
-        : { data: [] as any[] | null };
+        : { data: null as { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null }[] | null };
       const profs = ((profsRes.data ?? []) as { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null }[]);
       const profById = new Map(profs.map((p) => [p.user_id, p]));
       const membersOf = (convId: string) =>
@@ -117,7 +127,7 @@ export async function GET(req: Request) {
           last_active_at: prof?.last_active_at ?? null,
         });
       }
-      for (const c of conversations as any[]) {
+      for (const c of convRows) {
         if (c.is_group) memberListByConv.set(c.id, membersOf(c.id));
       }
       for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null }[]) {
@@ -133,7 +143,7 @@ export async function GET(req: Request) {
       }
     }
 
-    const result = (conversations as any[]).map((c) => {
+    const result = convRows.map((c) => {
       const other = otherByConv.get(c.id);
       const members = memberListByConv.get(c.id) ?? [];
       const msgCount = c.messages?.length || 0;

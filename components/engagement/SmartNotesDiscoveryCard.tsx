@@ -47,6 +47,7 @@ export default function SmartNotesDiscoveryCard() {
   const [mounted, setMounted] = React.useState(false);
 
   React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag for hydration-safe client-only rendering before the async discovery fetch
     setMounted(true);
     let cancelled = false;
 

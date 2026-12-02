@@ -55,6 +55,7 @@ export default function AnnouncementsAdmin() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with save/delete refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { load(); }, [load]);
 
   function resetForm() {

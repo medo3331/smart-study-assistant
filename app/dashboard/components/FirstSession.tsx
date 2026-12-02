@@ -46,6 +46,7 @@ export function FirstSession({
   const [miniDismissed, setMiniDismissed] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag for hydration-safe animation + localStorage dismiss flags — intentional external-store sync (SSR-safe)
     setMounted(true);
     try {
       setDismissed(localStorage.getItem(LS_DISMISSED) === "1");

@@ -76,10 +76,6 @@ function logQuotaFailOpen(userId: string, kind: QuotaKind, error: unknown): void
   );
 }
 
-/** Fallbacks لو subscription_plans مش متاحة — نفس seeds db/epic2-admin-rbac-audit-schema.sql:157-161. */
-const FALLBACK_MESSAGES_PER_2H: Record<string, number> = { free: 20, basic: 60, pro: 100, ultra: 500 };
-const FALLBACK_UPLOADS_DAILY: Record<string, number> = { free: 5, basic: 15, pro: 30, ultra: 60 };
-
 /**
  * فحص + استهلاك كوتة في خطوة واحدة ذرّية عبر RPC.
  * لو مسموح بيستهلك 1 من الكوتا فورًا، ويرجع نتيجة موحّدة.

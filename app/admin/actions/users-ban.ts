@@ -12,6 +12,10 @@ export interface BanResult {
   error?: string | null;
 }
 
+/** استخراج رسالة الخطأ مع الحفاظ على السلوك الأصلي (e?.message || String(e)). */
+const errorMessage = (e: unknown): string =>
+  (e instanceof Error ? e.message : (e as { message?: string } | null | undefined)?.message) || String(e);
+
 /**
  * حظر / فك حظر مستخدم — Phase 4.4.
  *
@@ -88,8 +92,8 @@ export async function banUser(
     });
     revalidatePath("/admin/subscriptions");
     return { ok: true, message: "تم حظر المستخدم بنجاح (Audit: PASS)", auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "فشل في الحظر: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e) {
+    return { ok: false, message: "فشل في الحظر: " + errorMessage(e), error: String(e), auditId: null };
   }
 }
 
@@ -147,7 +151,7 @@ export async function unbanUser(
     });
     revalidatePath("/admin/subscriptions");
     return { ok: true, message: "تم فك حظر المستخدم (Audit: PASS)", auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "فشل في فك الحظر: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e) {
+    return { ok: false, message: "فشل في فك الحظر: " + errorMessage(e), error: String(e), auditId: null };
   }
 }

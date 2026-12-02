@@ -39,10 +39,12 @@ export async function followHandler(req: Request) {
     console.error("[community/follow] RPC error:", error);
     return NextResponse.json({ success: false, error: "Action failed." }, { status: 500 });
   }
-  if (action === "follow" && (data as any)?.ok && target !== auth.user.id) {
+  type FollowRpcResult = { ok?: boolean } | null;
+  const rpcResult = data as FollowRpcResult;
+  if (action === "follow" && rpcResult?.ok && target !== auth.user.id) {
     void socialNotify(auth.client, target, "متابع جديد", "بدأ شخص بمتابعتك.", "/community");
   }
-  return NextResponse.json({ success: true, ...(data as object) }, { status: (data as any).ok ? 200 : 409 });
+  return NextResponse.json({ success: true, ...(rpcResult ?? {}) }, { status: rpcResult?.ok ? 200 : 409 });
 }
 
 // ----------------------------------------------------------------- block ---

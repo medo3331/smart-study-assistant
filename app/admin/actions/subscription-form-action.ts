@@ -31,8 +31,9 @@ export async function subscriptionActivationFormAction(formData: FormData) {
     return await activateSubscription(
       { email: recipientEmail || undefined, userCode: userCode || undefined, planKey, durationDays, note }
     );
-  } catch (e: any) {
-    return { ok: false, message: "خطأ في التفعيل: " + (e?.message || String(e)), error: String(e) };
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : String(e);
+    return { ok: false, message: "خطأ في التفعيل: " + message, error: String(e) };
   }
 }
 

@@ -70,6 +70,7 @@ export default function MemoryGame({ lessonText = "برمجة الويب وتط�
     }
   }, [lessonText]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with the regenerate button; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const handleCardClick = (clickedCard: Card) => {

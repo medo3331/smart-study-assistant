@@ -51,6 +51,7 @@ export default function ChessHistoryPage() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(HISTORY_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating history from localStorage after mount — intentional external-store sync (SSR-safe)
       setEntries(raw ? (JSON.parse(raw) as HistoryEntry[]) : []);
     } catch {
       setEntries([]);

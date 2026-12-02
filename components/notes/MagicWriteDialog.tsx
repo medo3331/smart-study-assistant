@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   NOTEBOOK_WRITE_STYLE_LABELS,
   NOTEBOOK_WRITE_STYLES,
@@ -57,16 +57,19 @@ export default function MagicWriteDialog({
   const [included, setIncluded] = useState<Set<number>>(new Set());
   const [diagramImages, setDiagramImages] = useState<Record<number, AiDiagramImage>>({});
   const [diagramBusy, setDiagramBusy] = useState(false);
-  const [regenerating, setRegenerating] = useState(false);
+  const [, setRegenerating] = useState(false);
 
-  useEffect(() => {
+  // ضبط أثناء الرندر عند تغيّر حالة الفتح/الموضوع (نمط React الموصى به بدل setState داخل الـeffect):
+  // عند الفتح → ملء الموضوع وتصفير الخطأ؛ عند الإغلاق → تصفير نتيجة الجلسة.
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [prevTopic, setPrevTopic] = useState(initialTopic);
+  if (prevOpen !== open || prevTopic !== initialTopic) {
+    setPrevOpen(open);
+    setPrevTopic(initialTopic);
     if (open) {
       setTopic(initialTopic);
       setError(null);
     }
-  }, [open, initialTopic]);
-
-  useEffect(() => {
     if (!open) {
       setResult(null);
       setIncluded(new Set());
@@ -74,7 +77,7 @@ export default function MagicWriteDialog({
       setError(null);
       setBusy(false);
     }
-  }, [open]);
+  }
 
   const diagramIndices = useMemo(
     () =>

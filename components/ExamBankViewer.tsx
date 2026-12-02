@@ -51,11 +51,7 @@ export default function ExamBankViewer({ examId }: { examId?: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!examId) {
-      setLoading(false);
-      setError("مفيش امتحان محدد.");
-      return;
-    }
+    if (!examId) return;
 
     const controller = new AbortController();
 
@@ -91,6 +87,10 @@ export default function ExamBankViewer({ examId }: { examId?: string }) {
     return () => controller.abort();
   }, [examId]);
 
+  // مشتق أثناء الرندر — بديل مكافئ لضبط loading/error داخل الـeffect عند غياب examId
+  if (!examId) {
+    return <div dir="rtl" className="p-8 text-center text-red-500">مفيش امتحان محدد.</div>;
+  }
   if (loading) {
     return (
       <div dir="rtl" className="p-8 text-center text-[var(--muted-foreground)]">

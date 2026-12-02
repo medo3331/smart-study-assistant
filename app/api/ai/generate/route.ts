@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
+import { AiProviderError, type AiChatResponse } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
-import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
-import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
-import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
-import { resolveActor } from "@/lib/policy";
+import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
-import { routeCandidates } from "@/lib/ai/routing";
-import { filterAccessibleModels, CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 
 /** أقصى عدد رسايل بنمررها للموديل (الأحدث بس). */
@@ -89,7 +84,7 @@ export async function POST(req: Request) {
 
     const usage = resolveUsageRequestContext(req, user.id);
 
-    let completion: any;
+    let completion: AiChatResponse;
     try {
       completion = await aiRouter.completeChat("chat", {
         messages: [{ role: "system", content: combinedSystem }, ...safeMessages],

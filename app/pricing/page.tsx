@@ -96,8 +96,17 @@ export default async function PricingPage() {
     .eq("is_active", true);
   // ملاحظة: لا fallback لقيم الباقات هنا — الطبقات الثابتة أدناه هي نص تسويقي
   // (Pro/Ultra بلا سعر)، والقاعدة تلغي السعر/المزايا فقط عند نجاح القراءة.
-  const dbPlanRows = Array.isArray(dbPlans) ? dbPlans : [];
-  const planMap = new Map(dbPlanRows.map((p: any) => [p.plan_key, p]));
+  /** الحد الأدنى من أعمدة subscription_plans اللي الدمج مع الطبقات الثابتة محتاجه. */
+  type DbPlanRow = {
+    plan_key: string | null;
+    price: number | string | null;
+    original_price?: number | string | null;
+    discount_percentage?: number | null;
+    is_popular?: boolean | null;
+    features?: string[] | null;
+  };
+  const dbPlanRows = (Array.isArray(dbPlans) ? dbPlans : []) as DbPlanRow[];
+  const planMap = new Map(dbPlanRows.map((p) => [p.plan_key, p]));
 
   const tiers: Tier[] = [
     {
@@ -172,7 +181,7 @@ export default async function PricingPage() {
   ];
 
   const tiersWithDb: Tier[] = tiers.map((t) => {
-    const p = (planMap.get(t.id) as any) ?? null;
+    const p = planMap.get(t.id) ?? null;
     if (!p) return t;
     return {
       ...t,

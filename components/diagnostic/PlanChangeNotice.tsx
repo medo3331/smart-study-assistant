@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { toArabicNum } from "@/lib/exam-plans";
 import type { ReplanReason, SubmitResponse } from "./types";
 
 /* ============================================================================

@@ -21,7 +21,7 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid request body." }, { status: 400 });
     }
 
-    const { new_participant_ids, user_id, role } = body as {
+    const { new_participant_ids } = body as {
       new_participant_ids?: string[];
       user_id?: string;
       role?: string;

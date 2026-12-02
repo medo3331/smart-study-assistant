@@ -161,7 +161,6 @@ import {
 const ERR_GENERIC = "حصلت مشكلة أثناء تحويل المحاضرة. حاول مرة أخرى.";
 const ERR_NETWORK = "فيها مشكلة في الاتصال. اتأكد من الإنترنت وحاول تاني.";
 const ERR_NO_FILE = "اختر ملف المحاضرة الأول.";
-const ERR_UPLOAD = "فشل رفع المحاضرة. حاول مرة أخرى.";
 const ERR_UPLOAD_RETRY = "مقدرناش نجهّز رفع المحاضرة. حاول تاني بعد شوية.";
 /** 🎫 التذكرة استُهلكت/انتهت — الخادم رجّع الرد الموحد «ارفع من جديد». */
 const ERR_TICKET_INVALID = "التذكرة انتهت. ارفع المحاضرة من جديد.";
@@ -324,7 +323,7 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
 // 🧡 اسم الملف الأصلي قبل الضغط (للعرض واحد)
   const [originalName, setOriginalName] = useState<string | null>(null);
   const [originalSize, setOriginalSize] = useState(0);
-  const [preparing, setPreparing] = useState(false);
+  const [, setPreparing] = useState(false);
   const [preparePercent, setPreparePercent] = useState(0);
   const [phase, setPhase] = useState<Phase>("idle");
   const [dragging, setDragging] = useState(false);

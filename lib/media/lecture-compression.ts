@@ -42,7 +42,7 @@ export const MAX_UPLOAD_BYTES = 45 * 1024 * 1024;
  * - desktop → 120MB
  */
 export function getDeviceLimit(): number {
-  const ram = (navigator as any).deviceMemory;
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   if (typeof ram === "number" && ram > 0) {
     if (ram <= 2) return 40 * 1024 * 1024;
     if (ram <= 4) return 60 * 1024 * 1024;
@@ -256,7 +256,6 @@ export async function compressLectureMedia(
   const inputName = "input.media";
   const outputName = "output.mp3";
   let lastBytes = 0;
-  let retries = 0;
 
   try {
     await ffmpeg.writeFile(inputName, await fetchFile(file));
@@ -294,7 +293,6 @@ export async function compressLectureMedia(
           };
         }
 
-        retries++;
         try {
           await ffmpeg.deleteFile(outputName);
         } catch {

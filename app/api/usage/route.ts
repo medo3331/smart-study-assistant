@@ -2,7 +2,7 @@
 import { requireUser } from "@/lib/api-guard";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-export async function GET(req: Request) {
+export async function GET() {
   const { user, response: authError } = await requireUser("message");
   if (authError) return authError;
 

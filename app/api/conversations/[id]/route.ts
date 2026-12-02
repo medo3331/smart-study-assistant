@@ -54,7 +54,7 @@ export async function GET(
 
     // Filter out messages that the sender has soft-deleted (will be hidden for other users)
     // But keep the record for the sender's own view
-    const visibleMessages = messages?.filter((m: any) => !m.is_deleted || m.sender_id === user.id) ?? [];
+    const visibleMessages = messages?.filter((m: { is_deleted: boolean | null; sender_id: string }) => !m.is_deleted || m.sender_id === user.id) ?? [];
 
     return NextResponse.json({
       success: true,

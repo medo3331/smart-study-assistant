@@ -18,7 +18,6 @@ import { FeatureGuide } from "@/components/FeatureGuide";
 import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
-import { SITE_LINKS } from "@/lib/site-links";
 import { getSupportPhone, buildWhatsAppReport, buildWhatsAppUrl } from "@/lib/unified-ai/whatsapp-report";
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
 import { isMagicPersonaId } from "@/lib/magic/personas";

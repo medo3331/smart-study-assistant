@@ -31,7 +31,6 @@ import type {
   ThemeColor,
 } from "./components/types";
 
-import { useProfileState, ProfilePersona, defaultProfileForUser } from "@/lib/user-profiles";
 import MagIdCard from "@/components/MagIdCard";
 import SubscriptionQuotaCard from "./components/SubscriptionQuotaCard";
 import { StudySections } from "./components/StudySections";
@@ -105,7 +104,6 @@ import { PreparatoryDashboard } from "@/components/dashboard/preparatory/Prepara
 import { SecondaryDashboard } from "@/components/dashboard/secondary/SecondaryDashboard";
 import { BaccalaureateDashboard } from "@/components/dashboard/baccalaureate/BaccalaureateDashboard";
 import { UniversityDashboard } from "@/components/dashboard/university/UniversityDashboard";
-import { isPrimaryExperience } from "@/lib/education/experience";
 
 // âڑ”ï¸ڈ تقسيم الأيام لفصول (Chapters) كل 5 أيام - يشغّل زرار Boss Fight بعد كل فصل مكتمل
 // ✅ ملحوظة: نفس القيمة دي متعرّفة جوه StudySections.tsx كمان (بيستخدمها في عرض زرار البوس) -
@@ -116,7 +114,7 @@ export default function DashboardPage() {
   const [supabase] = useState(() => createClient());
   const router = useRouter();
   // Redirect unauthenticated users to login — prevents empty dashboard
-  const [checkedAuth, setCheckedAuth] = useState(false);
+  const [, setCheckedAuth] = useState(false);
   useEffect(() => {
     const check = async () => {
       try {
@@ -133,15 +131,13 @@ export default function DashboardPage() {
   const [eduLoading, setEduLoading] = useState(false);
   const [eduError, setEduError] = useState<string|null>(null);
   const [eduContext, setEduContext] = useState<any>(null);
-  const [primaryStageCode, setPrimaryStageCode] = useState<string | null>(null);
+  const [, setPrimaryStageCode] = useState<string | null>(null);
   const [primaryGradeName, setPrimaryGradeName] = useState<string | null>(null);
   const [trackName, setTrackName] = useState<string | null>(null);
   const [facultyName, setFacultyName] = useState<string | null>(null);
   const [departmentName, setDepartmentName] = useState<string | null>(null);
 
   // EPIC 1 — Multi-profile integration (max 3/account; 1 Active profile)
-  const { profiles, activeProfile, switchActiveProfile, addProfile, removeProfile } = useProfileState();
-  const activePersona = activeProfile.persona;
 
   // Fetch stage code + grade/track names for experience resolver
   useEffect(() => {
@@ -216,7 +212,7 @@ export default function DashboardPage() {
   /** منع double-click على «افتح اللي بعده بدري» أثناء نداء السيرفر. */
   const unlockingDayRef = useRef(false);
   /** بيزيد لما خطة امتحان تتحفظ من الشات — بيعيد تركيب كارت الخطة. */
-  const [examPlanKey, setExamPlanKey] = useState(0);
+  const [examPlanKey] = useState(0);
 
   // 2. الـ Gamification والثيم
   const [xp, setXp] = useState(0);
@@ -307,10 +303,6 @@ export default function DashboardPage() {
       cancelled = true;
     };
   }, [authUser, supabase]);
-
-// 🧩 حالة فتح «مزيد من التحليلات» — rec+charts بيتحمّلوا أول ما الـ<details> يتفتح
-  //     (الكود فوق بيفتحه برمجيًا عند التنقّل من القايمة، وبيرمي toggle عادي).
-  const [analyticsOpen, setAnalyticsOpen] = useState(false);
 
   // 9. تنبيهات تذكير الستريك
   // 🗓️ التفعيل والـ Web Push بقوا في صفحة الإعدادات (/dashboard/settings)

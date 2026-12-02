@@ -59,6 +59,7 @@ export default function ChessClubsPage() {
     setMine(((mineRes.data ?? []) as unknown) as MyClubRow[]);
   }, [supabase, ready]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh is shared with join/leave/create handlers; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void refresh(); }, [refresh]);
 
   const openMembers = useCallback(async (clubId: string) => {

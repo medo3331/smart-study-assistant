@@ -24,7 +24,7 @@ export async function recordAuditLog(
     const { data, error } = await supabase
       .from("admin_audit_log")
       .insert({
-        actor: entry.actor ? (entry.actor as any) : null,
+        actor: entry.actor || null,
         actor_email: entry.actor_email,
         action: entry.action,
         resource_type: entry.resource_type,

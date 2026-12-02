@@ -256,6 +256,7 @@ export default function ProgressExperiencePage() {
   }, [supabase, router]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with retry flow; setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 

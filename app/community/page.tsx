@@ -228,17 +228,20 @@ export default function CommunityHubPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadFeed is shared with pagination handlers; setState is part of the async fetch lifecycle, not render sync
     if (tab === "feed" && feed.length === 0 && !feedDone) void loadFeed(null, false);
     if (tab === "saved" && savedPosts.length === 0) void loadSaved();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadLeaderboard is shared with refresh flows; setState is part of the async fetch lifecycle, not render sync
     void loadLeaderboard();
     void loadTrending();
   }, [loadLeaderboard, loadTrending]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loaders (also called after follow actions); setState is part of the async fetch lifecycle, not render sync
     void loadRelations();
     void loadSuggestions();
     void loadProfile();

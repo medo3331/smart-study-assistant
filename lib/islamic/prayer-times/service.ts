@@ -194,7 +194,6 @@ async function fetchFromAlAdhan(params: PrayerTimesRequestParams): Promise<AlAdh
   }
 
   const expectedDate = params.localDate ?? dateInTimeZone(params.date, params.timezone);
-  const expectedAlAdhanDate = expectedDate.split("-").reverse().join("-");
   const responseDate = data.data?.date?.gregorian?.date;
   const [responseDay, responseMonth, responseYear] = responseDate?.split("-") ?? [];
   const normalizedResponseDate = `${responseYear}-${responseMonth}-${responseDay}`;

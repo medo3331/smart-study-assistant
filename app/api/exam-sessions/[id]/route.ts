@@ -11,26 +11,6 @@ import { selectSessionItems } from "@/lib/ai/exam-sessions";
  */
 export const dynamic = "force-dynamic";
 
-/** صفوف مُقاسة يدويًا — المشروع لا يولّد أنواع Supabase (لا `Database` generic). */
-type SessionRow = {
-  id: string;
-  mode: string;
-  status: string;
-  total_lectures: number;
-  total_chars: number;
-  total_chunks: number;
-  estimated_tokens: number;
-  logical_calls_used: number;
-  provider_attempts_used: number;
-  credit_reserved_at: string | null;
-  credit_refunded_at: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  created_at: string;
-  updated_at: string;
-  metadata: unknown;
-};
-
 type ItemRow = {
   id: string;
   lecture_id: string | null;

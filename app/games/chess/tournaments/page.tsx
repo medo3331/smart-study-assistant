@@ -58,6 +58,7 @@ export default function ChessTournamentsPage() {
   }, [supabase]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with create/join handlers and the interval; setState is part of the async fetch lifecycle, not render sync
     void load();
     const id = window.setInterval(() => void load(), 10_000);
     return () => window.clearInterval(id);

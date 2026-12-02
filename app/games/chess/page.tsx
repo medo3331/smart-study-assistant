@@ -7,7 +7,7 @@ import { PageShell, DataNotice } from "@/app/dashboard/components/PageShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   initialGame, legalMoves, makeMove, status, sqName, findKing, PIECE_VALUES,
-  type GameState, type Move, type Piece, type PieceType,
+  type GameState, type Piece, type PieceType,
 } from "@/lib/games/chess/engine";
 import { AI_LEVELS, AI_PERSONALITIES, chooseAiMove, type Difficulty, type Personality } from "@/lib/games/chess/ai";
 import {
@@ -68,6 +68,7 @@ export default function ChessPage() {
   const [difficulty, setDifficulty] = useState<Difficulty>(3);
   const [personality, setPersonality] = useState<Personality>("default");
   const [settings, setSettings] = useState<ChessSettings>(DEFAULT_SETTINGS);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating settings from localStorage after mount — intentional external-store sync (SSR-safe)
   useEffect(() => { setSettings(loadSettings()); }, []); // إعدادات اللاعب — بعد التحميل (client-only)
   useEffect(() => { recordGamePlay("chess"); }, []); // سجل «اللعبت مؤخرًا» للـ Hub
   const updateSettings = useCallback((patch: Partial<ChessSettings>) => {
@@ -134,6 +135,7 @@ export default function ChessPage() {
     setOwnedCosmetics(new Set(((invRes.data ?? []) as { item_id: string }[]).map((r) => r.item_id)));
     if (!balRes.error) setCoinBalance(typeof balRes.data === "number" ? balRes.data : Number(balRes.data) || null);
   }, [supabase, userId]);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshCosmetics is shared with the shop buy flow; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void refreshCosmetics(); }, [refreshCosmetics]);
 
   const buyCosmetic = useCallback(async (item: ChessShopItem) => {
@@ -184,6 +186,7 @@ export default function ChessPage() {
 
   // نهاية المباراة — مات أو حصر (بغض النظر عن الحالة الوسيطة)
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- derived event: reacting to the game-over state transition (checkmate/stalemate); no parent event callback exists
     if (st === "checkmate") void finish(game, game.turn === "b");
     else if (st === "stalemate") void finish(game, false);
   }, [st, game, finish]);
@@ -295,8 +298,6 @@ export default function ChessPage() {
     setSanList((l) => l.slice(0, -undone));
     say("رجعنا نقلة — فكّر تاني، أنا معاك 💪", "normal");
   };
-
-  const lastRow = 7; // صف العرض الأخير (بعد الـ flip بنحسب على موضع العرض)
 
   return (
     <PageShell

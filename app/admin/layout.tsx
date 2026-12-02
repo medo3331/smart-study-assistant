@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Shield } from "lucide-react";
 import { getAdminContext } from "@/lib/admin/auth-check";
 import { hasPermission } from "@/lib/auth-roles";
-import { ADMIN_NAV, getAllowedNavItems } from "@/lib/admin/nav";
+import { getAllowedNavItems } from "@/lib/admin/nav";
 import AdminNav from "@/components/admin/AdminNav";
 
 /**

@@ -2,12 +2,21 @@
 import { UserSearch, Users } from "lucide-react";
 import { requireAdminPermission } from "@/lib/admin/auth-check";
 import { hasPermission } from "@/lib/auth-roles";
-import { searchUsersPaged } from "@/app/admin/actions/users-search";
+import { searchUsersPaged, type UserSearchResult } from "@/app/admin/actions/users-search";
 import { banUser, unbanUser } from "@/app/admin/actions/users-ban";
 import { listPurchaseRequests, type PurchaseRequestAdminView } from "@/lib/admin/purchase-requests";
 import UserAiLookup from "@/components/admin/UserAiLookup";
 import SubscriptionRequestsTable from "@/app/admin/subscription-requests/SubscriptionRequestsTable";
 import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/components/admin/ui";
+
+/** Same result as the previous `e?.message || fallback` on unknown errors. */
+function errorMessage(e: unknown, fallback: string): string {
+  if (typeof e === "object" && e !== null && "message" in e) {
+    const m = (e as { message: unknown }).message;
+    if (typeof m === "string" && m) return m;
+  }
+  return fallback;
+}
 
 /**
  * 👥 إدارة المستخدمين — اتنقلت من الصفحة الموحّدة (المرحلة 1).
@@ -49,7 +58,7 @@ export default async function AdminUsersPage({
   const code = sp.code ?? "all";
   const page = Math.max(1, Number(sp.page ?? "1") || 1);
   const PAGE_SIZE = 50;
-  let userSearchResults: any[] = [];
+  let userSearchResults: UserSearchResult[] = [];
   let totalUsers = 0;
   let searchError: string | null = null;
   try {
@@ -65,8 +74,8 @@ export default async function AdminUsersPage({
     );
     userSearchResults = paged.rows;
     totalUsers = paged.total;
-  } catch (e: any) {
-    searchError = e?.message || "تعذّر جلب المستخدمين";
+  } catch (e: unknown) {
+    searchError = errorMessage(e, "تعذّر جلب المستخدمين");
   }
 
   // طلبات دفع الاشتراكات — تظهر في مركز المستخدمين لمن يملك subscriptions.manage

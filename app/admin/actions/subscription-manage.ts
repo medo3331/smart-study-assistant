@@ -10,13 +10,80 @@ import { recordAuditLog } from "@/lib/admin/audit-log-record";
 import { requireAdminActor, ActionAuthError } from "@/lib/admin/action-guard";
 import type { ActorContext } from "@/lib/policy";
 
+// ── Local row types (Supabase client is created without a Database generic) ──
+interface ProfileRow {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+  public_user_code?: string | null;
+}
+
+interface UserCodeRow {
+  user_id: string;
+  code: string;
+  is_active: boolean;
+}
+
+/** entitlements row as selected in extendSubscription (id, value, expires_at). */
+interface EntitlementIdRow {
+  id: string;
+  value: string;
+  expires_at: string | null;
+}
+
+interface PlanRow {
+  name: string;
+  display_name_ar: string | null;
+  messages_per_day: number | null;
+  uploads_per_day: number | null;
+}
+
+export interface SubscriptionStatus {
+  user_id: string;
+  user_email: string | null;
+  user_display_name: string | null;
+  user_code: string | null;
+  public_user_code: string | null;
+  current_plan_key: string;
+  current_plan_name: string;
+  activation_id: string | null;
+  activation_created_at: string | null;
+  activation_duration_days: number | null;
+  activation_note: string | null;
+  activation_activated_by: string | null;
+  entitlement_expires_at: string | null;
+  entitlement_kind: string | null;
+  entitlement_value: string | null;
+  messages_24h: number;
+  uploads_today: number;
+  message_limit: number | null;
+  upload_limit: number | null;
+  quota_updated_at: string | null;
+}
+
+export interface SubscriptionActionResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface ExtendSubscriptionResult extends SubscriptionActionResult {
+  previousExpiry: string | null;
+  newExpiry: string | null;
+  entitlementExtended: boolean;
+}
+
+/** Unexpected-error message extraction preserving the original `e?.message || String(e)` behavior. */
+function unexpectedErrorMessage(e: unknown): string {
+  return e instanceof Error ? e.message || String(e) : String(e);
+}
+
 /**
  * ⚠️ أمان (P0، 2026-11): كل الدوال هنا كانت بتاخد `adminUserId`/`adminEmail`
  * من المتصل، و`getSubscriptionStatus` ما كانش فيها أي فحص خالص (service_role).
  * دلوقتي الهوية من الجلسة فقط.
  */
 
-export async function getSubscriptionStatus(userIdOrCode: string): Promise<any> {
+export async function getSubscriptionStatus(userIdOrCode: string): Promise<SubscriptionStatus | null> {
   // قراءة بيانات مستخدم (إيميل/خطة) بـ service_role — لازم صلاحية قراءة.
   try {
     await requireAdminActor("users.read");
@@ -28,18 +95,19 @@ export async function getSubscriptionStatus(userIdOrCode: string): Promise<any> 
   const supabase = createServiceClient();
   try {
     // Try by UUID first
-    let userRow: any = null;
+    let userRow: (ProfileRow & { user_code?: string | null }) | null = null;
     try {
       const { data } = await supabase.from("profiles").select("id, email, display_name, public_user_code").eq("id", userIdOrCode.trim()).maybeSingle();
-      if (data) userRow = data;
+      if (data) userRow = data as ProfileRow;
     } catch {}
 
     // If not found, try by user_code (MAG-XXX-XXXX)
     if (!userRow) {
       const { data: codeRow } = await supabase.from("user_codes").select("user_id, code, is_active").eq("code", userIdOrCode.trim()).maybeSingle();
       if (codeRow) {
-        const { data: profileData } = await supabase.from("profiles").select("id, email, display_name, public_user_code").eq("id", (codeRow as any).user_id).maybeSingle();
-        if (profileData) userRow = { ...profileData, user_code: (codeRow as any).code };
+        const typedCodeRow = codeRow as UserCodeRow;
+        const { data: profileData } = await supabase.from("profiles").select("id, email, display_name, public_user_code").eq("id", typedCodeRow.user_id).maybeSingle();
+        if (profileData) userRow = { ...(profileData as ProfileRow), user_code: typedCodeRow.code };
       }
     }
 
@@ -72,12 +140,13 @@ export async function getSubscriptionStatus(userIdOrCode: string): Promise<any> 
     let planName = "Free";
     let messageLimit: number | null = null;
     let uploadLimit: number | null = null;
-    const planKey = (entitlementRow as any)?.value || (activationRow as any)?.plan_key || "free";
+    const planKey = entitlementRow?.value || activationRow?.plan_key || "free";
     const { data: planData } = await supabase.from("subscription_plans").select("name, display_name_ar, messages_per_day, uploads_per_day").eq("plan_key", planKey).maybeSingle();
     if (planData) {
-      planName = (planData as any).display_name_ar || (planData as any).name || planKey;
-      messageLimit = (planData as any).messages_per_day ?? null;
-      uploadLimit = (planData as any).uploads_per_day ?? null;
+      const plan = planData as PlanRow;
+      planName = plan.display_name_ar || plan.name || planKey;
+      messageLimit = plan.messages_per_day ?? null;
+      uploadLimit = plan.uploads_per_day ?? null;
     }
 
     // Get quota usage (simplified — real quota tracking requires additional logic)
@@ -87,25 +156,25 @@ export async function getSubscriptionStatus(userIdOrCode: string): Promise<any> 
       user_id: userId,
       user_email: userEmail,
       user_display_name: userName,
-      user_code: (userRow as any).user_code || null,
-      public_user_code: (userRow as any).public_user_code || null,
+      user_code: userRow.user_code || null,
+      public_user_code: userRow.public_user_code || null,
       current_plan_key: planKey,
       current_plan_name: planName,
-      activation_id: (activationRow as any)?.id || null,
-      activation_created_at: (activationRow as any)?.created_at || null,
-      activation_duration_days: (activationRow as any)?.duration_days || null,
-      activation_note: (activationRow as any)?.note || null,
-      activation_activated_by: (activationRow as any)?.activated_by || null,
-      entitlement_expires_at: (entitlementRow as any)?.expires_at || null,
-  entitlement_kind: (entitlementRow as any)?.kind || null,
-  entitlement_value: (entitlementRow as any)?.value || null,
-  messages_24h: (quotaRow as any)?.messages_24h || 0,
-  uploads_today: (quotaRow as any)?.uploads_today || 0,
+      activation_id: activationRow?.id || null,
+      activation_created_at: activationRow?.created_at || null,
+      activation_duration_days: activationRow?.duration_days || null,
+      activation_note: activationRow?.note || null,
+      activation_activated_by: activationRow?.activated_by || null,
+      entitlement_expires_at: entitlementRow?.expires_at || null,
+  entitlement_kind: entitlementRow?.kind || null,
+  entitlement_value: entitlementRow?.value || null,
+  messages_24h: quotaRow?.messages_24h || 0,
+  uploads_today: quotaRow?.uploads_today || 0,
   message_limit: messageLimit,
   upload_limit: uploadLimit,
-  quota_updated_at: (quotaRow as any)?.updated_at || null,
+  quota_updated_at: quotaRow?.updated_at || null,
 };
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -113,7 +182,7 @@ export async function getSubscriptionStatus(userIdOrCode: string): Promise<any> 
 
 export async function resetSubscriptionQuota(
   userIdOrCode: string
-): Promise<any> {
+): Promise<SubscriptionActionResult> {
   const lookup = (userIdOrCode || "").trim();
 
   let actor: ActorContext;
@@ -134,7 +203,7 @@ export async function resetSubscriptionQuota(
     const { data: profile } = await db.from("profiles").select("id").eq("id", lookup).maybeSingle();
     if (!profile) {
       const { data: codeRow } = await db.from("user_codes").select("user_id").eq("code", lookup).maybeSingle();
-      if (codeRow) userId = (codeRow as any).user_id;
+      if (codeRow) userId = (codeRow as { user_id: string }).user_id;
       else {
         await recordAuditLog({ ...auditBase, details: { op: "quota_reset", reason: "user_not_found" }, result: "FAIL" });
         return { ok: false, message: "المستخدم غير موجود" };
@@ -148,9 +217,10 @@ export async function resetSubscriptionQuota(
     }
     await recordAuditLog({ ...auditBase, resource_id: userId, details: { op: "quota_reset", user_id: userId }, result: "PASS" });
     return { ok: true, message: "تم إعادة تعيين الحصص" };
-  } catch (e: any) {
-    await recordAuditLog({ ...auditBase, details: { op: "quota_reset", reason: "unexpected_error", error: e?.message }, result: "FAIL" });
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)) };
+  } catch (e: unknown) {
+    const msg = unexpectedErrorMessage(e);
+    await recordAuditLog({ ...auditBase, details: { op: "quota_reset", reason: "unexpected_error", error: msg }, result: "FAIL" });
+    return { ok: false, message: "خطأ غير متوقع: " + msg };
   }
 }
 
@@ -158,7 +228,7 @@ export async function resetSubscriptionQuota(
 export async function revokeSubscription(
   userIdOrCode: string,
   note: string | null = null
-): Promise<any> {
+): Promise<SubscriptionActionResult> {
   const lookup = (userIdOrCode || "").trim();
   const db = createServiceClient();
 
@@ -182,16 +252,16 @@ export async function revokeSubscription(
       await recordAuditLog({ ...auditBase, details: { op: "revoke", reason: "missing_lookup" }, result: "FAIL" });
       return { ok: false, message: "معرّف المستخدم مطلوب" };
     }
-    let userRow: any = null;
+    let userRow: ProfileRow | null = null;
     try {
       const { data } = await db.from("profiles").select("id, email, display_name").eq("id", lookup).maybeSingle();
-      if (data) userRow = data;
+      if (data) userRow = data as ProfileRow;
     } catch {}
     if (!userRow) {
       const { data: codeRow } = await db.from("user_codes").select("user_id").eq("code", lookup).maybeSingle();
       if (codeRow) {
-        const { data: profileData } = await db.from("profiles").select("id, email, display_name").eq("id", (codeRow as any).user_id).maybeSingle();
-        if (profileData) userRow = profileData;
+        const { data: profileData } = await db.from("profiles").select("id, email, display_name").eq("id", (codeRow as { user_id: string }).user_id).maybeSingle();
+        if (profileData) userRow = profileData as ProfileRow;
       }
     }
     if (!userRow) {
@@ -222,9 +292,10 @@ export async function revokeSubscription(
     revalidatePath("/admin/subscriptions");
     revalidatePath(`/admin/users/${userId}`);
     return { ok: true, message: "تم إلغاء الاشتراك وتحديث الخطة والحصة إلى Free" };
-  } catch (e: any) {
-    await recordAuditLog({ ...auditBase, details: { op: "revoke", reason: "unexpected_error", error: e?.message }, result: "FAIL" });
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)) };
+  } catch (e: unknown) {
+    const msg = unexpectedErrorMessage(e);
+    await recordAuditLog({ ...auditBase, details: { op: "revoke", reason: "unexpected_error", error: msg }, result: "FAIL" });
+    return { ok: false, message: "خطأ غير متوقع: " + msg };
   }
 }
 
@@ -254,7 +325,7 @@ export async function extendSubscription(
   userIdOrCode: string,
   durationDays: number,
   note: string | null
-): Promise<any> {
+): Promise<ExtendSubscriptionResult> {
   const lookup = (userIdOrCode || "").trim();
   const extraDays = Math.floor(durationDays);
 
@@ -306,12 +377,16 @@ export async function extendSubscription(
     const uuidOk = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lookup);
     if (uuidOk) {
       const { data } = await db.from("profiles").select("id, public_user_code").eq("id", lookup).maybeSingle();
-      if (data) userRow = { id: (data as any).id, code: (data as any).public_user_code || null };
+      if (data) {
+        const profile = data as Pick<ProfileRow, "id" | "public_user_code">;
+        userRow = { id: profile.id, code: profile.public_user_code || null };
+      }
     }
     if (!userRow) {
       const { data: codeRow } = await db.from("user_codes").select("code, user_id, is_active").eq("code", lookup).maybeSingle();
-      if (codeRow && (codeRow as any).is_active) {
-        userRow = { id: (codeRow as any).user_id, code: (codeRow as any).code };
+      if (codeRow) {
+        const typedCodeRow = codeRow as UserCodeRow;
+        if (typedCodeRow.is_active) userRow = { id: typedCodeRow.user_id, code: typedCodeRow.code };
       }
     }
     if (!userRow) {
@@ -343,7 +418,7 @@ export async function extendSubscription(
     }
 
     // يجب أن يملك كودًا (subscription_activations.user_code FK NOT NULL)
-    const userCode = userRow.code || (latest as any).user_code;
+    const userCode = userRow.code || latest.user_code;
     if (!userCode) {
       await recordAuditLog({
         ...auditBase,
@@ -355,8 +430,8 @@ export async function extendSubscription(
     }
 
     // ── 4) الانتهاء السابق = created_at + duration_days
-    const prevCreated = new Date((latest as any).created_at as string);
-    const prevExpiryMs = prevCreated.getTime() + (latest as any).duration_days * 86400_000;
+    const prevCreated = new Date(latest.created_at);
+    const prevExpiryMs = prevCreated.getTime() + latest.duration_days * 86400_000;
     const nowMs = Date.now();
     const remainingDays = prevExpiryMs > nowMs ? Math.ceil((prevExpiryMs - nowMs) / 86400_000) : 0;
     const newDuration = remainingDays + extraDays;
@@ -371,7 +446,7 @@ export async function extendSubscription(
       .insert({
         user_code: userCode,
         user_id: userRow.id,
-        plan_key: (latest as any).plan_key,
+        plan_key: latest.plan_key,
         duration_days: newDuration,
         activated_by: adminUserId,
         note: extendNote,
@@ -383,7 +458,7 @@ export async function extendSubscription(
       await recordAuditLog({
         ...auditBase,
         resource_id: userCode,
-        details: { op: "extend", user_id: userRow.id, plan_key: (latest as any).plan_key, reason: "insert_failed", error: insertErr.message },
+        details: { op: "extend", user_id: userRow.id, plan_key: latest.plan_key, reason: "insert_failed", error: insertErr.message },
         result: "FAIL",
       });
       return { ok: false, message: "فشل تسجيل التمديد: " + insertErr.message, previousExpiry: previousExpiryIso, newExpiry: null, entitlementExtended: false };
@@ -401,20 +476,21 @@ export async function extendSubscription(
       .maybeSingle();
 
     if (ent) {
-      if ((ent as any).expires_at == null) {
+      const typedEnt = ent as EntitlementIdRow;
+      if (typedEnt.expires_at == null) {
         // امتياز دائم (expires_at NULL) — التمديد ما لهش معنى، بدون تغيير
         entitlementNote = "permanent_entitlement_unchanged";
       } else {
-        const entMs = new Date((ent as any).expires_at as string).getTime();
+        const entMs = new Date(typedEnt.expires_at).getTime();
         const baseMs = entMs > nowMs ? entMs : nowMs; // من الانتهاء الحالي أو من الآن لو انتهى
         const targetIso = new Date(baseMs + extraDays * 86400_000).toISOString();
         const { error: updErr } = await db
           .from("entitlements")
           .update({ expires_at: targetIso })
-          .eq("id", (ent as any).id);
+          .eq("id", typedEnt.id);
         if (!updErr) {
           entitlementExtended = true;
-          entitlementNote = `extended:${(ent as any).expires_at}→${targetIso}`;
+          entitlementNote = `extended:${typedEnt.expires_at}→${targetIso}`;
         } else {
           entitlementNote = "update_failed:" + updErr.message;
         }
@@ -428,9 +504,9 @@ export async function extendSubscription(
       details: {
         op: "extend",
         user_id: userRow.id,
-        plan_key: (latest as any).plan_key,
-        previous_activation_id: (latest as any).id,
-        new_activation_id: (newRow as any)?.id || null,
+        plan_key: latest.plan_key,
+        previous_activation_id: latest.id,
+        new_activation_id: (newRow as { id: string } | null)?.id || null,
         extra_days: extraDays,
         remaining_days: remainingDays,
         new_duration_days: newDuration,
@@ -450,7 +526,7 @@ export async function extendSubscription(
       newExpiry: newExpiryIso,
       entitlementExtended,
     };
-  } catch (e: any) {
+  } catch {
     await recordAuditLog({
       ...auditBase,
       details: { op: "extend", lookup, reason: "unexpected_error" },

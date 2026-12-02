@@ -33,7 +33,7 @@ import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
-import { classifyChatIntent } from "@/lib/ai/chat-intent";
+import { classifyChatIntent, type ChatIntentContext } from "@/lib/ai/chat-intent";
 import { buildPersonaDirective, type MagicPersonaId } from "@/lib/magic/personas";
 
 import { unifiedAI } from "@/lib/unified-ai/unified-ai";
@@ -651,7 +651,6 @@ export async function POST(req: Request) {
     // Gated models: same, but additionally require entitlement (checked above)
     // Logged-in users: full reserve with model/agent metadata
     // Anonymous guests: also reserve for tracking (Guest 5/24h) — same ledger, same window logic
-    let guestReserveDone = false;
     if (userId && supabase) {
       // For anon: we already checked Guest limit above, now track usage via same ledger
       // For logged-in: full Phase B enriched reserve
@@ -726,7 +725,6 @@ export async function POST(req: Request) {
             });
             reserveErr = (retry as { error?: { message?: string } }).error ?? null;
           }
-          if (!reserveErr) guestReserveDone = true;
         }
       } catch (e) {
         reserveErr = e as { message?: string };
@@ -797,7 +795,7 @@ export async function POST(req: Request) {
     if (typeof rawConversationId === "string" && rawConversationId.trim().length > 0) {
       incomingConversationId = rawConversationId.trim().slice(0, 80);
     }
-    const intentResult = classifyChatIntent(prompt, ctxInput as any);
+    const intentResult = classifyChatIntent(prompt, ctxInput as ChatIntentContext);
     console.log("[UNIFIED-AI DEBUG]", { intent: intentResult.intent, prompt: prompt.slice(0, 80) });
     // 🧠 Persona Orchestrator — اختيار الشخصية في الخلفية (اختيار المستخدم > محتوى الرسالة > سياق المحادثة > الصفحة).
     const rawPersona = (context as Record<string, unknown>)?.persona;

@@ -169,11 +169,8 @@ export async function executeSafeAction(
   verification?: Record<string, unknown>;
   error?: string;
 }> {
-  // 1. التحقق من الإدخال
-  const validator = (input as Record<string, unknown>)?.["$schema"]
-    ? {} as SafeActionInputSchema
-    : undefined;
-
+  // 1. التحقق من الإدخال — المرحلة 2 ستستخدم input["$schema"] للتحقق الفعلي.
+  void input; // محجوز للمرحلة 2 — غير مستخدم حاليًا
   // 2. في Phase 1 لا توجد إجراءات مكتوبة
   return {
     success: true,

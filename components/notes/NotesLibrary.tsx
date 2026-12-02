@@ -106,6 +106,7 @@ export default function NotesLibrary() {
 
   useEffect(() => {
     if (!repo) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with create/rename/delete refresh; setState is part of the async fetch lifecycle, not render sync
     void load(repo).then((list) => {
       // Latch once, from the first resolved load — never from a stale render.
       if (initialGuideOpen.current === null && list !== null) {

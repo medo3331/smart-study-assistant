@@ -53,7 +53,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
               <p className="text-red-400 text-sm">تعذر تحميل الأسئلة.</p>
             ) : questions && questions.length > 0 ? (
               <ol className="list-decimal list-inside space-y-3 text-sm leading-relaxed">
-                {questions.map((q: any) => (
+                {questions.map((q: { id: string | number; question_number: number | string; question_text: string; marks?: number | string | null }) => (
                   <li key={q.id} className="bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl p-3">
                     <span className="font-bold">{q.question_number}. </span>
                     <span>{q.question_text}</span>

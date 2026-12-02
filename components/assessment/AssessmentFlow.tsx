@@ -12,7 +12,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
-import { useProfileState, ProfilePersona, defaultProfileForUser } from "@/lib/user-profiles";
+import { useProfileState, defaultProfileForUser } from "@/lib/user-profiles";
 
 /**
  * التقييم المبدئي (AI Placement Quiz)
@@ -167,14 +167,6 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
 
   const [result, setResult] = useState<{ level: SkillLevel; style: LearningStyle; days: number } | null>(null);
   // Education context (student only) — minimal addition to existing Assessment
-  // SSR visible education stage selection (fallback for hydration delay)
-  const ssrEducationStages = [
-    { label: "المرحلة الابتدائية", value: "primary" },
-    { label: "المرحلة المتوسطة", value: "middle" },
-    { label: "الثانوية العامة", value: "high" },
-    { label: "الجامعة", value: "university" },
-  ];
-
   const [eduStageId, setEduStageId] = useState<string | null>(null);
   const [eduGradeId, setEduGradeId] = useState<string | null>(null);
   const [eduTrackId, setEduTrackId] = useState<string | null>(null);
@@ -199,7 +191,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [savingProfile, setSavingProfile] = useState(false);
   // EPIC 1 — Multi-profile integration (max 3/account; 1 Active profile)
-  const profileState = useProfileState(defaultProfileForUser(persona));
+  useProfileState(defaultProfileForUser(persona));
 
   // الاختيار الجاهز من اللاندينج. localStorage مش موجود في السيرفر، فالقراءة
   // في effect — وبكده أول رندر بيطابق الـ SSR ومفيش hydration mismatch.
@@ -233,7 +225,6 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
         }
       } catch {}
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase]);
 
   // Load education taxonomy for students (DB-driven, IDs canonical; labels localized at render)

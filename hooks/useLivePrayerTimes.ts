@@ -75,6 +75,7 @@ export function useLivePrayerTimes(
   // وكمان عشان المتابعة الحيّة (watchPosition) ماتتعارضش مع الإعدادات.
   useEffect(() => {
     if (!enabled || latitude == null || longitude == null) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional sync of saved settings coordinates into active coordinates with a change threshold (avoids refetches and keeps live tracking authoritative) — see comment above
       setActiveCoordinates(null);
       return;
     }
@@ -122,6 +123,7 @@ export function useLivePrayerTimes(
 
   // الجلب عند التركيب وعند أي تغيير في مدخلات الحساب.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetchPrayerTimes is shared with the minute interval and retry flows; setState is part of the async fetch lifecycle, not render sync
     void fetchPrayerTimes();
   }, [fetchPrayerTimes]);
 

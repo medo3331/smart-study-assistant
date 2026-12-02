@@ -31,7 +31,6 @@ export async function buildSystemPrompt(userId: string): Promise<string> {
 
   const styleInfo = STYLE_OPTIONS.find((o) => o.id === ctx.style);
   const styleLabel = styleInfo ? styleInfo.labelAr : "مبسط";
-  const styleEmoji = styleInfo ? styleInfo.emoji : "🍀";
   const styleDescription = styleInfo ? `${styleInfo.labelAr} (${styleInfo.emoji})` : "مبسط بالأمثلة";
 
   // بناء وصف المرحلة التعليمية
@@ -59,7 +58,7 @@ export async function buildSystemPrompt(userId: string): Promise<string> {
   if (ctx.weaknesses && ctx.weaknesses.length > 0) {
     weaknessesPrompt = `
 ⚠️ نقاط الضعف الحالية للطالب (واجه فيها صعوبة في الاختبارات الأخيرة):
-${ctx.weaknesses.map((w: any, i: number) => `${i+1}. درس "${w.topic}" في مادة [${w.subject}] (غلط فيه ${w.errorCount} مرات، نسبة الإتقان الحالية ${w.mastery}%).`).join("\n")}
+${ctx.weaknesses.map((w, i: number) => `${i+1}. درس "${w.topic}" في مادة [${w.subject}] (غلط فيه ${w.errorCount} مرات، نسبة الإتقان الحالية ${w.mastery}%).`).join("\n")}
 
 تعليمات ذكية للتعامل مع نقاط الضعف:
 - لا تواجه الطالب بشكل مباشر بضعفه.

@@ -11,7 +11,6 @@
 // Workflow. تنفيذ الحلول الآمنة (المرحلة 2) تخطى هنا.
 // ============================================================================
 
-import type { SupportDiagnosticQuestion, SupportEscalationSummary, SupportClassification } from "./types";
 import { deduplicateEvent, isEventProcessed } from "./support-deduplication";
 import { sanitizeInput } from "./support-sanitization";
 
@@ -39,6 +38,10 @@ export async function isEventEligibleForSupport(
 ): Promise<boolean> {
   // مرحلة 1: مجرد تمرير بسيط — معالجة الحقيقي لاحقًا.
   // لا يزال هذا يرفض محادثات طالب مع طالب (شيء تم فعله).
+  void _authenticatedUserId;
+  void _originalUserIds;
+  void _recipientUserId;
+  void _conversationType;
   return eventSource === "support_message" || eventSource === "admin_message";
 }
 

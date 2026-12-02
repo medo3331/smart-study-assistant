@@ -6,7 +6,7 @@
 // بدون عبء SQL، مما يسمح لنا بوصف السير근무 في مرحلة 2.
 // ============================================================================
 
-import type { SupportAiCase, SupportAiCaseStatus } from "./types";
+import type { SupportAiCase } from "./types";
 
 // تجزئة بسيطة لـ "ذاكرة" (بديل لـ DB)
 const _cases = new Map<string, SupportAiCase>();
@@ -56,7 +56,7 @@ export function findAiCase(
   externalEventId: string,
   eventSource: string
 ): SupportAiCase | null {
-  for (const [id, c] of _cases.entries()) {
+  for (const c of _cases.values()) {
     if (c.externalEventId === externalEventId && c.eventSource === eventSource) {
       return c;
     }

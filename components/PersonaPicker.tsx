@@ -33,9 +33,26 @@ import {
 } from '@/lib/user-persona';
 import type { FieldId, Persona, StudentLevel } from '@/lib/user-persona';
 
+/** صف تصنيف الجامعة من الداتابيز — الحقول اللي البِكر بيستخدمها. */
+interface UniTaxonomyRow {
+  id: string;
+  name: string;
+  code?: string | null;
+  university_id?: string | null;
+  faculty_id?: string | null;
+  order_index?: number | null;
+}
+interface UniTaxonomyState {
+  universities: UniTaxonomyRow[];
+  faculties: UniTaxonomyRow[];
+  departments: UniTaxonomyRow[];
+  levels: UniTaxonomyRow[];
+  semesters: UniTaxonomyRow[];
+}
+
 export function PersonaPicker() {
   const router = useRouter();
-  const { t, locale } = useLanguage();
+  const { t } = useLanguage();
 
   const [persona, setPersona] = useState<Persona | null>(null);
   const [studentType, setStudentType] = useState<"school" | "university" | null>(null);
@@ -51,7 +68,7 @@ export function PersonaPicker() {
   const studentTypeReady = needsStudentType ? !!studentType : true;
 
   // University taxonomy from DB (loaded once when needed)
-  const [uniData, setUniData] = useState<{ universities: any[]; faculties: any[]; departments: any[]; levels: any[]; semesters: any[] }>({ universities: [], faculties: [], departments: [], levels: [], semesters: [] });
+  const [uniData, setUniData] = useState<UniTaxonomyState>({ universities: [], faculties: [], departments: [], levels: [], semesters: [] });
   const [uniLoading, setUniLoading] = useState(false);
 
   useEffect(() => {
@@ -69,11 +86,11 @@ export function PersonaPicker() {
           supabase.from('university_semesters').select('id,name,code').order('name'),
         ]);
         setUniData({
-          universities: univ || [],
-          faculties: fac || [],
-          departments: dept || [],
-          levels: lvl || [],
-          semesters: sem || [],
+          universities: (univ || []) as UniTaxonomyRow[],
+          faculties: (fac || []) as UniTaxonomyRow[],
+          departments: (dept || []) as UniTaxonomyRow[],
+          levels: (lvl || []) as UniTaxonomyRow[],
+          semesters: (sem || []) as UniTaxonomyRow[],
         });
       } catch { /* silent — university selection will show empty; not blocking */ }
       setUniLoading(false);
@@ -220,7 +237,7 @@ export function PersonaPicker() {
                   <div>
                     <span className="small muted">{t.picker_university}: </span>
                     <div className="chip-row" role="group" aria-label={t.picker_university}>
-                      {uniData.universities.map((u: any) => (
+                      {uniData.universities.map((u) => (
                         <button key={u.id} type="button" className="chip" aria-pressed={selectedUni === u.id} onClick={() => { setSelectedUni(u.id); setSelectedFaculty(null); setSelectedDept(null); setSelectedLevel(null); setSelectedSemester(null); }}>{u.name}</button>
                       ))}
                     </div>
@@ -229,7 +246,7 @@ export function PersonaPicker() {
                     <div>
                       <span className="small muted">{t.picker_faculty}: </span>
                       <div className="chip-row" role="group" aria-label={t.picker_faculty}>
-                        {uniData.faculties.filter((f: any) => f.university_id === selectedUni).map((f: any) => (
+                        {uniData.faculties.filter((f) => f.university_id === selectedUni).map((f) => (
                           <button key={f.id} type="button" className="chip" aria-pressed={selectedFaculty === f.id} onClick={() => { setSelectedFaculty(f.id); setSelectedDept(null); setSelectedLevel(null); setSelectedSemester(null); }}>{f.name}</button>
                         ))}
                       </div>
@@ -239,7 +256,7 @@ export function PersonaPicker() {
                     <div>
                       <span className="small muted">{t.picker_department}: </span>
                       <div className="chip-row" role="group" aria-label={t.picker_department}>
-                        {uniData.departments.filter((d: any) => d.faculty_id === selectedFaculty).map((d: any) => (
+                        {uniData.departments.filter((d) => d.faculty_id === selectedFaculty).map((d) => (
                           <button key={d.id} type="button" className="chip" aria-pressed={selectedDept === d.id} onClick={() => { setSelectedDept(d.id); setSelectedLevel(null); setSelectedSemester(null); }}>{d.name}</button>
                         ))}
                       </div>
@@ -249,7 +266,7 @@ export function PersonaPicker() {
                     <div>
                       <span className="small muted">{t.picker_level}: </span>
                       <div className="chip-row" role="group" aria-label={t.picker_level}>
-                        {uniData.levels.map((l: any) => (
+                        {uniData.levels.map((l) => (
                           <button key={l.id} type="button" className="chip" aria-pressed={selectedLevel === l.id} onClick={() => { setSelectedLevel(l.id); setSelectedSemester(null); }}>{l.name}</button>
                         ))}
                       </div>
@@ -259,7 +276,7 @@ export function PersonaPicker() {
                     <div>
                       <span className="small muted">{t.picker_semester}: </span>
                       <div className="chip-row" role="group" aria-label={t.picker_semester}>
-                        {uniData.semesters.map((s: any) => (
+                        {uniData.semesters.map((s) => (
                           <button key={s.id} type="button" className="chip" aria-pressed={selectedSemester === s.id} onClick={() => setSelectedSemester(s.id)}>{s.name}</button>
                         ))}
                       </div>

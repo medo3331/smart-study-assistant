@@ -16,7 +16,8 @@ import {
   Sun,
   Moon,
   Sparkles,
-  BookOpen
+  BookOpen,
+  type LucideIcon
 } from "lucide-react";
 
 interface AdhkarReaderProps {
@@ -28,7 +29,7 @@ interface AdhkarReaderProps {
   onBack?: () => void;
 }
 
-const CATEGORY_ICONS: Record<AdhkarCategory, any> = {
+const CATEGORY_ICONS: Record<AdhkarCategory, LucideIcon> = {
   morning: Sun,
   evening: Moon,
   "after-prayer": Sparkles,

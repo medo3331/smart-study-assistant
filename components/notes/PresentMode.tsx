@@ -170,7 +170,7 @@ export default function PresentMode({
       1000,
     );
     return () => window.clearInterval(timer);
-  }, []);
+  }, [startedAt]);
 
   // ---- حلقة الليزر ----
 

@@ -6,6 +6,18 @@ import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/compo
 
 type ProfileRow = { id: string; display_name: string | null; email: string | null; public_user_code: string | null; created_at: string | null; is_premium: boolean; is_trial: boolean };
 type CountRow = { user_id: string; total: string; ok: string; fail: string };
+type SupabaseProfileRow = { id: string; display_name: string | null; public_user_code: string | null; created_at: string | null };
+type EntitlementRow = { user_id: string; kind: string; value: string; expires_at: string | null; metadata?: { source?: string } | null };
+type AiOpRow = { user_id: string | null; status: string };
+
+/** Same result as the previous `e?.message || fallback` on unknown errors. */
+function errorMessage(e: unknown, fallback: string): string {
+  if (typeof e === "object" && e !== null && "message" in e) {
+    const m = (e as { message: unknown }).message;
+    if (typeof m === "string" && m) return m;
+  }
+  return fallback;
+}
 
 export default async function AdminUsersAnalyticsPage() {
   await requireAdminPermission("users.read");
@@ -33,8 +45,8 @@ export default async function AdminUsersAnalyticsPage() {
         ORDER BY p.created_at DESC NULLS LAST
         LIMIT 100
       `);
-    } catch (e: any) {
-      dbError = e?.message || "profiles query failed";
+    } catch (e: unknown) {
+      dbError = errorMessage(e, "profiles query failed");
     }
     if (!dbError) {
       try {
@@ -50,8 +62,8 @@ export default async function AdminUsersAnalyticsPage() {
         for (const row of c) {
           counts[row.user_id] = { total: parseInt(row.total, 10), ok: parseInt(row.ok, 10), fail: parseInt(row.fail, 10) };
         }
-      } catch (e: any) {
-        if (!dbError) dbError = e?.message || "ai_operations query failed";
+      } catch (e: unknown) {
+        if (!dbError) dbError = errorMessage(e, "ai_operations query failed");
       }
     }
   } else {
@@ -68,15 +80,16 @@ export default async function AdminUsersAnalyticsPage() {
         const { data: usersData } = await supabase.auth.admin.listUsers({ perPage: 1000 });
         for (const u of usersData?.users ?? []) emailMap.set(String(u.id), u.email ?? null);
       } catch {}
-      const ids = (profData ?? []).map((p: any) => p.id);
-      let ents: any[] = [];
+      const profRows = (profData ?? []) as SupabaseProfileRow[];
+      const ids = profRows.map((p) => p.id);
+      let ents: EntitlementRow[] = [];
       if (ids.length) {
         const { data: entData, error: entErr } = await supabase
           .from("entitlements")
           .select("user_id, kind, value, expires_at, metadata")
           .in("user_id", ids);
         if (entErr) throw entErr;
-        ents = entData ?? [];
+        ents = (entData ?? []) as EntitlementRow[];
       }
       const now = Date.now();
       const premiumSet = new Set<string>();
@@ -87,7 +100,7 @@ export default async function AdminUsersAnalyticsPage() {
         if (e.value === "premium") premiumSet.add(String(e.user_id));
         if (e.value === "premium" && (e.metadata?.source === "premium_trial_0_5")) trialSet.add(String(e.user_id));
       }
-      profiles = (profData ?? []).map((p: any) => ({
+      profiles = profRows.map((p) => ({
         id: String(p.id),
         display_name: p.display_name ?? null,
         email: emailMap.get(String(p.id)) ?? null,
@@ -102,15 +115,15 @@ export default async function AdminUsersAnalyticsPage() {
         .not("user_id", "is", null)
         .limit(100000);
       if (opsErr) throw opsErr;
-      for (const r of opsData ?? []) {
+      for (const r of (opsData ?? []) as AiOpRow[]) {
         const uid = String(r.user_id);
         if (!counts[uid]) counts[uid] = { total: 0, ok: 0, fail: 0 };
         counts[uid].total++;
         if (r.status === "completed") counts[uid].ok++;
         else counts[uid].fail++;
       }
-    } catch (e: any) {
-      dbError = e?.message || "service client query failed";
+    } catch (e: unknown) {
+      dbError = errorMessage(e, "service client query failed");
     }
   }
 

@@ -93,7 +93,7 @@ export default function InventoryPage() {
         Number(favIds.has(b.id)) - Number(favIds.has(a.id)) ||
         (RARITY_RANK.get(b.rarity) ?? 0) - (RARITY_RANK.get(a.rarity) ?? 0),
     );
-  }, [state, cat, query, favOnly, favIds]);
+  }, [state, cat, query, favOnly, favIds, catalog]);
 
   const open = openId ? catalog.find((i) => i.id === openId) : undefined;
 

@@ -59,6 +59,7 @@ export default function CommunityComposer({
   useEffect(() => {
     const tag = new URLSearchParams(window.location.search).get("hashtag");
     if (tag) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing composer state from URL ?hashtag (external system) on mount; render-phase read would break SSR hydration
       setKind("challenge");
       setBody(`#${tag} `);
       setOpen(true);

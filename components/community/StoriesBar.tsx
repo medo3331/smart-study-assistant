@@ -55,6 +55,7 @@ export default function StoriesBar() {
     finally { setLoading(false); }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with story-create refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const pickFile = async (file: File) => {

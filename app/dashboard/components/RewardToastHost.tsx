@@ -49,6 +49,7 @@ export default function RewardToastHost() {
     if (current) return;
     if (queue.length === 0) return;
     const next = queue[0];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- queue-to-current handoff: deliberate sequential toast state machine (dequeue happens exactly once per toast)
     setCurrent(next);
     setQueue((q) => q.slice(1));
     const t = setTimeout(() => setCurrent(null), 10000);

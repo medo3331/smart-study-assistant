@@ -29,6 +29,22 @@ function isMissingTableError(err: unknown): boolean {
   return /relation .* does not exist|42P01|runtime_error_events/i.test(msg) && /does not exist|42P01/i.test(msg);
 }
 
+/** صف خام من runtime_error_events كما ترجعه pgQuery. */
+type RuntimeErrorRawRow = {
+  id: unknown;
+  created_at: string;
+  route: unknown;
+  feature: string | null;
+  error_type: unknown;
+  category: unknown;
+  outcome: string | null;
+  provider: string | null;
+  model: string | null;
+  trace_id: string | null;
+  message_sanitized: string | null;
+  user_id: string | null;
+};
+
 export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: string; route?: string; category?: string; limit?: number } = {}): Promise<RuntimeErrorReport> {
   if (!isPgConfigured()) {
     return { available: false, reason: "db_not_configured", message: "DATABASE_URL is not configured.", rows: [], summary: { total: 0, byCategory: [], byRoute: [] }, generatedAt: new Date().toISOString() };
@@ -44,7 +60,7 @@ export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: st
   if (filters.category?.trim()) { params.push(filters.category.trim()); where.push(`category = $${params.length}`); }
   const whereSql = where.join(" AND ");
   try {
-    const rows = await pgQuery<any>(`SELECT id::text, created_at::text, route, feature, error_type, category, outcome, provider, model, trace_id, message_sanitized, user_id::text FROM public.runtime_error_events WHERE ${whereSql} ORDER BY created_at DESC LIMIT ${limit}`, params);
+    const rows = await pgQuery<RuntimeErrorRawRow>(`SELECT id::text, created_at::text, route, feature, error_type, category, outcome, provider, model, trace_id, message_sanitized, user_id::text FROM public.runtime_error_events WHERE ${whereSql} ORDER BY created_at DESC LIMIT ${limit}`, params);
     const byCategory = await pgQuery<{ category: string; count: number }>(`SELECT category, count(*)::int AS count FROM public.runtime_error_events WHERE ${whereSql} GROUP BY category ORDER BY count DESC`, params);
     const byRoute = await pgQuery<{ route: string; count: number }>(`SELECT route, count(*)::int AS count FROM public.runtime_error_events WHERE ${whereSql} GROUP BY route ORDER BY count DESC LIMIT 20`, params);
     return {

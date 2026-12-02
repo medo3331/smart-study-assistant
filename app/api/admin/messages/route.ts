@@ -10,7 +10,7 @@ import { hasPermission } from '@/lib/auth-roles';
 import { recordAuditLog } from '@/lib/admin/audit-log-record';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isUuid(v: any) { return typeof v === 'string' && UUID_RE.test(v); }
+function isUuid(v: unknown) { return typeof v === 'string' && UUID_RE.test(v); }
 
 // GET /api/admin/messages — List conversations for this user (as admin)
 export async function GET() {
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Invalid request body.' }, { status: 400 });
     }
 
-    const { recipient_id, message, metadata } = body;
+    const { recipient_id, message } = body;
 
     if (!recipient_id || typeof recipient_id !== 'string' || !isUuid(recipient_id)) {
       return NextResponse.json({ success: false, error: 'Invalid recipient id.' }, { status: 400 });

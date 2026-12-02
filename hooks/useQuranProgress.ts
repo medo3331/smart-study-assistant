@@ -61,7 +61,7 @@ export function useQuranProgress(
       setProgress(next);
       setQuranPosition(surahId, ayahId, next.dailyCount, date, timestamp);
     },
-    [progress.dailyCount, progress.ayahId, progress.surahId, timezone]
+    [timezone]
   );
 
   const dailyProgress =

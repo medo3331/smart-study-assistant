@@ -17,7 +17,7 @@ export default function MagIdCard() {
         const { data, error: qErr } = await supabase.from("profiles").select("public_user_code").eq("id", user.id).maybeSingle();
         if (cancelled) return;
         if (qErr) setError("تعذّر تحميل MAG ID.");
-        else setCode((data as any)?.public_user_code ?? null);
+        else setCode((data as { public_user_code?: string | null } | null)?.public_user_code ?? null);
       } catch { if (!cancelled) setError("تعذّر تحميل MAG ID."); }
       finally { if (!cancelled) setLoading(false); }
     })();

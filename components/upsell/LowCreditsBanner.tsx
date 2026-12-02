@@ -21,6 +21,7 @@ export function LowCreditsBanner() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag + sessionStorage dismiss window — hydration-safe external-store sync (see comment above)
     setMounted(true);
     try {
       const until = Number(sessionStorage.getItem(DISMISS_KEY) ?? "0");

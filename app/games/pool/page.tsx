@@ -150,7 +150,6 @@ export default function PoolPage() {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, resolveTurn]);
 
   // تسديد اللاعب — من نهاية السحب

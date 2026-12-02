@@ -11,11 +11,12 @@ import {
   CheckCircle, 
   Circle, 
   BookOpen,
-  Clock 
+  Clock,
+  type LucideIcon
 } from "lucide-react";
 import type { DailyProgressItem } from "@/lib/islamic/types";
 
-const ICON_MAP: Record<string, any> = {
+const ICON_MAP: Record<string, LucideIcon> = {
   Sun,
   Moon,
   Sparkles,

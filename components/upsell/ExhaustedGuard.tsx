@@ -28,6 +28,7 @@ export function ExhaustedGuard() {
     } catch {
       // بلا sessionStorage: نعرض النافذة مرة واحدة في هذه الجلسة.
     }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- opening the dialog after checking sessionStorage + credit status — external-store decision evaluated on mount/status change
     setOpen(true);
   }, [status]);
 

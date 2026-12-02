@@ -152,6 +152,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
   useEffect(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) ?? "[]");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating bookmarks from localStorage after mount — intentional external-store sync (SSR-safe)
       if (Array.isArray(stored)) setBookmarks(stored.filter((item) => typeof item === "string"));
     } catch {
       setBookmarks([]);
@@ -164,6 +165,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
       const stored = localStorage.getItem(VIEW_MODE_KEY);
       if (stored === "mushaf" || stored === "ayat") {
         viewModeRef.current = stored;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating view mode from localStorage after mount — intentional external-store sync (SSR-safe)
         setViewMode(stored);
       }
     } catch {
@@ -281,6 +283,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
     }
     if (lastSavedPosition.current.startsWith("guest:")) lastSavedPosition.current = "";
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cloud position sync: marking saving state before the async save — intentional sync with an external system
     setPositionSync("saving");
     const timeout = window.setTimeout(() => {
       lastSavedPosition.current = key;
@@ -518,7 +521,6 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
       }
     },
     // loadAyahs دالة عادية داخل الكومبوننت — استدعاؤها بقيم الحالة الحالية مقصود.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentAnchorAyah, selectedSurah, goToMushafPage],
   );
 

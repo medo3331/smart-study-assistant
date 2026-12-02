@@ -195,6 +195,7 @@ export default function InboxClient() {
     finally { setRequestsLoading(false); }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadMe is shared with profile-update flows; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadMe(); }, [loadMe]);
 
   // C19 — خلفية الشات الخاصة بيا (preset أو صورة)
@@ -222,6 +223,7 @@ export default function InboxClient() {
     } catch { setWallpaper(prev); }
   };
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loaders (also called after send/read actions); setState is part of the async fetch lifecycle, not render sync
     void loadConversations();
     void loadRequests();
   }, [loadConversations, loadRequests]);
@@ -231,6 +233,7 @@ export default function InboxClient() {
   const [supportTicketId, setSupportTicketId] = useState<string | null>(null);
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing tab from URL ?category (external system) on mount; render-phase read would break SSR hydration
     if (sp.get("category") === "support") setTab("support");
     const ticket = sp.get("ticket");
     if (ticket) { setSupportTicketId(ticket); setTab("support"); }
@@ -672,6 +675,7 @@ export default function InboxClient() {
   useEffect(() => {
     if (!searchOpen) return;
     const q = searchQuery.trim();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- debounced search: clearing results below the minimum query length is an intentional UI reset tied to the input
     if (q.length < 2) { setSearchResults([]); return; }
     const t = setTimeout(async () => {
       try {

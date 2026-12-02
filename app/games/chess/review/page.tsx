@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { PageShell, DataNotice } from "@/app/dashboard/components/PageShell";
+import { PageShell } from "@/app/dashboard/components/PageShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   initialGame, status, findKing,
@@ -58,6 +58,7 @@ export default function ChessReviewPage() {
   useEffect(() => {
     try {
       const raw = sessionStorage.getItem(REVIEW_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating last match payload from sessionStorage after mount — intentional external-store sync (SSR-safe)
       if (raw) setPayload(JSON.parse(raw) as ReviewPayload);
     } catch { /* مفيش مباراة */ }
     setSettings(loadSettings());

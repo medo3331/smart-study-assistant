@@ -71,7 +71,7 @@ function HadithHome() {
   const [category, setCategory] = useState<HadithCategory | "all">("all");
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [extras, setExtras] = useState<Hadith[]>([]);
-  const [extrasFailed, setExtrasFailed] = useState(false);
+  const [, setExtrasFailed] = useState(false);
 
   /** حديث اليوم — ثابت خلال اليوم بالتاريخ (useMemo يمنع أي تغيّر بالريندر). */
   const dailyHadith = useMemo(() => getHadithOfTheDay(), []);

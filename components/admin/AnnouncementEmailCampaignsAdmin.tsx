@@ -79,29 +79,39 @@ export default function AnnouncementEmailCampaignsAdmin() {
 
   useEffect(() => {
     fetch("/api/announcements?all=1").then((r) => r.json()).then((d) => { if (d.success) setAnnouncements(d.announcements || []); else setMsg(d.error || "Failed to load announcements"); }).catch(() => setMsg("Failed to load announcements"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadCampaigns is shared with the send-refresh flow; its setState runs after await — the rule cannot see await
     loadCampaigns();
   }, []);
 
-  async function loadRecipients() {
-    setBusy(true);
-    try {
-      const p = new URLSearchParams({ q: query, audience, page: String(recipientPage) });
-      const d = await (await fetch(`/api/announcement-email-campaigns/recipients?${p}`)).json();
-      if (d.success) {
-        const pageRecipients = (d.recipients || []) as R[];
-        setCandidates(pageRecipients);
-        setRecipientDirectory((current) => new Map([...current, ...pageRecipients.map((recipient) => [recipient.id, recipient] as const)]));
-        setRecipientTotal(d.total || 0);
-        setHasMoreRecipients(Boolean(d.hasMore));
-      }
-      else setMsg(d.error || "Failed");
-    } finally { setBusy(false); }
+  // ضبط أثناء الرندر عند تغيّر الفلتر (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevFilter, setPrevFilter] = useState({ query, audience });
+  if (prevFilter.query !== query || prevFilter.audience !== audience) {
+    setPrevFilter({ query, audience });
+    setRecipientPage(1);
+    setAllAudience(false);
+    setSelected(new Set());
+    setRecipientDirectory(new Map());
   }
 
-  useEffect(() => { setRecipientPage(1); setAllAudience(false); setSelected(new Set()); setRecipientDirectory(new Map()); }, [query, audience]);
-  useEffect(() => { loadRecipients(); }, [query, audience, recipientPage]);
+  useEffect(() => {
+    void (async () => {
+      setBusy(true);
+      try {
+        const p = new URLSearchParams({ q: query, audience, page: String(recipientPage) });
+        const d = await (await fetch(`/api/announcement-email-campaigns/recipients?${p}`)).json();
+        if (d.success) {
+          const pageRecipients = (d.recipients || []) as R[];
+          setCandidates(pageRecipients);
+          setRecipientDirectory((current) => new Map([...current, ...pageRecipients.map((recipient) => [recipient.id, recipient] as const)]));
+          setRecipientTotal(d.total || 0);
+          setHasMoreRecipients(Boolean(d.hasMore));
+        }
+        else setMsg(d.error || "Failed");
+      } finally { setBusy(false); }
+    })();
+  }, [query, audience, recipientPage]);
 
-  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
+  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); if (n.has(id)) { n.delete(id); } else { n.add(id); } return n; }); }
   function selectAll() { setSelected((prev) => { const n = new Set(prev); candidates.forEach((c) => n.add(c.id)); return n; }); }
   function selectEntireAudience() { setAllAudience(true); setSelected(new Set()); }
   function clearAll() { setSelected(new Set()); setAllAudience(false); }

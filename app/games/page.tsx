@@ -60,6 +60,7 @@ export default function GamesPage() {
   const [recent, setRecent] = useState<RecentGame[]>([]);
   const [cat, setCat] = useState<(typeof CATEGORIES)[number]>("الكل");
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only read of recent games from localStorage after mount — intentional external-store sync (SSR-safe)
   useEffect(() => { setRecent(recentGames()); }, []); // «اللعبت مؤخرًا» — client-only
 
   useEffect(() => {

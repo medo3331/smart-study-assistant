@@ -41,6 +41,7 @@ export function isMagicPersonaId(value: unknown): value is MagicPersonaId | Lega
 
 /** توحيد أي معرّف (حالي أو قديم) على Magic Agent. */
 export function normalizeMagicPersonaId(value: unknown): MagicPersonaId {
+  void value; // المعرّف مقبول دائمًا — الشخصية موحّدة
   return "magic";
 }
 
@@ -63,6 +64,7 @@ export interface PersonaSelection {
 }
 
 export function selectMagicPersona(_input: PersonaSelectionInput): PersonaSelection {
+  void _input; // اختيار المستخدم/المحتوى لا يؤثر — الشخصية موحّدة
   // شخصية واحدة موحّدة: Magic Agent يستقبل كل الرسايل — الخبرات كلها مهارات جوّاه.
   return { persona: "magic", reason: "unified_agent" };
 }
@@ -87,6 +89,8 @@ export function buildPersonaDirective(
   _persona: MagicPersonaId | LegacyMagicPersonaId,
   _ctx: PersonaPromptContextDir = {},
 ): string {
+  void _persona;
+  void _ctx; // التعليمات اندمجت في buildMagicSystemPrompt — يُعاد نص فاضي دائمًا
   return "";
 }
 

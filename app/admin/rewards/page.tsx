@@ -19,7 +19,7 @@ export default async function AdminRewardsPage({
   searchParams: Promise<{ success?: string; error?: string }>;
 }) {
   const sp = await searchParams;
-  const { user, isOwner } = await requireAdminPermission("rewards.manage");
+  const { isOwner } = await requireAdminPermission("rewards.manage");
 
   const [economy, winners, mostActive] = await Promise.all([
     getEconomyOverview(),

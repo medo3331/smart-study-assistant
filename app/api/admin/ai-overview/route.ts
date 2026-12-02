@@ -25,13 +25,26 @@ async function getAuthClient() {
   });
 }
 
-async function pgQuery<T=any>(sql: string, params: any[] = []): Promise<T[]> {
+async function pgQuery<T = unknown>(sql: string, params: unknown[] = []): Promise<T[]> {
   const dbUrl = process.env.DATABASE_URL;
   if (!dbUrl) throw new Error("DATABASE_URL missing");
   const c = new pg.Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false }});
   await c.connect();
   try { const r = await c.query(sql, params); return r.rows as T[]; } finally { await c.end(); }
 }
+
+/** صف من ai_agent_generations كما يُقرأ في recentLogs. */
+type RecentLogRow = {
+  id: string;
+  user_id: string | null;
+  agent: string;
+  provider: string;
+  created_at: string;
+};
+
+/** استخراج رسالة الخطأ مع الحفاظ على السلوك الأصلي (e?.message || fallback). */
+const errorMessage = (e: unknown): string =>
+  (e instanceof Error ? e.message : (e as { message?: string } | null | undefined)?.message) || "";
 
 export async function GET() {
   const supabase = await getAuthClient();
@@ -47,7 +60,7 @@ export async function GET() {
   const since24h = new Date(Date.now() - 24*3600*1000).toISOString();
   const since3h = new Date(Date.now() - 3*3600*1000).toISOString();
 
-  let total = 0, last24h = 0, last3h = 0, entitlements = 0, recentLogs: any[] = [];
+  let total = 0, last24h = 0, last3h = 0, entitlements = 0, recentLogs: RecentLogRow[] = [];
   let super24h: number | null = null, ultra24h: number | null = null;
   // Guest attribution is not available from a bounded auth/ledger sample.
   const guest24h: number | null = null;
@@ -82,12 +95,12 @@ export async function GET() {
         .select("id, user_id, agent, provider, created_at")
         .order("created_at", { ascending: false })
         .limit(10);
-      if (!logsErr) recentLogs = logs ?? [];
+      if (!logsErr) recentLogs = (logs ?? []) as RecentLogRow[];
     } catch { recentLogs = []; }
 
     loaded = true;
-  } catch (e: any) {
-    dbError = e?.message || "service client failed";
+  } catch (e) {
+    dbError = errorMessage(e) || "service client failed";
   }
 
   // ── Attempt 2: pg / DATABASE_URL fallback ──
@@ -111,14 +124,14 @@ export async function GET() {
       super24h = parseInt(superCount[0]?.count || "0", 10);
       ultra24h = parseInt(ultraCount[0]?.count || "0", 10);
       try {
-        const logs = await pgQuery<any>(`SELECT id, user_id, agent, provider, created_at FROM ai_agent_generations ORDER BY created_at DESC LIMIT 10`);
+        const logs = await pgQuery<RecentLogRow>(`SELECT id, user_id, agent, provider, created_at FROM ai_agent_generations ORDER BY created_at DESC LIMIT 10`);
         recentLogs = logs;
       } catch { recentLogs = []; }
 
       loaded = true;
       dbError = null;
-    } catch (e: any) {
-      dbError = e?.message || "pg failed";
+    } catch (e) {
+      dbError = errorMessage(e) || "pg failed";
     }
   }
 

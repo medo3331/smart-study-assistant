@@ -156,7 +156,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       await sleep(120);
     }
 
-    const finalStatus = failed > 0 ? "partial_failed" : "completed";
     // Send in bounded batches so a large campaign can continue across admin requests.
     const [{ count: acceptedTotal }, { count: failedTotal }, { count: queuedTotal }, { count: failedPending }] = await Promise.all([
       service.from("announcement_email_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", id).eq("status", "accepted"),

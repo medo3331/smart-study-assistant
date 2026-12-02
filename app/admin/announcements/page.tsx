@@ -1,10 +1,18 @@
 import { requireAdminPermission } from "@/lib/admin/auth-check";
-import { AdminPageHeader, AdminCard, AdminNotice } from "@/components/admin/ui";
+import { AdminPageHeader, AdminCard } from "@/components/admin/ui";
 import { sendBroadcast, listAllNotifications, deleteNotification } from "@/app/admin/actions/notifications-manage";
 
+type NotificationRow = {
+  id: string;
+  title: string;
+  message: string;
+  type: string;
+};
+
 export default async function AdminAnnouncementsPage() {
-  const { user } = await requireAdminPermission("announcements.manage");
+  await requireAdminPermission("announcements.manage");
   const { data } = await listAllNotifications();
+  const rows = (data ?? []) as NotificationRow[];
 
   async function action(formData: FormData) {
     "use server";
@@ -45,7 +53,7 @@ export default async function AdminAnnouncementsPage() {
 
       <AdminCard title="آخر الإشعارات" tone="default">
         <ul className="space-y-2">
-          {data.map((n: any) => (
+          {rows.map((n) => (
             <li key={n.id} className="flex items-center justify-between rounded bg-slate-800 p-2 text-sm">
               <div>
                 <span className="font-bold">{n.title}</span> — {n.message} <span className="text-xs text-slate-400">({n.type})</span>

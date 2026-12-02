@@ -35,13 +35,13 @@ export async function GET() {
       return NextResponse.json({ success: false, error: "Failed to load relations." }, { status: 500 });
     }
 
-    const requests = Array.isArray(requestsRes.data) ? requestsRes.data : [];
+    const requests = Array.isArray(requestsRes.data) ? (requestsRes.data as Array<{ direction?: string }>) : [];
 
     return NextResponse.json({
       success: true,
       friends: friendsRes.data ?? [],
-      incoming: requests.filter((r: any) => r.direction === "incoming"),
-      outgoing: requests.filter((r: any) => r.direction === "outgoing"),
+      incoming: requests.filter((r) => r.direction === "incoming"),
+      outgoing: requests.filter((r) => r.direction === "outgoing"),
     });
   } catch (e) {
     console.error("[community/friends] Unexpected:", e);
@@ -65,7 +65,8 @@ export async function POST(req: Request) {
     const target = typeof body.target === "string" ? body.target : null;
     const requestId = typeof body.requestId === "string" ? body.requestId : null;
 
-    let result: { data: any; error: any };
+    type FriendActionData = { ok: boolean; code?: string; status?: string; request_id?: string };
+    let result: { data: FriendActionData | null; error: { message?: string } | null };
 
     switch (action) {
       case "request":
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Action failed." }, { status: 500 });
     }
 
-    const data = result.data as { ok: boolean; code?: string; status?: string; request_id?: string };
+    const data = result.data as FriendActionData;
 
     // إشعارات التفاعل الاجتماعي
     if (data.ok) {

@@ -118,6 +118,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
   useEffect(() => {
     void loadDetails();
     void loadMembers();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loader (also called after posting); setState is part of the async fetch lifecycle, not render sync
     void loadFeed();
     void (async () => {
       const res = await fetch("/api/community/profile").catch(() => null);

@@ -263,7 +263,7 @@ export default function CommunityPage() {
       await Promise.all([loadBoard(uid, curXp, curStreak), loadCompetition(), loadChallenges()]);
     };
     load();
-  }, [supabase, loadBoard, loadCompetition]);
+  }, [supabase, loadBoard, loadCompetition, loadChallenges]);
 
   // ⏳ تحديث العدّاد كل دقيقة
   useEffect(() => {

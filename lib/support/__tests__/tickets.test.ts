@@ -25,7 +25,7 @@ async function createTestTicket(overrides: Partial<typeof support_tickets.$infer
     description: 'Test description',
     ...overrides,
   };
-  const [ticket] = await db.insert(support_tickets).values(data as any).returning();
+  const [ticket] = await db.insert(support_tickets).values(data).returning();
   return ticket;
 }
 
@@ -89,11 +89,11 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
 
   describe('Ticket status', () => {
     it('should support all statuses', async () => {
-      const validStatuses = ['open', 'in_progress', 'closed', 'cancelled'];
+      const validStatuses = ['open', 'in_progress', 'closed', 'cancelled'] as const;
       for (const status of validStatuses) {
         const [ticket] = await db
           .insert(support_tickets)
-          .values({ user_id: 'test', subject: 'Test', category: 'bug', status, description: 'Test' } as any)
+          .values({ user_id: 'test', subject: 'Test', category: 'bug', status, description: 'Test' })
           .returning();
         expect(ticket.status).toBe(status);
       }
@@ -102,11 +102,11 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
 
   describe('Ticket priority', () => {
     it('should support all priorities', async () => {
-      const validPriorities = ['low', 'normal', 'high', 'urgent'];
+      const validPriorities = ['low', 'normal', 'high', 'urgent'] as const;
       for (const priority of validPriorities) {
         const [ticket] = await db
           .insert(support_tickets)
-          .values({ user_id: 'test', subject: 'Test', category: 'bug', priority, description: 'Test' } as any)
+          .values({ user_id: 'test', subject: 'Test', category: 'bug', priority, description: 'Test' })
           .returning();
         expect(ticket.priority).toBe(priority);
       }
@@ -156,7 +156,9 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
           file_name: 'test.jpg',
           mime_type: 'image/jpeg',
           file_size: 1024,
-        } as any)
+          // Fixture predates the current schema (file_url/size_bytes/uploaded_by);
+          // kept as-is to preserve the historical runtime shape.
+        } as unknown as typeof support_ticket_attachments.$inferInsert)
         .returning();
 
       expect(attachment.id).toBeDefined();
@@ -191,7 +193,7 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
         user_id: 'test-user',
         rating: 5,
         comment: 'First rating',
-      } as any);
+      });
 
       // Second rating should fail due to unique constraint (simulated)
       await expect(
@@ -200,7 +202,7 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
           user_id: 'test-user',
           rating: 4,
           comment: 'Second rating',
-        } as any).returning()
+        }).returning()
       ).rejects.toThrow();
     });
   });
@@ -214,7 +216,8 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
         actor_id: 'test-user',
         event_type: 'ticket_created',
         details: { subject: 'Test' },
-      } as any);
+        // Fixture predates the current schema (user_id/metadata); kept as-is.
+      } as unknown as typeof support_ticket_events.$inferInsert);
 
       const events = await db
         .select()
@@ -252,8 +255,8 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
       await createTestTicket({ status: 'open' });
       await createTestTicket({ status: 'closed' });
 
-      const open = await db.select().from(support_tickets).where(eq(support_tickets.status, 'open') as any);
-      const resolved = await db.select().from(support_tickets).where(eq(support_tickets.status, 'closed') as any);
+      const open = await db.select().from(support_tickets).where(eq(support_tickets.status, 'open'));
+      const resolved = await db.select().from(support_tickets).where(eq(support_tickets.status, 'closed'));
 
       expect(open.length).toBeGreaterThanOrEqual(1);
       expect(resolved.length).toBeGreaterThanOrEqual(1);
@@ -263,7 +266,7 @@ describe.skipIf(!hasDatabase)('Support Tickets API', () => {
       await createTestTicket({ priority: 'urgent' });
       await createTestTicket({ priority: 'normal' });
 
-      const urgent = await db.select().from(support_tickets).where(eq(support_tickets.priority, 'urgent') as any);
+      const urgent = await db.select().from(support_tickets).where(eq(support_tickets.priority, 'urgent'));
       const normal = await db.select().from(support_tickets).where(eq(support_tickets.priority, 'normal'));
 
       expect(urgent.length).toBeGreaterThanOrEqual(1);

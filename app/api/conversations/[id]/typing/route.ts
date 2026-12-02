@@ -4,7 +4,6 @@
 // ===========================================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { publishTypingIndicator } from "@/lib/messaging/realtime-publish";
 
 /**

@@ -178,7 +178,6 @@ export function ExamPaper({
 
   // ── الحفظ التلقائي (debounce) — بعد التحميل فقط ──
   const persistPartial = useCallback(async () => {
-    const supabase = createClient();
     const entries = questions
       .map((paper) => ({ paper, draft: answers[paper.key] }))
       .filter(({ paper, draft }) => isPersistable(paper.question, draft))

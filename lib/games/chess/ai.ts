@@ -10,7 +10,7 @@
  * pure — بدون أي React أو شبكة، وبيقرأ نفس أنواع engine.ts.
  */
 import {
-  type GameState, type Move, type Piece, type PieceType,
+  type GameState, type Move, type Piece,
   PIECE_VALUES, legalMoves, makeMove, inCheck, isAttacked,
 } from "./engine";
 

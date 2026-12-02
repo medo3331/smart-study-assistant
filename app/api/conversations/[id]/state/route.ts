@@ -24,7 +24,6 @@ export async function POST(
     }
 
     const action = getAction(req);
-    const { id } = params;
 
     // Verify conversation exists
     const { data: conversation, error: convError } = await serverClient
@@ -54,7 +53,6 @@ export async function POST(
     }
 
     let result;
-    let message: string;
 
     switch (action) {
       case "archive": {

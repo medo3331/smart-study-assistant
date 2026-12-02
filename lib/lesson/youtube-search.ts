@@ -76,7 +76,7 @@ export async function searchYouTubeVideos(
   query: string,
   maxResults: number = 10,
 ): Promise<VideoSearchResult> {
-  const { googleKey, apifyKey, ytKey } = getEnvKeys();
+  const { googleKey, apifyKey } = getEnvKeys();
 
   // 1. Try Google YouTube Data API v3 as primary (only if a Google-style key is configured)
   if (googleKey && googleKey.startsWith("AIza")) {

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BookOpen, Clock, TrendingUp, AlertCircle, CheckCircle2 } from "lucide-react";
+import { BookOpen, Clock, TrendingUp, AlertCircle } from "lucide-react";
 import type { CoverageBreakdown, CoverageState } from "@/lib/curriculum-coverage";
 
 /* ============================================================================
@@ -362,7 +362,6 @@ export function ExamCountdown({ exam, loading }: ExamCountdownProps) {
   }
 
   const isToday = exam.countdownState === "today";
-  const isPast = exam.countdownState === "past";
 
   return (
     <section aria-label={`العد التنازلي للامتحان: ${exam.examTitle}`} className="rounded-2xl border border-[var(--line)] bg-[var(--surface-1)] p-5 shadow-sm" dir="rtl">

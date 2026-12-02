@@ -51,6 +51,7 @@ export default function BlocksPage() {
   const boardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating best score from localStorage after mount — intentional external-store sync (SSR-safe)
     try { setBest(Number(localStorage.getItem(BEST_KEY) ?? "0") || 0); } catch { /* ignore */ }
   }, []);
 

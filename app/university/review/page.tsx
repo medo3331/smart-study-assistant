@@ -2,16 +2,34 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+
+/** صف من review_schedules مع بند المراجعة المرتبط (university_review_items). */
+interface ReviewScheduleRow {
+  id: string;
+  interval?: number | null;
+  repetitions?: number | null;
+  ease_factor?: number | null;
+  due_at: string;
+  last_reviewed_at?: string | null;
+  review_items?: {
+    id?: string | null;
+    code?: string | null;
+    title?: string | null;
+    prompt?: string | null;
+    answer?: string | null;
+    source_url?: string | null;
+  } | null;
+}
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { calculateNextReview, Rating } from "@/lib/education/spaced-repetition";
 
 export default function UniversityReviewSessionPage() {
   const { locale } = useLanguage();
-  const [items, setItems] = useState<any[]>([]);
+  const [items, setItems] = useState<ReviewScheduleRow[]>([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [submitted, setSubmitted] = useState<Record<number, boolean>>({});
-  const [done, setDone] = useState(false);
+  const [, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,12 +51,13 @@ export default function UniversityReviewSessionPage() {
           .order("due_at", { ascending: true })
           .limit(20);
         if (!cancelled) {
-          setItems(due || []);
+          const rows = (due || []) as ReviewScheduleRow[];
+          setItems(rows);
           // Filter out any schedules with no valid review item (data safety)
-          const validItems = (due || []).filter((d: any) => d.review_items && d.review_items.id);
+          const validItems = rows.filter((d) => d.review_items && d.review_items.id);
           setItems(validItems);
         }
-      } catch (e: any) {
+      } catch {
         if (!cancelled) setError(locale === "ar" ? "تعذر تحميل المراجعة." : "Failed to load review session.");
       }
       if (!cancelled) setLoading(false);
@@ -96,8 +115,8 @@ export default function UniversityReviewSessionPage() {
       } else {
         setDone(true);
       }
-    } catch (e: any) {
-      setError(e?.message || (locale === "ar" ? "حدث خطأ." : "Something went wrong."));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : (locale === "ar" ? "حدث خطأ." : "Something went wrong."));
     } finally {
       setSubmitting(false);
     }

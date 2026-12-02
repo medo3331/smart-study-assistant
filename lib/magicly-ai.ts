@@ -253,6 +253,7 @@ export async function rememberSessionContext(
   // محفوظ في التوقيع للتوافق مع المستدعين — الاستخراج التجريبي متوقف.
   _latestMessage = ""
 ) {
+  void _latestMessage;
   const subject = shortText(context.subject);
   const lesson = shortText(context.lesson);
 

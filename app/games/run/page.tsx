@@ -308,7 +308,6 @@ export default function RunPage() {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, finish]);
 
   return (

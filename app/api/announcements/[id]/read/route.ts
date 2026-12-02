@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isUuid(v:any){return typeof v==="string"&&UUID_RE.test(v);}
+function isUuid(v: unknown){return typeof v==="string"&&UUID_RE.test(v);}
 
 export async function POST(req:Request,{params}:{params:Promise<{id:string}>}){
  try{

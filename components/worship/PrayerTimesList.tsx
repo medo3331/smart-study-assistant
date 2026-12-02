@@ -20,6 +20,7 @@ import {
   ChevronDown,
   Bell,
   Globe,
+  type LucideIcon,
 } from "lucide-react";
 
 interface PrayerTimesListProps {
@@ -61,7 +62,7 @@ export function PrayerTimesList({
     };
   }, []);
 
-  const prayerIcons: Record<string, any> = {
+  const prayerIcons: Record<string, LucideIcon> = {
     Fajr: Sun,
     Sunrise: Sunrise,
     Dhuhr: Sun,
@@ -203,7 +204,7 @@ export function PrayerTimesList({
 
 interface PrayerTimeRowProps {
   prayer: PrayerTime;
-  icons: Record<string, any>;
+  icons: Record<string, LucideIcon>;
   colors: Record<string, { color: string; bg: string }>;
   index: number;
   completed?: boolean;

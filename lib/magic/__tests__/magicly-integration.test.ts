@@ -1,16 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { buildMagiclySystemPrompt } from "@/lib/magicly-ai";
+import { buildMagiclySystemPrompt, type StudentContext } from "@/lib/magicly-ai";
 
-const ctx = {
+const ctx: StudentContext = {
   subject: "فيزياء",
   lesson: "الحركة",
-  learningStyle: "practical" as const,
+  learningStyle: "practical",
   progress: { completed: 2, total: 5 },
   memories: [{ kind: "weak_topic", value: "السرعة" }],
+  studyField: "",
+  learningGoal: "",
 };
 
 describe("buildMagiclySystemPrompt integration", () => {
-  const prompt = buildMagiclySystemPrompt(ctx as any, "explain", ["tool:ok"]);
+  const prompt = buildMagiclySystemPrompt(ctx, "explain", ["tool:ok"]);
 
   it("يحتوي على هوية Magic مرة واحدة", () => {
     const matches = prompt.match(/Magic Agent \(ماجيك\)/g) || [];

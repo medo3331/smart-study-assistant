@@ -22,7 +22,7 @@ export const DEFAULT_ACKNOWLEDGEMENT: AcknowledgementTemplate = (
 );
 
 // تجريد بسيط لسجلcases توْمِت (في حالة عدم وجود قاعدة بيانات)
-const _deduplicationStates = new Map<string, AcknowledgementState>();
+// (خُزّن الحالة في الذاكرة مؤقتًا — سيُستبدل بالاتصال بالـ DB في مرحلة 2)
 
 /**
  * إنشاء أو إعادة استخدام نص تأكيد فقط (نص بدون تحديث لـ DB).
@@ -59,6 +59,8 @@ export function isAcknowledgeEligible(
 ): boolean {
   // في Phase 1 لا تُحسّن التوافق بالكامل فيغلق الملف،
   // بل يتوارث هذا لمرحلة 2 عند الاتصال بالـ DB.
+  void _currentStatus;
+  void _state;
   return true;
 }
 

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag } from "lucide-react";
 import type { CommunityCommentRow, CommunityPostRow } from "@/lib/community/types";
-import { postErrorAr, modErrorAr, POST_KIND_AR } from "@/lib/community/types";
+import { postErrorAr, POST_KIND_AR } from "@/lib/community/types";
 import ReportPanel from "@/components/community/ReportPanel";
 
 const KIND_BADGE: Record<string, string> = {

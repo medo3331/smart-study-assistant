@@ -23,6 +23,7 @@ import {
   Repeat,
   Sparkles,
   Landmark,
+  type LucideIcon,
 } from "lucide-react";
 
 /**
@@ -154,13 +155,12 @@ function AdhkarHome() {
       <Reveal index={1}>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {categories.map((cat, index) => {
-            const adhkar = ADHKAR_BY_CATEGORY[cat];
             const info = ADHKAR_CATEGORY_INFO[cat];
             const totalCounts = getAdhkarTotal(cat);
             const completedCounts = counts[cat];
             const isDone =
               completedCounts >= totalCounts && totalCounts > 0;
-            const iconMap: Record<string, any> = {
+            const iconMap: Record<string, LucideIcon> = {
               sunrise: Sun,
               sunset: Moon,
               repeat: Repeat,

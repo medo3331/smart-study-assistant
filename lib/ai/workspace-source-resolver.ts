@@ -45,7 +45,6 @@ export interface ParsedSourceRequest {
   raw: string;
 }
 
-const MAX_CANDIDATES = 8;
 const MAX_QUERY_CHARS = 120;
 
 const LECTURE_KEYWORDS = ["محاضره", "محاضرة", "محاضرات", "lecture", "lectures"];

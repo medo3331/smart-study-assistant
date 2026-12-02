@@ -75,16 +75,17 @@ export async function updatePlanLimits(input: {
     }).catch(() => {});
 
     return { ok: true };
-  } catch (e: any) {
+  } catch (e: unknown) {
+    const message = e instanceof Error ? e.message : String(e);
     await recordAuditLog({
       actor: user.id,
       actor_email: user.email ?? null,
       action: "plans.manage",
       resource_type: "plan",
       resource_id: input.planKey,
-      details: { reason: "db_write_failed", error: e?.message || String(e) },
+      details: { reason: "db_write_failed", error: message },
       result: "FAIL",
     }).catch(() => {});
-    throw new Error("خطأ في حفظ الخطة: " + (e?.message || String(e)));
+    throw new Error("خطأ في حفظ الخطة: " + message);
   }
 }

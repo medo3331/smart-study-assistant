@@ -3,7 +3,20 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { isNotificationsSchemaMissing, NOTIFICATIONS_SCHEMA_MISSING_MESSAGE } from "@/lib/notifications/schema";
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isUuid(v:any){return typeof v==="string"&&UUID_RE.test(v);}
+function isUuid(v: unknown){return typeof v==="string"&&UUID_RE.test(v);}
+
+/** صف إشعار كما تُقرأه أعمدة السكيما الجديدة/القديمة (select("*")). */
+type NotificationRow = {
+  read_at?: string | null;
+  is_read?: boolean | null;
+  created_at?: string | null;
+  body?: string | null;
+  message?: string | null;
+  [key: string]: unknown;
+};
+
+/** صف تتبّع تسليم الإعلانات (select("announcement_id")). */
+type AnnouncementDeliveryRow = { announcement_id: string | null };
 
 /**
  * SECURITY FIX — Notifications (Phase 0)
@@ -35,14 +48,14 @@ export async function GET(){
   const {data:anns,error:annErr}=await service.from("announcements").select("id,title,body,audience").eq("status","published").or(`publish_at.is.null,publish_at.lte.${now}`).or(`expires_at.is.null,expires_at.gt.${now}`);
   if(annErr){console.error("[notifications] announcements",annErr.message);}
   const {data:profile}=await service.from("profiles").select("persona").eq("id",user.id).maybeSingle();
-  let existingNotifications: any[] = [];
+  let existingNotifications: AnnouncementDeliveryRow[] = [];
   const {data:modernNotifications,error:modernError}=await supabase.from("notifications").select("announcement_id").eq("recipient_id",user.id).not("announcement_id","is",null);
-  if (!modernError) existingNotifications = modernNotifications ?? [];
+  if (!modernError) existingNotifications = (modernNotifications ?? []) as AnnouncementDeliveryRow[];
   else {
    const {data:legacyNotifications}=await supabase.from("notifications").select("announcement_id").eq("user_id",user.id).not("announcement_id","is",null);
-   existingNotifications = legacyNotifications ?? [];
+   existingNotifications = (legacyNotifications ?? []) as AnnouncementDeliveryRow[];
   }
-  const delivered = new Set(existingNotifications.map((row: any) => row.announcement_id).filter(Boolean));
+  const delivered = new Set(existingNotifications.map((row) => row.announcement_id).filter(Boolean));
   for(const a of anns??[]){
    if (delivered.has(a.id)) continue;
    const audience = a.audience ?? "all";
@@ -62,8 +75,8 @@ export async function GET(){
     console.error("[notifications] GET",error.message);
     return NextResponse.json({success:false,error:"Failed to load."},{status:500});
   }
-  const notifications=(data??[]).map((n:any)=>({...n,read_at:n.read_at??(n.is_read? n.created_at : null),body:n.body??n.message??""}));
-  return NextResponse.json({success:true,notifications,unread:notifications.filter((n:any)=>!n.read_at).length});
+  const notifications=((data??[]) as NotificationRow[]).map((n)=>({...n,read_at:n.read_at??(n.is_read? n.created_at : null),body:n.body??n.message??""}));
+  return NextResponse.json({success:true,notifications,unread:notifications.filter((n)=>!n.read_at).length});
  }catch(e){console.error("[notifications] GET",e);return NextResponse.json({success:false,error:"Unexpected error."},{status:500});}
 }
 
