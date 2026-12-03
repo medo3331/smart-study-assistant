@@ -13,6 +13,18 @@ import {
   type ContentLanguage,
   type ExplanationLanguageChoice,
 } from "@/lib/lesson/language";
+import {
+  detectContentType,
+  detectTeachingProfile,
+  tutorTeachingLine,
+} from "@/lib/lesson/teaching-profile";
+import {
+  isSourceMode,
+  sourceModeLine,
+  sourceModeStorageKey,
+  type SourceMode,
+} from "@/lib/lesson/source-mode";
+import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -141,6 +153,13 @@ type LessonStudioContextValue = {
   setLanguageState: (next: { stored: "ar" | "en" | null; detected: ContentLanguage | null }) => void;
   /** تغيير الاختيار — بيتحفظ في lesson_content.explanation_lang (best-effort). */
   setExplanationLangChoice: (choice: ExplanationLanguageChoice) => void;
+  // ── أوضاع مصدر الإجابة (المرحلة 2 — قرار المستخدم): محاضرتي / خارجية / اربط ──
+  /** الوضع الحالي للدرس — محفوظ في localStorage (بدون migration). */
+  sourceMode: SourceMode;
+  setSourceMode: (mode: SourceMode) => void;
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع ──
+  tutorQuizMode: boolean;
+  setTutorQuizMode: (on: boolean) => void;
   // ── التقدم والـ Resume ──
   progress: ResumeState;
   saveResume: () => void;
@@ -574,6 +593,52 @@ export function LessonStudioProvider({
     [dayId]
   );
 
+  // ── أوضاع مصدر الإجابة (المرحلة 2): محاضرتي / خارجية / اربط — localStorage للدرس ──
+  const [sourceMode, setSourceModeState] = useState<SourceMode>("material");
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(sourceModeStorageKey(dayId));
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع localStorage (نفس نمط resume)
+      if (isSourceMode(raw)) setSourceModeState(raw);
+    } catch {
+      /* تجاهل */
+    }
+  }, [dayId]);
+  const setSourceMode = useCallback(
+    (mode: SourceMode) => {
+      setSourceModeState(mode);
+      try {
+        localStorage.setItem(sourceModeStorageKey(dayId), mode);
+      } catch {
+        /* الحفظ محلي best-effort */
+      }
+    },
+    [dayId]
+  );
+
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): وضع المدرّس — localStorage للدرس ──
+  const [tutorQuizMode, setTutorQuizModeState] = useState(false);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`lesson-quiz-me:${dayId}`);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع localStorage (نفس نمط resume)
+      if (raw === "1") setTutorQuizModeState(true);
+    } catch {
+      /* تجاهل */
+    }
+  }, [dayId]);
+  const setTutorQuizMode = useCallback(
+    (on: boolean) => {
+      setTutorQuizModeState(on);
+      try {
+        localStorage.setItem(`lesson-quiz-me:${dayId}`, on ? "1" : "0");
+      } catch {
+        /* الحفظ محلي best-effort */
+      }
+    },
+    [dayId]
+  );
+
   // ── Smart Resume — localStorage `lesson-resume:<dayId>` (عمود resume = P2) ──
   const [progress, setProgress] = useState<ResumeState>({ lastTab: null, lastSectionId: null, lastVideoId: null, updatedAt: null });
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -664,15 +729,28 @@ export function LessonStudioProvider({
    *  ولغة الشرح (مطلب اللغة): المساعد يرد بنفس لغة الشرح المختارة. */
   const tutorContext = useCallback((): TutorContextPayload => {
     const snapshotExcerpt = explanationSnapshot?.trim().slice(0, 1500) ?? "";
+    // 🎓 Adaptive Teaching Engine (المرحلة 2): البروفايل ونوع المحتوى من
+    // المادة + الموضوع + عينة الشرح المتاح — مش اسم الكلية (نقّي ومشترك سيرفرًا).
+    const teachingSample = snapshotExcerpt || lesson.description;
+    const teachingProfile = detectTeachingProfile(lesson.subject, lesson.topic, teachingSample);
+    const teachingContentType = detectContentType(teachingSample);
     const lines = [
       currentSectionId ? `القسم الحالي في الشرح: ${currentSectionId.replace(/^sec-\d+-/, "")}` : null,
       `مستوى الشرح المختار: ${explanationLevel}`,
       `طريقة الشرح المختارة: ${EXPLANATION_MODE_LABELS[explanationMode]} — لو الطالب طلب شرح، التزم بنفس الطريقة دي.`,
+      tutorTeachingLine(lesson.subject, teachingProfile, teachingContentType),
       tutorLanguageLine(resolvedExplanationLanguage),
+      // 📄🌐🔗 وضع مصدر الإجابة — تعليمات صريحة: الأولوية للمصدر + تنبيه المعلومات الخارجية.
+      sourceModeLine(sourceMode),
+      // 🎤 وضع «اسألني أسئلة» — Magic يبقى مدرّس يسأل ويتابع إجابات الطالب.
+      tutorQuizMode ? QUIZ_ME_TUTOR_LINE : null,
       snapshotExcerpt
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
-      videoOpen && videoActive ? `الفيديو المفتوح: ${videoActive.title}${lastTimestamp ? ` عند التوقيت ${lastTimestamp} ثانية` : ""}` : null,
+      // 🎬 توصيات Magic (المرحلة 4): لما فيديو مفتوح، المساعد يرشّحه للجزء المناسب صراحةً.
+      videoOpen && videoActive
+        ? `🎬 فيديو مفتوح: «${videoActive.title}»${lastTimestamp ? ` — الطالب واقف عند التوقيت ${lastTimestamp} ثانية` : ""}. لو الشرح الحالي أو سؤال الطالب يغطيه الفيديو ده، اقترح عليه صراحةً «شوف الفيديو ده للجزء ${currentSectionId ? currentSectionId.replace(/^sec-\d+-/, "") : "اللي إحنا فيه"}» بالتوقيت المناسب — من غير ما تعيد شرح اللي فيه.`
+        : null,
       tutorSelection ? `الطالب حدّد النص ده من الشرح وبيسأل عنه:\n«${tutorSelection}»` : null,
     ].filter(Boolean);
     return {
@@ -685,7 +763,7 @@ export function LessonStudioProvider({
       extraContext: lines.join("\n"),
       language: resolvedExplanationLanguage,
     };
-  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage]);
+  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage, sourceMode, tutorQuizMode]);
 
   const value = useMemo<LessonStudioContextValue>(
     () => ({
@@ -732,6 +810,10 @@ export function LessonStudioProvider({
       resolvedExplanationLanguage,
       setLanguageState,
       setExplanationLangChoice,
+      sourceMode,
+      setSourceMode,
+      tutorQuizMode,
+      setTutorQuizMode,
       progress,
       saveResume,
       tutorSelection,
@@ -779,6 +861,7 @@ export function LessonStudioProvider({
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
+      sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
       dockId, dockFull, openDock, toggleDock, closeDock, videoSectionOpen,
@@ -834,6 +917,12 @@ export function useStudioExplanation() {
 export function useStudioLanguage() {
   const { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice } = useLessonStudio();
   return { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice };
+}
+
+/** وضع مصدر الإجابة (المرحلة 2): محاضرتي / خارجية / اربط الاثنين. */
+export function useSourceMode() {
+  const { sourceMode, setSourceMode } = useLessonStudio();
+  return { sourceMode, setSourceMode };
 }
 
 export function useStudioResume() {

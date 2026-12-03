@@ -174,8 +174,10 @@ export function buildCitedMessages(input: {
   modeHint?: string;
   /** تعليمة لغة الشرح (explanationLanguageInstruction) — اختياري. */
   languageHint?: string;
+  /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
+  teachingHint?: string | null;
 }): AiChatMessage[] {
-  const { topic, subject, description, modeHint, languageHint } = input;
+  const { topic, subject, description, modeHint, languageHint, teachingHint } = input;
   const segments = capSegmentsForPrompt(input.segments);
 
   const lines = segments.map((segment) => `[S${segment.index}] ${segment.text}`);
@@ -185,6 +187,7 @@ export function buildCitedMessages(input: {
     description ? `وصف الدرس: ${description.slice(0, 500)}` : "",
     modeHint ?? "",
     languageHint ?? "",
+    teachingHint ?? "",
     "هذا تفريغ المحاضرة (كل سطر: رقم المقطع S<رقم> ثم النص):",
     "استخدم الأرقام دي بالظبط في `seg`.",
   ]

@@ -27,6 +27,10 @@ import { parseJsonPayload } from "@/lib/ai/lecture-intensive";
 import { SUMMARY_KINDS, type LessonSummaries } from "@/lib/lesson/summaries";
 import { parseFlashcards, readFlashcards } from "@/lib/lesson/flashcards";
 import {
+  parseMatchingPairs,
+  readMatchingPairs,
+} from "@/lib/lesson/matching";
+import {
   MAX_LAB_ATTEMPT_CHARS,
   MAX_LAB_PROBLEM_CHARS,
   parseLabPlan,
@@ -35,6 +39,7 @@ import {
   readLatestLab,
   upsertLabSession,
   isLabKind,
+  GUIDED_LAB_INSTRUCTION,
   type LabKind,
   type LabSession,
 } from "@/lib/lesson/lab";
@@ -104,6 +109,13 @@ import {
   type ContentLanguage,
 } from "@/lib/lesson/language";
 import {
+  detectContentType,
+  detectTeachingProfile,
+  teachingSystemPrompt,
+  type ContentType,
+  type TeachingProfile,
+} from "@/lib/lesson/teaching-profile";
+import {
   isExplanationMode,
   withExplanationVersion,
   readExplanationVersions,
@@ -166,9 +178,14 @@ const SYSTEM_PROMPT_BASE =
   "أسلوبك: هدوء واحترام ووضوح، بلا مبالغة ولا ألقاب حماسية ولا ختام تشجيعي ثابت. " +
   "خلي الشرح عملي ومفيد فعلاً مش سطحي، لكن من غير حشو زيادة عن اللزوم.";
 
-/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات. */
-function systemPromptFor(lang: ContentLanguage): string {
-  return `${SYSTEM_PROMPT_BASE} ${explanationLanguageInstruction(lang)}`;
+/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات.
+ *  ⚡ Adaptive Teaching Engine (المرحلة 2): تعليمات التدريس المخصصة
+ *  (teachingSystemPrompt) بتتركّب **فوق** تعليمات اللغة الموجودة —
+ *  null لما مفيش تخصيص فعلي (general + نص عادي). */
+function systemPromptFor(lang: ContentLanguage, teachingHint?: string | null): string {
+  return [SYSTEM_PROMPT_BASE, explanationLanguageInstruction(lang), teachingHint ?? ""]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** عبارة «بأي لغة؟» في البرومبتات الداخلية — حسب لغة الشرح المفعّلة. */
@@ -1101,6 +1118,17 @@ export async function POST(req: Request) {
     const lessonLanguage = resolveLessonLanguage(row, preloadedSegments, description, topic);
     const lang: ContentLanguage = lessonLanguage.resolved;
 
+    /* ── Adaptive Teaching Engine (المرحلة 2): البروفايل من المادة + الموضوع +
+          عينة المحتوى (التفريغ → الوصف → الموضوع) — مش اسم الكلية. التعليمات
+          بتتركب فوق تعليمات اللغة في كل برومبتات التوليد تحت. ── */
+    const teachingSample = [...preloadedSegments.map((s) => s.text), description, topic]
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 4000);
+    const teachingProfile: TeachingProfile = detectTeachingProfile(subjectName, topic, teachingSample);
+    const teachingContentType: ContentType | null = detectContentType(teachingSample);
+    const teachingHint = teachingSystemPrompt(teachingProfile, teachingContentType, lang);
+
     /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
     if (body.action === "set_source_material") {
       const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
@@ -1320,6 +1348,8 @@ export async function POST(req: Request) {
           mode: "general" as ExplanationMode,
           prevSummaryLine: prevSummary,
           languageHint: explanationLanguageInstruction(lang),
+          // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
+          teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
           description,
           style: unitStyle,
           bilingual: unitBilingual,
@@ -1396,6 +1426,8 @@ export async function POST(req: Request) {
         mode: unitMode,
         prevSummaryLine: prevSummary,
         languageHint: explanationLanguageInstruction(lang),
+        // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
+        teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
         description,
         style: unitStyle,
         bilingual: unitBilingual,
@@ -1486,7 +1518,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -1681,10 +1713,17 @@ export async function POST(req: Request) {
       }
 
       // مصدر التلخيص: الشرح الم citied الأول (المصدر الأساسي) — وإلا الأوضاع المخزّنة.
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
       const sourceText = (
         stored.cited
           ? citedToText(stored.cited)
-          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
       ).slice(0, 12_000);
       if (!sourceText.trim()) {
         return badRequest("مفيش شرح مخزّن للتلخيص — ولّد الشرح الأول.", "NO_SOURCE");
@@ -1694,7 +1733,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -1829,7 +1868,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             { role: "user", content: `${CONVERSION_PROMPTS[kind](topic, langPhrase(lang))}\n\nالمحتوى:\n${sourceText}` },
           ],
           temperature: 0.3,
@@ -1888,7 +1927,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             { role: "user", content: buildComparePrompt(topic, subjectName, validated.a, validated.b) },
           ],
           temperature: 0.3,
@@ -1937,10 +1976,17 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, cached: true, flashcards: existingCards });
       }
 
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
       const sourceText = (
         stored.cited
           ? citedToText(stored.cited)
-          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
       ).slice(0, 12_000);
       if (!sourceText.trim()) {
         return badRequest("مفيش شرح مخزّن — ولّد الشرح الأول.", "NO_SOURCE");
@@ -1950,7 +1996,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -1995,7 +2041,8 @@ export async function POST(req: Request) {
         const { error: upsertError } = await supabase
           .from("lesson_content")
           .upsert(
-            { user_id: user.id, day_id: dayId, questions: { flashcards: cards, generatedAt: now }, updated_at: now },
+            // دمج جوه questions jsonb — matching وما جواه مايتمسحش (عمود مشترك).
+            { user_id: user.id, day_id: dayId, questions: { ...((row?.questions as Record<string, unknown> | null) ?? {}), flashcards: cards, generatedAt: now }, updated_at: now },
             { onConflict: "user_id,day_id" }
           );
         if (upsertError) {
@@ -2008,6 +2055,101 @@ export async function POST(req: Request) {
       }
 
       return NextResponse.json({ ok: true, cached: false, saved, flashcards: cards });
+    }
+
+    /* ── Matching Cards — اربط المصطلح بالتعريف (المرحلة 3 — نداء AI واحد،
+          تخزين مرة في questions jsonb جنب flashcards — بدون migration) ── */
+    if (body.action === "matching_cards") {
+      const limited = await checkRateLimit(`lesson-content-matching:${user.id}`, 15, 60_000, "message");
+      if (limited) return limited;
+
+      const forceMatching = body.force === true;
+      const existingPairs = readMatchingPairs(row?.questions);
+      if (existingPairs.length > 0 && !forceMatching) {
+        return NextResponse.json({ ok: true, cached: true, pairs: existingPairs });
+      }
+
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
+      const sourceText = (
+        stored.cited
+          ? citedToText(stored.cited)
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
+      ).slice(0, 12_000);
+      if (!sourceText.trim()) {
+        return badRequest("مفيش شرح مخزّن — ولّد الشرح الأول.", "NO_SOURCE");
+      }
+
+      let completion;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: [
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
+            {
+              role: "user",
+              content:
+                `اعمل من محتوى الدرس «${topic}» (مادة ${subjectName}) الآتي **أزواج مصطلح/تعريف** للMatching: من ٤ لـ ٨ أزواج، ` +
+                `المصطلح كلمة أو عبارة قصيرة موجودة في المحتوى، والتعريف جملة واضحة من المحتوى نفسه (كل زوج مستقل ومتطابق فعلاً). ` +
+                `ارجع JSON مصفوفة فقط بالشكل ده بلا أي شرح: [{"term": "المصطلح", "definition": "التعريف"}] — ${langPhrase(lang)}.\\n\\nمحتوى الدرس:\\n${sourceText}`,
+            },
+          ],
+          temperature: 0.4,
+          maxTokens: 2000,
+          usage,
+        });
+      } catch (error) {
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
+          { status: isRate ? 429 : 502 }
+        );
+      }
+
+      const pairs = parseMatchingPairs(completion.content ?? "");
+      if (!pairs) {
+        return NextResponse.json(
+          { error: { message: "الرد جه بدون أزواج صالحة كفاية. جرّب تاني.", code: "MATCHING_INVALID" } },
+          { status: 502 }
+        );
+      }
+
+      void recordAiOperation(supabase, {
+        userId: user.id,
+        provider: completion.provider,
+        model: completion.model,
+        taskType: "chat",
+        status: "completed",
+        usage: completion.usage,
+        contentLength: (completion.content ?? "").length,
+      });
+
+      // دمج جوه questions jsonb — flashcards وما جواها مايتلمسوش (عمود مشترك بدون migration).
+      let saved = false;
+      try {
+        const now = new Date().toISOString();
+        const mergedQuestions = {
+          ...((row?.questions as Record<string, unknown> | null) ?? {}),
+          matching: { pairs, generatedAt: now },
+        };
+        const { error: upsertError } = await supabase
+          .from("lesson_content")
+          .upsert({ user_id: user.id, day_id: dayId, questions: mergedQuestions, updated_at: now }, { onConflict: "user_id,day_id" });
+        if (upsertError) {
+          console.warn("lesson-content: حفظ الـ matching فشل (migration ناقصة؟):", upsertError.message);
+        } else {
+          saved = true;
+        }
+      } catch (saveError) {
+        console.warn("lesson-content: حفظ الـ matching فشل:", saveError);
+      }
+
+      return NextResponse.json({ ok: true, cached: false, saved, pairs });
     }
 
     /* ── مختبر حل المشكلات (P6 — حل تدريجي بتوجيه AI، بدون محاكيات) ── */
@@ -2035,11 +2177,13 @@ export async function POST(req: Request) {
         const planPrompt =
           labKind === "analytical"
             ? `المسألة التحليلية دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
-              `المطلوب: **خطوات تحليل** لحالة/سؤال مقالي — مش الإجابة النهائية. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              GUIDED_LAB_INSTRUCTION +
+              `\n\nالمطلوب: **خطوات تحليل** لحالة/سؤال مقالي — مش الإجابة النهائية. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
               `{ "understanding": "فهم الحالة/السؤال في سطرين — إيه المعطيات والمطلوب تحليله", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يحلل إيه في الخطوة دي (أدلة، أطر، أبعاد، وجهة نظر) — من غير ما تحلله له" }] } ` +
               `— من ٣ لـ ٦ خطوات (مثل: تحديد المشكلة، جمع الأدلة من الحالة، تطبيق الأطر النظرية، تحليل الأبعاد، تقييم البدائل، صياغة التوصية)، ${langPhrase(lang)} والمصطلحات بالإنجليزية.`
             : `المسألة دي لطالب بيدرس «${topic}» (مادة ${subjectName}):${eduLineFrom(body.edu)}\n${problem}\n\n` +
-              `المطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
+              GUIDED_LAB_INSTRUCTION +
+              `\n\nالمطلوب: حل توجيهي **خطوة بخطوة** — مش الحل النهائي. ارجع JSON فقط بالشكل ده بلا أي شرح:\n` +
               `{ "understanding": "فهم المسألة في سطرين — إيه المعطيات والمطلوب", "steps": [{ "title": "عنوان الخطوة", "guidance": "توجيه يخلي الطالب يعرف يعمل إيه في الخطوة دي — من غير ما تحلها له" }] } ` +
               `— من ٣ لـ ٦ خطوات مرتّبة، ${langPhrase(lang)} والمعادلات بالإنجليزية.`;
 
@@ -2047,7 +2191,7 @@ export async function POST(req: Request) {
         try {
           completion = await aiRouter.completeChat("chat", {
             messages: [
-              { role: "system", content: systemPromptFor(lang) },
+              { role: "system", content: systemPromptFor(lang, teachingHint) },
               { role: "user", content: planPrompt },
             ],
             temperature: 0.3,
@@ -2124,10 +2268,11 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
+                GUIDED_LAB_INSTRUCTION + "\n\n" +
                 `المسألة: ${session.problem}\nفهم المسألة: ${session.understanding}\n\n` +
                 `الخطوة (${stepIndex + 1} من ${session.steps.length}): ${step.title}\nتوجيه الخطوة: ${step.guidance}\n\n` +
                 `محاولة الطالب:\n${attempt}\n\n` +
@@ -2341,6 +2486,7 @@ export async function POST(req: Request) {
                 description,
                 segments,
                 languageHint: explanationLanguageInstruction(lang),
+                teachingHint,
               }),
               temperature: 0.3,
               maxTokens: 4096,
@@ -2456,6 +2602,7 @@ export async function POST(req: Request) {
                 segments,
                 modeHint: CITED_MODE_HINTS[mode],
                 languageHint: explanationLanguageInstruction(lang),
+                teachingHint,
               }),
               temperature: 0.3,
               maxTokens: 4096,
@@ -2566,7 +2713,7 @@ export async function POST(req: Request) {
     try {
       completion = await aiRouter.completeChat("chat", {
         messages: [
-          { role: "system", content: systemPromptFor(lang) },
+          { role: "system", content: systemPromptFor(lang, teachingHint) },
           { role: "user", content: `${MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu))}\n\n${explanationLanguageInstruction(lang)}` },
         ],
         temperature: 0.7,

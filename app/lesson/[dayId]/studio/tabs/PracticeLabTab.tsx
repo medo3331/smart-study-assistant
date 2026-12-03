@@ -5,6 +5,7 @@ import LessonQuiz from "../practice/LessonQuiz";
 import FlashcardsPractice from "../practice/FlashcardsPractice";
 import SrsReview from "../practice/SrsReview";
 import ExamMode from "../practice/ExamMode";
+import WeakPointsQuiz from "../practice/WeakPointsQuiz";
 import { useLessonStudio } from "../LessonStudioProvider";
 
 /**
@@ -45,6 +46,8 @@ export default function PracticeLabTab({
 }) {
   const { examModeNonce } = useLessonStudio();
   const [subTab, setSubTab] = useState<PracticeSubTab>("cards");
+  // 🎯 اختبر نقاط ضعفي (المرحلة 3) — وضع كويز مركّز على weaknesses الموجودة.
+  const [weakQuizOn, setWeakQuizOn] = useState(false);
   // 🎓 طلب وضع الامتحان من الـ Navigator — تتبّع الـ nonce بتعديل أثناء الرندر
   //    (النمط المعتمد من React للتعديل المشتق — بدون setState جوه effect).
   const [lastExamNonce, setLastExamNonce] = useState(examModeNonce);
@@ -91,18 +94,47 @@ export default function PracticeLabTab({
       {subTab === "cards" ? (
         <>
           <FlashcardsPractice dayId={dayId} topic={topic} />
-          <LessonQuiz
-            dayId={dayId}
-            topic={topic}
-            subject={subject}
-            description={description}
-            xpReward={xpReward}
-            isCompleted={isCompleted}
-            onComplete={onComplete}
-            nextDayId={nextDayId}
-            dayNumber={dayNumber}
-            onCelebrationToggle={onCelebrationToggle}
-          />
+          {/* 🎯 زر «اختبر نقاط ضعفي» — يبدّل بين الاختبار العادي والكويز المركّز */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setWeakQuizOn((v) => !v)}
+              aria-pressed={weakQuizOn}
+              className={`text-[11.5px] font-bold px-3 py-1.5 rounded-[6px] border transition ${
+                weakQuizOn
+                  ? "bg-[color-mix(in_srgb,var(--redpen)_14%,transparent)] border-[color-mix(in_srgb,var(--redpen)_45%,transparent)] text-ink"
+                  : "border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
+              }`}
+              title="كويز مركّز على الأسئلة اللي غلط فيها قبل كده"
+            >
+              🎯 اختبر نقاط ضعفي
+            </button>
+          </div>
+          {weakQuizOn ? (
+            <WeakPointsQuiz
+              dayId={dayId}
+              topic={topic}
+              subject={subject}
+              description={description}
+              xpReward={xpReward}
+              isCompleted={isCompleted}
+              onComplete={onComplete}
+              nextDayId={nextDayId}
+              dayNumber={dayNumber}
+            />
+          ) : (
+            <LessonQuiz
+              dayId={dayId}
+              topic={topic}
+              subject={subject}
+              description={description}
+              xpReward={xpReward}
+              isCompleted={isCompleted}
+              onComplete={onComplete}
+              nextDayId={nextDayId}
+              dayNumber={dayNumber}
+              onCelebrationToggle={onCelebrationToggle}
+            />
+          )}
         </>
       ) : subTab === "review" ? (
         <SrsReview dayId={dayId} />
