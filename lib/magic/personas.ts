@@ -73,27 +73,6 @@ export function selectMagicPersona(_input: PersonaSelectionInput): PersonaSelect
 /* بناء تعليمات الشخصية — تُضاف فوق نظام Magic الموحد (مش بداله)               */
 /* -------------------------------------------------------------------------- */
 
-interface PersonaPromptContextDir {
-  subject?: string | null;
-  lesson?: string | null;
-  stage?: string | null;
-  grade?: string | null;
-}
-
-/**
- * تعليمات إضافية فوق الـ base prompt — لم تعد ضرورية: كل توجيهات الشخصيات
- * القديمة (شرح/ترفيه/تخطيط) اندمجت في buildMagicSystemPrompt نفسه.
- * محفوظة للتوافق مع استدعاءات الـ route — بترجع دايمًا نص فاضي.
- */
-export function buildPersonaDirective(
-  _persona: MagicPersonaId | LegacyMagicPersonaId,
-  _ctx: PersonaPromptContextDir = {},
-): string {
-  void _persona;
-  void _ctx; // التعليمات اندمجت في buildMagicSystemPrompt — يُعاد نص فاضي دائمًا
-  return "";
-}
-
 export type PersonaPromptContext = MagicPersonaContext;
 
 /**

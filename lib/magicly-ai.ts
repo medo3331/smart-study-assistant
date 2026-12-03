@@ -27,9 +27,9 @@ export interface StudentContext {
   grade?: string;
   progress: { completed: number; total: number };
   memories: Array<{ kind: string; value: string }>;
-  /**                       (   profiles.study_field) */
+  /** مجال الدراسة (من profiles.study_field) — اختياري. */
   studyField: string;
-  /**                       (   profiles.learning_goal) */
+  /** هدف التعلّم (من profiles.learning_goal) — اختياري. */
   learningGoal: string;
 }
 
@@ -104,8 +104,8 @@ export function parseMode(value: unknown, latestMessage: string, intent?: ChatIn
 }
 
 /**
- *                                               fallback         igration
- *                      .                                                
+ * يبني سياق الطالب (المادة/الدرس/التقدم/الذكريات) — fallback آمن لما
+ * مافيش خطة مذاكرة (configId) ولا migration، والمحادثة تكمل عادي.
  */
 export async function getStudentContext(
   supabase: SupabaseClient,
@@ -189,7 +189,7 @@ export async function getStudentContext(
   };
 }
 
-/**                                                       . */
+/** يشغّل الأدوات المناسبة لسؤال واحد قبل تكوين رد المساعد. */
 export async function getStudyToolFacts(
   supabase: SupabaseClient,
   userId: string,
@@ -213,7 +213,7 @@ export async function getStudyToolFacts(
     const files = await fileSearch;
     const facts: string[] = [];
     if (files.length) {
-      facts.push(`                   : ${files.map((f) => `${f.title}: ${f.snippet}`).join(" | ")}`);
+      facts.push(`مواد مرتبطة بالسؤال: ${files.map((f) => `${f.title}: ${f.snippet}`).join(" | ")}`);
     }
     return facts;
   }
@@ -224,13 +224,13 @@ export async function getStudyToolFacts(
     fileSearch,
   ]);
 
-  const facts = [`               ${progress.completed}/${progress.total}.`];
-  if (lesson) facts.push(`               ${lesson.topic}${lesson.isCompleted ? " (      " : ""}.`);
-  if (files.length) facts.push(`                   : ${files.map((file) => `${file.title}: ${file.snippet}`).join(" | ")}`);
+  const facts = [`التقدم المحدث: ${progress.completed}/${progress.total}.`];
+  if (lesson) facts.push(`الدرس المفتوح: ${lesson.topic}${lesson.isCompleted ? " (مكتمل)" : ""}.`);
+  if (files.length) facts.push(`مواد مرتبطة بالسؤال: ${files.map((file) => `${file.title}: ${file.snippet}`).join(" | ")}`);
 
   if (lesson && shouldMarkCurrentLessonComplete(latestMessage)) {
     const updated = await updateStudyProgress(supabase, userId, lesson.id, true);
-    if (updated) facts.push("                                                         ");
+    if (updated) facts.push("تم تسجيل الدرس الحالي كمكتمل بناءً على طلب الطالب الصريح.");
   }
 
   return facts;
@@ -293,19 +293,37 @@ export async function rememberSessionContext(
   }
 }
 
-const STYLE_GUIDE = {
-  practical: "                                           ",
-  visual: "                                                       .",
-  academic: "                                           ",
-} as const;
+// 🛡️ النصوص العربية تحت مُصدَّرة + اختبار حماية (encoding-guard.test.ts):
+// تآكل ترميز سابق حوّلها لمسافات فاضية فعطّل طبقتي وضع الرد وأسلوب التعلّم
+// بصمت — الاختبار بيمنع تكرار الكارثة دي.
+export const STYLE_GUIDE: Record<LearningStyle, string> = {
+  practical: "استخدم مثالًا عمليًا قريبًا من حياة الطالب.",
+  visual: "استخدم ترتيبًا بصريًا بسيطًا أو مخططًا نصيًا عند الحاجة.",
+  academic: "حافظ على التعريف الدقيق ثم بسّطه بلغة سهلة.",
+};
 
-const MODE_GUIDE: Record<MagiclyMode, string> = {
-  explain: "     Teaching Flow:                                                                                                              ",
-  quiz: "                                                                                                               ",
-  summarize: "                                                                            ",
-  review: "                                                                               .",
-  file: "                                                                                                           ",
-  flashcards: "                                                                          5                                    ",
+export const MODE_GUIDE: Record<MagiclyMode, string> = {
+  explain:
+    "اتبع Teaching Flow: شرح بسيط قصير، ثم مثال واضح، ثم سؤال واحد للتحقق من الفهم. " +
+    "ابدأ بالفكرة البسيطة، ثم التفاصيل، ثم اربط المفاهيم ببعض. " +
+    "لا تعطِ الإجابة على سؤال التحقق إلا بعد رد الطالب.",
+  quiz:
+    "اصنع اختبارًا تدريجيًا: سؤال واحد في كل رسالة، وانتظر الإجابة، " +
+    "ثم صححها واشرح الغلطة باختصار قبل السؤال التالي. " +
+    "اتبع العدد ونوع الأسئلة (MCQ/فتحية) الذي طلبه الطالب.",
+  summarize:
+    "قدّم ملخصًا مرتبًا من النقاط الأساسية فقط: تعريفات، قواعد، نتائج، أمثلة مهمة. " +
+    "لا حشو ولا إطالة؛ إعادة تنظيم لا نص أقصر. " +
+    "في النهاية اقترح أهم نقطة يراجعها الطالب.",
+  review:
+    "ابدأ بأكثر النقاط عرضة للّبس، وراجعها كسؤال وجواب قصير " +
+    "بدل إعادة المحاضرة كاملة. ركّز على ما يُختبر عادةً.",
+  file:
+    "التزم بالنص المرفق (لا تخترع). ابدأ بخريطة سريعة لما في الملف، " +
+    "ثم اشرح أهم فكرة ومثالًا عليها، ثم اسأل سؤال تحقق واحد.",
+  flashcards:
+    "أنشئ فلاش كاردز قصيرة من المحتوى: سؤال واضح في سطر وإجابته في سطر. " +
+    "ابدأ بـ5 فقط، ولا تضف معلومة من خارج المادة.",
 };
 
 export function buildMagiclySystemPrompt(
@@ -335,8 +353,8 @@ export function buildMagiclySystemPrompt(
       recentQuestions.map((q) => `- ${q}`).join("\n")
     : "";
 
-  // هوية ماجيك الأساسية دائمًا — توجيهات الشخصيات المتخصصة تُضاف فوقها من
-  // طبقة الـroute عبر buildPersonaDirective (مش جوّه الـbase prompt).
+  // هوية ماجيك الأساسية دائمًا — توجيهات الأوضاع المتخصصة (MODE_GUIDE) جوّه
+  // الـbase prompt، وأسلوب التعلّم (STYLE_GUIDE) كمان من هنا.
   const persona = buildMagicSystemPrompt({
     subject: context.subject,
     lesson: context.lesson,

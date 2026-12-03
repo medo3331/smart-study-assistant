@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  buildPersonaDirective,
   buildPersonaIdentityPrompt,
   isMagicPersonaId,
   MAGIC_PERSONAS,
@@ -26,14 +25,6 @@ describe("selectMagicPersona — الشخصية الموحّدة", () => {
       const sel = selectMagicPersona(input);
       expect(sel.persona).toBe("magic");
       expect(sel.reason).toBe("unified_agent");
-    }
-  });
-});
-
-describe("buildPersonaDirective", () => {
-  it("بدون تعليمات إضافية — كل التوجيهات اندمجت في الـ base prompt", () => {
-    for (const id of ["magic", "tutor", "play", "coach"] as const) {
-      expect(buildPersonaDirective(id)).toBe("");
     }
   });
 });
