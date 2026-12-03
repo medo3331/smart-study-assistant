@@ -11,7 +11,7 @@
 //
 // الملف نقّي (pure) — قابل للاختبار مباشرة بـ vitest.
 
-import type { LessonCitedExplanation } from "@/lib/lesson/citations";
+import type { LessonCitedClaim, LessonCitedExplanation } from "@/lib/lesson/citations";
 
 /** أقصى نقاط لكل قسم في الاشتقاق التلخيصي — الهدف مراجعة سريعة مش نسخة كاملة. */
 export const MAX_SUMMARY_BULLETS_PER_SECTION = 4;
@@ -19,16 +19,32 @@ export const MAX_SUMMARY_BULLETS_PER_SECTION = 4;
 /** أقصى حروف للنقطة المشتقة — الجمل المتطوّلة بتتقلّم. */
 const MAX_BULLET_CHARS = 220;
 
-/** استخراج نص الشرح من cited explanation — للعرض المبسّط وللمعاينة. */
+/** استخراج نص الشرح من cited explanation — للعرض المبسّط وللمعاينة.
+ *  المرجع النصي (unitLabel: «شريحة ٢» / «صفحة ٣») بيتعرض دايمًا:
+ *  كل جمل القسم من نفس المصدر ⇒ المرجع مرة واحدة في العنوان،
+ *  ولو مختلف ⇒ لاحقة على كل جملة. بدون unitLabel ⇒ النص كما هو. */
 export function citedToText(cited: LessonCitedExplanation): string {
   if (!cited || !Array.isArray(cited.sections)) return "";
   const lines: string[] = [];
   for (const section of cited.sections) {
     if (!section || !Array.isArray(section.claims) || section.claims.length === 0) continue;
-    if (section.heading) lines.push(`## ${section.heading}`);
-    for (const claim of section.claims) {
-      const text = typeof claim?.text === "string" ? claim.text.trim() : "";
-      if (text) lines.push(`- ${text}`);
+    const claims = section.claims.filter(
+      (c): c is LessonCitedClaim => Boolean(c) && typeof c?.text === "string" && c.text.trim().length > 0
+    );
+    if (claims.length === 0) continue;
+    const labelOf = (c: LessonCitedClaim) => (typeof c.unitLabel === "string" ? c.unitLabel.trim() : "");
+    const labels = new Set(claims.map(labelOf).filter(Boolean));
+    const headingBase = typeof section.heading === "string" ? section.heading.trim() : "";
+    if (labels.size === 1 && claims.every((c) => labelOf(c).length > 0)) {
+      // القسم كله من نفس الشريحة/الصفحة ⇒ مرجع واحد في العنوان (بدون تكرار).
+      lines.push(`## ${headingBase || "الشرح"} (${[...labels][0]})`);
+      for (const c of claims) lines.push(`- ${c.text.trim()}`);
+    } else {
+      if (headingBase) lines.push(`## ${headingBase}`);
+      for (const c of claims) {
+        const label = labelOf(c);
+        lines.push(label ? `- ${c.text.trim()} (${label})` : `- ${c.text.trim()}`);
+      }
     }
   }
   return lines.join("\n");
