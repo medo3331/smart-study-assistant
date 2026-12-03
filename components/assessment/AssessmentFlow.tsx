@@ -185,6 +185,11 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [academicLevelId, setAcademicLevelId] = useState<string | null>(null);
   const [semesterId, setSemesterId] = useState<string | null>(null);
+  /* إدخال حر: الجامعة/الكلية/القسم مش موجودين في الـtaxonomy — المستخدم يكتبهم بنفسك.
+     ظاهرة دايمًا كحقول أساسية (كانت ناقصة خالص هنا وده اللي خلي الطالب يعلق). */
+  const [customUniversity, setCustomUniversity] = useState("");
+  const [customFaculty, setCustomFaculty] = useState("");
+  const [customDepartment, setCustomDepartment] = useState("");
   // Auto-resolved subjects (live from curricula→subjects; never hardcoded)
   const [subjectsAuto, setSubjectsAuto] = useState<string[]>([]);
   // نظام الأسيسمنت السريع — كل مواد المستخدم بتتحفظ في البروفايل مرة واحدة
@@ -381,6 +386,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     setDepartmentId(null);
     setAcademicLevelId(null);
     setSemesterId(null);
+    setCustomUniversity("");
+    setCustomFaculty("");
+    setCustomDepartment("");
   }
 
   function choosePersona(nextPersona: Persona) {
@@ -517,7 +525,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     /* الكشف الجامعي بنموذج الأونبوردنج: university_id وأخواتها موجودة.
        نموذج stage=UNIVERSITY القديم معروف كمان للتوافق مع الحسابات القديمة. */
     const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
-    const isUni = persona === "student" && (!!universityId || stageCode === "UNIVERSITY");
+    /* الإدخال الحر جزء من نموذج الجامعة: جامعة مكتوبة يدويًا = جامعي برضه */
+    const isUni = persona === "student" && (!!universityId || !!customUniversity.trim() || stageCode === "UNIVERSITY");
     const identityFields: Record<string, unknown> = identityDirtyRef.current
       ? {
           education_stage_id: persona === "student" ? (eduStageId ?? null) : null,
@@ -528,7 +537,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           department_id: isUni ? departmentId : null,
           academic_level_id: isUni ? academicLevelId : null,
           semester_id: isUni ? semesterId : null,
-          faculty_name: isUni ? (facultiesDB.find((f) => f.id === facultyId)?.name ?? null) : null,
+          custom_university: isUni ? (customUniversity.trim() || null) : null,
+          custom_faculty: isUni ? (customFaculty.trim() || null) : null,
+          custom_department: isUni ? (customDepartment.trim() || null) : null,
+          faculty_name: isUni ? (facultiesDB.find((f) => f.id === facultyId)?.name ?? (customFaculty.trim() || null)) : null,
           edu_year: isUni ? (levelsDB.find((l) => l.id === academicLevelId)?.order_index ?? null) : null,
         }
       : {};
@@ -696,7 +708,11 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     if (!eduStageId) return true;
     const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
     if (stageCode === "UNIVERSITY") {
-      return !(universityId && facultyId && departmentId && academicLevelId && semesterId);
+      /* الإدخال الحر بديل كامل عن الـchip: جامعة أو كلية أو قسم مكتوب يدويًا بيكفي */
+      const uniOk = !!(universityId || customUniversity.trim());
+      const facOk = !!(facultyId || customFaculty.trim());
+      const depOk = !!(departmentId || customDepartment.trim());
+      return !(uniOk && facOk && depOk && academicLevelId && semesterId);
     }
     if (!eduGradeId) return true;
     const gradeOrder = gradesDB.find((g) => g.id === eduGradeId)?.order_index ?? 0;
@@ -708,7 +724,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     persona, needsStudentLevel, studentLevel,
     eduStageId, eduGradeId, eduTrackId,
     stagesDB, gradesDB, tracksDB, tracksLoading,
-    universityId, facultyId, departmentId, academicLevelId, semesterId
+    universityId, facultyId, departmentId, academicLevelId, semesterId,
+    customUniversity, customFaculty, customDepartment
   ]);
 
   return (
@@ -902,43 +919,77 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                           ))}
                           {universitiesDB.length === 0 && <span className="text-xs text-ink-soft">{locale === "ar" ? "جارِي التحميل…" : "Loading…"}</span>}
                         </div>
+                        {/* الإدخال الحر ظاهر دايمًا — الكتابة بتلغي اختيار الـchip */}
+                        <label className="field-label" htmlFor="af-uni-custom" style={{ marginTop: "10px" }}>
+                          {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
+                        </label>
+                        <input
+                          id="af-uni-custom"
+                          value={customUniversity}
+                          onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) { setUniversityId(null); setFacultyId(null); setDepartmentId(null); setAcademicLevelId(null); setSemesterId(null); } }}
+                          placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
+                          maxLength={120}
+                          className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
+                        />
                       </div>
-                      {universityId && (
                       <div>
                         <p className="field-label">{locale === "ar" ? "الكلية" : "Faculty"}</p>
+                        {universityId && (
                         <div className="chip-row" role="list">
                           {facultiesDB.filter((f) => f.university_id === universityId).map((f) => (
                             <button
                               key={f.id}
                               type="button"
                               onClick={() => { setFacultyId(f.id); setDepartmentId(null); }}
-                              aria-pressed={facultyId === f.id}
-                              className={`chip transition ${facultyId === f.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
+                              aria-pressed={facultyId === f.id && !customFaculty.trim()}
+                              className={`chip transition ${facultyId === f.id && !customFaculty.trim() ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
                             >
                               {f.name}
                             </button>
                           ))}
                         </div>
+                        )}
+                        <label className="field-label" htmlFor="af-fac-custom" style={{ marginTop: "10px" }}>
+                          {locale === "ar" ? "كليتك مش في القايمة؟ اكتبها هنا ✍️" : "Faculty not listed? Type it here ✍️"}
+                        </label>
+                        <input
+                          id="af-fac-custom"
+                          value={customFaculty}
+                          onChange={(e) => { setCustomFaculty(e.target.value); if (e.target.value.trim()) setFacultyId(null); }}
+                          placeholder={locale === "ar" ? "اكتب اسم كليتك" : "Type your faculty name"}
+                          maxLength={120}
+                          className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
+                        />
                       </div>
-                      )}
-                      {facultyId && (
                       <div>
                         <p className="field-label">{locale === "ar" ? "القسم" : "Department"}</p>
+                        {facultyId && (
                         <div className="chip-row" role="list">
                           {departmentsDB.filter((d) => d.faculty_id === facultyId).map((d) => (
                             <button
                               key={d.id}
                               type="button"
                               onClick={() => { setDepartmentId(d.id); setAcademicLevelId(null); setSemesterId(null); }}
-                              aria-pressed={departmentId === d.id}
-                              className={`chip transition ${departmentId === d.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
+                              aria-pressed={departmentId === d.id && !customDepartment.trim()}
+                              className={`chip transition ${departmentId === d.id && !customDepartment.trim() ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
                             >
                               {d.name}
                             </button>
                           ))}
                         </div>
+                        )}
+                        <label className="field-label" htmlFor="af-dep-custom" style={{ marginTop: "10px" }}>
+                          {locale === "ar" ? "قسمك مش في القايمة؟ اكتبه هنا ✍️" : "Department not listed? Type it here ✍️"}
+                        </label>
+                        <input
+                          id="af-dep-custom"
+                          value={customDepartment}
+                          onChange={(e) => { setCustomDepartment(e.target.value); if (e.target.value.trim()) setDepartmentId(null); }}
+                          placeholder={locale === "ar" ? "اكتب اسم قسمك" : "Type your department name"}
+                          maxLength={120}
+                          className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
+                        />
                       </div>
-                      )}
                       {departmentId && (
                       <div>
                         <p className="field-label">{locale === "ar" ? "المستوى الدراسي" : "Academic level"}</p>
