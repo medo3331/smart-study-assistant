@@ -131,7 +131,7 @@ export default function UnitSlideExplorer({
   /** 📄 معرّف ملف المادة في مكتبة الطالب (source_material.fileId أو مطابقة الاسم) — لو موجود: عارض الصفحات split. */
   fileId?: string | null;
 }) {
-  const { setLastUnitNumber, setActiveTab, setUnitsDoneCount, notifySaved, sendTutorPrompt } = useLessonStudio();
+  const { setLastUnitNumber, setActiveTab, setUnitsDoneCount, notifySaved, sendTutorPrompt, openSlideUnit, consumeOpenSlide } = useLessonStudio();
   const [statuses, setStatuses] = useState<UnitStatusMap>(initialStatuses ?? {});
   // آخر مكان للطالب — localStorage لكل درس (مقفول بعدد الوحدات) — قراءة متزامنة أول مرة.
   const [current, setCurrent] = useState(() => {
@@ -166,6 +166,9 @@ export default function UnitSlideExplorer({
   const styleRef = useRef(style);
   const bilingualRef = useRef(bilingual);
   const firstNonce = useRef(true);
+  // 📄 «شريحة N» من ردود المساعد — آخر nonce اتعالج (منع إعادة التفعيل عند إعادة التركيب).
+  const handledSlideNonce = useRef<number>(-1);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // مزامنة المراجع بعد الـ render (مش أثناءه — قاعدة react-hooks/refs).
   useEffect(() => {
     statusesRef.current = statuses;
@@ -315,6 +318,16 @@ export default function UnitSlideExplorer({
     },
     [current, selectUnit, loadUnit]
   );
+
+  // 📄 طلب فتح شريحة من ردود المساعد (شيب «شريحة N») — الانتقال + تمرير للمستكشف.
+  // يعمل كذلك عند التركيب الأول بطلب معلّق (التاب اتفتح للتو عبر requestOpenSlide).
+  useEffect(() => {
+    if (!openSlideUnit || openSlideUnit.nonce === handledSlideNonce.current) return;
+    handledSlideNonce.current = openSlideUnit.nonce;
+    selectUnit(openSlideUnit.number);
+    rootRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    consumeOpenSlide();
+  }, [openSlideUnit, selectUnit, consumeOpenSlide]);
 
   /** 🏁 «فهمت الجزء ده ✓» — تعليم/إلغاء للشريحة الحالية (localStorage فقط) + مزامنة العدّاد للهيدر. */
   const toggleUnitDone = useCallback(
@@ -545,7 +558,7 @@ export default function UnitSlideExplorer({
   ) : null;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={rootRef}>
       {/* ── شريط الوحدات (Slide 1..N) بحالة كل واحدة ── */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
