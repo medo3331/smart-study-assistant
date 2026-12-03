@@ -1228,6 +1228,26 @@ export async function POST(req: Request) {
                 },
               }))(userId, supabase)
             : undefined,
+        // 🛤️ منفذ المسارات — خطوات المسار بتتسجل كمهام في مخطط الطالب
+        // بدون مواعيد (مافيش افتراض)، والعنوان مسبوق باسم المسار ورقم الخطوة.
+        paths:
+          userId && supabase && !isAnonymous
+            ? ((pathUserId, pathDb) => ({
+                create: async (input: { pathTitle: string; steps: Array<{ title: string; kind: string }> }) => {
+                  const n = input.steps.length;
+                  for (let i = 0; i < n; i++) {
+                    const step = input.steps[i];
+                    const res = await insertGoal(pathDb, pathUserId, {
+                      title: `${input.pathTitle} — ${i + 1}/${n} [${step.kind}]: ${step.title}`,
+                      dueDate: null,
+                      priority: 1,
+                    });
+                    if (!res.data) return { ok: false, error: res.error?.message || "فشل حفظ خطوة المسار." };
+                  }
+                  return { ok: true as const };
+                },
+              }))(userId, supabase)
+            : undefined,
         aiComplete: async (messages: { role: string; content: string }[]) => {
           const diagramResult = await unifiedAI({
             prompt: messages[messages.length - 1]?.content ?? "",

@@ -461,6 +461,39 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
             </Card>
           );
         }
+        if (a.kind === "path_created") {
+          const KIND_LABELS: Record<string, string> = {
+            lesson: "درس 📖",
+            quiz: "اختبار 📝",
+            practice: "تمارين ✍️",
+            review: "مراجعة 🔁",
+          };
+          return (
+            <Card
+              key={i}
+              title={a.error ? "معرفتش أسجّل المسار 🛤️" : `مسار تعليم جديد 🛤️ ${a.subject ? `— ${a.subject}` : ""}`}
+              accent="linear-gradient(90deg, #7C3AED, #DB2777)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">{a.error} — «{a.title}»</p>
+              ) : (
+                <>
+                  <p className="m-0 mb-1.5 text-xs leading-6 text-ink-soft">
+                    «{a.title}» — اتسجّل في مخططك، امشي عليه خطوة خطوة وأنا هتابع معاك 👣
+                  </p>
+                  <ol className="m-0 space-y-1 pr-5 text-xs leading-6">
+                    {a.steps.map((s, si) => (
+                      <li key={si} className="text-ink-soft">
+                        <span className="font-bold text-ink">{s.title}</span>
+                        <span className="mr-1 text-[11px]">({KIND_LABELS[s.kind] || s.kind})</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </Card>
+          );
+        }
         return (
           <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />

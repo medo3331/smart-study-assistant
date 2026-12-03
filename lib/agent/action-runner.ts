@@ -24,6 +24,7 @@ import {
   type ImageAction,
   type ListTasksAction,
   type MagicAction,
+  type CreatePathAction,
   type QuizAction,
   type SaveMemoryAction,
   type WebSearchAction,
@@ -63,6 +64,10 @@ export interface AgentActionRunnerContext {
   /** 🧠 منفذ الذاكرة الدائمة — حفظ الحقائق عن الطالب (موجود للمسجّل بس). */
   memory?: {
     save(kind: string, value: string): Promise<void>;
+  };
+  /** 🛤️ منفذ المسارات — تسجيل خطوات المسار كمهام في مخطط الطالب (موجود للمسجّل بس). */
+  paths?: {
+    create(input: { pathTitle: string; steps: Array<{ title: string; kind: string }> }): Promise<{ ok: boolean; error?: string }>;
   };
 }
 
@@ -224,6 +229,21 @@ async function runSaveMemory(action: SaveMemoryAction, ctx: AgentActionRunnerCon
   }
 }
 
+/** 🛤️ إنشاء مسار تعلم — خطوات المسار بتتسجل في مخطط الطالب (زائر = خطأ لطيف). */
+async function runCreatePath(action: CreatePathAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "path_created" as const, title: action.title, subject: action.subject, steps: action.steps };
+  if (!ctx.paths) {
+    return { ...base, error: "المسارات متاحة للطالب المسجّل بس." };
+  }
+  try {
+    const result = await ctx.paths.create({ pathTitle: action.title, steps: action.steps });
+    if (!result.ok) return { ...base, error: result.error || "فشل حفظ المسار في المخطط." };
+    return base;
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل حفظ المسار في المخطط." };
+  }
+}
+
 /**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
@@ -243,6 +263,7 @@ export async function runAgentActions(
       else if (action.tool === "list_tasks") artifacts.push(await runListTasks(action, ctx));
       else if (action.tool === "complete_task") artifacts.push(await runCompleteTask(action, ctx));
       else if (action.tool === "save_memory") artifacts.push(await runSaveMemory(action, ctx));
+      else if (action.tool === "create_path") artifacts.push(await runCreatePath(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

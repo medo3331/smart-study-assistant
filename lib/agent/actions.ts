@@ -18,7 +18,7 @@
 
 import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory";
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -30,6 +30,7 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "list_tasks",
   "complete_task",
   "save_memory",
+  "create_path",
 ];
 
 export interface WebSearchAction {
@@ -133,6 +134,20 @@ export interface SaveMemoryAction {
   value: string;
 }
 
+/** نوع خطوة المسار — بحدد إيه الأداة المناسبة لفتحها. */
+export type PathStepKind = "lesson" | "quiz" | "practice" | "review";
+
+/**
+ * 🛤️ مسار تعلم متدرج — خطوات مرتبة تتسجل في مخطط الطالب ويمشي عليها
+ * خطوة خطوة، وماجيك يتابعها ويفتح كل خطوة بالأداة المناسبة.
+ */
+export interface CreatePathAction {
+  tool: "create_path";
+  title: string;
+  subject?: string;
+  steps: Array<{ title: string; kind: PathStepKind }>;
+}
+
 export type MagicAction =
   | WebSearchAction
   | DiagramAction
@@ -142,7 +157,8 @@ export type MagicAction =
   | AddTaskAction
   | ListTasksAction
   | CompleteTaskAction
-  | SaveMemoryAction;
+  | SaveMemoryAction
+  | CreatePathAction;
 
 /* -------------------------------------------------------------------------- */
 /* حدود الأمان                                                                 */
@@ -164,6 +180,10 @@ export const MAGIC_ACTION_LIMITS = {
   maxExplanation: 500,
   /** أقصى حجم buffer للملفات المولدة (3MB) — فوق كده بنرفض التضمين. */
   maxFileBytes: 3 * 1024 * 1024,
+  /** أقصى طول لنص المسار وخطواته — مسار مركّز مش أسبوع كامل. */
+  maxPathTitle: 120,
+  maxPathSteps: 8,
+  maxPathStepTitle: 120,
 } as const;
 
 const FENCE_RE = /```magic-action\s*\n([\s\S]*?)```/g;
@@ -287,6 +307,28 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
     const value = clampStr(data.value, 200);
     if (!value) return null;
     return { tool: "save_memory", kind, value };
+  }
+
+  if (tool === "create_path") {
+    const title = clampStr(data.title, MAGIC_ACTION_LIMITS.maxPathTitle);
+    if (!title) return null;
+    const subject = clampStr(data.subject, 120) || undefined;
+    const PATH_KINDS: readonly PathStepKind[] = ["lesson", "quiz", "practice", "review"];
+    const rawSteps = Array.isArray(data.steps) ? data.steps : [];
+    const steps = rawSteps
+      .map((s): { title: string; kind: PathStepKind } | null => {
+        if (typeof s !== "object" || s === null) return null;
+        const sd = s as Record<string, unknown>;
+        const stepTitle = clampStr(sd.title, MAGIC_ACTION_LIMITS.maxPathStepTitle);
+        const kind = PATH_KINDS.find((k) => k === sd.kind);
+        if (!stepTitle || !kind) return null;
+        return { title: stepTitle, kind };
+      })
+      .filter((s): s is { title: string; kind: PathStepKind } => s !== null)
+      .slice(0, MAGIC_ACTION_LIMITS.maxPathSteps);
+    // مسار من خطوة واحدة = مهمة عادية — لازم خطوتين على الأقل عشان يبقى مسار
+    if (steps.length < 2) return null;
+    return { tool: "create_path", title, subject, steps };
   }
 
   return null;
@@ -419,6 +461,15 @@ export interface MemorySavedArtifact {
   error?: string;
 }
 
+/** 🛤️ مسار اتعمل — الخطوات بتظهر مرتبة والطالب يمشي عليها خطوة خطوة. */
+export interface PathCreatedArtifact {
+  kind: "path_created";
+  title: string;
+  subject?: string;
+  steps: Array<{ title: string; kind: PathStepKind }>;
+  error?: string;
+}
+
 export type AgentArtifact =
   | WebResultsArtifact
   | DiagramArtifact
@@ -428,7 +479,8 @@ export type AgentArtifact =
   | TaskSavedArtifact
   | TaskListArtifact
   | TaskCompletedArtifact
-  | MemorySavedArtifact;
+  | MemorySavedArtifact
+  | PathCreatedArtifact;
 
 /* -------------------------------------------------------------------------- */
 /* تعليمات الأدوات — تُحقن في system prompt                                    */
@@ -458,6 +510,7 @@ export const AGENT_ACTION_INSTRUCTIONS = [
   "- للبحث في محتوى ملفات الطالب نفسه اعتمد على السياق المرفق — أداة web_search للإنترنت فقط.",
   "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",
   "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
+  "- 🛤️ بناء مسار تعلم: {\"tool\":\"create_path\",\"title\":\"عنوان المسار\",\"subject\":\"المادة\",\"steps\":[{\"title\":\"الخطوة\",\"kind\":\"lesson|quiz|practice|review\"}]} — لما الطالب يطلب تطوير مادة أو هدف متعدد الخطوات («عايز أقوي الرياضيات»، «وريني الطريق أذاكر بيولوجي») — ناقشه الأول واتفقوا على الخطة، وبعدها ابنِ مسار من 3 لـ 6 خطوات مرتبة منطقيًا (اشرح/درس ← اختبار ← تمرين ← مراجعة). قل له إن المسار هيتسجل في مخططه وهيمشي عليه خطوة خطوة، وتابعه لاحقًا بأداة list_tasks («وصلت لفين في مسار الفيزياء؟»).",
 ].join("\n");
 
 /** توجيه طلب الامتحان الصريح — اختبار داخل الشات بدل رابط المولّد. */
