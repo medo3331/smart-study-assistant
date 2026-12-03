@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { safeNext, mapSignupError } from "../signup-flow";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { safeNext, mapSignupError, signUpOrUpgrade } from "../signup-flow";
 
 const errorText = {
   sendEmail: "SEND_EMAIL",
@@ -34,5 +34,44 @@ describe("mapSignupError", () => {
   });
   it("falls back to generic signup error", () => {
     expect(mapSignupError(errorText, "Password should be at least 6 characters")).toBe("SIGNUP");
+  });
+});
+
+describe("signUpOrUpgrade", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { location: { origin: "https://magiclly.com" } });
+  });
+
+  it("يرصد ردّ Supabase الوهمي للإيميل المسجّل مسبقًا — مفيش كود هيتبعت", async () => {
+    const fakeSupabase = {
+      auth: {
+        getUser: async () => ({ data: { user: null } }),
+        signUp: async () => ({ data: { user: { id: "u1", identities: [] }, session: null }, error: null }),
+      },
+    } as unknown as Parameters<typeof signUpOrUpgrade>[0];
+    const outcome = await signUpOrUpgrade(fakeSupabase, {
+      email: "known@example.com",
+      password: "Password123!",
+      fullName: "طالب",
+      next: "/onboarding",
+      errorText,
+    });
+    expect(outcome).toEqual({ kind: "error", message: "EXISTS" });
+  });
+  it("حساب جديد حقيقي → verify_signup عادي", async () => {
+    const fakeSupabase = {
+      auth: {
+        getUser: async () => ({ data: { user: null } }),
+        signUp: async () => ({ data: { user: { id: "u2", identities: [{ provider: "email" }] }, session: null }, error: null }),
+      },
+    } as unknown as Parameters<typeof signUpOrUpgrade>[0];
+    const outcome = await signUpOrUpgrade(fakeSupabase, {
+      email: "new@example.com",
+      password: "Password123!",
+      fullName: "طالب",
+      next: "/onboarding",
+      errorText,
+    });
+    expect(outcome).toEqual({ kind: "verify_signup" });
   });
 });
