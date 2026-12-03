@@ -104,6 +104,13 @@ import {
   type ContentLanguage,
 } from "@/lib/lesson/language";
 import {
+  detectContentType,
+  detectTeachingProfile,
+  teachingSystemPrompt,
+  type ContentType,
+  type TeachingProfile,
+} from "@/lib/lesson/teaching-profile";
+import {
   isExplanationMode,
   withExplanationVersion,
   readExplanationVersions,
@@ -166,9 +173,14 @@ const SYSTEM_PROMPT_BASE =
   "أسلوبك: هدوء واحترام ووضوح، بلا مبالغة ولا ألقاب حماسية ولا ختام تشجيعي ثابت. " +
   "خلي الشرح عملي ومفيد فعلاً مش سطحي، لكن من غير حشو زيادة عن اللزوم.";
 
-/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات. */
-function systemPromptFor(lang: ContentLanguage): string {
-  return `${SYSTEM_PROMPT_BASE} ${explanationLanguageInstruction(lang)}`;
+/** System prompt بلغة الشرح المفعّلة — نفس اللغة للشرح والمصطلحات.
+ *  ⚡ Adaptive Teaching Engine (المرحلة 2): تعليمات التدريس المخصصة
+ *  (teachingSystemPrompt) بتتركّب **فوق** تعليمات اللغة الموجودة —
+ *  null لما مفيش تخصيص فعلي (general + نص عادي). */
+function systemPromptFor(lang: ContentLanguage, teachingHint?: string | null): string {
+  return [SYSTEM_PROMPT_BASE, explanationLanguageInstruction(lang), teachingHint ?? ""]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** عبارة «بأي لغة؟» في البرومبتات الداخلية — حسب لغة الشرح المفعّلة. */
@@ -1101,6 +1113,17 @@ export async function POST(req: Request) {
     const lessonLanguage = resolveLessonLanguage(row, preloadedSegments, description, topic);
     const lang: ContentLanguage = lessonLanguage.resolved;
 
+    /* ── Adaptive Teaching Engine (المرحلة 2): البروفايل من المادة + الموضوع +
+          عينة المحتوى (التفريغ → الوصف → الموضوع) — مش اسم الكلية. التعليمات
+          بتتركب فوق تعليمات اللغة في كل برومبتات التوليد تحت. ── */
+    const teachingSample = [...preloadedSegments.map((s) => s.text), description, topic]
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 4000);
+    const teachingProfile: TeachingProfile = detectTeachingProfile(subjectName, topic, teachingSample);
+    const teachingContentType: ContentType | null = detectContentType(teachingSample);
+    const teachingHint = teachingSystemPrompt(teachingProfile, teachingContentType, lang);
+
     /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
     if (body.action === "set_source_material") {
       const limited = await checkRateLimit(`lesson-content-material:${user.id}`, 10, 60_000, "message");
@@ -1320,6 +1343,8 @@ export async function POST(req: Request) {
           mode: "general" as ExplanationMode,
           prevSummaryLine: prevSummary,
           languageHint: explanationLanguageInstruction(lang),
+          // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
+          teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
           description,
           style: unitStyle,
           bilingual: unitBilingual,
@@ -1396,6 +1421,8 @@ export async function POST(req: Request) {
         mode: unitMode,
         prevSummaryLine: prevSummary,
         languageHint: explanationLanguageInstruction(lang),
+        // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
+        teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
         description,
         style: unitStyle,
         bilingual: unitBilingual,
@@ -1486,7 +1513,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -1694,7 +1721,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -1829,7 +1856,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             { role: "user", content: `${CONVERSION_PROMPTS[kind](topic, langPhrase(lang))}\n\nالمحتوى:\n${sourceText}` },
           ],
           temperature: 0.3,
@@ -1888,7 +1915,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             { role: "user", content: buildComparePrompt(topic, subjectName, validated.a, validated.b) },
           ],
           temperature: 0.3,
@@ -1950,7 +1977,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -2047,7 +2074,7 @@ export async function POST(req: Request) {
         try {
           completion = await aiRouter.completeChat("chat", {
             messages: [
-              { role: "system", content: systemPromptFor(lang) },
+              { role: "system", content: systemPromptFor(lang, teachingHint) },
               { role: "user", content: planPrompt },
             ],
             temperature: 0.3,
@@ -2124,7 +2151,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
-            { role: "system", content: systemPromptFor(lang) },
+            { role: "system", content: systemPromptFor(lang, teachingHint) },
             {
               role: "user",
               content:
@@ -2341,6 +2368,7 @@ export async function POST(req: Request) {
                 description,
                 segments,
                 languageHint: explanationLanguageInstruction(lang),
+                teachingHint,
               }),
               temperature: 0.3,
               maxTokens: 4096,
@@ -2456,6 +2484,7 @@ export async function POST(req: Request) {
                 segments,
                 modeHint: CITED_MODE_HINTS[mode],
                 languageHint: explanationLanguageInstruction(lang),
+                teachingHint,
               }),
               temperature: 0.3,
               maxTokens: 4096,
@@ -2566,7 +2595,7 @@ export async function POST(req: Request) {
     try {
       completion = await aiRouter.completeChat("chat", {
         messages: [
-          { role: "system", content: systemPromptFor(lang) },
+          { role: "system", content: systemPromptFor(lang, teachingHint) },
           { role: "user", content: `${MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu))}\n\n${explanationLanguageInstruction(lang)}` },
         ],
         temperature: 0.7,
