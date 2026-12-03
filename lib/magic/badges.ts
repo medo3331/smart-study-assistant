@@ -69,3 +69,43 @@ export function computeStudyBadges(input: StudyBadgeInput): StudyBadge[] {
     };
   });
 }
+
+/* -------------------------------------------------------------------------- */
+/* 📅 شارة الأسبوع — هدف أسبوعي متجدد (نمط Duolingo: كل أسبوع صفحة جديدة)       */
+/* -------------------------------------------------------------------------- */
+
+/** هدف مهام الأسبوع — 15 مهمة في 7 أيام ≈ مهمتين في اليوم. */
+export const WEEKLY_TASK_TARGET = 15;
+
+export interface WeeklyBadge {
+  emoji: string;
+  /** اسم الشارة. */
+  label: string;
+  /** مهام الأسبوع المنجزة فعلاً. */
+  done: number;
+  target: number;
+  earned: boolean;
+  /** لو لسه — محتاج إيه بالظبط. */
+  hint: string;
+  /** تقدم 0–100 للشريط. */
+  progressPercent: number;
+}
+
+/** شارة الأسبوع من عدد المهام المنجزة آخر 7 أيام — بترجع دايمًا (شغالة أو بتيجي). */
+export function buildWeeklyBadge(tasksDoneThisWeek: number): WeeklyBadge {
+  const done = Math.max(0, Math.floor(tasksDoneThisWeek || 0));
+  const earned = done >= WEEKLY_TASK_TARGET;
+  const emoji = earned ? "🏅" : done >= 10 ? "⚡" : done >= 5 ? "🔥" : "🌱";
+  const label = earned ? "أسبوع كامل بلا توقف" : "مهام الأسبوع";
+  return {
+    emoji,
+    label,
+    done,
+    target: WEEKLY_TASK_TARGET,
+    earned,
+    hint: earned
+      ? `خلّصت ${ar(done)} مهمة الأسبوع ده — بطل فعلاً! الأسبوع الجاي هدف جديد`
+      : `محتاج ${ar(WEEKLY_TASK_TARGET - done)} ${WEEKLY_TASK_TARGET - done === 1 ? "مهمة" : "مهام"} كمان الأسبوع ده`,
+    progressPercent: Math.min(100, Math.round((done / WEEKLY_TASK_TARGET) * 100)),
+  };
+}

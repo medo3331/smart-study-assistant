@@ -19,7 +19,7 @@ export async function GET() {
 
   const { data } = await supabase
     .from("profiles")
-    .select("magic_style, magic_voice")
+    .select("magic_style, magic_voice, gender")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -27,6 +27,8 @@ export async function GET() {
     ok: true,
     style: isMagicStyleId(data?.magic_style) ? data.magic_style : "magic",
     voice: magicVoiceElevenId(data?.magic_voice) ? data?.magic_voice : null,
+    // 🚻 الجنس — male | female | null (مش محدد = صيغة محايدة).
+    gender: data?.gender === "male" || data?.gender === "female" ? data.gender : null,
     styles: Object.values(MAGIC_STYLES).map(({ id, name, emoji, tagline, colors, voiceDefault }) => ({
       id, name, emoji, tagline, colors, voiceDefault,
     })),
@@ -38,7 +40,7 @@ export async function POST(req: Request) {
   const { user, supabase, response: authError } = await requireUser("message");
   if (authError) return authError;
 
-  let body: { style?: unknown; voice?: unknown } = {};
+  let body: { style?: unknown; voice?: unknown; gender?: unknown } = {};
   try {
     body = await req.json();
   } catch {
@@ -58,6 +60,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: { message: "صوت غير معروف." } }, { status: 400 });
     }
     patch.magic_voice = body.voice as string;
+  }
+  // 🚻 جنس الطالب — بيظبط صيغ الترحيب («نورت/نورتي»). null = مش محدد (محايد).
+  if (body.gender !== undefined) {
+    if (body.gender !== null && body.gender !== "male" && body.gender !== "female") {
+      return NextResponse.json({ error: { message: "قيمة الجنس غير معروفة." } }, { status: 400 });
+    }
+    if (body.gender === null) {
+      (patch as Record<string, string | null>).gender = null;
+    } else {
+      patch.gender = body.gender;
+    }
   }
   if (Object.keys(patch).length === 0) {
     return NextResponse.json({ error: { message: "مفيش حاجة للتغيير." } }, { status: 400 });

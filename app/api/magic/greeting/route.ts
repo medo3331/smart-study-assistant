@@ -1,14 +1,27 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-guard";
 import { fetchActiveExamPlan, todaysDay, daysUntilExam, todayISO } from "@/lib/exam-plans";
-import { fetchGoals } from "@/lib/pages-data";
+import { fetchGoals, insertGoal } from "@/lib/pages-data";
 import { buildMagicGreeting, type MagicGreeting } from "@/lib/magic/greeting";
+import { buildDailyMissions, isDailyMissionTitle } from "@/lib/magic/daily-tasks";
+import { buildWeeklyBadge } from "@/lib/magic/badges";
+import { levelFromXp } from "@/lib/shop/economy";
+import { daysSinceStudy } from "@/lib/magic/greeting";
+import { normalizeMagicStyleId } from "@/lib/magic/magic-styles";
+import type { StudentGender } from "@/lib/magic/greeting-variants";
 
 /* ==========================================================================
    Magic Greeting — ترحيب الداشبورد واقتراحات اليوم (نمط Duolingo).
    منطق pure بدون AI ⇒ بدون خصم Credits. القراءات كلها best-effort:
    أي فشل بيرجّع ترحيب عام بدل خطأ.
+   المرحلة 4: ترحيب متنوع حسب الطباع والجنس وحالة الطالب + مهام اليوم
+   المولدة تلقائيًا (3/يوم) + شارة الأسبوع.
    ========================================================================== */
+
+/** طالب الأمانة: نوع الجنس من profiles — قيمة غريبة = null. */
+function normalizeGender(value: unknown): StudentGender {
+  return value === "male" || value === "female" ? value : null;
+}
 
 export async function GET() {
   try {
@@ -22,7 +35,7 @@ export async function GET() {
       workspaceFiles: 0,
     });
 
-    const [planResult, materialsCount, lecturesCount, profileResult, goalsResult, tasksDoneCount] = await Promise.all([
+    const [planResult, materialsCount, lecturesCount, profileResult, goalsResult, tasksDoneCount, weekDoneCount] = await Promise.all([
       fetchActiveExamPlan(supabase, user.id).catch(() => ({ data: null, error: { kind: "GENERIC" as const, message: "" } })),
       supabase
         .from("materials")
@@ -38,11 +51,11 @@ export async function GET() {
         .catch(() => 0),
       supabase
         .from("profiles")
-        .select("display_name, xp, streak, last_study_day")
+        .select("display_name, xp, streak, last_study_day, magic_style, gender")
         .eq("id", user.id)
         .maybeSingle()
         /* PostgrestBuilder thenable مش Promise كامل — .catch لازم بعد .then() */
-        .then((r: { data: { display_name: string | null; xp: number | null; streak: number | null; last_study_day: string | null } | null }) => r.data)
+        .then((r: { data: { display_name: string | null; xp: number | null; streak: number | null; last_study_day: string | null; magic_style: string | null; gender: string | null } | null }) => r.data)
         .catch(() => null),
       fetchGoals(supabase, user.id).catch(() => ({ data: null, error: { kind: "GENERIC" as const, message: "" } })),
       supabase
@@ -50,6 +63,15 @@ export async function GET() {
         .select("id", { count: "exact", head: true })
         .eq("user_id", user.id)
         .eq("is_done", true)
+        .then((r: { count: number | null }) => r.count ?? 0)
+        .catch(() => 0),
+      // 📅 شارة الأسبوع — المهام المنجزة آخر 7 أيام.
+      supabase
+        .from("planner_goals")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("is_done", true)
+        .gte("done_at", new Date(Date.now() - 6 * 86_400_000).toISOString())
         .then((r: { count: number | null }) => r.count ?? 0)
         .catch(() => 0),
     ]);
@@ -61,20 +83,48 @@ export async function GET() {
       xp?: number | null;
       streak?: number | null;
       last_study_day?: string | null;
+      magic_style?: string | null;
+      gender?: string | null;
     } | null;
 
     // 🏅 المستوى والسلسلة + 📋 مهام المخطط المفتوحة (المهمّة الأول ثم الأقرب ميعادًا).
     const goals = goalsResult.data ?? [];
     const todayIso = todayISO();
-    const openTasks = goals
+    const openGoals = goals
       .filter((g) => !g.isDone)
       .sort(
         (a, b) =>
           (b.priority - a.priority) ||
           ((a.dueDate ?? "9999-12-31") < (b.dueDate ?? "9999-12-31") ? -1 : 1),
-      )
-      .slice(0, 5)
-      .map((g) => g.title);
+      );
+    const openTasks = openGoals.slice(0, 5).map((g) => g.title);
+
+    // 📅 مهام اليوم (Duolingo) — توليد idempotent: لو متولدة النهارده مبتتولدش تاني.
+    //    المولد pure وبذوره userId+اليوم ⇒ نفس المهام طول اليوم ومختلفة يوميًا.
+    const styleId = normalizeMagicStyleId(profile?.magic_style);
+    const gender = normalizeGender(profile?.gender);
+    const level = levelFromXp(profile?.xp ?? 0);
+    const missedDays =
+      profile?.last_study_day ? daysSinceStudy(profile.last_study_day, todayIso) : null;
+    try {
+      const alreadyToday = goals.some((g) => isDailyMissionTitle(g.title) && g.dueDate === todayIso);
+      if (!alreadyToday) {
+        const missions = buildDailyMissions({
+          today: todayIso,
+          seed: user.id,
+          subject: plan?.subject ?? null,
+          planTodayTask: today && !today.isDone ? today.title : null,
+          openTaskTitles: openTasks,
+          level,
+          missedDays,
+        });
+        for (const m of missions) {
+          await insertGoal(supabase, user.id, { title: m.title, dueDate: todayIso, priority: m.priority });
+        }
+      }
+    } catch {
+      // مهام اليوم best-effort — فشلها ما يبوظش الترحيب.
+    }
 
     const greeting = buildMagicGreeting({
       displayName: profile?.display_name ?? null,
@@ -98,12 +148,27 @@ export async function GET() {
         : null,
       tasks: openTasks,
       tasksDoneTotal: tasksDoneCount ?? 0,
+      styleId,
+      gender,
+      seed: `${user.id}|${todayIso}`,
     });
 
     return NextResponse.json({
       success: true,
       greeting,
       fallback,
+      // 📅 مهام اليوم المولدة (Duolingo) — الواجهة تعرضها جاهزة.
+      dailyMissions: buildDailyMissions({
+        today: todayIso,
+        seed: user.id,
+        subject: plan?.subject ?? null,
+        planTodayTask: today && !today.isDone ? today.title : null,
+        openTaskTitles: openTasks,
+        level: levelFromXp(profile?.xp ?? 0),
+        missedDays,
+      }),
+      // 📅 شارة الأسبوع — المهام المنجزة آخر 7 أيام ضد الهدف.
+      weekly: buildWeeklyBadge(weekDoneCount ?? 0),
       // 🎯 سياق الخطة النشطة — لاقتراحات صفحة المخطط (بالعناوين الخام).
       plan: plan ? { subject: plan.subject, todayTask: today && !today.isDone ? today.title : null } : null,
       // 🧭 خطوات «ابدأ صح» — من بيانات حقيقية، بتتقابل في الواجهة مع الخطوات اللي بضغطة.

@@ -9,17 +9,18 @@ const base = {
 };
 
 describe("buildMagicGreeting", () => {
-  it("يرحّب بالاسم حسب وقت اليوم", () => {
+  it("يرحّب بالاسم حسب وقت اليوم — وبصياغات متنوعة", () => {
     const g = buildMagicGreeting({ ...base, hour: 8 });
-    expect(g.greeting).toContain("صباح الخير يا أحمد");
+    expect(g.greeting).toContain("أحمد");
     expect(g.greeting).toContain("⚡");
     const e = buildMagicGreeting({ ...base, hour: 21, displayName: "سارة" });
-    expect(e.greeting).toContain("مساء الخير يا سارة");
+    expect(e.greeting).toContain("سارة");
   });
 
-  it("بدون اسم — ترحيب عام", () => {
+  it("بدون اسم — ترحيب عام بدون «يا»", () => {
     const g = buildMagicGreeting({ ...base, displayName: null });
     expect(g.greeting).not.toContain("يا");
+    expect(g.greeting).toBeTruthy();
   });
 
   it("خطة نشطة + مهمة النهارده ← اقتراح كمّل الخطة أولًا", () => {
@@ -69,7 +70,7 @@ describe("buildMagicGreeting", () => {
   it("ساعة خارج النطاق متكسّرش الحاجة", () => {
     const g = buildMagicGreeting({ ...base, hour: 99 });
     expect(g.greeting).toBeTruthy();
-    expect(g.greeting).toContain("!");
+    expect(g.name).toBe("أحمد");
   });
 });
 
