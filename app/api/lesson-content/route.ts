@@ -1713,10 +1713,17 @@ export async function POST(req: Request) {
       }
 
       // مصدر التلخيص: الشرح الم citied الأول (المصدر الأساسي) — وإلا الأوضاع المخزّنة.
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
       const sourceText = (
         stored.cited
           ? citedToText(stored.cited)
-          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
       ).slice(0, 12_000);
       if (!sourceText.trim()) {
         return badRequest("مفيش شرح مخزّن للتلخيص — ولّد الشرح الأول.", "NO_SOURCE");
@@ -1969,10 +1976,17 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, cached: true, flashcards: existingCards });
       }
 
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
       const sourceText = (
         stored.cited
           ? citedToText(stored.cited)
-          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
       ).slice(0, 12_000);
       if (!sourceText.trim()) {
         return badRequest("مفيش شرح مخزّن — ولّد الشرح الأول.", "NO_SOURCE");
@@ -2055,10 +2069,17 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, cached: true, pairs: existingPairs });
       }
 
+      // المصدر: الشرح الكامل المخزّن، وإلا الأوضاع المخزّنة، وإلا شروح الوحدات
+      // (مسار المادة — «اشرح وحدة وحدة» بيخزن هنا بس). طبقات بالترتيب.
+      const unitsSourceText = Object.values(readUnitExplanations(row?.unit_explanations))
+        .flatMap((byMode) => Object.values(byMode))
+        .map((entry) => (entry.cited ? citedToText(entry.cited) : entry.text ?? ""))
+        .filter((t) => t.trim())
+        .join("\n\n");
       const sourceText = (
         stored.cited
           ? citedToText(stored.cited)
-          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n")
+          : Object.values(stored.modes).filter((v) => typeof v === "string" && v.trim()).join("\n\n") || unitsSourceText
       ).slice(0, 12_000);
       if (!sourceText.trim()) {
         return badRequest("مفيش شرح مخزّن — ولّد الشرح الأول.", "NO_SOURCE");
