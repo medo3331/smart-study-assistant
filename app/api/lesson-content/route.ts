@@ -1194,12 +1194,20 @@ export async function POST(req: Request) {
       }
 
       if (!material) {
+        // الرسالة حسب مصدر المادة — إتهام «PDF ممسوح» لنص ملصوق أو ملف Word مضلِّل.
+        const noTextError =
+          pastedText
+            ? {
+                message: "النص الملصوق قصير جدًا (أقل من ١٢٠ حرفًا) — الصق نصًا أطول أو ارفع ملف PDF نصي.",
+                code: "MATERIAL_NO_TEXT",
+              }
+            : {
+                message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا الملف ممسوح ضوئيًا (صور) أو نصه قصير. ارفع نسخة نصية أو الصق النص.",
+                code: "MATERIAL_NO_TEXT",
+              };
         return NextResponse.json(
           {
-            error: {
-              message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا PDF ممسوح ضوئيًا (صور). ارفع نسخة نصية أو الصق النص.",
-              code: "MATERIAL_NO_TEXT",
-            },
+            error: noTextError,
           },
           { status: 422 }
         );

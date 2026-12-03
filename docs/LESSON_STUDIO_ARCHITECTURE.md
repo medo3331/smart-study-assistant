@@ -579,6 +579,21 @@ alter table public.lesson_content
 | **الكلاينت** | `LearnTab` بيدمج `data.materialFileId` في نسخة `sourceMaterial` عند الـ boot (قبل أي استخدام) — والمطابقة الكلاينتية (`workspaceFiles` بالاسم) بقت **fallback تاني بعده**. اللوحة بتظهر فورًا مع أي ملف يتلقي. |
 | **الاختبار** | `materialWithFileId` — unit tests في `lib/lesson/__tests__/source-material.test.ts` (دمج بدون mutation · رفض raw تالف/معرّف فاضي · round-trip مع `readSourceMaterial` · قص 64 حرف). |
 
+#### 3.2-e-4 تحقّق تشغيلي كامل لرحلة المحاضرة + رسالة المادة الفاضية بدقة (المنفَّذ)
+
+> **E2E حقيقي (ديسمبر 2025):** المستخدم شكى إن الملف مش بيظهر في صفحة الدرس. بدل فحص كود، اتتبّعت الرحلة كلها **بتشغيل فعلي** على قاعدة حية (مستخدم اختبار معزول + PDF 5 صفحات + dev server) — كل حلقة بدليل استدعاء/صف DB.
+
+| الحلقة | الدليل التشغيلي الفعلي |
+|---|---|
+| **رفع** | `upload-ticket` 200 بـ fileId حقيقي → PUT للتخزين 200 → `complete` 200 (`stage='ready'`، `materialSynced: true`) → ظاهر في `GET /api/files`. |
+| **حفظ** | `set_source_material` 200 — `lesson_content.source_material` في DB فيه `fileName` + `fileId` + 5 وحدات (استخراج فعلي). |
+| **معالجة** | استخراج PDF (`unpdf`) وDOCX (`mammoth` → فقرات «فقرة 1..N») وملصوق نصي — كلهم 200 بوحدات صحيحة. |
+| **عرض** | `GET` بيرجّع `sourceMaterial` + `materialFileId` — والـ **fallback سيرفري متحقَّق**: شيلنا `fileId` من الـ jsonb مباشرة ⇒ GET رجّع `materialFileId` من جدول `files` بالمطابقة وكتبه **write-back** في DB. الرابط الموقّع: HTTP 200 بـ `content-type: application/pdf` و**بدون** `content-disposition: attachment` ⇒ الـ iframe بيعرضه inline سليم. |
+| **اختيار شريحة** | `unitStatuses` في GET بيرجّع ✅ للوحدة المتشرحة؛ الـ iframe بـ `key={unit.number}` + `src={signedUrl}#page=N` (remount يضمن الـ hash). |
+| **شرح شريحة** | `explain_unit` (وحدة 2) — 200، `kind: "cited"` بـ AI حقيقي، واقتباساته متطابقة مع نص الوحدة نفسها (trigram similarity 1.00) مش المادة كلها، ومتخزّنة في `unit_explanations` (استمرارية: GET تاني بيرجّعها). |
+
+**حالات الفشل (كلها 4xx برسائل عربية واضحة):** `complete` بمعرّف وهمي ⇒ 404 · نوع ممنوع ⇒ 400 · PDF نصه فاضي ⇒ 422 `MATERIAL_NO_TEXT` · **إصلاح رسالة:** الـ 422 كان بيتّهم «PDF ممسوح ضوئيًا» حتى للنص الملصوق — بقى **حسب المصدر** (ملصوق: «النص قصير جدًا (أقل من ١٢٠ حرفًا)…» · ملف: «النص المستخرج قصير جدًا… أو نصه قصير»).
+
 ### 3.2-f رحلة الدرس — بوابة المصدر + تجربة السلايدز + إنهاء الدرس (المنفَّذ)
 
 > **قرارات مقفولة:** ممنوع endpoint جديد (كل حاجة actions جوه `/api/lesson-content`) ·
