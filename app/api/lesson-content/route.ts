@@ -1136,6 +1136,8 @@ export async function POST(req: Request) {
 
       const uploadedAt = new Date().toISOString();
       let material: ReturnType<typeof buildSourceMaterial> = null;
+      /** معلومات الاستخراج من مسار الملف — لرسالة الفشل الدقيقة (صفحات متقرة/متسيبة). */
+      let extractedDoc: Awaited<ReturnType<typeof extractDocument>> | null = null;
 
       const pastedText = typeof body.text === "string" ? body.text.trim() : "";
       if (pastedText) {
@@ -1166,11 +1168,9 @@ export async function POST(req: Request) {
           );
         }
 
-        // المرحلة دي: استخراج نصي فقط — الصور الممسوحة ضوئيًا (OCR) مش مدعومة هنا.
+        // 📸 الصور مدعومة — extractDocument بيعملها OCR (ocr.space) برسائل عربية واضحة،
+        //    وPDF الممسوح بيتعمله OCR لأول صفحاته (سقف التكلفة داخل extract-text).
         const originalName = typeof fileRow.original_name === "string" ? fileRow.original_name : "ملف";
-        if (typeof fileRow.file_type === "string" && fileRow.file_type === "image") {
-          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
-        }
 
         let fileBuffer: ArrayBuffer;
         try {
@@ -1202,10 +1202,7 @@ export async function POST(req: Request) {
           }
           throw extractError;
         }
-        if (doc.kind === "image") {
-          return badRequest("الصور الممسوحة ضوئيًا مش مدعومة في مادة الدرس — ارفع PDF نصي أو الصق النص.", "UNSUPPORTED_MATERIAL");
-        }
-
+        extractedDoc = doc;
         material = buildSourceMaterial({
           fileName: originalName,
           kind: doc.kind,
@@ -1222,17 +1219,24 @@ export async function POST(req: Request) {
       }
 
       if (!material) {
-        // الرسالة حسب مصدر المادة — إتهام «PDF ممسوح» لنص ملصوق أو ملف Word مضلِّل.
-        const noTextError =
-          pastedText
+        // الرسالة حسب مصدر المادة وحالة الـ OCR — إتهام «PDF ممسوح» لنص ملصوق مضلِّل.
+        const ocrConfigured = Boolean(process.env.OCR_SPACE_API_KEY?.trim());
+        const noTextError = pastedText
+          ? {
+              message: "النص الملصوق قصير جدًا (أقل من ١٢٠ حرفًا) — الصق نصًا أطول أو ارفع ملف PDF نصي.",
+              code: "MATERIAL_NO_TEXT",
+            }
+          : extractedDoc && extractedDoc.pageCount > 1 && extractedDoc.unread.length > 0
             ? {
-                message: "النص الملصوق قصير جدًا (أقل من ١٢٠ حرفًا) — الصق نصًا أطول أو ارفع ملف PDF نصي.",
+                message: `النص المتقري من المادة مش كفاية (اتقرا ${extractedDoc.pageCount - extractedDoc.unread.length} من ${extractedDoc.pageCount} صفحة بالـ OCR) — الملف ممسوح ضوئيًا. جرّب نسخة نصية أوضح أو الصق النص.`,
                 code: "MATERIAL_NO_TEXT",
               }
-            : {
-                message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا الملف ممسوح ضوئيًا (صور) أو نصه قصير. ارفع نسخة نصية أو الصق النص.",
-                code: "MATERIAL_NO_TEXT",
-              };
+            : !ocrConfigured && extractedDoc?.kind === "image"
+              ? { message: "خدمة قراءة الصور مش مفعّلة حاليًا — ارفع PDF نصي أو الصق النص.", code: "MATERIAL_NO_TEXT" }
+              : {
+                  message: "النص المستخرج من المادة قصير جدًا أو فاضي — غالبًا الملف ممسوح ضوئيًا (صور) أو نصه قصير. ارفع نسخة نصية أو الصق النص.",
+                  code: "MATERIAL_NO_TEXT",
+                };
         return NextResponse.json(
           {
             error: noTextError,

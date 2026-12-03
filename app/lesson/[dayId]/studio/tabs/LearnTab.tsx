@@ -1132,13 +1132,13 @@ function SmartContentViewer({
           {/* 📚 مسار المصدر: رفع/لصق · مكتبة مساحة العمل · المحاضرة المرتبطة */}
           {gateMaterialView && (
             <div className="space-y-2.5 rounded-[var(--r-sm)] border border-rule bg-paper p-3">
-              <p className="text-[11.5px] font-bold text-ink">١) ارفع ملف PDF نصي أو الصق نص المادة</p>
+              <p className="text-[11.5px] font-bold text-ink">١) ارفع ملف PDF نصي أو صورة المحاضرة أو الصق نص المادة</p>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="btn btn-marker text-xs px-3.5 py-2 cursor-pointer">
                   {materialBusy ? "بيشتغل…" : "📄 ارفع ملف"}
                   <input
                     type="file"
-                    accept=".pdf,.txt,.md,.docx,.pptx,application/pdf,text/plain,text/markdown"
+                    accept=".pdf,.txt,.md,.docx,.pptx,image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown"
                     className="hidden"
                     disabled={materialBusy}
                     onChange={(e) => {
