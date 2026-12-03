@@ -16,7 +16,9 @@
 /* الأنواع                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task";
+import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
+
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -27,6 +29,7 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "add_task",
   "list_tasks",
   "complete_task",
+  "save_memory",
 ];
 
 export interface WebSearchAction {
@@ -120,6 +123,16 @@ export interface CompleteTaskAction {
   title?: string;
 }
 
+/**
+ * 🧠 حفظ حقيقة دائمة عن الطالب — الذاكرة اللي بتخلي Magic «يعرفه».
+ * kind من allowlist الذاكرة الدائمة، والقيمة حققيقة واحدة مش تخمين.
+ */
+export interface SaveMemoryAction {
+  tool: "save_memory";
+  kind: string; // DurableMemoryKind — الاتساع هنا للتحقق وقت التشغيل
+  value: string;
+}
+
 export type MagicAction =
   | WebSearchAction
   | DiagramAction
@@ -128,7 +141,8 @@ export type MagicAction =
   | QuizAction
   | AddTaskAction
   | ListTasksAction
-  | CompleteTaskAction;
+  | CompleteTaskAction
+  | SaveMemoryAction;
 
 /* -------------------------------------------------------------------------- */
 /* حدود الأمان                                                                 */
@@ -267,6 +281,14 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
     return { tool, taskId, title };
   }
 
+  if (tool === "save_memory") {
+    const kind = clampStr(data.kind, 30);
+    if (!(DURABLE_MEMORY_KINDS as readonly string[]).includes(kind)) return null;
+    const value = clampStr(data.value, 200);
+    if (!value) return null;
+    return { tool: "save_memory", kind, value };
+  }
+
   return null;
 }
 
@@ -389,6 +411,14 @@ export interface TaskCompletedArtifact {
   error?: string;
 }
 
+/** 🧠 حقيقة اتحفظت في الذاكرة الدائمة — بتظهر للطالب كنشارة صغيرة. */
+export interface MemorySavedArtifact {
+  kind: "memory_saved";
+  /** الحقيقة المحفوظة (مختصرة للعرض). */
+  title: string;
+  error?: string;
+}
+
 export type AgentArtifact =
   | WebResultsArtifact
   | DiagramArtifact
@@ -397,7 +427,8 @@ export type AgentArtifact =
   | QuizArtifact
   | TaskSavedArtifact
   | TaskListArtifact
-  | TaskCompletedArtifact;
+  | TaskCompletedArtifact
+  | MemorySavedArtifact;
 
 /* -------------------------------------------------------------------------- */
 /* تعليمات الأدوات — تُحقن في system prompt                                    */
@@ -426,6 +457,7 @@ export const AGENT_ACTION_INSTRUCTIONS = [
   "- متبعتش روابط لصفحات المنصة بدل التنفيذ: لو تقدر تعمل الحاجة بأداة، اعملها فورًا.",
   "- للبحث في محتوى ملفات الطالب نفسه اعتمد على السياق المرفق — أداة web_search للإنترنت فقط.",
   "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",
+  "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
 ].join("\n");
 
 /** توجيه طلب الامتحان الصريح — اختبار داخل الشات بدل رابط المولّد. */

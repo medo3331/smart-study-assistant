@@ -25,6 +25,7 @@ import {
   type ListTasksAction,
   type MagicAction,
   type QuizAction,
+  type SaveMemoryAction,
   type WebSearchAction,
 } from "./actions";
 
@@ -59,6 +60,10 @@ export interface AgentActionRunnerContext {
   aiComplete: (messages: Array<{ role: string; content: string }>) => Promise<string>;
   /** منفذ المهام الشخصية — موجود للطالب المسجّل بس، وبدونه أدوات المهام ترجّع خطأ لطيف. */
   tasks?: AgentTasksPort;
+  /** 🧠 منفذ الذاكرة الدائمة — حفظ الحقائق عن الطالب (موجود للمسجّل بس). */
+  memory?: {
+    save(kind: string, value: string): Promise<void>;
+  };
 }
 
 async function runWebSearch(action: WebSearchAction): Promise<AgentArtifact> {
@@ -205,6 +210,20 @@ async function runCompleteTask(action: CompleteTaskAction, ctx: AgentActionRunne
   }
 }
 
+/** 🧠 حفظ حقيقة دائمة — صامت عند غياب المنفذ (زوار) وناجح بيشارة لطيفة. */
+async function runSaveMemory(action: SaveMemoryAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const title = action.value.slice(0, 80);
+  if (!ctx.memory) {
+    return { kind: "memory_saved", title, error: "الذاكرة الشخصية متاحة للطالب المسجّل بس." };
+  }
+  try {
+    await ctx.memory.save(action.kind, action.value);
+    return { kind: "memory_saved", title };
+  } catch (e) {
+    return { kind: "memory_saved", title, error: (e as Error).message || "فشل حفظ الذاكرة." };
+  }
+}
+
 /**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
@@ -223,6 +242,7 @@ export async function runAgentActions(
       else if (action.tool === "add_task") artifacts.push(await runAddTask(action, ctx));
       else if (action.tool === "list_tasks") artifacts.push(await runListTasks(action, ctx));
       else if (action.tool === "complete_task") artifacts.push(await runCompleteTask(action, ctx));
+      else if (action.tool === "save_memory") artifacts.push(await runSaveMemory(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

@@ -94,6 +94,7 @@ import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
 import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildPersonaIdentityPrompt } from "@/lib/magic/personas";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
+import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { loadPersonaSession, savePersonaSession } from "@/lib/magic/persona-session";
 import {
   AGENT_ACTION_INSTRUCTIONS,
@@ -891,6 +892,36 @@ export async function POST(req: Request) {
         } catch (e) {
           console.warn("[unified-ai] magic style load failed (non-blocking):", e);
         }
+        // 🎯 نقاط ضعفه الفعلية من امتحاناته (user_weaknesses) — ماجيك يقترح
+        //    تدريب على اللي بغلط فيه بجد مش تخمين. best-effort.
+        let weakCount = 0;
+        try {
+          const { data: weaknesses } = await supabase
+            .from("user_weaknesses")
+            .select("topic_name, error_count, mastery_level")
+            .eq("user_id", userId)
+            .order("error_count", { ascending: false })
+            .limit(3);
+          const weakRows = (weaknesses ?? []) as Array<{ topic_name: string; error_count: number; mastery_level: number }>;
+          weakCount = weakRows.length;
+          if (weakRows.length > 0) {
+            const weakLines = weakRows
+              .map((w) => `- ${w.topic_name} (غلط فيه ${w.error_count} مرة — إتقانه ${Math.round(Number(w.mastery_level) * 100)}%)`)
+              .join("\n");
+            input.system = `${input.system}\n\n--- نقاط ضعفه الفعلية (من امتحاناته الحقيقية) ---\n${weakLines}\nلما تقترح تدريب أو مراجعة، ابدأ باللي فوق — دي أخطاؤه الفعلية مش تخمين. اقترح اختبار قصير أو تمارين على نقطة واحدة بس في المرة.`;
+          }
+        } catch (e) {
+          console.warn("[unified-ai] weaknesses load failed (non-blocking):", e);
+        }
+        // 🔍 حوار التعارف لما البيانات ناقصة — ماجيك يتعرف على الطالب عشان يفيدك بجد
+        const knowYou = buildKnowYouDirective({
+          memoriesCount: studentContext.memories?.length ?? 0,
+          hasLearningGoal: Boolean(studentContext.learningGoal),
+          hasWeaknesses: weakCount > 0,
+        });
+        if (knowYou) {
+          input.system = `${input.system}\n\n${knowYou}`;
+        }
         // 📝 قواعد طلب الامتحان — الطلب الناقص (ناقصه العدد مثلاً) بيعدّي
         //    للموديل، والقواعد بتقولله اسأل سؤالًا واحدًا محددًا مش سلسلة.
         input.system = `${input.system}\n\n--- قواعد طلب الامتحان ---\n${EXAM_REQUEST_PROMPT_RULES}`;
@@ -1188,6 +1219,15 @@ export async function POST(req: Request) {
         subject: typeof ctxInput?.subject === "string" ? ctxInput.subject : null,
         stage: null,
         tasks: userId && supabase && !isAnonymous ? makeAgentTasksPort(supabase, userId) : undefined,
+        // 🧠 منفذ الذاكرة الدائمة — أداة save_memory بتحفظ عن الطالب فعلًا
+        memory:
+          userId && supabase && !isAnonymous
+            ? ((memUserId, memDb) => ({
+                save: async (kind: string, value: string) => {
+                  await storeDurableMemories(memDb, memUserId, [{ kind, value }]);
+                },
+              }))(userId, supabase)
+            : undefined,
         aiComplete: async (messages: { role: string; content: string }[]) => {
           const diagramResult = await unifiedAI({
             prompt: messages[messages.length - 1]?.content ?? "",

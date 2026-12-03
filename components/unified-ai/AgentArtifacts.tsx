@@ -448,6 +448,19 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
             </Card>
           );
         }
+        if (a.kind === "memory_saved") {
+          return (
+            <Card
+              key={i}
+              title={a.error ? "معرفتش أحفظها 🧠" : "اتسجلت في ذاكرتي 🧠"}
+              accent="linear-gradient(90deg, #7C3AED, #4F46E5)"
+            >
+              <p className="m-0 text-xs leading-6 text-ink-soft">
+                {a.error ? `${a.error} — «${a.title}»` : `«${a.title}» — هفتكرها في كل حواراتنا الجاية.`}
+              </p>
+            </Card>
+          );
+        }
         return (
           <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />
