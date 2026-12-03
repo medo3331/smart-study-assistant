@@ -102,6 +102,12 @@ export async function signUpOrUpgrade(
     },
   });
   if (error) return { kind: "error", message: mapSignupError(input.errorText, error.message) };
+  /* ردّ Supabase الوهمي للإيميل المسجّل ومؤكّد: 200 + مستخدم بلا identities
+     ومن غير إرسال أي إيميل (حماية من كشف الحسابات). من غير الرصد ده الطالب
+     يفضل مستني كود عمره ما هيوصل ويدخل كود قديم فيطلع otp_expired. */
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+    return { kind: "error", message: input.errorText.exists };
+  }
   if (data.session) return { kind: "session" };
   return { kind: "verify_signup" };
 }

@@ -9,11 +9,14 @@ import FlashcardsPractice from "../practice/FlashcardsPractice";
 import SrsReview from "../practice/SrsReview";
 import CompareCard from "./CompareCard";
 import MindMapView from "./MindMap";
+import MatchingCards from "./MatchingCards";
 import AddToNotebookMenu from "./AddToNotebookMenu";
 import AskSelection from "./AskSelection";
 import { renderMarkdownLite } from "../tabs/LearnTab";
 import { SUMMARY_KINDS, SUMMARY_KIND_LABELS, type SummaryKind } from "@/lib/lesson/summaries";
 import { readBookmarks, type LessonBookmark } from "@/lib/lesson/bookmarks";
+import { detectTeachingProfile } from "@/lib/lesson/teaching-profile";
+import { isMethodSuitable, type TeachingMethodId } from "@/lib/lesson/teaching-methods";
 import { useLessonStudio } from "../LessonStudioProvider";
 import DockPanel from "../DockPanel";
 
@@ -30,7 +33,9 @@ type ToolId =
   | "notebook"
   | "summaries"
   | "flashcards"
+  | "matching"
   | "mindmap"
+  | "draw-explain"
   | "study-session"
   | "bookmarks"
   | "voice"
@@ -39,12 +44,20 @@ type ToolId =
   | "srs"
   | "resources";
 
-const TOOLS: { id: ToolId; label: string; icon: string; hint: string }[] = [
+const TOOLS: { id: ToolId; label: string; icon: string; hint: string; /** الظهور الذكي (المرحلة 3) — الطريقة اللي suitableFor بتستبعد من المادة المش مناسبة. */ method?: TeachingMethodId }[] = [
   { id: "notebook", label: "النوتة", icon: "📝", hint: "افتح نوتتك الجنب الشرح" },
   { id: "summaries", label: "الملخصات", icon: "📋", hint: "ملخص الدرس بأشكاله — جاهز للمراجعة" },
   { id: "flashcards", label: "كروت المراجعة", icon: "🃏", hint: "كروت سؤال وجواب من الشرح" },
   { id: "srs", label: "مراجعة ذكية", icon: "🔁", hint: "الكروت اللي محتاجاها النهاردة" },
+  { id: "matching", label: "اربط المصطلح", icon: "🔗", hint: "Matching — اربط كل مصطلح بتعريفه" },
   { id: "mindmap", label: "خريطة المفاهيم", icon: "🗺️", hint: "الدرس كخريطة من الشرح" },
+  {
+    id: "draw-explain",
+    label: "اشرح بالرسم",
+    icon: "📐",
+    hint: "خريطة + مخطط نصي من Magic لما المحتوى يناسب",
+    method: "draw-explain",
+  },
   { id: "study-session", label: "جلسة مذاكرة", icon: "⏱️", hint: "بومودورو مع هدف للجلسة" },
   { id: "bookmarks", label: "المحفوظات", icon: "🔖", hint: "الأقسام اللي علّمتها" },
   { id: "voice", label: "الشرح الصوتي", icon: "🔊", hint: "اسمع الشرح مقروء بصوت عالي" },
@@ -323,8 +336,15 @@ export default function StudyToolsDock({
   specToolsCtx: SpecializationContext;
 }) {
   const studio = useLessonStudio();
-  const { dockId, closeDock, openNotebook, requestStudySession } = studio;
+  const { dockId, closeDock, openNotebook, requestStudySession, sendTutorPrompt } = studio;
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
+
+  // الظهور الذكي (المرحلة 3): البروفايل من المادة + الموضوع + عينة الشرح،
+  // والطريقة المش مناسبة للمادة متتعرضش أصلًا.
+  const visibleTools = useMemo(() => {
+    const profile = detectTeachingProfile(studio.lesson.subject, studio.lesson.topic, studio.explanationSnapshot ?? studio.lesson.description);
+    return TOOLS.filter((tool) => !tool.method || isMethodSuitable(tool.method, profile));
+  }, [studio.lesson.subject, studio.lesson.topic, studio.lesson.description, studio.explanationSnapshot]);
 
   const runTool = (id: ToolId) => {
     // أدوات بتفتح أسطح تانية بدل ما تعيش جوه اللوحة.
@@ -343,7 +363,6 @@ export default function StudyToolsDock({
   };
 
   const activeToolMeta = TOOLS.find((tool) => tool.id === activeTool) ?? null;
-
   return (
     <DockPanel
       id="tools"
@@ -368,7 +387,7 @@ export default function StudyToolsDock({
       <div className="h-full overflow-y-auto p-4 space-y-3" dir="rtl">
         {!activeTool && (
           <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {TOOLS.map((tool) => (
+            {visibleTools.map((tool) => (
               <li key={tool.id}>
                 <button
                   onClick={() => runTool(tool.id)}
@@ -386,10 +405,30 @@ export default function StudyToolsDock({
         )}
 
         {activeTool === "flashcards" && <FlashcardsPractice dayId={studio.lesson.dayId} topic={studio.lesson.topic} />}
+        {activeTool === "matching" && <MatchingCards dayId={studio.lesson.dayId} />}
         {activeTool === "summaries" && <SummariesCard />}
         {activeTool === "srs" && <SrsReview dayId={studio.lesson.dayId} />}
         {activeTool === "mindmap" && (
           <MindMapView topic={studio.lesson.topic} markdown={studio.explanationSnapshot ?? studio.lesson.description} />
+        )}
+        {activeTool === "draw-explain" && (
+          <div className="space-y-3">
+            <p className="text-[11.5px] text-ink-soft leading-relaxed">
+              خريطة المفاهيم من شرحك + اطلب من Magic مخططًا نصيًا (Flow / خطوات / علاقات) يرسم لك فكرة الدرس.
+            </p>
+            <button
+              type="button"
+              onClick={() =>
+                sendTutorPrompt(
+                  "ارسم لي مخططًا نصيًا (بـ Markdown وبأسهم ← أو قوائم متدرجة) يوضح بنية هذا الدرس وأهم العلاقات بين مفاهيمه — من محاضرتي بس."
+                )
+              }
+              className="btn btn-primary w-full text-[12px] py-2"
+            >
+              📐 اطلب مخططًا نصيًا من Magic
+            </button>
+            <MindMapView topic={studio.lesson.topic} markdown={studio.explanationSnapshot ?? studio.lesson.description} />
+          </div>
         )}
         {activeTool === "bookmarks" && <BookmarksList />}
         {activeTool === "voice" && <VoiceStudyCard />}

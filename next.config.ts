@@ -63,7 +63,11 @@ const csp = [
   // ✅ مشغّل يوتيوب داخل الصفحة (LessonVideoPlayer + HowItWorksVideo).
   // بدون السطر ده المتصفح بيرفض الـ iframe ويطلع Broken Image:
   // "Refused to frame 'https://www.youtube-nocookie.com/' ... frame-src 'self'"
-  "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
+  // ✅ عارض محاضرة PDF (UnitSlideExplorer): الرابط الموقَّع بتاع الملف
+  // جاي من Supabase Storage — بدون `*.supabase.co` المتصفح بيرفض
+  // الـ iframe ("Refused to frame ... supabase.co ... frame-src") والسلايدات
+  // تظهر فاضية.
+  `frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://*.supabase.co${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

@@ -63,16 +63,12 @@ export default function OnboardingPage() {
   const [customUniversity, setCustomUniversity] = useState("");
   const [customFaculty, setCustomFaculty] = useState("");
   const [customDepartment, setCustomDepartment] = useState("");
-  const [showCustomUniversity, setShowCustomUniversity] = useState(false);
-  const [showCustomFaculty, setShowCustomFaculty] = useState(false);
-  const [showCustomDepartment, setShowCustomDepartment] = useState(false);
 
   /* خطوة «موادك» — المواد من قاعدة البيانات (school: curricula→subjects / university: university_subjects) */
   const [subOptions, setSubOptions] = useState<string[]>([]);
   const [subSelected, setSubSelected] = useState<string[]>([]);
   const [openSubject, setOpenSubject] = useState("");
   const [subCustom, setSubCustom] = useState("");
-  const [showSubCustom, setShowSubCustom] = useState(false);
   const [loadingSubs, setLoadingSubs] = useState(false);
 
   /* ---- Read pending student type from PersonaPicker ---- */
@@ -335,7 +331,6 @@ export default function OnboardingPage() {
     if (!name) return;
     setSubSelected((prev) => (prev.includes(name) ? prev : [...prev, name]));
     setSubCustom("");
-    setShowSubCustom(false);
   }
 
   /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل) */
@@ -619,7 +614,7 @@ export default function OnboardingPage() {
 
   if (checking) {
     return (
-      <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
+      <div className="auth auth--form-first" dir={locale === "ar" ? "rtl" : "ltr"}>
         <div className="auth-main"><p className="mono muted">{t.login_loading}</p></div>
       </div>
     );
@@ -628,10 +623,12 @@ export default function OnboardingPage() {
   /* الخطوة ٣ — تحديد المستوى: الأسسمنت مدموج هنا (نفس الصفحة — مفيش صفحة assessment منفصلة) */
   if (step === "assess") {
     return (
-      <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
+      <div className="auth auth--form-first" dir={locale === "ar" ? "rtl" : "ltr"}>
         <aside className="auth-aside ruled"><BrandLock /></aside>
         <div className="auth-main">
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          <div className="auth-form stack" style={{ gap: "20px" }}>
+            <div className="onb-brand-mobile"><BrandLock /></div>
+            <div className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <p className="small muted" style={{ margin: 0 }}>
               {locale === "ar" ? "الخطوة ٣ من ٣ — تحديد مستواك" : "Step 3 of 3 — Assessment"}
             </p>
@@ -647,8 +644,9 @@ export default function OnboardingPage() {
             >
               {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
             </button>
+            </div>
+            <AssessmentFlow embedded />
           </div>
-          <AssessmentFlow embedded />
         </div>
       </div>
     );
@@ -663,7 +661,7 @@ export default function OnboardingPage() {
   const showTrack = baccStageCode === "BACCALAUREATE";
 
   return (
-    <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
+    <div className="auth auth--form-first" dir={locale === "ar" ? "rtl" : "ltr"}>
       <aside className="auth-aside ruled">
         <BrandLock />
         <div className="stack" style={{ gap: "16px" }}>
@@ -679,6 +677,8 @@ export default function OnboardingPage() {
 
       <div className="auth-main">
         <div className="auth-form stack" style={{ gap: "20px" }}>
+          {/* البراند على الموبايل — العمود الجانبي مخبي تحت 900px عشان الفورم يبقى الأول */}
+          <div className="onb-brand-mobile"><BrandLock /></div>
           {/* Progress — خطوات معنونة */}
           <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
             <div className="row" style={{ gap: "10px", alignItems: "center" }} aria-label="Progress" role="status">
@@ -859,19 +859,19 @@ export default function OnboardingPage() {
                       <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id && !customUniversity.trim()} onClick={() => { setUniversityId(u.id); setCustomUniversity(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--paper)", color: universityId === u.id && !customUniversity.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
                     ))}
                   </div>
-                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomUniversity((v) => !v)}>
-                    {locale === "ar" ? "جامعتك مش موجودة؟ اكتبها بنفسك ✍️" : "University not listed? Type it ✍️"}
-                  </button>
-                  {showCustomUniversity && (
-                    <input
-                      className="field"
-                      style={{ marginTop: "8px" }}
-                      value={customUniversity}
-                      onChange={(e) => setCustomUniversity(e.target.value)}
-                      placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
-                      maxLength={120}
-                    />
-                  )}
+                  {/* الإدخال الحر ظاهر دايمًا كعرض أساسي — مش مخبي ورا لينك. الكتابة بتلغي اختيار الـchip والعكس. */}
+                  <label className="field-label" htmlFor="onb-uni-custom" style={{ marginTop: "10px" }}>
+                    {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
+                  </label>
+                  <input
+                    id="onb-uni-custom"
+                    className="field"
+                    style={{ fontSize: "1.05rem", padding: "12px 14px" }}
+                    value={customUniversity}
+                    onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) setUniversityId(null); }}
+                    placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
+                    maxLength={120}
+                  />
                 </div>
                 {/* Faculty — قايمة + إدخال حر (شغال حتى مع جامعة مكتوبة حرًا) */}
                 <div>
@@ -883,19 +883,18 @@ export default function OnboardingPage() {
                       ))}
                     </div>
                   )}
-                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomFaculty((v) => !v)}>
-                    {locale === "ar" ? "كليتك مش موجودة؟ اكتبها بنفسك ✍️" : "Faculty not listed? Type it ✍️"}
-                  </button>
-                  {showCustomFaculty && (
-                    <input
-                      className="field"
-                      style={{ marginTop: "8px" }}
-                      value={customFaculty}
-                      onChange={(e) => setCustomFaculty(e.target.value)}
-                      placeholder={locale === "ar" ? "اكتب اسم كليتك" : "Type your faculty name"}
-                      maxLength={120}
-                    />
-                  )}
+                  <label className="field-label" htmlFor="onb-fac-custom" style={{ marginTop: "10px" }}>
+                    {locale === "ar" ? "كليتك مش في القايمة؟ اكتبها هنا ✍️" : "Faculty not listed? Type it here ✍️"}
+                  </label>
+                  <input
+                    id="onb-fac-custom"
+                    className="field"
+                    style={{ fontSize: "1.05rem", padding: "12px 14px" }}
+                    value={customFaculty}
+                    onChange={(e) => { setCustomFaculty(e.target.value); if (e.target.value.trim()) setFacultyId(null); }}
+                    placeholder={locale === "ar" ? "اكتب اسم كليتك" : "Type your faculty name"}
+                    maxLength={120}
+                  />
                 </div>
                 {/* Department / التخصص — قايمة + إدخال حر */}
                 <div>
@@ -907,19 +906,18 @@ export default function OnboardingPage() {
                       ))}
                     </div>
                   )}
-                  <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowCustomDepartment((v) => !v)}>
-                    {locale === "ar" ? "تخصصك مش موجود؟ اكتبه بنفسك ✍️" : "Major not listed? Type it ✍️"}
-                  </button>
-                  {showCustomDepartment && (
-                    <input
-                      className="field"
-                      style={{ marginTop: "8px" }}
-                      value={customDepartment}
-                      onChange={(e) => setCustomDepartment(e.target.value)}
-                      placeholder={locale === "ar" ? "اكتب اسم تخصصك" : "Type your major"}
-                      maxLength={120}
-                    />
-                  )}
+                  <label className="field-label" htmlFor="onb-dep-custom" style={{ marginTop: "10px" }}>
+                    {locale === "ar" ? "تخصصك مش في القايمة؟ اكتبه هنا ✍️" : "Major not listed? Type it here ✍️"}
+                  </label>
+                  <input
+                    id="onb-dep-custom"
+                    className="field"
+                    style={{ fontSize: "1.05rem", padding: "12px 14px" }}
+                    value={customDepartment}
+                    onChange={(e) => { setCustomDepartment(e.target.value); if (e.target.value.trim()) setDepartmentId(null); }}
+                    placeholder={locale === "ar" ? "اكتب اسم تخصصك" : "Type your major"}
+                    maxLength={120}
+                  />
                 </div>
                 {/* Level */}
                 {departmentId && (
@@ -1077,24 +1075,25 @@ export default function OnboardingPage() {
                           );
                         })}
                       </div>
-                      <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowSubCustom((v) => !v)}>
-                        {locale === "ar" ? "مادة مش موجودة؟ اكتبها بنفسك ✍️" : "Subject not listed? Type it ✍️"}
-                      </button>
-                      {showSubCustom && (
-                        <div className="row" style={{ gap: "8px", marginTop: "8px" }}>
-                          <input
-                            className="field"
-                            value={subCustom}
-                            onChange={(e) => setSubCustom(e.target.value)}
-                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubCustom(); } }}
-                            placeholder={locale === "ar" ? "اكتب اسم المادة" : "Type a subject name"}
-                            maxLength={120}
-                          />
-                          <button type="button" className="btn btn-secondary" onClick={addSubCustom} disabled={!subCustom.trim()}>
-                            {locale === "ar" ? "ضيف" : "Add"}
-                          </button>
-                        </div>
-                      )}
+                      {/* إضافة مادة يدويًا ظاهرة دايمًا */}
+                      <label className="field-label" htmlFor="onb-sub-custom" style={{ marginTop: "10px" }}>
+                        {locale === "ar" ? "مادة مش موجودة؟ ضيفها بنفسك ✍️" : "Subject not listed? Add it ✍️"}
+                      </label>
+                      <div className="row" style={{ gap: "8px", marginTop: "4px" }}>
+                        <input
+                          id="onb-sub-custom"
+                          className="field"
+                          style={{ fontSize: "1.05rem", padding: "12px 14px" }}
+                          value={subCustom}
+                          onChange={(e) => setSubCustom(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubCustom(); } }}
+                          placeholder={locale === "ar" ? "اكتب اسم المادة" : "Type a subject name"}
+                          maxLength={120}
+                        />
+                        <button type="button" className="btn btn-secondary" onClick={addSubCustom} disabled={!subCustom.trim()}>
+                          {locale === "ar" ? "ضيف" : "Add"}
+                        </button>
+                      </div>
                     </div>
                   )}
 

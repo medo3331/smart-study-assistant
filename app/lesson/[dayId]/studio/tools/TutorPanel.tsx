@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
-import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
+import { retrievalContextLine } from "@/lib/lesson/retrieval";
+import { SOURCE_MODE_LABELS, SOURCE_MODES, type SourceMode } from "@/lib/lesson/source-mode";
+import { useLessonStudio, useSourceMode, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
 import DockPanel from "../DockPanel";
 
@@ -17,8 +19,9 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial } =
+  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode } =
     useLessonStudio();
+  const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inDock = dockId === "tutor";
@@ -27,20 +30,35 @@ export function TutorChatHost() {
   // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
   const augmentContext = useCallback(
     (prompt: string, ctx: Record<string, unknown>): Record<string, unknown> => {
+      const extras: string[] = [];
       const material = studioSourceMaterial;
-      if (!material) return ctx;
-      const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
-      if (!unitNumber) return ctx;
-      const unit = material.units.find((u) => u.number === unitNumber);
-      if (!unit) return ctx;
-      const unitLine = [
-        `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
-        `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
-        "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
-      ].join("\n");
+      if (material) {
+        // 🧩 «اشرح slide N» — توجيه مباشر للوحدة.
+        const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
+        if (unitNumber) {
+          const unit = material.units.find((u) => u.number === unitNumber);
+          if (unit) {
+            extras.push(
+              [
+                `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
+                `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
+                "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
+              ].join("\n")
+            );
+          }
+        }
+        // 🔍 RAG بسيط فعّال (المرحلة 2): سؤال الطالب ⇒ مقتطفات أعلى 2-3 وحدات
+        // صلة برقمها — **بدون إرسال المادة كلها** (المطلب الاقتصادي).
+        const trimmed = prompt.trim();
+        if (trimmed.length >= 8) {
+          const retrieval = retrievalContextLine(trimmed, material.units, { topK: 3 });
+          if (retrieval) extras.push(retrieval);
+        }
+      }
+      if (extras.length === 0) return ctx;
       return {
         ...ctx,
-        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", unitLine]
+        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", ...extras]
           .filter(Boolean)
           .join("\n\n"),
       };
@@ -73,6 +91,35 @@ export function TutorChatHost() {
     /* الغلاف الأصلي مخفي — الـ holder بيتنقل لسلوتة اللوحة في أول effect (قبل الرسم البصري عمليًا). */
     <div style={{ display: "none" }}>
       <div ref={holderRef} className="h-full">
+        {/* 📄🌐🔗 وضع مصدر الإجابة (المرحلة 2 — قرار المستخدم): الحالة في الـ provider + localStorage للدرس. */}
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-white/10 text-[11px]" dir="rtl">
+          <span className="text-white/50 shrink-0">مصدر الإجابة:</span>
+          {SOURCE_MODES.map((mode: SourceMode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setSourceMode(mode)}
+              aria-pressed={sourceMode === mode}
+              className={`px-2 py-1 rounded-full transition-colors ${
+                sourceMode === mode ? "bg-white/15 text-white" : "text-white/55 hover:bg-white/8"
+              }`}
+            >
+              {SOURCE_MODE_LABELS[mode]}
+            </button>
+          ))}
+          {/* 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع. */}
+          <button
+            type="button"
+            onClick={() => setTutorQuizMode(!tutorQuizMode)}
+            aria-pressed={tutorQuizMode}
+            title="Magic يسألك أسئلة متدرجة ويتابع إجاباتك — زي المدرّس في المراجعة"
+            className={`px-2 py-1 rounded-full transition-colors ms-auto ${
+              tutorQuizMode ? "bg-white/15 text-white" : "text-white/55 hover:bg-white/8"
+            }`}
+          >
+            🎤 اسألني أسئلة
+          </button>
+        </div>
         <UnifiedChat
           compact={inDock && !dockFull}
           quickPrompts={quickPrompts}
