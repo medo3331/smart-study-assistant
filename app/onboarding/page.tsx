@@ -15,7 +15,7 @@ import {
 } from "@/lib/auth-roles";
 
 type Role = "student" | "graduate" | "freelancer";
-type StepKey = "role" | "stage" | "grade" | "track" | "assess";
+type StepKey = "role" | "stage" | "grade" | "track" | "subjects" | "assess";
 
 /* Canonical taxonomy records read from DB — not hardcoded names */
 interface StageRow { id: string; name: string; code: string; order_index: number };
@@ -66,6 +66,14 @@ export default function OnboardingPage() {
   const [showCustomUniversity, setShowCustomUniversity] = useState(false);
   const [showCustomFaculty, setShowCustomFaculty] = useState(false);
   const [showCustomDepartment, setShowCustomDepartment] = useState(false);
+
+  /* خطوة «موادك» — المواد من قاعدة البيانات (school: curricula→subjects / university: university_subjects) */
+  const [subOptions, setSubOptions] = useState<string[]>([]);
+  const [subSelected, setSubSelected] = useState<string[]>([]);
+  const [openSubject, setOpenSubject] = useState("");
+  const [subCustom, setSubCustom] = useState("");
+  const [showSubCustom, setShowSubCustom] = useState(false);
+  const [loadingSubs, setLoadingSubs] = useState(false);
 
   /* ---- Read pending student type from PersonaPicker ---- */
   useEffect(() => {
@@ -139,7 +147,7 @@ export default function OnboardingPage() {
       if (!cancelled && user) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("persona, onboarded_at, education_stage_id, education_grade_id, education_track_id, university_id")
+          .select("persona, onboarded_at, education_stage_id, education_grade_id, education_track_id, university_id, faculty_id, department_id, academic_level_id, semester_id, subject, subjects, custom_university")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -162,26 +170,42 @@ export default function OnboardingPage() {
           const existing = personaToRole(profile?.persona);
           if (existing) {
             setRole(existing);
-            /* If previous onboarding partial (e.g., role saved but stage not), resume from stage for students */
+            /* استكمال من وسط التدفّق: كل خطوة اتحفظت بياناتها الطالب مكمل من بعدها */
             const stageSet = !!profile?.education_stage_id;
             const gradeSet = !!profile?.education_grade_id;
+            const uniComplete = !!profile?.university_id && !!profile?.department_id && !!profile?.academic_level_id && !!profile?.semester_id;
+            const uniPartial = !!profile?.university_id || !!profile?.custom_university;
             if (deepAssess) {
               /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول */
               setStep("assess");
-            } else if (existing === "student" && profile?.university_id) {
-              /* جامعي متوقف في نص التدفّق — الجامعة محفوظة، مكانه بيانات الجامعة مش الصف */
+            } else if (existing === "student" && uniComplete) {
+              /* الجامعة كاملة → خطوة المواد (أو الكويز لو المادة المفتوحة محفوظة) */
               setStudentType("university");
               setUniversityId(profile.university_id);
+              setFacultyId(profile.faculty_id || null);
+              setDepartmentId(profile.department_id || null);
+              setAcademicLevelId(profile.academic_level_id || null);
+              setSemesterId(profile.semester_id || null);
+              if (profile.subject) {
+                setStep("assess");
+              } else {
+                if (Array.isArray(profile.subjects)) setSubSelected(profile.subjects as string[]);
+                setStep("subjects");
+              }
+            } else if (existing === "student" && uniPartial) {
+              /* جامعي متوقف في نص التدفّق — مكانه بيانات الجامعة مش الصف */
+              setStudentType("university");
+              setUniversityId(profile.university_id || null);
               setStep("stage");
-            } else if (existing === "student" && stageSet && !gradeSet) {
-              setStudentType("school");
-              setStageId(profile.education_stage_id || null);
-              setStep("grade");
             } else if (existing === "student" && stageSet && gradeSet) {
               setStudentType("school");
               setStageId(profile.education_stage_id || null);
               setGradeId(profile.education_grade_id || null);
               setStep("track");
+            } else if (existing === "student" && stageSet) {
+              setStudentType("school");
+              setStageId(profile.education_stage_id || null);
+              setStep("grade");
             } else {
               setStep(existing === "student" ? "stage" : "assess");
             }
@@ -268,6 +292,83 @@ export default function OnboardingPage() {
     })();
   }, [step, stageId, gradeId, stages]);
 
+  /* ---- Load subjects when step === "subjects" (same sources AssessmentFlow uses) ---- */
+  useEffect(() => {
+    if (step !== "subjects" || role !== "student") return;
+    void (async () => {
+      setLoadingSubs(true);
+      try {
+        if (!supabaseRef.current) supabaseRef.current = createClient();
+        const supabase = supabaseRef.current;
+        if (studentType === 'university') {
+          /* مواد الجامعة: بالجامعة والقسم — المزروع عام لكل الفرق والترمات */
+          if (!(universityId && departmentId)) { setSubOptions([]); return; }
+          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
+          setSubOptions(((subs ?? []) as { name: string }[]).map((s) => s.name));
+        } else {
+          if (!(stageId && gradeId)) { setSubOptions([]); return; }
+          let ids: string[] = [];
+          if (trackId) {
+            const { data: curr } = await supabase.from("curricula").select("id").eq("stage_id", stageId).eq("grade_id", gradeId).eq("track_id", trackId);
+            ids = ((curr ?? []) as { id: string }[]).map((c) => c.id);
+          }
+          if (ids.length === 0) {
+            /* منهج الصف الأساسي — يغطي الصفوف من غير شعبة + fallback قبل زرع الشعب */
+            const { data: base } = await supabase.from("curricula").select("id").eq("stage_id", stageId).eq("grade_id", gradeId).is("track_id", null);
+            ids = ((base ?? []) as { id: string }[]).map((c) => c.id);
+          }
+          if (ids.length === 0) { setSubOptions([]); return; }
+          const { data: subs } = await supabase.from("subjects").select("name").in("curriculum_id", ids);
+          setSubOptions(((subs ?? []) as { name: string }[]).map((s) => s.name));
+        }
+      } catch { setSubOptions([]); }
+      finally { setLoadingSubs(false); }
+    })();
+  }, [step, role, studentType, universityId, departmentId, stageId, gradeId, trackId]);
+
+  function toggleSub(name: string): void {
+    setSubSelected((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
+  }
+
+  function addSubCustom(): void {
+    const name = subCustom.trim();
+    if (!name) return;
+    setSubSelected((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    setSubCustom("");
+    setShowSubCustom(false);
+  }
+
+  /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل) */
+  async function saveSubjectsAndContinue(): Promise<void> {
+    if (role !== "student" || saving) return;
+    const selected = Array.from(new Set(subSelected.filter((s) => s.trim())));
+    if (selected.length === 0) { setError(locale === "ar" ? "اختر مادة واحدة على الأقل (أو اكتب مادتك)." : "Pick at least one subject (or type yours)."); return; }
+    if (!openSubject || !selected.includes(openSubject)) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
+    setSaving(true); setError(null);
+    try {
+      if (!supabaseRef.current) supabaseRef.current = createClient();
+      const supabase = supabaseRef.current;
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) { setError(locale === "ar" ? "غير مصرح." : "Not authorized."); setSaving(false); return; }
+      const { error: upErr } = await supabase
+        .from("profiles")
+        .update({ subjects: selected, subject: openSubject, onboarded_at: new Date().toISOString() })
+        .eq("id", auth.user.id);
+      if (upErr) {
+        console.error("subjects upsert failed:", upErr.message);
+        setError(locale === "ar" ? "حفظ فشل." : "Save failed.");
+        setSaving(false); return;
+      }
+      void supabase.auth.updateUser({ data: { role: "student", onboarded_at: new Date().toISOString() } })
+        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      setSaving(false);
+      setStep("assess");
+    } catch {
+      setError(locale === "ar" ? "حصلت مشكلة." : "Something went wrong.");
+      setSaving(false);
+    }
+  }
+
   /* ---- Persist (server-side) ---- */
   async function persist(data: {
     persona: "student" | "grad" | "freelancer";
@@ -287,6 +388,9 @@ export default function OnboardingPage() {
     onboardedAtIso: string;
     /** تخطي: حفظ persona + onboarded_at بس — بدون تحقق من التصنيفات وبدون بيانات دراسية. */
     minimal?: boolean;
+    /** خطوة المواد بتكتب onboarded_at بعدين — الطالب في نص التدفّق من غيرها عشان
+        الريفريش في النص يرجّعه لخطوة المواد مش ينقله للداشبورد وهو ناقص. */
+    setOnboarded?: boolean;
   }): Promise<{ ok: boolean; error?: string }> {
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
@@ -357,8 +461,8 @@ export default function OnboardingPage() {
 
     const fields: Record<string, unknown> = {
       persona: data.persona,
-      onboarded_at: data.onboardedAtIso,
     };
+    if (data.setOnboarded !== false) fields.onboarded_at = data.onboardedAtIso;
     // School student: existing taxonomy
     if (data.persona === "student" && data.studentType !== 'university') {
       fields.education_stage_id = data.stageId ?? null;
@@ -449,12 +553,14 @@ export default function OnboardingPage() {
       customFaculty: studentTypeParam === 'university' ? customFaculty : null,
       customDepartment: studentTypeParam === 'university' ? customDepartment : null,
       onboardedAtIso: iso,
+      setOnboarded: false,
     });
     if (!ok) {
       setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
       setSaving(false); return;
     }
-    setStep("assess");
+    /* الخطوة التالية: الطالب → خطوة المواد (onboarded_at بيتكتب فيها). غير الطالب → الأسسمنت على طول. */
+    setStep(role === "student" ? "subjects" : "assess");
   }
 
   /**
@@ -494,13 +600,15 @@ export default function OnboardingPage() {
     if (step === "stage") { setStep("role"); setStageId(null); }
     else if (step === "grade") { setStep("stage"); setGradeId(null); }
     else if (step === "track") { setStep("grade"); setTrackId(null); }
-    else if (step === "assess") { setStep(role === "student" ? "stage" : "role"); }
+    else if (step === "subjects") { setStep("stage"); }
+    else if (step === "assess") { setStep(role === "student" ? "subjects" : "role"); }
   }
 
-  /* ---- Progress indicator: ٣ خطوات معنونة — تعليمات واضحة للطالب وهو بيسجل ---- */
+  /* ---- Progress indicator: ٤ خطوات معنونة للطالب — تعليمات واضحة وهو بيسجل ---- */
   const progressSteps: { key: string; labelAr: string; labelEn: string; covers: StepKey[] }[] = [
     { key: "who", labelAr: "إنت إيه؟", labelEn: "Who you are", covers: ["role"] },
     { key: "academic", labelAr: "بياناتك الدراسية", labelEn: "Academic info", covers: ["stage", "grade", "track"] },
+    { key: "subjects", labelAr: "موادك", labelEn: "Your subjects", covers: ["subjects"] },
     { key: "assess", labelAr: "تحديد مستواك", labelEn: "Assessment", covers: ["assess"] },
   ];
   const visibleProgress = progressSteps.filter((s) => {
@@ -549,7 +657,10 @@ export default function OnboardingPage() {
 
   const isStudent = role === "student";
   const baccStageCode = stages.find((s) => s.id === stageId)?.code;
-  const showTrack = isStudent && !!stageId && baccStageCode === "BACCALAUREATE" && (step as string) === "track";
+  /* خطوة التراك تظهر لكل مدرسي عنده مرحلة+صف: البكالوريا بشعبة، الباقي زر متابعة لخطوة المواد —
+     (كانت بتتعلّق لو استكمال رجع مدرسي غير بكالوريا لخطوة التراك). */
+  const showTrackStep = isStudent && !!stageId && !!gradeId && (step as string) === "track";
+  const showTrack = baccStageCode === "BACCALAUREATE";
 
   return (
     <div className="auth" dir={locale === "ar" ? "rtl" : "ltr"}>
@@ -888,12 +999,16 @@ export default function OnboardingPage() {
             </>
           )}
 
-          {/* STEP 4 — TRACK (Baccalaureate only) */}
-          {step === "track" && isStudent && showTrack && (
+          {/* STEP 4 — TRACK (Baccalaureate) — باقي المراحل تشوف زر متابعة فقط */}
+          {step === "track" && showTrackStep && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
-                {locale === "ar" ? "المسار (البكالوريا فقط)" : "Track (Baccalaureate only)"}
+                {showTrack
+                  ? (locale === "ar" ? "المسار (البكالوريا)" : "Track (Baccalaureate)")
+                  : (locale === "ar" ? "خلصنا بياناتك الدراسية ✅" : "Academic info done ✅")}
               </h2>
+              {showTrack && (
+                <>
               <p className="small muted" style={{ margin: 0 }}>
                 {locale === "ar" ? "من taxonomy — Medicine / Engineering / Business / Humanities." : "From taxonomy — Medicine / Engineering / Business / Humanities."}
               </p>
@@ -915,11 +1030,115 @@ export default function OnboardingPage() {
                       </button>
                     );
                   })}
-                  {tracks.length === 0 && (<p className="small muted">{locale === "ar" ? "لا توجد مسارات لهذا الصف." : "No tracks for this grade."}</p>)}
+                  {tracks.length === 0 && (<p className="small muted">{locale === "ar" ? "لا توجد مسارات لهذا الصف — كمّل على طول." : "No tracks for this grade — continue."}</p>)}
                 </div>
+              )}
+                </>
               )}
               <div className="row" style={{ gap: "10px" }}>
                 <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving}>
+                  {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
+              </div>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+              </button>
+            </>
+          )}
+
+          {/* STEP 5 — SUBJECTS (students) — المواد من قاعدة البيانات + إدخال حر */}
+          {step === "subjects" && isStudent && (
+            <>
+              <h2 className="h3" style={{ margin: 0 }}>
+                {locale === "ar" ? "موادك 📚" : "Your subjects 📚"}
+              </h2>
+              <p className="small muted" style={{ margin: 0 }}>
+                {locale === "ar"
+                  ? "اختار المواد اللي بتذاكرها، وبعدين حدد المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك."
+                  : "Pick the subjects you study, then choose the one to open now — your plan builds on it."}
+              </p>
+              {loadingSubs ? (
+                <p className="mono muted">{t.login_loading}</p>
+              ) : (
+                <>
+                  {subOptions.length > 0 && (
+                    <div>
+                      <b className="small">{locale === "ar" ? "مواد مرحلتك (من قاعدة البيانات)" : "Subjects for your stage (from DB)"}</b>
+                      <div className="row" style={{ gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
+                        {subOptions.map((name) => {
+                          const selected = subSelected.includes(name);
+                          return (
+                            <button key={name} type="button" className="chip" aria-pressed={selected}
+                              onClick={() => toggleSub(name)}
+                              style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${selected ? "var(--ink)" : "var(--rule-strong)"}`, background: selected ? "var(--ink)" : "var(--paper)", color: selected ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
+                              <span aria-hidden="true">{selected ? "✓ " : "+ "}</span>{name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button type="button" className="small muted" style={{ background: "none", border: 0, padding: 0, marginTop: "6px", font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setShowSubCustom((v) => !v)}>
+                        {locale === "ar" ? "مادة مش موجودة؟ اكتبها بنفسك ✍️" : "Subject not listed? Type it ✍️"}
+                      </button>
+                      {showSubCustom && (
+                        <div className="row" style={{ gap: "8px", marginTop: "8px" }}>
+                          <input
+                            className="field"
+                            value={subCustom}
+                            onChange={(e) => setSubCustom(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addSubCustom(); } }}
+                            placeholder={locale === "ar" ? "اكتب اسم المادة" : "Type a subject name"}
+                            maxLength={120}
+                          />
+                          <button type="button" className="btn btn-secondary" onClick={addSubCustom} disabled={!subCustom.trim()}>
+                            {locale === "ar" ? "ضيف" : "Add"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {subOptions.length === 0 && subSelected.length === 0 && (
+                    <div>
+                      <label className="field-label" htmlFor="onb-subject-input">{locale === "ar" ? "اكتب موادك (مادة في كل سطر)" : "Type your subjects (one per line)"}</label>
+                      <textarea
+                        id="onb-subject-input"
+                        className="field"
+                        rows={3}
+                        value={subCustom}
+                        onChange={(e) => setSubCustom(e.target.value)}
+                        placeholder={locale === "ar" ? "مثال:\nرياضيات\nفيزياء\nكيمياء" : "e.g.:\nMath\nPhysics\nChemistry"}
+                      />
+                      <button type="button" className="btn btn-secondary" style={{ marginTop: "8px" }} onClick={() => {
+                        const names = subCustom.split("\n").map((s) => s.trim()).filter(Boolean);
+                        if (names.length) { setSubSelected((prev) => Array.from(new Set([...prev, ...names]))); setSubCustom(""); }
+                      }} disabled={!subCustom.trim()}>
+                        {locale === "ar" ? "ضيف المواد" : "Add subjects"}
+                      </button>
+                    </div>
+                  )}
+
+                  {subSelected.length > 0 && (
+                    <div>
+                      <b className="small">{locale === "ar" ? "المادة اللي عايز تفتحها دلوقتي" : "The subject to open now"}</b>
+                      <div className="row" style={{ gap: "8px", flexWrap: "wrap", marginTop: "6px" }} role="radiogroup" aria-label={locale === "ar" ? "المادة المفتوحة" : "Open subject"}>
+                        {subSelected.map((name) => {
+                          const selected = openSubject === name;
+                          return (
+                            <button key={name} type="button" role="radio" aria-checked={selected}
+                              onClick={() => setOpenSubject(name)}
+                              style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${selected ? "var(--ink)" : "var(--rule-strong)"}`, background: selected ? "var(--ink)" : "var(--paper)", color: selected ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>
+                              {name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="row" style={{ gap: "10px" }}>
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || subSelected.length === 0}>
                   {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>

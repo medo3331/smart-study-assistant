@@ -190,6 +190,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   // نظام الأسيسمنت السريع — كل مواد المستخدم بتتحفظ في البروفايل مرة واحدة
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [savingProfile, setSavingProfile] = useState(false);
+  /* أعمدة التعليم بتتكتب فقط لو خطوة الهوية اتجمعت في الجلسة دي (مسار مستقل).
+     المدمج من الأونبوردنج ممنوع يلمسها — هي ملك الأونبوردنج، وأي كتابة من هنا
+     كانت بتمسح بيانات الجامعة (education_stage_id بيبقى NULL للجامعي). */
+  const identityDirtyRef = React.useRef(false);
   // EPIC 1 — Multi-profile integration (max 3/account; 1 Active profile)
   useProfileState(defaultProfileForUser(persona));
 
@@ -204,7 +208,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id").eq("id", user.id).maybeSingle();
+        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university").eq("id", user.id).maybeSingle();
         if (p) {
           if (p.persona && isPersona(p.persona)) setPersona(p.persona);
           if (p.student_level) setStudentLevel(p.student_level as StudentLevel);
@@ -218,8 +222,13 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           if (p.semester_id) { setSemesterId(p.semester_id); }
           if (Array.isArray(p.subjects) && p.subjects.length) { setSelectedSubjects(p.subjects as string[]); }
           /* الدمج مع الأونبوردينج: بيانات الهوية (persona/مرحلة/جامعة) متجمعان
-             هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول. */
-          if (p.onboarded_at && (p.education_stage_id || p.university_id || (p.persona && isPersona(p.persona)))) {
+             هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول.
+             مش محتاجين onboarded_at: الطالب في نص الأونبوردنج (بياناته اتحفظت
+             وعلى وشك يختار موادّه) له نفس المعاملة. */
+          const identityKnown =
+            !!p.persona && isPersona(p.persona) &&
+            (p.persona !== "student" || !!(p.education_stage_id || p.university_id || p.custom_university));
+          if (p.onboarded_at || identityKnown) {
             setStep(p.subject ? "quiz" : "subject");
           } else if (p.subject) { setSubject(p.subject); setStep("quiz"); } // sec 6: skip subject if already set
         }
@@ -299,7 +308,22 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   // Auto subjects — live from curricula→subjects (single source of truth, admin-editable via SQL).
   // Track-specific when a track is chosen; base curriculum otherwise. Never hardcoded.
   useEffect(() => {
-    if (persona !== "student" || !eduStageId) { setSubjectsAuto([]); return; }
+    if (persona !== "student") { setSubjectsAuto([]); return; }
+    /* الجامعي بنموذج الأونبوردنج: university_id + department_id — حتى لو
+       education_stage_id فاضي (ده كان بيخلي قايمة مواد الجامعي فاضية دايمًا).
+       الاستعلام بالجامعة والقسم بس: المواد المزروعة عامة لكل الفرق والترمات. */
+    if (universityId && departmentId) {
+      void (async () => {
+        try {
+          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
+          const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
+          setSubjectsAuto(names);
+          setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
+        } catch { setSubjectsAuto([]); }
+      })();
+      return;
+    }
+    if (!eduStageId) { setSubjectsAuto([]); return; }
     const code = stagesDB.find((s) => s.id === eduStageId)?.code;
     if (code === "UNIVERSITY") {
       if (!(universityId && facultyId && departmentId && academicLevelId && semesterId)) { setSubjectsAuto([]); return; }
@@ -309,7 +333,6 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
           setSubjectsAuto(names);
           setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
-          setSubject((prev) => prev || names[0] || "");
         } catch { setSubjectsAuto([]); }
       })();
       return;
@@ -491,23 +514,31 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
 
     // 👤 الشخصية والمجال صفات المستخدم مش صفات الدرس، فمكانهم profiles.
     // upsert مش insert: اليوزر الموجود بالفعل لازم ياخد الاختيار الجديد كمان.
-    const isUni = persona === "student" && stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY";
+    /* الكشف الجامعي بنموذج الأونبوردنج: university_id وأخواتها موجودة.
+       نموذج stage=UNIVERSITY القديم معروف كمان للتوافق مع الحسابات القديمة. */
+    const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
+    const isUni = persona === "student" && (!!universityId || stageCode === "UNIVERSITY");
+    const identityFields: Record<string, unknown> = identityDirtyRef.current
+      ? {
+          education_stage_id: persona === "student" ? (eduStageId ?? null) : null,
+          education_grade_id: persona === "student" && !isUni ? (eduGradeId ?? null) : null,
+          education_track_id: persona === "student" && !isUni ? (eduTrackId ?? null) : null,
+          university_id: isUni ? universityId : null,
+          faculty_id: isUni ? facultyId : null,
+          department_id: isUni ? departmentId : null,
+          academic_level_id: isUni ? academicLevelId : null,
+          semester_id: isUni ? semesterId : null,
+          faculty_name: isUni ? (facultiesDB.find((f) => f.id === facultyId)?.name ?? null) : null,
+          edu_year: isUni ? (levelsDB.find((l) => l.id === academicLevelId)?.order_index ?? null) : null,
+        }
+      : {};
     const personaFields: Record<string, unknown> = {
       persona,
       student_level: persona === "student" ? studentLevel : null,
       field,
       subject,
       subjects: collectSubjects(),
-      education_stage_id: persona === "student" ? (eduStageId ?? null) : null,
-      education_grade_id: persona === "student" && !isUni ? (eduGradeId ?? null) : null,
-      education_track_id: persona === "student" && !isUni ? (eduTrackId ?? null) : null,
-      university_id: isUni ? universityId : null,
-      faculty_id: isUni ? facultyId : null,
-      department_id: isUni ? departmentId : null,
-      academic_level_id: isUni ? academicLevelId : null,
-      semester_id: isUni ? semesterId : null,
-      faculty_name: isUni ? (facultiesDB.find((f) => f.id === facultyId)?.name ?? null) : null,
-      edu_year: isUni ? (levelsDB.find((l) => l.id === academicLevelId)?.order_index ?? null) : null,
+      ...identityFields,
     };
 
     if (existingProfile) {
@@ -985,6 +1016,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                 disabled={isNextDisabled}
                 onClick={() => {
                   if (isNextDisabled) return;
+                  /* الهوية اتجمعت هنا في الجلسة — مسموح لكتابة أعمدة التعليم عند الحفظ */
+                  identityDirtyRef.current = true;
                   setStep("subject");
                 }}
                 className="btn btn-marker btn-block text-sm disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1058,7 +1091,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               )}
 
               <div>
-                <p className="field-label">{persona === "student" && subjectsAuto.length > 0 ? (locale === "ar" ? "موادك المقترحة (من منهجك)" : "Your subjects (from curriculum)") : "اقتراحات مناسبة ليك"}</p>
+                <p className="field-label">{persona === "student" && subjectsAuto.length > 0 ? (locale === "ar" ? "المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك" : "The subject you want to open now — your plan builds on it") : "اقتراحات مناسبة ليك"}</p>
                 <div className="chip-row" role="list">
                   {suggestedTracks.map((track) => (
                     <button
