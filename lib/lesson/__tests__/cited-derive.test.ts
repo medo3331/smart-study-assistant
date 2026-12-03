@@ -33,6 +33,52 @@ describe("citedToText", () => {
     // @ts-expect-error شكل تالف عمدًا
     expect(citedToText(null)).toBe("");
   });
+
+  it("المرجع النصي: قسم كله من نفس الشريحة ⇒ المرجع مرة في العنوان", () => {
+    const cited: LessonCitedExplanation = {
+      sections: [
+        {
+          heading: "القلوب الثلاثة",
+          claims: [
+            { text: "للأخطبوط ثلاثة قلوب.", seg: 1, start: null, quote: "قلوب", unitLabel: "شريحة 1" },
+            { text: "اثنان خيطيان للخياشيم.", seg: 1, start: null, quote: "خياشيم", unitLabel: "شريحة 1" },
+          ],
+        },
+      ],
+    };
+    const text = citedToText(cited);
+    expect(text).toContain("## القلوب الثلاثة (شريحة 1)");
+    expect(text).toContain("- للأخطبوط ثلاثة قلوب.");
+    // بدون تكرار الوسم على كل جملة
+    expect((text.match(/شريحة 1/g) ?? []).length).toBe(1);
+  });
+
+  it("المرجع النصي: مراجع مختلفة ⇒ لاحقة على كل جملة", () => {
+    const cited: LessonCitedExplanation = {
+      sections: [
+        {
+          heading: "مقارنة",
+          claims: [
+            { text: "نقطة من الصفحة الأولى.", seg: 1, start: null, quote: "أ", unitLabel: "صفحة 1" },
+            { text: "نقطة من الصفحة التانية.", seg: 2, start: null, quote: "ب", unitLabel: "صفحة 2" },
+            { text: "نقطة بدون مرجع.", seg: null, start: null, quote: "" },
+          ],
+        },
+      ],
+    };
+    const text = citedToText(cited);
+    expect(text).toContain("## مقارنة\n");
+    expect(text).toContain("- نقطة من الصفحة الأولى. (صفحة 1)");
+    expect(text).toContain("- نقطة من الصفحة التانية. (صفحة 2)");
+    expect(text).toContain("- نقطة بدون مرجع.");
+  });
+
+  it("بدون unitLabel ⇒ النص زي ما كان بالظبط (توافق خلفي)", () => {
+    const cited: LessonCitedExplanation = {
+      sections: [{ heading: "التعريف", claims: [{ text: "جملة.", seg: 0, start: 0, quote: "" }] }],
+    };
+    expect(citedToText(cited)).toBe("## التعريف\n- جملة.");
+  });
 });
 
 /* ═════════════════ deriveSummaryFromCited ═════════════════ */
