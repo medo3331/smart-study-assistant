@@ -1642,10 +1642,11 @@ export default function LearnTab({
         />
       </div>
 
-      {/* 🎬 فيديو الدرس — مش خطوة مستقلة: قسم مطوي جوه خطوة «افهم» (قرار المستخدم) */}
+      {/* 🔗 مصادر إضافية (المرحلة 4) — مش أداة منفصلة: قسم مطوي جوه خطوة «افهم» —
+          فيديوهات مرشّحة ببوابة الصلة + توصيات Magic مرتبطة بالجزء اللي إحنا فيه. */}
       <details className="sheet-card p-5 sm:p-6" open={videoSectionOpen}>
         <summary className="text-[12.5px] font-bold text-ink cursor-pointer select-none">
-          🎬 فيديو الدرس — دوّر على شرح بالفيديو
+          🔗 مصادر إضافية — فيديوهات مرشّحة وتوصيات Magic
         </summary>
         <div className="mt-4">
           <VideoCenterTab subject={subject} topic={topic} learningStyle={learningStyle} open={videoSectionOpen} />

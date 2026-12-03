@@ -747,7 +747,10 @@ export function LessonStudioProvider({
       snapshotExcerpt
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
-      videoOpen && videoActive ? `الفيديو المفتوح: ${videoActive.title}${lastTimestamp ? ` عند التوقيت ${lastTimestamp} ثانية` : ""}` : null,
+      // 🎬 توصيات Magic (المرحلة 4): لما فيديو مفتوح، المساعد يرشّحه للجزء المناسب صراحةً.
+      videoOpen && videoActive
+        ? `🎬 فيديو مفتوح: «${videoActive.title}»${lastTimestamp ? ` — الطالب واقف عند التوقيت ${lastTimestamp} ثانية` : ""}. لو الشرح الحالي أو سؤال الطالب يغطيه الفيديو ده، اقترح عليه صراحةً «شوف الفيديو ده للجزء ${currentSectionId ? currentSectionId.replace(/^sec-\d+-/, "") : "اللي إحنا فيه"}» بالتوقيت المناسب — من غير ما تعيد شرح اللي فيه.`
+        : null,
       tutorSelection ? `الطالب حدّد النص ده من الشرح وبيسأل عنه:\n«${tutorSelection}»` : null,
     ].filter(Boolean);
     return {
