@@ -19,7 +19,7 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial } =
+  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode } =
     useLessonStudio();
   const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
@@ -107,6 +107,18 @@ export function TutorChatHost() {
               {SOURCE_MODE_LABELS[mode]}
             </button>
           ))}
+          {/* 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع. */}
+          <button
+            type="button"
+            onClick={() => setTutorQuizMode(!tutorQuizMode)}
+            aria-pressed={tutorQuizMode}
+            title="Magic يسألك أسئلة متدرجة ويتابع إجاباتك — زي المدرّس في المراجعة"
+            className={`px-2 py-1 rounded-full transition-colors ms-auto ${
+              tutorQuizMode ? "bg-white/15 text-white" : "text-white/55 hover:bg-white/8"
+            }`}
+          >
+            🎤 اسألني أسئلة
+          </button>
         </div>
         <UnifiedChat
           compact={inDock && !dockFull}

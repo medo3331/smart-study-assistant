@@ -24,6 +24,7 @@ import {
   sourceModeStorageKey,
   type SourceMode,
 } from "@/lib/lesson/source-mode";
+import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -156,6 +157,9 @@ type LessonStudioContextValue = {
   /** الوضع الحالي للدرس — محفوظ في localStorage (بدون migration). */
   sourceMode: SourceMode;
   setSourceMode: (mode: SourceMode) => void;
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع ──
+  tutorQuizMode: boolean;
+  setTutorQuizMode: (on: boolean) => void;
   // ── التقدم والـ Resume ──
   progress: ResumeState;
   saveResume: () => void;
@@ -612,6 +616,29 @@ export function LessonStudioProvider({
     [dayId]
   );
 
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): وضع المدرّس — localStorage للدرس ──
+  const [tutorQuizMode, setTutorQuizModeState] = useState(false);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`lesson-quiz-me:${dayId}`);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع localStorage (نفس نمط resume)
+      if (raw === "1") setTutorQuizModeState(true);
+    } catch {
+      /* تجاهل */
+    }
+  }, [dayId]);
+  const setTutorQuizMode = useCallback(
+    (on: boolean) => {
+      setTutorQuizModeState(on);
+      try {
+        localStorage.setItem(`lesson-quiz-me:${dayId}`, on ? "1" : "0");
+      } catch {
+        /* الحفظ محلي best-effort */
+      }
+    },
+    [dayId]
+  );
+
   // ── Smart Resume — localStorage `lesson-resume:<dayId>` (عمود resume = P2) ──
   const [progress, setProgress] = useState<ResumeState>({ lastTab: null, lastSectionId: null, lastVideoId: null, updatedAt: null });
   const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -715,6 +742,8 @@ export function LessonStudioProvider({
       tutorLanguageLine(resolvedExplanationLanguage),
       // 📄🌐🔗 وضع مصدر الإجابة — تعليمات صريحة: الأولوية للمصدر + تنبيه المعلومات الخارجية.
       sourceModeLine(sourceMode),
+      // 🎤 وضع «اسألني أسئلة» — Magic يبقى مدرّس يسأل ويتابع إجابات الطالب.
+      tutorQuizMode ? QUIZ_ME_TUTOR_LINE : null,
       snapshotExcerpt
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
@@ -731,7 +760,7 @@ export function LessonStudioProvider({
       extraContext: lines.join("\n"),
       language: resolvedExplanationLanguage,
     };
-  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage, sourceMode]);
+  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage, sourceMode, tutorQuizMode]);
 
   const value = useMemo<LessonStudioContextValue>(
     () => ({
@@ -780,6 +809,8 @@ export function LessonStudioProvider({
       setExplanationLangChoice,
       sourceMode,
       setSourceMode,
+      tutorQuizMode,
+      setTutorQuizMode,
       progress,
       saveResume,
       tutorSelection,
@@ -827,7 +858,7 @@ export function LessonStudioProvider({
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
-      sourceMode, setSourceMode,
+      sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
       dockId, dockFull, openDock, toggleDock, closeDock, videoSectionOpen,

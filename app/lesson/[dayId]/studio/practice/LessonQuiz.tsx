@@ -33,6 +33,8 @@ export default function LessonQuiz({
   practiceOnly = false,
   /** 🏁 رحلة الدرس — يتنادى مرة لما السيرفر يأكد النجاح (بعد التصحيح السيرفري) — لتسجيل الإكمال. */
   onPassed,
+  /** 🎯 كويز مركّز على نقاط الضعف (المرحلة 3) — تتحط في الوصف المبعوت للمولّد. */
+  focusWeakPoints,
 }: {
   dayId: string;
   topic: string;
@@ -56,6 +58,8 @@ export default function LessonQuiz({
   practiceOnly?: boolean;
   /** 🏁 رحلة الدرس — إشعار نجاح سيرفري (attemptId/score من رد التصحيح). */
   onPassed?: (info: { attemptId: string | null; score: number; total: number }) => void;
+  /** 🎯 كويز مركّز على نقاط الضعف — تدمج في الوصف المبعوت (عقد الـ API زي ما هو). */
+  focusWeakPoints?: string[];
 }) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
@@ -105,7 +109,11 @@ export default function LessonQuiz({
           dayId,
           topic,
           subject,
-          description,
+          // 🎯 كويز نقاط الضعف: توجيه صريح للمولّد — الأسئلة حوالين النقاط دي الأول.
+          description:
+            focusWeakPoints && focusWeakPoints.length > 0
+              ? `${description}\n\nركّز الاختبار على نقاط ضعف الطالب دي (اللي غلط فيها قبل كده):\n${focusWeakPoints.map((p, i) => `${i + 1}. ${p}`).join("\n")}`
+              : description,
           count: questionCount,
         }),
       });
