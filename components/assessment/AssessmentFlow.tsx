@@ -990,7 +990,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                           className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
                         />
                       </div>
-                      {departmentId && (
+                      {(departmentId || customDepartment.trim()) && (
                       <div>
                         <p className="field-label">{locale === "ar" ? "المستوى الدراسي" : "Academic level"}</p>
                         <div className="chip-row" role="list">

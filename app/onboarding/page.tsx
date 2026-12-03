@@ -920,7 +920,7 @@ export default function OnboardingPage() {
                   />
                 </div>
                 {/* Level */}
-                {departmentId && (
+                {(departmentId || customDepartment.trim()) && (
                   <div>
                     <b className="small">{locale === "ar" ? "المستوى" : "Academic Level"}</b>
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
