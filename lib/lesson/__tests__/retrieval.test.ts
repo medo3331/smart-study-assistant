@@ -96,7 +96,7 @@ describe("retrievalContextLine", () => {
     const line = retrievalContextLine("مفهوم الاستقرار", UNITS, { topK: 2 });
     expect(line).toBeTruthy();
     expect(line).toContain("[U2 — صفحة 2]");
-    expect(line).toContain("استشهد برقم الوحدة");
+    expect(line).toContain("استشهد بصيغة ثابتة «【شريحة N】»");
   });
 
   it("مفيش صلة ⇒ null بصدق (مفيش حشو في سياق المساعد)", () => {
