@@ -54,7 +54,10 @@ describe("المساعد — طلب امتحان بينفّذ فورًا (من �
     const route = read("app/api/chat/route.ts");
     expect(route).toContain("detectExamRequestFromHistory(safeMessages)");
     expect(route).toContain("buildExamHref(examRequest");
-    expect(route).toContain("EXAM_REQUEST_PROMPT_RULES");
+    // ⚠️ Phase 2.4: القواعد بتبقى جوّه buildMagiclySystemPrompt (lib/magicly-ai.ts)
+    //    والـroute بيبعتها كخيار examRequestRules عند إشارة امتحان فقط.
+    expect(route).toContain("examRequestRules");
+    expect(read("lib/magicly-ai.ts")).toContain("EXAM_REQUEST_PROMPT_RULES");
   });
 
   it("/api/unified-ai: التاريخ من الداتابيز + حفظ الدور (عشان مايضيعش السياق)", () => {
@@ -68,7 +71,10 @@ describe("المساعد — طلب امتحان بينفّذ فورًا (من �
     // ⚠️ بعد refactor: طلب الامتحان في unified-ai بينفّذ فورًا عبر كتلة
     //    magic-action (EXAM_ACTION_DIRECTIVE) بدل روابط «افتح مولّد الامتحان».
     expect(route).toContain("EXAM_ACTION_DIRECTIVE");
-    expect(route).toContain("EXAM_REQUEST_PROMPT_RULES");
+    // ⚠️ Phase 2.3: قواعد طلب الامتحان بتبقى جوّه buildMagiclySystemPrompt
+    //    (lib/magicly-ai.ts) والـroute بيبعتها عند إشارة امتحان فقط.
+    expect(route).toContain("examRequestRules");
+    expect(read("lib/magicly-ai.ts")).toContain("EXAM_REQUEST_PROMPT_RULES");
   });
 
   it("الطلب الناقص كمان بياخد الزر فورًا (الشات مش form)", () => {

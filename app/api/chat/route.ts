@@ -5,13 +5,15 @@ import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
-import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
 import { sanitizeActiveSourceHint } from "@/lib/ai/understanding";
-import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
+import { buildStudentContextBlock } from "@/lib/ai/prompt-builder";
+import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
+import { containsExamSignal } from "@/lib/exam-request";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
 import { resolveActor } from "@/lib/policy";
@@ -23,7 +25,6 @@ import {
   buildExamAnswer,
   buildExamHref,
   detectExamRequestFromHistory,
-  EXAM_REQUEST_PROMPT_RULES,
 } from "@/lib/exam-request";
 import {
   formatStudentSnippets,
@@ -226,30 +227,34 @@ export async function POST(req: Request) {
       }
     }
 
-    const system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions);
-
-    // دمج شخصية الطالب (Persona Builder) مع البرومبت الأساسي
-    let personaPrompt = "";
+    // 🏗️ Phase 2.4 — تجميع واحد عبر Prompt Architecture (نفس مسار unified-ai):
+    //    بيانات ملف الطالب ككتلة Zone 2، وقواعد الامتحان عند إشارة امتحان فقط.
+    let profileBlock: PromptDataBlock | null = null;
     try {
-      personaPrompt = await buildSystemPrompt(user.id);
+      profileBlock = await buildStudentContextBlock(user.id);
     } catch (e) {
-      console.warn("Persona prompt build failed, falling back to base system prompt:", e);
+      console.warn("[chat] student profile data failed, falling back to base system prompt:", e);
     }
-    const combinedSystem = personaPrompt ? `${personaPrompt}\n\n--- السياق التعليمي الإضافي ---\n${system}` : system;
-    // 📝 قواعد طلب الامتحان — بتكمّل الكاشف: الطلب الناقص (ناقصه العدد مثلاً)
-    //    بيعدّي للموديل، والقواعد بتقولله اسأل سؤالًا واحدًا محددًا مش سلسلة.
-    const systemWithExamRules = `${combinedSystem}\n\n--- قواعد طلب الامتحان ---\n${EXAM_REQUEST_PROMPT_RULES}`;
-    // systemInstruction (اختياري) — يُلحق هنا قبل محتوى المصدر عشان المصدر
-    // يفضل آخر حاجة يقرأها الموديل (قرار محفوظ في السطر اللي بعده).
-    const systemWithInstruction = systemInstruction
-      ? `${systemWithExamRules}\n\n--- مهمة خاصة ---\n${systemInstruction}`
-      : systemWithExamRules;
+    const system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions, {
+      dataBlocks: profileBlock ? [profileBlock] : [],
+      examRequestRules: containsExamSignal(latestMessage),
+      // 🧭 Phase 1 → استراتيجية التدريس: الوضع الصريح يغلب؛ لما يكون مستنتجًا
+      //    ونية الفهم بحث في الملفات ⇒ تحليل مصدر بدل شرح عام.
+      modeIsExplicit: typeof mode === "string" && (MAGICLY_MODES as readonly string[]).includes(mode),
+      chatIntent:
+        intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
+          ? intentResult.intent
+          : null,
+      // systemInstruction (اختياري — مهمة خاصة من مستدعين داخليين موثوقين)
+      // يدخل Zone 1 بدل اللصق بعد البيانات، والمصدر يظل آخر ما يقرأه الموديل.
+      extraInstructions: systemInstruction ? [`--- مهمة خاصة ---\n${systemInstruction}`] : [],
+    });
     // ⚠️ **محتوى المصدر** — بيتحقن **بعد** البرومبت الأساسي عشان يبقى
     //    آخر حاجة يقرأها الموديل (أقرب للرد) ⇒ بيلغي «المعلومة دي مش
     //    موجودة عندي» حتى لو موجودة في المصدر.
     const systemWithSource = sourceContext
-      ? `${systemWithInstruction}\n\n---\n\nمحتوى المصدر المطلوب (من حساب الطالب — استخدمه في إجابتك):\n${sourceContext}`
-      : systemWithInstruction;
+      ? `${system}\n\n---\n\nمحتوى المصدر المطلوب (من حساب الطالب — استخدمه في إجابتك):\n${sourceContext}`
+      : system;
     // 📚 مقتطفات الاسترجاع الدائم — بس لما مفيش مصدر كامل مُحقون بالفعل
     //    عشان ما نزعّجش الموديل بمصدرين متنافسين على نفس الرمز.
     const systemWithSnippets =
