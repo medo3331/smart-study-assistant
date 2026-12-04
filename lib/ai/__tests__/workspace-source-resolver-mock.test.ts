@@ -163,4 +163,54 @@ describe("resolveWorkspaceSource — security", () => {
     });
     expect(res.status).toBe("not_found");
   });
+
+  // Phase 1 (Understanding): «كمّل» لوحدها = متابعة على المصدر النشط.
+  it("bare continuation 'كمّل' resolves to the previous source", async () => {
+    const supabase = makeSupabase({
+      lectures: [
+        { id: "l1", user_id: USER, title: "L1", status: "completed", transcript_text: "t1", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({
+      supabase,
+      userId: USER,
+      message: "كمّل",
+      previousSourceId: "l1",
+      previousSourceFamily: "lecture",
+    });
+    expect(res.status).toBe("resolved");
+    if (res.status === "resolved") {
+      expect(res.source.id).toBe("l1");
+      expect(res.source.family).toBe("lecture");
+    }
+  });
+
+  // «كمّل» بدون previousSourceId ⇒ مش ممكن يحل مصدر من لا شيء.
+  it("bare continuation without previous source does not invent one", async () => {
+    const supabase = makeSupabase({
+      lectures: [
+        { id: "l1", user_id: USER, title: "L1", status: "completed", transcript_text: "t1", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "كمّل" });
+    expect(res.status).not.toBe("resolved");
+  });
+
+  // ملكية المصدر السابق بتتحقق — إشارة العميل غير موثوقة.
+  it("bare continuation to a previous source owned by another user is rejected", async () => {
+    const supabase = makeSupabase({
+      lectures: [
+        { id: "l1", user_id: OTHER, title: "L1", status: "completed", transcript_text: "t1", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({
+      supabase,
+      userId: USER,
+      message: "كمّل",
+      previousSourceId: "l1",
+      previousSourceFamily: "lecture",
+    });
+    // «none» (لا مصادر مملوكة للطالب) = رفض — المصدر مايتحلّش أبدًا.
+    expect(["not_found", "none"]).toContain(res.status);
+  });
 });

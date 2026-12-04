@@ -27,6 +27,7 @@ import { recordAiUsage, type UsageStatus } from "@/lib/ai/usage-accounting";
 import { scheduleUsageRecording } from "@/lib/ai/usage-scheduler";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { MODEL_REGISTRY } from "@/lib/ai/models";
+import { resolveLanguage, detectHistoryLanguage } from "@/lib/ai/understanding";
 
 // Groq adapter — verified working (key from env, HTTP 200)
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -137,7 +138,7 @@ function modelFallbackChain(primary: string): Array<{ provider: "groq" | "nvidia
   return chain.slice(0, 2);
 }
 
-async function callGroqWithModel(
+export async function callGroqWithModel(
   prompt: string,
   model: string,
   _language: string = "ar",
@@ -148,7 +149,7 @@ async function callGroqWithModel(
   onDelta?: (delta: string) => void,
   /** عدّاد محاولات مشترك على مستوى unifiedAI كلها — شوف recordAttempt. */
   attemptSeq?: { n: number }
-): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string; rateLimited?: boolean; payloadTooLarge?: boolean; requestedTokens?: number; limitTokens?: number }> {
+): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string; rateLimited?: boolean; payloadTooLarge?: boolean; requestedTokens?: number; limitTokens?: number }> {
   const key = process.env.GROQ_API_KEY || "";
   if (!key) return { ok: false, error: "AI provider temporarily unavailable." };
 
@@ -175,7 +176,7 @@ async function callGroqWithModel(
   const startedAt = Date.now();
 
   type GroqAttempt =
-    | { ok: true; content: string; model: string; finishReason?: string }
+    | { ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number }
     | {
         ok: false;
         error: string;
@@ -399,6 +400,9 @@ async function callGroqWithModel(
           content,
           model: groqModel,
           finishReason: String(data?.choices?.[0]?.finish_reason ?? ""),
+          // للقياس الفعلي — نداءات Understanding بتمر من هنا من غير usage events.
+          promptTokens: data?.usage?.prompt_tokens,
+          completionTokens: data?.usage?.completion_tokens,
         };
       } catch (e: unknown) {
         console.error("Groq exception:", e instanceof Error ? e.message : String(e));
@@ -703,7 +707,15 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     console.log("[UnifiedAI Router] selectedAgent=", decision.agentId, "reason=", decision.reason, "ocr=", decision.requiresOcr, "conf=", decision.confidence);
 
     // 3. Build combined prompt (user + OCR note if any) + lesson context injection (مخفي)
-    const lang = input.language || (String(input.context?.language || "").toLowerCase().startsWith("ar") ? "ar" : "en");
+    // 🧭 Phase 1 — لغة الرد بأولوية (قرار المستخدم #3): التفضيل الصريح > لغة الرسالة
+    //    > لغة المحادثة للمتابعات القصيرة جدًا > الافتراضي. «mixed» تتمنفذ كـ ar
+    //    (توجيه ar أصلاً بيقول: اتبع لغة سؤال الطالب — فالمزيج بيتصرف صح).
+    const langResolved = resolveLanguage({
+      explicit: input.language || input.context?.language,
+      message: input.prompt,
+      historyLanguage: detectHistoryLanguage(input.history),
+    });
+    const lang = langResolved.lang === "en" ? "en" : "ar";
     // حقن سياق الدرس الحقيقي إذا متوفر — hidden system prompt (المستخدم لا يراه)
     let lessonPrefix = "";
     const lesson = (input.context as Record<string, unknown> | undefined)?.lesson as

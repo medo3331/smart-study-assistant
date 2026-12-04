@@ -123,7 +123,14 @@ export function parseSourceRequest(message: string): ParsedSourceRequest {
 
   const family = detectSourceFamily(raw);
 
-  const relativePrevious = /(?<![a-z])(previous|السابقة|السابق|الماضية|المحاضرة السابقة)(?![a-z])/.test(t);
+  // «كمّل»/«نفس الموضوع» — متابعة صريحة على المصدر السابق (Phase 1: Understanding).
+  // ⚠️ مُرسّاة (^…$) — «كمّل شرح المحاضرة السابقة» بيمر عبر مسار الـ relativePrevious العادي.
+  // ⚠️ ما تنسَ إن سؤال المتابعة بيُتحقق من ملكيته بعدين (previousSourceId بيتدوّر
+  //    بس جوّه قوائم المصادر المملوكة للطالب، وbuildWorkspaceSourceContext بيعيد التحقق).
+  const BARE_CONTINUATION_RE =
+    /^(كمّ?ل|أكم?ل|اكم?ل|كمّ?لني|أكم?لني|كمّ?ل من عند|أكم?ل من عند|اكم?ل من عند|من عند آخر نقطة|من آخر نقطة|كمّ?ل على نفس|نفس الموضوع|نفس المحاضرة|نفس الملف|أكتر|اكتر|مزيد|continue|go on)[\s!؟?.]*$/i;
+  const relativePrevious =
+    /(?<![a-z])(previous|السابقة|السابق|الماضية|المحاضرة السابقة)(?![a-z])/.test(t) || BARE_CONTINUATION_RE.test(t);
 
   let temporal: ParsedSourceRequest["temporal"] = null;
   if (/(?<![a-z])(today|اليوم)(?![a-z])/.test(t)) temporal = "today";

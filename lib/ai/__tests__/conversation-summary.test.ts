@@ -32,6 +32,8 @@ const h = vi.hoisted(() => {
     eq(col: string, val: unknown): FakeBuilder;
     is(col: string, val: unknown): FakeBuilder;
     order(...args: unknown[]): FakeBuilder;
+    /** Phase 0.3 — استعلام الملخص بيستخدم .limit(200). */
+    limit(count: number): FakeBuilder;
     update(payload: Record<string, unknown>): FakeBuilder;
     insert(rows: unknown): FakeBuilder;
     maybeSingle(): Promise<FakeResult>;
@@ -100,6 +102,9 @@ const h = vi.hoisted(() => {
         return q;
       },
       order() {
+        return q;
+      },
+      limit() {
         return q;
       },
       update(payload) {

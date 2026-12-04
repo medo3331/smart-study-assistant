@@ -10,6 +10,7 @@ import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
+import { sanitizeActiveSourceHint } from "@/lib/ai/understanding";
 import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
@@ -158,8 +159,13 @@ export async function POST(req: Request) {
         ...(savedId ? { conversationId: savedId } : {}),
       });
     }
-    const intentResult = classifyChatIntent(latestMessage, {});
-    console.log("[CHAT DEBUG]", { intent: intentResult.intent, latestMessage: latestMessage.slice(0, 80) });
+    // 🧭 Phase 1 (1.3) — نفس إشارات السياق بتاعة unified-ai: المصدر النشط hint غير موثوق
+    //    بيتنضّف قبل الاستخدام، والملكية بتتحقق server-side جوّه buildWorkspaceSourceContext.
+    const chatSourceHint = sanitizeActiveSourceHint((context as Record<string, unknown>) ?? {});
+    const intentResult = classifyChatIntent(latestMessage, {
+      activeSourceId: chatSourceHint.activeSourceId,
+      activeSourceFamily: chatSourceHint.activeSourceFamily,
+    });
     const selectedMode = parseMode(mode, latestMessage, intentResult.intent);
     // ⚠️ **البحث في الملفات** شغّال في نوايتين:
     //    `WORKSPACE_SEARCH` (طلب محتوى من مصدر) و`RECORDED_LECTURES_SEARCH`
@@ -174,9 +180,8 @@ export async function POST(req: Request) {
     try {
       workspaceDigest = await getWorkspaceDigest(supabase, user.id);
     } catch (e) {
-      console.error("[CHAT DEBUG] digest failed:", e);
+      console.error("[chat] digest failed:", e);
     }
-    console.log("[CHAT DEBUG]", { hasDigest: !!workspaceDigest, digestLen: workspaceDigest?.length ?? 0 });
 
     // 📚 **استرجاع دائم من ملفات الطالب** — مش مربوط بنية «بحث في الملفات»:
     //    سؤال محتوى عادي («اشرحلي اللي اتقال عن white lesion») كان بيجاوب
@@ -188,14 +193,14 @@ export async function POST(req: Request) {
         await retrieveStudentSnippets(supabase, user.id, latestMessage)
       );
     } catch (e) {
-      console.error("[CHAT DEBUG] student retrieval failed:", e);
+      console.error("[chat] student retrieval failed:", e);
     }
     // 🧠 ذاكرة أسئلة الطالب عبر المحادثات — «بيسأل عن إيه قبل كده».
     let recentQuestions: string[] = [];
     try {
       recentQuestions = await getRecentQuestions(supabase, user.id);
     } catch (e) {
-      console.error("[CHAT DEBUG] recent questions failed:", e);
+      console.error("[chat] recent questions failed:", e);
     }
 
     // ⚠️⚠️ **محتوى المصدر المملوك** (2026-11-12) — ده الجزء الناقص:
@@ -214,18 +219,10 @@ export async function POST(req: Request) {
         });
         if (built.ok && built.context) {
           sourceContext = built.context;
-          console.log("[CHAT DEBUG]", {
-            source: built.source.family,
-            sourceLen: sourceContext.length,
-          });
         } else {
-          console.log("[CHAT DEBUG]", {
-            source: "none",
-            reason: built.ok ? "empty context" : built.resolution?.status ?? built.message,
-          });
         }
       } catch (e) {
-        console.error("[CHAT DEBUG] source context failed:", e);
+        console.error("[chat] source context failed:", e);
       }
     }
 

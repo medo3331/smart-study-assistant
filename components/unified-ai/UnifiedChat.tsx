@@ -144,6 +144,9 @@ export function UnifiedChat({
   const [renameValue, setRenameValue] = useState("");
   const [studyMode, setStudyMode] = useState<"explain" | "quiz" | "summarize" | "review">("explain");
   const [conversationId, setConversationId] = useState<string | null>(null);
+  // 🧭 Phase 1 — المصدر النشط: إشارة client-side فقط (sourceId من ردود السيرفر
+  //    الموثوقة) بتتبعت مع كل رسالة كـ hint — التصريح والملكية بيتحققوا server-side.
+  const [activeSource, setActiveSource] = useState<{ id: string; family: "lecture" | "material" } | null>(null);
   // رصيد الكريدت بعد آخر طلب — السيرفر هو مصدره الوحيد (metadata.balance)
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   // 📊 شرائح الشات — لوحة واحدة مفتوحة في المرة (index = رقم رسالة المساعد).
@@ -240,6 +243,7 @@ export function UnifiedChat({
   const newChat = useCallback(() => {
     setMessages([{ role: "assistant", content: buildChatWelcomeGreeting(null, new Date().getHours()) }]);
     setConversationId(null);
+    setActiveSource(null);
     setInput("");
     removeAttachment();
   }, [removeAttachment]);
@@ -461,6 +465,11 @@ export function UnifiedChat({
           description: lesson.description || "",
         };
       }
+      // 🧭 المصدر النشط كإشارة — السيرفر بيعيد التحقق من الملكية في كل طلب.
+      if (activeSource?.id && activeSource.family) {
+        ctx.activeSourceId = activeSource.id;
+        ctx.activeSourceFamily = activeSource.family;
+      }
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
 
@@ -478,11 +487,17 @@ export function UnifiedChat({
         artifacts?: AgentArtifact[];
         actions?: { label: string; href: string; external?: boolean }[];
         sourceTitle?: string;
+        sourceId?: string;
+        sourceFamily?: "lecture" | "material";
         metadata?: { balance?: number; persona?: string };
       };
 
       // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
       const applySuccess = async (data: SuccessPayload) => {
+        // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
+        if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
+          setActiveSource({ id: data.sourceId, family: data.sourceFamily });
+        }
         if (typeof data?.conversationId === "string" && data.conversationId) {
           setConversationId(data.conversationId);
           loadConversations();
