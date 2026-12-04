@@ -31,6 +31,13 @@ export interface UnifiedAIInput {
   // Built server-side only — client must never send it.
   system?: string;
   /**
+   * 🎯 Phase 3.3 — درجة الحرارة حسب استراتيجية التدريس (server-side فقط):
+   * الـ route بيحسبها من selectStrategy عبر temperatureForStrategy
+   * (0.25 للحساب/الكود، 0.7 افتراضي). العميل لا يرسلها — الـ route هو
+   * اللي يبني input، فمافيش أي مسار من الـ body لهذا الحقل.
+   */
+  temperature?: number;
+  /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
    * ⚠️ **ليه:** UnifiedChat بيبعت آخر رسالة بس، و`unifiedAI` كان بيبنى

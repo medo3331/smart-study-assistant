@@ -6,6 +6,7 @@ import type { ChatIntent } from "@/lib/ai/chat-intent";
 import {
   assemblePromptV2,
   DATA_ZONE_HEADER,
+  DOMAIN_DIRECTIVE_FRAME,
   INSTRUCTIONS_ZONE_HEADER,
   selectStrategy,
   STRATEGY_DIRECTIVES,
@@ -14,6 +15,7 @@ import {
   TRUST_RULES,
   untrustedEnvelope,
 } from "@/lib/ai/prompt-architecture";
+import { DOMAIN_DIRECTIVE_MAX_CHARS, DOMAIN_TEACHING_PROFILES, resolveDomainDirective } from "@/lib/ai/teaching-domains";
 
 const EXAM_DIRECTIVE_SAMPLE = "📝 الطالب طلب امتحان صراحةً: اعمله هنا في الشات.";
 
@@ -191,6 +193,137 @@ describe("assemblePromptV2 — الأدوات والامتحان والمخرج�
       segmentation,
     );
     expect(assemblePromptV2({})).not.toContain(segmentation);
+  });
+});
+
+describe("assemblePromptV2 — توجيه المجال التدريسي (Phase 3.6.2)", () => {
+  const MATH_DIRECTIVE =
+    DOMAIN_TEACHING_PROFILES.find((p) => p.id === "math")!.directive;
+
+  it("يدخل Zone 1 بعد الاستراتيجية وقبل البيانات (ترتيب صحيح)", () => {
+    const prompt = assemblePromptV2({
+      domainDirective: MATH_DIRECTIVE,
+      dataBlocks: [{ label: "ذاكرة", content: "بيانات" }],
+    });
+    const strategyPos = prompt.indexOf(STRATEGY_DIRECTIVES[selectStrategy({})]);
+    const domainPos = prompt.indexOf(MATH_DIRECTIVE);
+    const dataPos = prompt.indexOf(DATA_ZONE_HEADER);
+    expect(strategyPos).toBeGreaterThan(-1);
+    expect(domainPos).toBeGreaterThan(strategyPos);
+    expect(dataPos).toBeGreaterThan(domainPos);
+    expect(prompt).toContain(DOMAIN_DIRECTIVE_FRAME);
+  });
+
+  it("المجال null ⇒ لا تعليمات مجال إطلاقًا (تدريس عام)", () => {
+    const prompt = assemblePromptV2({ domainDirective: null });
+    expect(prompt).not.toContain(DOMAIN_DIRECTIVE_FRAME);
+    expect(prompt).not.toContain("توجيه مجال الدراسة");
+  });
+
+  it("توجيه واحد فقط حتى مع استراتيجية أخرى (تكملة لا تعارض)", () => {
+    const prompt = assemblePromptV2(
+      { domainDirective: MATH_DIRECTIVE },
+      { taskHint: "solving" },
+    );
+    // الاستراتيجية (حل المسائل) والمجال (رياضيات) معًا — المجال واحد فقط.
+    expect(countOccurrences(prompt, DOMAIN_DIRECTIVE_FRAME)).toBe(1);
+    expect(prompt).toContain(STRATEGY_DIRECTIVES.problem_solving);
+    expect(prompt).toContain(MATH_DIRECTIVE);
+  });
+
+  it("حارس الطول: أي directive أطول من الحد يُقتطع (لا تجاوز مستقبلي)", () => {
+    const long = "x".repeat(DOMAIN_DIRECTIVE_MAX_CHARS + 500);
+    const prompt = assemblePromptV2({ domainDirective: long });
+    const injected = prompt.split(DOMAIN_DIRECTIVE_FRAME)[1] ?? "";
+    expect(injected.trim().length).toBeLessThanOrEqual(DOMAIN_DIRECTIVE_MAX_CHARS);
+  });
+
+  it("الإطار يحفظ أولوية الطلب اللحظي (لا قالب جامد يطغى على «اشرح باختصار»)", () => {
+    expect(DOMAIN_DIRECTIVE_FRAME).toContain("اللحظي");
+    expect(DOMAIN_DIRECTIVE_FRAME).toContain("الحاكم");
+  });
+
+  it("levelDirective (3.6.3) يدخل Zone 1 بعد توجيه المجال، وغيابه ⇒ لا شيء", () => {
+    const level = "📚 عندك ضعف مسجل في «Subnetting» (إتقان 40%): ابدأ من الأساس.";
+    const prompt = assemblePromptV2({
+      domainDirective: MATH_DIRECTIVE,
+      levelDirective: level,
+      dataBlocks: [{ label: "ذاكرة", content: "بيانات" }],
+    });
+    const domainPos = prompt.indexOf(MATH_DIRECTIVE);
+    const levelPos = prompt.indexOf(level);
+    const dataPos = prompt.indexOf(DATA_ZONE_HEADER);
+    expect(domainPos).toBeGreaterThan(-1);
+    expect(levelPos).toBeGreaterThan(domainPos);
+    expect(dataPos).toBeGreaterThan(levelPos);
+
+    const without = assemblePromptV2({ domainDirective: MATH_DIRECTIVE });
+    expect(without).not.toContain("ابدأ من الأساس");
+  });
+
+  // ═══════════════ إصلاح F1 (Audit Phase 3): السؤال خارج مجال الدرس ═══════════════
+  // الحالة المثبتة في adaptive-364.json (adaptive-programming): طالب فاتح درس
+  // برمجة سأل عن insulin ⇒ توجيه «اشرح بالكود أولًا» ⇒ رفض صريح. الإطار يحمي الآن.
+
+  it("Regression (OOP + Insulin): المجال يُحسم برمجة، لكن الإطار لا يمنع الإجابة عن السؤال الخارج", () => {
+    const message = "اشرحلي إزاي بيشتغل الـ insulin في الجسم";
+    // الحسم لا يتغير: lesson_context = OOP يفوز (رسالة بلا إشارات مجال كافية) —
+    // الحماية تأتي من الإطار المُلحق بالتوجيه، لا من تغيير الحسم.
+    const directive = resolveDomainDirective({
+      message,
+      lessonContext: "Object Oriented Programming (OOP)",
+      explicitSubjects: null,
+      studyField: null,
+    });
+    expect(directive).toBe(
+      DOMAIN_TEACHING_PROFILES.find((p) => p.id === "programming")!.directive,
+    );
+    const prompt = assemblePromptV2({ domainDirective: directive });
+    // شرط الهروب من المجال يصل إلى الموديل قبل أي directive تخصصي.
+    expect(prompt).toContain("خارج مجال الدرس");
+    expect(prompt).toContain("أجب عن السؤال نفسه بشكل طبيعي");
+    expect(prompt).toContain("ولا تفرض عليه أمثلة أو تعليمات تخصصية غير مرتبطة به");
+    // الإطار يسبق نص الـ directive — فالتعليمة الحامية تُقرأ أولًا.
+    expect(prompt.indexOf("خارج مجال الدرس")).toBeLessThan(prompt.indexOf(directive!));
+    // الاستراتيجية التعليمية لم تُخطف بواسطة المجال (اشرح ⇒ teaching كما في المسارات
+    // الفعلية التي تمرر fallback: "teaching" — وليس code_analysis).
+    const promptWithRouteFallback = assemblePromptV2(
+      { domainDirective: directive },
+      { fallback: "teaching" },
+    );
+    expect(promptWithRouteFallback).toContain(STRATEGY_DIRECTIVES.teaching);
+    expect(promptWithRouteFallback).not.toContain(STRATEGY_DIRECTIVES.code_analysis);
+  });
+
+  it("Preservation (OOP + Inheritance): السؤال داخل المجال يحتفظ بتوجيه البرمجة كاملًا", () => {
+    const directive = resolveDomainDirective({
+      message: "اشرحلي الـ inheritance في الـ OOP",
+      lessonContext: "Object Oriented Programming (OOP)",
+      explicitSubjects: null,
+      studyField: null,
+    });
+    expect(directive).toBe(
+      DOMAIN_TEACHING_PROFILES.find((p) => p.id === "programming")!.directive,
+    );
+    const prompt = assemblePromptV2({ domainDirective: directive });
+    expect(prompt).toContain("توجيه مجال الدراسة");
+    expect(prompt).toContain(directive!);
+    // شرط الهروب موجود لكنه مشروط — لا يلغي التوجيه المرتبط فعلًا بالسؤال.
+    expect(prompt).toContain("عندما يكون مناسبًا");
+  });
+
+  it("إصلاح F1 لا يلغي بقية Adaptive Directives (مجال + مستوى + feedback معًا)", () => {
+    const level = "📚 عندك ضعف مسجل في «Subnetting» (إتقان 40%): ابدأ من الأساس.";
+    const feedback = "🙏 الطالب شكرك: اكتفِ بإقرار قصير بالشكر وادعُه لطرح أي سؤال جديد — بدون شرح جديد.";
+    const prompt = assemblePromptV2({
+      domainDirective: MATH_DIRECTIVE,
+      levelDirective: level,
+      extraInstructions: [feedback],
+    });
+    expect(prompt).toContain("خارج مجال الدرس"); // الإطار الجديد
+    expect(prompt).toContain(level); // توجيه المستوى باقٍ
+    expect(prompt).toContain(feedback); // توجيه الـ feedback باقٍ
+    expect(prompt).toContain(MATH_DIRECTIVE); // توجيه المجال باقٍ
   });
 });
 

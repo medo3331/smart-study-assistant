@@ -7,15 +7,20 @@ import { EXAM_ACTION_DIRECTIVE } from "@/lib/agent/actions";
 import { DIAGRAM_GUIDELINES } from "@/lib/ai/prompt-engine";
 import type { StudentContext } from "@/lib/magicly-ai";
 import {
+  buildDomainDirectiveFromStudentContext,
   buildMagiclySystemPrompt,
+  FALLBACK_LESSON,
+  FALLBACK_SUBJECT,
   type MagiclySystemExtras,
 } from "@/lib/magicly-ai";
 import {
   DATA_ZONE_HEADER,
+  DOMAIN_DIRECTIVE_FRAME,
   INSTRUCTIONS_ZONE_HEADER,
   TRUST_RULES,
   untrustedEnvelope,
 } from "@/lib/ai/prompt-architecture";
+import { DOMAIN_TEACHING_PROFILES } from "@/lib/ai/teaching-domains";
 
 const ctx: StudentContext = {
   subject: "الشبكات",
@@ -146,6 +151,56 @@ describe("buildMagiclySystemPrompt — الخيارات الإضافية (extras
     const dataHeader = prompt.indexOf(DATA_ZONE_HEADER);
     expect(prompt.indexOf("مكان الطالب في الموقع الآن")).toBeLessThan(dataHeader);
     expect(prompt.indexOf("نص الملخص")).toBeGreaterThan(dataHeader);
+  });
+
+  it("domainDirective (Phase 3.6.2) يصل Zone 1 عبر extras، وغيابه ⇒ لا تعليمات مجال", () => {
+    const directive = DOMAIN_TEACHING_PROFILES.find((p) => p.id === "networking")!.directive;
+    const withDomain = buildMagiclySystemPrompt(ctx, "explain", [], null, [], {
+      domainDirective: directive,
+      dataBlocks: [{ label: "ملخص المحادثة", content: "نص الملخص" }],
+    });
+    const dataHeader = withDomain.indexOf(DATA_ZONE_HEADER);
+    expect(withDomain.indexOf(directive)).toBeGreaterThan(-1);
+    expect(withDomain.indexOf(directive)).toBeLessThan(dataHeader);
+    expect(count(withDomain, DOMAIN_DIRECTIVE_FRAME)).toBe(1);
+
+    const withoutDomain = buildMagiclySystemPrompt(ctx, "explain", [], null, []);
+    expect(withoutDomain).not.toContain(DOMAIN_DIRECTIVE_FRAME);
+  });
+
+  it("buildDomainDirectiveFromStudentContext — بيانات سيرفر فقط: الدرس يغلب المادة، والـ fallback يستبعد", () => {    // الدرس الحالي (networking) يغلب مادة الطالب (طب) — هو السياق اللحظي.
+    const fromLesson = buildDomainDirectiveFromStudentContext(
+      { subject: "طب بشري", lesson: "Subnetting & VLSM", studyField: "" },
+      "اشرحلي",
+    );
+    expect(fromLesson).toContain("تدريس الشبكات");
+
+    // قيم الـ fallback ليست بيانات حقيقية ⇒ تُستبعد، ويبقى كشف الرسالة فقط.
+    expect(
+      buildDomainDirectiveFromStudentContext(
+        { subject: FALLBACK_SUBJECT, lesson: FALLBACK_LESSON, studyField: "" },
+        "اشرحلي الفرق بين tcp و udp",
+      ),
+    ).toContain("تدريس الشبكات");
+    expect(
+      buildDomainDirectiveFromStudentContext(
+        { subject: FALLBACK_SUBJECT, lesson: FALLBACK_LESSON, studyField: "" },
+        "اشرحلي الدرس",
+      ),
+    ).toBeNull();
+  });
+
+  it("levelDirective (Phase 3.6.3) يصل Zone 1 عبر extras، وغيابه ⇒ لا توجيه مستوى", () => {
+    const level = "📚 عندك ضعف مسجل في «Subnetting» (إتقان 40%): ابدأ من الأساس.";
+    const withLevel = buildMagiclySystemPrompt(ctx, "explain", [], null, [], {
+      levelDirective: level,
+    });
+    const dataHeader = withLevel.indexOf(DATA_ZONE_HEADER);
+    expect(withLevel.indexOf(level)).toBeGreaterThan(-1);
+    expect(withLevel.indexOf(level)).toBeLessThan(dataHeader);
+
+    const withoutLevel = buildMagiclySystemPrompt(ctx, "explain", [], null, []);
+    expect(withoutLevel).not.toContain("ابدأ من الأساس");
   });
 });
 

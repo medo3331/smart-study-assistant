@@ -20,7 +20,9 @@ describe("/api/chat honors the optional systemInstruction", () => {
     // ⚠️ Phase 2.4: التوجيه بيدخل Zone 1 عبر extraInstructions في
     //    buildMagiclySystemPrompt بدل اللصق بعد البيانات — والمصدر
     //    (sourceContext) يظل آخر ما يقرأه الموديل.
-    expect(file).toContain("extraInstructions: systemInstruction");
+    //    Phase 3.6.3: extraInstructions صارت مصفوفة تجمع التوجيه الخاص
+    //    مع توجيه الشكر/التأكيد — التوجيه الخاص ما زال أول عنصر فيها.
+    expect(file).toMatch(/extraInstructions: \[\s*\.\.\.\(systemInstruction \? \[`--- مهمة خاصة ---/);
     expect(file).toContain("sourceContext");
   });
 });

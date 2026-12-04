@@ -37,7 +37,10 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 //    فبيضرب حدود المزوّد المجاني (429) أو مهلة الدالة (maxDuration 60s).
 //    بتقسيم الشرح لأجزاء، كل طلب صغير وسريع والواجهة تعرض جزء جزء ورا بعض.
 export const CONTINUE_MARKER = "[[متابعة]]";
-const SEGMENTATION_DIRECTIVE = `تقسيم الردود الطويلة (مهم جدًا): لو الإجابة محتاجة شرح طويل — شرح درس أو محاضرة كاملة أو مراجعة مطوّلة — لا تخرج كل شيء في رد واحد. قدّم الجزء الأول فقط بعمق ووضوح (نحو 300–500 كلمة)، ثم اختمه بسطر منفرد يحتوي فقط: ${CONTINUE_MARKER} وسيُطلب منك التكملة تلقائيًا في رد تالٍ. إذا اكتملت الإجابة فعلًا فلا تضع العلامة إطلاقًا.`;
+// 🏗️ Phase 3.2 — مُصدَّر: الـ routes بتمرره جوه التجميع (Zone 1 عبر
+//    segmentationDirective) بدل ما المحرك يلصقه بعد Zone البيانات،
+//    والمحرك بيتحقق من وجوده قبل الإلحاح (منع التكرار).
+export const SEGMENTATION_DIRECTIVE = `تقسيم الردود الطويلة (مهم جدًا): لو الإجابة محتاجة شرح طويل — شرح درس أو محاضرة كاملة أو مراجعة مطوّلة — لا تخرج كل شيء في رد واحد. قدّم الجزء الأول فقط بعمق ووضوح (نحو 300–500 كلمة)، ثم اختمه بسطر منفرد يحتوي فقط: ${CONTINUE_MARKER} وسيُطلب منك التكملة تلقائيًا في رد تالٍ. إذا اكتملت الإجابة فعلًا فلا تضع العلامة إطلاقًا.`;
 
 // 💡 ميزانية إجمالية لسجل المحادثة — 12 دور × 3000 حرف = 36k حرف كانت بتسحب
 //    الـ prompt بعيد عن حدود TPM للموديلات المجانية (سبب رئيسي للـ 429 في الشرح الطويل).
@@ -148,7 +151,9 @@ export async function callGroqWithModel(
   timeoutMs: number = 25000,
   onDelta?: (delta: string) => void,
   /** عدّاد محاولات مشترك على مستوى unifiedAI كلها — شوف recordAttempt. */
-  attemptSeq?: { n: number }
+  attemptSeq?: { n: number },
+  /** Phase 3.3 — درجة الحرارة حسب الاستراتيجية (0.25 للحساب/الكود). الافتراضي 0.7. */
+  temperature: number = 0.7
 ): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string; rateLimited?: boolean; payloadTooLarge?: boolean; requestedTokens?: number; limitTokens?: number }> {
   const key = process.env.GROQ_API_KEY || "";
   if (!key) return { ok: false, error: "AI provider temporarily unavailable." };
@@ -285,8 +290,9 @@ export async function callGroqWithModel(
           body: JSON.stringify({
             model: groqModel,
             messages,
-            temperature: 0.7,
+            temperature,
             // 2048 بدل 1200 — المخططات (Mermaid) والردود الطويلة محتاجة مساحة
+            // (قرار Phase 3: بدون رفع — دراسة ميزانية إخراج تكيفية لاحقًا).
             max_tokens: 2048,
             ...(streaming ? { stream: true, stream_options: { include_usage: true } } : {}),
           }),
@@ -741,10 +747,19 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // حقن إرشادات المخططات (Mermaid) — المساعد بيرسم خرائط ذهنية/مخططات
     // داخل الشات مباشرة، وبيعرضها MermaidViewer في الواجهة.
     // Unified brain: system من السيرفر (شخصية + سياق الطالب) + إرشادات المخططات.
+    // 🏗️ Phase 3.2 — منع التكرار: التجميع الموحد (buildMagiclySystemPrompt) بيضيف
+    //    DIAGRAM_GUIDELINES و SEGMENTATION_DIRECTIVE جوه Zone 1 — المحرك يلحقهم
+    //    فقط لو مش موجودين (المسارات القديمة/الزوار اللي مش بتمر بالتجميع).
     const serverSystem = typeof input.system === "string" ? input.system.trim() : "";
-    const systemPrompt = serverSystem ? `${serverSystem}\n\n${DIAGRAM_GUIDELINES}` : DIAGRAM_GUIDELINES;
+    const systemPrompt = serverSystem
+      ? serverSystem.includes(DIAGRAM_GUIDELINES)
+        ? serverSystem
+        : `${serverSystem}\n\n${DIAGRAM_GUIDELINES}`
+      : DIAGRAM_GUIDELINES;
     // 📡 تعليمات التقسيم دائمًا — الردود القصيرة ماتتأسرش (العلامة للردود الطويلة فقط).
-    const systemWithSegmentation = `${systemPrompt}\n\n${SEGMENTATION_DIRECTIVE}`;
+    const systemWithSegmentation = systemPrompt.includes(SEGMENTATION_DIRECTIVE)
+      ? systemPrompt
+      : `${systemPrompt}\n\n${SEGMENTATION_DIRECTIVE}`;
 
     // 🛡️ سلسلة المرشّحين: الموديل المختار أولًا ثم بدائل السجل (Groq 20b → NVIDIA)
     // — عند 429/فشل المزوّد الأساسي بدل ما الخطأ يرجع للطالب فورًا.
@@ -759,7 +774,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
     {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta, attemptSeq);
+      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
       if (primary.ok) providerResult = primary;
       else {
         lastFailure = primary.error;

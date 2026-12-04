@@ -15,6 +15,7 @@ import {
 } from "@/lib/magic/persona-prompt";
 import { DIAGRAM_GUIDELINES } from "@/lib/ai/prompt-engine";
 import { AGENT_ACTION_INSTRUCTIONS } from "@/lib/agent/actions";
+import { DOMAIN_DIRECTIVE_MAX_CHARS, LEVEL_DIRECTIVE_MAX_CHARS } from "@/lib/ai/teaching-domains";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
 import type { MagiclyMode } from "@/lib/magicly-ai";
 
@@ -52,12 +53,14 @@ export const TEACHING_STRATEGIES = [
   "teaching",
   "problem_solving",
   "code_analysis",
+  "comparison",
   "assessment",
   "summarize",
   "review",
   "source_analysis",
   "clarify",
   "direct_answer",
+  "re_explain",
 ] as const;
 
 export type TeachingStrategy = (typeof TEACHING_STRATEGIES)[number];
@@ -79,11 +82,18 @@ export const STRATEGY_DIRECTIVES: Record<TeachingStrategy, string> = {
   ].join(" "),
   problem_solving: [
     "🧮 وضع حل المسائل: افهم المطلوب، حدد المعطيات، اختر طريقة الحل،",
-    "ثم حل خطوة بخطوة مع توضيح سبب كل خطوة، وراجع النتيجة في النهاية.",
+    "ثم حل خطوة بخطوة مع توضيح سبب كل خطوة.",
+    "وقبل التسليم تحقق ذاتيًا من الحل (تعويض في المعادلة، وحدات القياس، حالة حدية)",
+    "وصحّح أي خطأ تلاقيه — بنفسك، بدون أدوات أو خطوات إضافية.",
   ].join(" "),
   code_analysis: [
     "💻 وضع تحليل الكود: اقرأ الكود كاملًا، اشرح ما يفعله سطرًا مهمًا بسطر،",
     "ولو فيه خطأ: حدد موقعه وسببه، وصحّحه، واشرح كيف يتفادى الطالب الخطأ نفسه لاحقًا.",
+    "وقبل التسليم شغّل الكود ذهنيًا على مثال قصير للتأكد من صحة التصحيح.",
+  ].join(" "),
+  comparison: [
+    "⚖️ وضع المقارنة: قارن بين المفهومين على معايير واضحة (التعريف، الاستخدام، الفروق الجوهرية)،",
+    "واعرض الخلاصة في جدول قصير أو نقاط متقابلة، ثم اقترح متى تُستخدم كل واحدة.",
   ].join(" "),
   assessment: [
     "📝 وضع الاختبار: أسئلة متدرجة من السهل للصعب، سؤال واحد أو مجموعة صغيرة في كل رسالة،",
@@ -108,6 +118,11 @@ export const STRATEGY_DIRECTIVES: Record<TeachingStrategy, string> = {
   direct_answer: [
     "💬 وضع الإجابة المباشرة: جاوب على سؤال الطالب مباشرة،",
     "وأضف التفسير الضروري فقط — لا تحوّل كل سؤال إلى محاضرة.",
+  ].join(" "),
+  re_explain: [
+    "🔁 وضع إعادة الشرح: الطالب لم يفهم الشرح السابق — لا تكرّر نفس الطريقة أبدًا.",
+    "حدد نقطة الالتباس، غيّر أسلوب الشرح (تشبيه عملي أو مثال أبسط)،",
+    "قسّم الفكرة لخطوات أصغر، اربطها بالمفهوم الأصلي، وتأكد في الآخر من معالجة الالتباس.",
   ].join(" "),
 };
 
@@ -135,12 +150,28 @@ export interface StrategySignals {
   explicitMode?: MagiclyMode | string | null;
   /** نتيجة Understanding Engine (Phase 1). */
   chatIntent?: ChatIntent | null;
+  /** نية المهمة المكتشفة بالـ regex (Phase 3.2) — صفر تكلفة. */
+  taskHint?: string | null;
+  /** الطالب طلب إعادة شرح («مش فاهم، اشرح بطريقة تانية») (Phase 3.2). */
+  isReExplain?: boolean;
   expectedOutput?: string | null;
+  /** استراتيجية الاحتياط — تُستخدم لما مافيش أي إشارة (الافتراضي direct_answer). */
+  fallback?: TeachingStrategy | null;
 }
+
+/** خريطة نية المهمة → استراتيجية (نفس ترتيب كشف detectTaskHint). */
+const TASK_HINT_TO_STRATEGY: Record<string, TeachingStrategy> = {
+  code: "code_analysis",
+  comparison: "comparison",
+  solving: "problem_solving",
+  teaching: "teaching",
+  direct: "direct_answer",
+};
 
 /**
  * اختيار استراتيجية تعليمية واحدة بالأولوية:
- * override صريح > وضع Magicly صريح > كلمات مفتاحية من expectedOutput > ChatIntent > direct_answer.
+ * override صريح > وضع Magicly صريح > إعادة شرح > نية المهمة (regex) >
+ * كلمات مفتاحية من expectedOutput > ChatIntent > fallback.
  */
 export function selectStrategy(signals: StrategySignals): TeachingStrategy {
   if (signals.override && (TEACHING_STRATEGIES as readonly string[]).includes(signals.override)) {
@@ -150,6 +181,10 @@ export function selectStrategy(signals: StrategySignals): TeachingStrategy {
   if (mode && mode in MODE_TO_STRATEGY) {
     return MODE_TO_STRATEGY[mode as MagiclyMode];
   }
+  // إعادة الشرح تغلب نية المهمة: الطالب اللي مش فاهم محتاج تغيير طريقة أولًا.
+  if (signals.isReExplain) return "re_explain";
+  const hint = TASK_HINT_TO_STRATEGY[(signals.taskHint || "").toString()];
+  if (hint) return hint;
   const expected = (signals.expectedOutput || "").toString().toLowerCase();
   if (expected) {
     if (/(اختبار|امتحان|quiz|exam|أسئلة|اسئلة)/.test(expected)) return "assessment";
@@ -160,8 +195,28 @@ export function selectStrategy(signals: StrategySignals): TeachingStrategy {
   if (signals.chatIntent && signals.chatIntent in CHAT_INTENT_TO_STRATEGY) {
     return CHAT_INTENT_TO_STRATEGY[signals.chatIntent];
   }
-  return "direct_answer";
+  return signals.fallback ?? "direct_answer";
 }
+
+/**
+ * Phase 3.3 — temperature حسب الاستراتيجية (قرار المستخدم: قيم محافظة):
+ * الحساب والكود يحتاجان دقة (تخمين أقل)، والشرح يحتفظ بإبداعه الافتراضي.
+ * باراميتر provider فقط — لا يغيّر أي provider implementation أو عقد.
+ */
+export function temperatureForStrategy(strategy: TeachingStrategy | null | undefined): number {
+  return strategy === "problem_solving" || strategy === "code_analysis" ? 0.25 : 0.7;
+}
+
+/**
+ * Phase 3.6.2 — إطار توجيه المجال التدريسي: يُدرج مرة واحدة قبل نص الـ directive
+ * ويضبط هرم الأولوية (الطلب اللحظي للطالب > أسلوب المجال) عشان الـ directive
+ * ما يتحولش لقالب جامد يطغى على طلب الطالب (مثل «اشرح باختصار»).
+ */
+export const DOMAIN_DIRECTIVE_FRAME =
+  "🎓 توجيه مجال الدراسة (أسلوب مساعد فقط — طلب الطالب اللحظي أولوية دائمًا: لو طلب اختصارًا أو مستوى أو أسلوبًا مختلفًا، طلبه هو الحاكم): " +
+  "استخدم مجال الدرس لتكييف أسلوب الشرح والأمثلة عندما يكون مناسبًا. " +
+  "إذا كان سؤال الطالب الحالي خارج مجال الدرس، فأجب عن السؤال نفسه بشكل طبيعي وبالأسلوب المناسب لموضوعه، " +
+  "ولا تفرض عليه أمثلة أو تعليمات تخصصية غير مرتبطة به.";
 
 /* -------------------------------------------------------------------------- */
 /* التجميع النهائي                                                            */
@@ -190,6 +245,18 @@ export interface AssemblePromptInput {
   diagram?: boolean;
   /** توجيه تقسيم الردود الطويلة — نص يُمرَّر من الـ caller (SEGMENTATION_DIRECTIVE). */
   segmentationDirective?: string | null;
+  /**
+   * توجيه المجال التدريسي المحسوم (Phase 3.6.2) — يُحقن في Zone 1 بعد
+   * الاستراتيجية. واحد فقط، ≤ DOMAIN_DIRECTIVE_MAX_CHARS (يُقتطع كحارس)،
+   * وnull ⇒ لا تُضاف أي تعليمات مجال (تدريس عام).
+   */
+  domainDirective?: string | null;
+  /**
+   * توجيه المستوى المشروط (Phase 3.6.3) — يُحقن في Zone 1 بعد توجيه المجال
+   * فقط بثلاثة شروط مجتمعة (ضعف مرتبط بموضوع السؤال + إتقان معروف + حديث).
+   * واحد فقط، ≤ LEVEL_DIRECTIVE_MAX_CHARS (يُقتطع كحارس)، وnull ⇒ لا شيء.
+   */
+  levelDirective?: string | null;
   /** كتل البيانات غير الموثوقة — تُجمَّع كلها في Zone 2 بعد كل التعليمات. */
   dataBlocks?: PromptDataBlock[] | null;
 }
@@ -221,6 +288,19 @@ export function assemblePromptV2(
   // 3) استراتيجية تعليمية واحدة (النواة + توجيه الاستراتيجية المختار).
   const strategy = selectStrategy(signals);
   parts.push(`${TEACHING_CORE}\n${STRATEGY_DIRECTIVES[strategy]}`);
+
+  // 3.5) توجيه المجال التدريسي — واحد فقط، بعد الاستراتيجية (تكمل لها لا تعارض:
+  //      الأسلوب حسب المجال والطريقة حسب النية). حارس الطول يمنع أي تجاوز مستقبلي.
+  if (input.domainDirective && input.domainDirective.trim()) {
+    parts.push(
+      `${DOMAIN_DIRECTIVE_FRAME}\n${input.domainDirective.trim().slice(0, DOMAIN_DIRECTIVE_MAX_CHARS)}`,
+    );
+  }
+
+  // 3.6) توجيه المستوى — مشروط بضعف مرتبط بموضوع السؤال وإتقان حديث <50% فقط.
+  if (input.levelDirective && input.levelDirective.trim()) {
+    parts.push(input.levelDirective.trim().slice(0, LEVEL_DIRECTIVE_MAX_CHARS));
+  }
 
   // 4) دليل الوضع (يُمرَّر نصًا من الـ caller).
   if (input.modeGuide && input.modeGuide.trim()) parts.push(input.modeGuide.trim());

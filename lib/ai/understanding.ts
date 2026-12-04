@@ -118,10 +118,114 @@ const BARE_CONTINUATION_RE =
 const QUESTION_FOLLOWUP_RE =
   /^(طب\s*)?(ليه|ليش|إزاي|ازاي|إمتى|امتي|فين|مين|إيه|ايه|هو إيه|هي إيه|how|why|what|when|who|where)[\s?؟!]*$|^(مش فاهم|مش فاهمة|مش واضح|لسه مش فاهم|لسه مش فاهمة|مثال|مثال؟|مثال عملي|طب مثال|example|تبسيط|بسّطها|بسطها|وضّح|وضح اكتر|وضح أكثر|النقطة الأخيرة|آخر نقطة|اخر نقطة)[\s!؟?.]*$/i;
 
+// ═══════════════ نية المهمة (Phase 3.2 — regex صفري التكلفة) ═══════════════
+//
+// الهدف: توصيل الطلب للاستراتيجية التعليمية الصحيحة (problem_solving /
+// code_analysis / comparison / direct_answer) بدون أي نداء LLM إضافي.
+// الأولوية داخل الكشف: مقارنة > كود > مسألة > شرح > سؤال مباشر —
+// والوضع الصريح للطالب يغلب كل ده (شوف selectStrategy في prompt-architecture).
+
+export type TaskHint = "teaching" | "solving" | "code" | "comparison" | "direct" | null;
+
+/** عبارات المقارنة الصريحة. */
+const COMPARISON_RE = /(الفرق بين|إيه الفرق|ايه الفرق|قارن|مقارنة|مقارنه|قارنى|compare|difference|versus|\bvs\.?\b)/i;
+
+/** كلمات برمجية — قائمة محافظة لتقليل الإيجابيات الكاذبة. */
+const CODE_RE = /(كود|برمج|debug|كومبايل|compile|runtime|syntax|exception|stack ?trace|بايثون|python|java(script)?|typescript|c\+\+|c#|php|sql|react|node\.?js|html|css|خوارزم)/i;
+
+/** مسائل — «حل» منفردة فقط (مش جوه كلمة زي «تحليل») + أسماء المسائل + «أحلها». */
+const SOLVING_RE =
+  /((?<![\u0600-\u06FF])حل(?![\u0600-\u06FF])|أحل(?![\u0600-\u06FF])|أحلها|احلها|أحلهاش|مسألة|مساله|مسئلة|معادلة|تكامل|مشتقة|تمرين|رياضيات|احسب|إحسب|اثبت|إثبت|solve|solution|equation|integral|derivative|calculate)/i;
+
+/** طلبات الشرح — الافتراضي التعليمي (يغلب الإجابة المباشرة). */
+const TEACHING_HINT_RE =
+  /(اشرح|إشرح|فهّمني|فهمني|افهمني|وضّح|وضح|عايز أفهم|عايز افهم|عايزة أفهم|مش عارف أفهم|ليه بنستخدم|explain|teach me|how does|why does|what is|what are)/i;
+
+/** أدوات استفهام — لسؤال مباشر قصير (إجابة مباشرة بدون محاضرة). */
+const QUESTION_MARK_RE = /[?؟]/;
+const DIRECT_START_RE = /^(إيه|ايه|إمتى|امتى|فين|مين|كام|هل|what|when|where|which|who|how many|how much)\b/i;
+/** أقصى طول يعتبر فيه السؤال «مباشر» — الأطول يستحق شرحًا. */
+const DIRECT_MAX_CHARS = 80;
+
+/**
+ * يكتشف نية المهمة من نص الرسالة — صفر تكلفة، يشتغل على كل رسالة.
+ * يرجع null لو مافيش إشارة (الاستراتيجية تتحدد من السياق/الوضع الصريح).
+ * «كمّل» ومتابعات الكمال مش نية مهمة — بتترجع null عشان تكمل في مسارها العادي.
+ */
+export function detectTaskHint(message: string): TaskHint {
+  const text = (message ?? "").trim();
+  if (!text) return null;
+  if (BARE_CONTINUATION_RE.test(text)) return null;
+
+  if (COMPARISON_RE.test(text)) return "comparison";
+  if (CODE_RE.test(text)) return "code";
+  if (SOLVING_RE.test(text)) return "solving";
+  if (TEACHING_HINT_RE.test(text)) return "teaching";
+
+  // سؤال مباشر قصير بدون أي طلب شرح — إجابة مباشرة بدل محاضرة.
+  if (text.length <= DIRECT_MAX_CHARS && (QUESTION_MARK_RE.test(text) || DIRECT_START_RE.test(text))) {
+    return "direct";
+  }
+  return null;
+}
+
+/**
+ * طلب إعادة شرح (الطالب لم يفهم الشرح السابق) — يختلف عن المتابعة العادية
+ * («كمّل» = كمال الشرح) وعن سؤال توضيح («ليه؟»). هنا Magicly يغيّر طريقة
+ * الشرح نفسها: مثال أبسط أو تشبيه، مش نفس الكلام تاني.
+ */
+const RE_EXPLAIN_RE =
+  /(مش فاهم|مش فاهمة|لسه مش واضح|لسه مش واضحة|مش واضحة|ما فهمتش|مفهمتش|مش مفهوم|مش واضح|اشرح بطريقة تانية|بطريقة تانية|بصيغة تانية|بسّط|بسط اكتر|بسط أكتر|ممكن تبسط|ابسطها|ابسطها|تبسيط|i don'?t understand|still (don'?t|not) (get|understand)|explain (it )?(differently|again|another way)|simpler|rephrase|not clear)/i;
+
+/** هل الرسالة طلب إعادة شرح؟ (search وليست anchored — تظهر جمل أطول أيضًا). */
+export function isReExplainRequest(message: string): boolean {
+  const text = (message ?? "").trim();
+  if (!text) return false;
+  if (BARE_CONTINUATION_RE.test(text)) return false; // «كمّل» ≠ إعادة شرح
+  return RE_EXPLAIN_RE.test(text);
+}
+
+// ═══════════════ تأكيد الفهم والشكر (Phase 3.6.3 — regex صفري التكلفة) ═══════════════
+//
+// قاعدة المستخدم: اكتشاف UNDERSTOOD لا يوقف فهم بقية الرسالة — الطلب الجديد
+// أو المشكلة التطبيقية أولوية على مجرد كلمة «فهمت» (شوف buildFeedbackDirective).
+// نفي الفهم («ما فهمت»/«مفهمتش») مستثنى صراحة من UNDERSTOOD_RE.
+
+/** شكر صريح — إقرار قصير، مش تصنيف سؤال جديد. */
+const THANKS_RE = /(شكرا|شكرًا|شكراً|متشكر|تسلم|thanks|thank you)/i;
+
+/** تأكيد فهم — مع استثناء النفي: «ما فهمت»/«مش فهمت»/«مفهمتش» ليست تأكيدًا. */
+const UNDERSTOOD_RE =
+  /((?<!ما )(?<!مش )(?<!ما)(?<!مش)فهمت(?!ش)|مفهوم|وضحت|واضحة? دلوقتي|got it|understood|makes sense)/i;
+
+/** كلمة إكمال جوّه رسالة أطول («فهمت، كمّل») — للتفريق عن التأكيد المجرد. */
+const CONTINUE_WORD_RE = /كمّ?ل|أكم?ل|اكم?ل|continue|go on/i;
+
+export function isThanksMessage(message: string): boolean {
+  const text = (message ?? "").trim();
+  return Boolean(text) && THANKS_RE.test(text);
+}
+
+export function isUnderstoodMessage(message: string): boolean {
+  const text = (message ?? "").trim();
+  if (!text) return false;
+  // النفي («ما فهمت»/«مش فاهم») ليس تأكيدًا — RE_EXPLAIN_RE يلتقطه كإعادة شرح.
+  if (RE_EXPLAIN_RE.test(text)) return false;
+  return UNDERSTOOD_RE.test(text);
+}
+
 export interface Understanding {
   intent: ChatIntent;
   /** متابعة على سياق المحادثة الحالي (مش طلب مصدر جديد). */
   isFollowUp: boolean;
+  /** نية المهمة المكتشفة بالـ regex (Phase 3.2) — null = مافيش إشارة. */
+  taskHint: TaskHint;
+  /** الطالب طلب إعادة شرح بطريقة مختلفة (Phase 3.2). */
+  isReExplain: boolean;
+  /** الطالب شكر («شكرًا») — إقرار قصير، مش سؤال جديد (Phase 3.6.3). */
+  thanks: boolean;
+  /** الطالب أكد فهمه («فهمت») — النفي مستثنى (Phase 3.6.3). */
+  understood: boolean;
   /** هل الإجابة محتاجة استرجاع من ملفات الطالب؟ null = مش متأكد. */
   needsRetrieval: boolean | null;
   /** هل محتاجين توضيح من الطالب؟ null = مش متأكد. */
@@ -139,29 +243,65 @@ export interface Understanding {
  */
 export function fastUnderstand(message: string, ctx: ChatIntentContext = {}): Understanding {
   const text = (message ?? "").trim();
+  const taskHint = detectTaskHint(text);
+  const reExplain = isReExplainRequest(text);
+  // التأكيد والشكر إشارات إضافية مستقلة — لا توقفان فهم بقية الرسالة.
+  const thanks = isThanksMessage(text);
+  const understood = isUnderstoodMessage(text);
 
   if (BARE_CONTINUATION_RE.test(text)) {
     if (ctx.activeSourceId) {
-      return { intent: "WORKSPACE_SEARCH", isFollowUp: true, needsRetrieval: true, needsClarification: false, topic: null, source: "regex" };
+      return { intent: "WORKSPACE_SEARCH", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: true, needsClarification: false, topic: null, source: "regex" };
     }
     // «كمّل» بدون مصدر نشط = كمال الشرح السابق من سياق المحادثة.
-    return { intent: "GENERAL_CHAT", isFollowUp: true, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
+    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
   }
 
   if (QUESTION_FOLLOWUP_RE.test(text)) {
     // سؤال متابعة — حتى مع مصدر نشط، مش محتاجين نرجّع الملف تاني.
-    return { intent: "GENERAL_CHAT", isFollowUp: true, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
+    // «مش فاهم» هنا = إعادة شرح؛ «ليه؟»/«مثال؟» = متابعة عادية.
+    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
   }
 
   const base = classifyChatIntent(message, ctx);
   return {
     intent: base.intent,
     isFollowUp: Boolean(ctx.activeSourceId) && base.reason.includes("follow-up"),
+    taskHint,
+    isReExplain: reExplain,
+    thanks,
+    understood,
     needsRetrieval: base.intent === "WORKSPACE_SEARCH" || base.intent === "RECORDED_LECTURES_SEARCH" ? true : base.intent === "CLARIFICATION" ? null : false,
     needsClarification: base.intent === "CLARIFICATION" ? true : false,
     topic: null,
     source: "regex",
   };
+}
+
+/**
+ * توجيه الرد على تأكيد الفهم/الشكر (Phase 3.6.3) — نص Zone 1 أو null.
+ * قاعدة المستخدم: الطلب الجديد أو المشكلة التطبيقية أولوية على مجرد «فهمت» —
+ * لذا أي taskHint أو إعادة شرح ⇒ null (الاستراتيجية هي الحاكمة).
+ * نقي وصفر تكلفة — لا يكتب أي شيء في الذاكرة الدائمة أبدًا.
+ */
+export function buildFeedbackDirective(
+  u: Pick<Understanding, "taskHint" | "isReExplain" | "thanks" | "understood">,
+  message?: string,
+): string | null {
+  // 1) طلب جديد أو إعادة شرح ⇒ الأولوية له — لا توجيه شكر/تأكيد إطلاقًا.
+  if (u.taskHint !== null || u.isReExplain) return null;
+  // 2) تأكيد فهم: كمّل ⇒ الانتقال للخطوة التالية؛ غير ده ⇒ تأكيد مختصر.
+  if (u.understood) {
+    if (message && CONTINUE_WORD_RE.test(message)) {
+      return "↪️ الطالب أكد فهمه وطلب الإكمال: انتقل للخطوة/المستوى التالي مباشرة — لا تكرر ما فُهم.";
+    }
+    return "✅ الطالب أكد فهمه: اكتفِ بتأكيد مختصر (سطر واحد) مع الخطوة التالية المنطقية — لا تعِد الشرح.";
+  }
+  // 3) شكر فقط: إقرار قصير + دعوة للسؤال التالي، بدون شرح جديد.
+  if (u.thanks) {
+    return "🙏 الطالب شكرك: اكتفِ بإقرار قصير بالشكر وادعُه لطرح أي سؤال جديد — بدون شرح جديد.";
+  }
+  return null;
 }
 
 // ═══════════════════ بوابة تصعيد الـ LLM ═══════════════════
@@ -327,6 +467,77 @@ export function resetUnderstandingStats(): void {
   stats.llmFallback = 0;
   stats.llmPromptTokens = 0;
   stats.llmCompletionTokens = 0;
+}
+
+// ═══════════════ عدادات التكييف التدريسي (Phase 3.6.4 — أرقام مجمعة فقط) ═══════════════
+//
+// 🚫 لا تُسجَّل هنا نصوص رسائل الطلاب أو أسماؤهم أو أي محتوى حساس —
+//    معرفات مجالات وأرقام فقط. بلا كتابة في أي جدول جديد (in-memory).
+
+export interface AdaptiveOutcome {
+  /** معرف المجال المحسوم — null = تدريس عام. */
+  domain: string | null;
+  /** مصدر الحسم: explicit_subject / lesson_context / message_signals / none. */
+  domainSource: string;
+  /** هل فُعّل توجيه المستوى؟ */
+  levelDirective: boolean;
+  /** هل فُعّل توجيه الشكر/التأكيد؟ */
+  feedbackDirective: boolean;
+}
+
+export interface AdaptiveStats {
+  total: number;
+  domainResolved: number;
+  domainNull: number;
+  /** عدد الرسائل لكل مصدر حسم. */
+  domainBySource: Record<string, number>;
+  /** عدد مرات تفعيل كل مجال (بالمعرف — بلا أي محتوى رسائل). */
+  domainActivations: Record<string, number>;
+  levelDirectiveActive: number;
+  feedbackDirectiveActive: number;
+}
+
+const adaptiveStats: AdaptiveStats = {
+  total: 0,
+  domainResolved: 0,
+  domainNull: 0,
+  domainBySource: {},
+  domainActivations: {},
+  levelDirectiveActive: 0,
+  feedbackDirectiveActive: 0,
+};
+
+export function recordAdaptiveOutcome(outcome: AdaptiveOutcome): void {
+  adaptiveStats.total += 1;
+  if (outcome.domain) {
+    adaptiveStats.domainResolved += 1;
+    adaptiveStats.domainActivations[outcome.domain] =
+      (adaptiveStats.domainActivations[outcome.domain] ?? 0) + 1;
+  } else {
+    adaptiveStats.domainNull += 1;
+  }
+  adaptiveStats.domainBySource[outcome.domainSource] =
+    (adaptiveStats.domainBySource[outcome.domainSource] ?? 0) + 1;
+  if (outcome.levelDirective) adaptiveStats.levelDirectiveActive += 1;
+  if (outcome.feedbackDirective) adaptiveStats.feedbackDirectiveActive += 1;
+}
+
+export function getAdaptiveStats(): AdaptiveStats {
+  return {
+    ...adaptiveStats,
+    domainBySource: { ...adaptiveStats.domainBySource },
+    domainActivations: { ...adaptiveStats.domainActivations },
+  };
+}
+
+export function resetAdaptiveStats(): void {
+  adaptiveStats.total = 0;
+  adaptiveStats.domainResolved = 0;
+  adaptiveStats.domainNull = 0;
+  adaptiveStats.domainBySource = {};
+  adaptiveStats.domainActivations = {};
+  adaptiveStats.levelDirectiveActive = 0;
+  adaptiveStats.feedbackDirectiveActive = 0;
 }
 
 // ═══════════════════ أمان إشارات المصدر ═══════════════════

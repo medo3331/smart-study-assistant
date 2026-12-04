@@ -5,13 +5,14 @@ import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
-import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
-import { sanitizeActiveSourceHint } from "@/lib/ai/understanding";
+import { buildFeedbackDirective, isThanksMessage, isUnderstoodMessage, sanitizeActiveSourceHint, detectTaskHint, isReExplainRequest, recordAdaptiveOutcome } from "@/lib/ai/understanding";
 import { buildStudentContextBlock } from "@/lib/ai/prompt-builder";
+import { selectStrategy, temperatureForStrategy, type TeachingStrategy } from "@/lib/ai/prompt-architecture";
 import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
 import { containsExamSignal } from "@/lib/exam-request";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
@@ -167,7 +168,23 @@ export async function POST(req: Request) {
       activeSourceId: chatSourceHint.activeSourceId,
       activeSourceFamily: chatSourceHint.activeSourceFamily,
     });
+    // 🎯 Phase 3.2 — نية المهمة وإعادة الشرح (regex صفري التكلفة).
+    const taskHint = detectTaskHint(latestMessage);
+    const isReExplain = isReExplainRequest(latestMessage);
+    const modeIsExplicit = typeof mode === "string" && (MAGICLY_MODES as readonly string[]).includes(mode);
     const selectedMode = parseMode(mode, latestMessage, intentResult.intent);
+    // 🎯 الاستراتيجية تُحسم هنا مرة واحدة عبر selectStrategy نفسها المستخدمة
+    //    في التجميع — فالـ temperature يتطابق مع البرومبت دايمًا.
+    const strategyOverride: TeachingStrategy = selectStrategy({
+      explicitMode: modeIsExplicit ? selectedMode : null,
+      chatIntent:
+        intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
+          ? intentResult.intent
+          : null,
+      taskHint,
+      isReExplain,
+      fallback: "teaching",
+    });
     // ⚠️ **البحث في الملفات** شغّال في نوايتين:
     //    `WORKSPACE_SEARCH` (طلب محتوى من مصدر) و`RECORDED_LECTURES_SEARCH`
     //    (طلب عن تسجيل/تفريغ) — التانية كانت **بتتشال** (مفيش بحث).
@@ -235,19 +252,55 @@ export async function POST(req: Request) {
     } catch (e) {
       console.warn("[chat] student profile data failed, falling back to base system prompt:", e);
     }
+    // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم (regex صفري): null لو فيه طلب جديد.
+    const feedbackDirective = buildFeedbackDirective(
+      {
+        taskHint,
+        isReExplain,
+        thanks: isThanksMessage(latestMessage),
+        understood: isUnderstoodMessage(latestMessage),
+      },
+      latestMessage,
+    );
+    // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
+    //    (StudentContext + user_weaknesses + كشف regex للرسالة) مع عدادات مجمعة.
+    const adaptive = buildAdaptiveDirectives(
+      studentContext,
+      latestMessage,
+      await getStudentWeaknesses(supabase, user.id),
+    );
+    recordAdaptiveOutcome({
+      domain: adaptive.domain,
+      domainSource: adaptive.domainSource,
+      levelDirective: Boolean(adaptive.levelDirective),
+      feedbackDirective: Boolean(feedbackDirective),
+    });
     const system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions, {
       dataBlocks: profileBlock ? [profileBlock] : [],
       examRequestRules: containsExamSignal(latestMessage),
       // 🧭 Phase 1 → استراتيجية التدريس: الوضع الصريح يغلب؛ لما يكون مستنتجًا
       //    ونية الفهم بحث في الملفات ⇒ تحليل مصدر بدل شرح عام.
-      modeIsExplicit: typeof mode === "string" && (MAGICLY_MODES as readonly string[]).includes(mode),
+      modeIsExplicit,
       chatIntent:
         intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
           ? intentResult.intent
           : null,
+      // 🎯 Phase 3.2 — نفس الاستراتيجية المحسومة فوق (تطابق temperature والبرومبت).
+      taskHint,
+      isReExplain,
+      strategy: strategyOverride,
+      // 🎓 Phase 3.6.2/3.6.3 — توجيه المجال والمستوى (بيانات سيرفر فقط —
+      //    العميل لا يرسل شيئًا).
+      domainDirective: adaptive.domainDirective,
+      levelDirective: adaptive.levelDirective,
       // systemInstruction (اختياري — مهمة خاصة من مستدعين داخليين موثوقين)
       // يدخل Zone 1 بدل اللصق بعد البيانات، والمصدر يظل آخر ما يقرأه الموديل.
-      extraInstructions: systemInstruction ? [`--- مهمة خاصة ---\n${systemInstruction}`] : [],
+      extraInstructions: [
+        ...(systemInstruction ? [`--- مهمة خاصة ---\n${systemInstruction}`] : []),
+        // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
+        //    (ترجع null عنده) — وإلا توجيه قصير في Zone 1.
+        ...(feedbackDirective ? [feedbackDirective] : []),
+      ],
     });
     // ⚠️ **محتوى المصدر** — بيتحقن **بعد** البرومبت الأساسي عشان يبقى
     //    آخر حاجة يقرأها الموديل (أقرب للرد) ⇒ بيلغي «المعلومة دي مش
@@ -290,7 +343,8 @@ export async function POST(req: Request) {
 
       completion = await aiRouter.completeChat("chat", {
         messages: [{ role: "system", content: systemWithSnippets }, ...safeMessages],
-        temperature: 0.7,
+        // 🎯 Phase 3.3 — temperature حسب الاستراتيجية (0.25 للحساب/الكود).
+        temperature: temperatureForStrategy(strategyOverride),
         usage,
       });
     } catch (error) {

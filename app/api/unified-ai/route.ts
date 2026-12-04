@@ -35,7 +35,7 @@ import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import type { MagicPersonaId } from "@/lib/magic/personas";
 
-import { unifiedAI, callGroqWithModel } from "@/lib/unified-ai/unified-ai";
+import { unifiedAI, callGroqWithModel, SEGMENTATION_DIRECTIVE } from "@/lib/unified-ai/unified-ai";
 import {
   fastUnderstand,
   shouldEscalateToLlm,
@@ -45,6 +45,8 @@ import {
   sanitizeActiveSourceHint,
   recordUnderstandingOutcome,
   UNDERSTANDING_TIMEOUT_MS,
+  buildFeedbackDirective,
+  recordAdaptiveOutcome,
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
@@ -80,7 +82,7 @@ import {
 } from "@/lib/magic/summary";
 import type { AiTaskType } from "@/lib/ai/types";
 import { buildStudentContextBlock } from "@/lib/ai/prompt-builder";
-import { assemblePromptV2, type PromptDataBlock } from "@/lib/ai/prompt-architecture";
+import { assemblePromptV2, selectStrategy, temperatureForStrategy, type PromptDataBlock, type TeachingStrategy } from "@/lib/ai/prompt-architecture";
 import {
   containsExamSignal,
   detectExamRequestFromHistory,
@@ -93,8 +95,10 @@ import {
   retrieveStudentSnippets,
 } from "@/lib/ai/student-retrieval";
 import {
+  buildAdaptiveDirectives,
   buildMagiclySystemPrompt,
   getStudentContext,
+  getStudentWeaknesses,
   getStudyToolFacts,
   parseMode,
   MAGICLY_MODES,
@@ -102,6 +106,7 @@ import {
   type MagiclyContextInput,
   type MagiclySystemExtras,
 } from "@/lib/magicly-ai";
+import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
 import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
@@ -855,6 +860,10 @@ export async function POST(req: Request) {
     if (styleKeyEarly && EXPLANATION_STYLES[styleKeyEarly]) {
       lateDirectives.push(`--- أسلوب الشرح المطلوب ---\n${EXPLANATION_STYLES[styleKeyEarly]}`);
     }
+    // 🎯 Phase 3.3 — الاستراتيجية المختارة تحدد temperature النداء الأساسي
+    //    (0.25 للحساب/الكود). تُحسب في الفرعين تحت ويُستهلك قبل unifiedAI.
+    let strategyOverride: TeachingStrategy | null = null;
+    let guestStrategy: TeachingStrategy | null = null;
     if (userId && supabase && !isAnonymous) {
       try {
         const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
@@ -1027,6 +1036,47 @@ export async function POST(req: Request) {
           intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
             ? intentResult.intent
             : null;
+        // 🎯 Phase 3.2 — نية المهمة وإعادة الشرح (regex صفري التكلفة): تُحسم
+        //    الاستراتيجية هنا مرة واحدة عبر selectStrategy نفسها اللي بيستخدمها
+        //    التجميع (عبر override) — فالـ temperature يتطابق مع الاستراتيجية فعلًا.
+        magiclySystemExtras.taskHint = intentResult.taskHint ?? null;
+        magiclySystemExtras.isReExplain = intentResult.isReExplain;
+        strategyOverride = selectStrategy({
+          explicitMode: magiclySystemExtras.modeIsExplicit ? selectedMode : null,
+          chatIntent: magiclySystemExtras.chatIntent,
+          taskHint: magiclySystemExtras.taskHint,
+          isReExplain: magiclySystemExtras.isReExplain,
+          fallback: "teaching",
+        });
+        magiclySystemExtras.strategy = strategyOverride;
+        // 🎓 Phase 3.6.2 — توجيه المجال التدريسي: يُحسم من بيانات سيرفر موثوقة
+        //    فقط (المادة/الدرس من StudentContext + التخصص + كشف regex للرسالة).
+        //    العميل لا يرسل شيئًا، وnull ⇒ بدون تعليمات مجال (تدريس عام).
+        // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
+        //    (المادة/الدرس/التخصص + نقاط ضعف user_weaknesses + كشف regex للرسالة)
+        //    مع عدادات مجمعة (معرفات مجالات وأرقام — بلا نصوص رسائل).
+        const weaknesses = await getStudentWeaknesses(supabase, userId);
+        const adaptive = buildAdaptiveDirectives(studentContext, prompt, weaknesses);
+        magiclySystemExtras.domainDirective = adaptive.domainDirective;
+        magiclySystemExtras.levelDirective = adaptive.levelDirective;
+        // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
+        //    (buildFeedbackDirective ترجع null عنده) — وإلا توجيه قصير في Zone 1.
+        const feedbackDirective = buildFeedbackDirective(intentResult, prompt);
+        if (feedbackDirective) {
+          magiclySystemExtras.extraInstructions = [
+            ...(magiclySystemExtras.extraInstructions ?? []),
+            feedbackDirective,
+          ];
+        }
+        recordAdaptiveOutcome({
+          domain: adaptive.domain,
+          domainSource: adaptive.domainSource,
+          levelDirective: Boolean(adaptive.levelDirective),
+          feedbackDirective: Boolean(feedbackDirective),
+        });
+        // 🏗️ Phase 3.2 — توجيه التقسيم يحقن في Zone 1 عبر التجميع (المحرك بيتحقق
+        //    من وجوده فمش بيتكرر)، بدل اللصق بعد Zone البيانات.
+        magiclySystemExtras.segmentationDirective = SEGMENTATION_DIRECTIVE;
         input.system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions, magiclySystemExtras);
       } catch (e) {
         console.warn("[unified-ai] student context build failed, continuing without it:", e);
@@ -1034,13 +1084,40 @@ export async function POST(req: Request) {
     } else {
       // 🙋 الزوار — نفس البنية الموحدة: هوية + تعليمات موثوقة + توجيهات
       //    التحكم الديناميكية في Zone 1، بدون سياق قاعدة بيانات.
+      guestStrategy = selectStrategy({
+        explicitMode: typeof rawMode === "string" && (MAGICLY_MODES as readonly string[]).includes(rawMode) ? rawMode : null,
+        taskHint: intentResult.taskHint ?? null,
+        isReExplain: intentResult.isReExplain,
+        fallback: "teaching",
+      });
+      // 🙏 Phase 3.6.3 — الزائر: توجيه الشكر/التأكيد نفسه (الطلب أولوية عليه).
+      const guestFeedbackDirective = buildFeedbackDirective(intentResult, prompt);
+      // 🎓 Phase 3.6.2/3.6.4 — الزائر: كشف مجال من رسالته فقط (regex صفري) مع قياس.
+      const guestDomainRes = detectDomain({ message: prompt });
+      recordAdaptiveOutcome({
+        domain: guestDomainRes.domain,
+        domainSource: guestDomainRes.source,
+        levelDirective: false,
+        feedbackDirective: Boolean(guestFeedbackDirective),
+      });
       input.system = assemblePromptV2(
         {
           persona: { mode: typeof rawMode === "string" ? rawMode : null },
           tools: "full",
-          extraInstructions: lateDirectives,
+          extraInstructions: guestFeedbackDirective
+            ? [...lateDirectives, guestFeedbackDirective]
+            : lateDirectives,
+          segmentationDirective: SEGMENTATION_DIRECTIVE,
+          domainDirective: guestDomainRes.domain
+            ? getDomainProfile(guestDomainRes.domain)?.directive ?? null
+            : null,
         },
-        {},
+        {
+          override: guestStrategy,
+          taskHint: intentResult.taskHint ?? null,
+          isReExplain: intentResult.isReExplain,
+          fallback: "teaching",
+        },
       );
     }
 
@@ -1629,6 +1706,9 @@ export async function POST(req: Request) {
     }
 
     // REAL INFERENCE
+    // 🎯 Phase 3.3 — temperature حسب الاستراتيجية (0.25 للحساب/الكود، 0.7 افتراضي).
+    //    تُحسب من selectStrategy نفسها المُستخدمة في التجميع فتتطابق دايمًا.
+    input.temperature = temperatureForStrategy(strategyOverride ?? guestStrategy);
     const result: UnifiedAIResult = await unifiedAI(input);
 
     if (!result.ok) {

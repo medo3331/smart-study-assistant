@@ -3,6 +3,13 @@ import { rankMemories } from "@/lib/magic/memory";
 import { getCurrentLesson, getStudentProgress, searchUserFiles, shouldMarkCurrentLessonComplete, updateStudyProgress } from "@/lib/magicly-tools";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
 import { assemblePromptV2, type PromptDataBlock } from "@/lib/ai/prompt-architecture";
+import {
+  buildLevelDirective,
+  detectDomain,
+  getDomainProfile,
+  resolveDomainDirective,
+  type WeaknessSignal,
+} from "@/lib/ai/teaching-domains";
 import { EXAM_REQUEST_PROMPT_RULES } from "@/lib/exam-request";
 
 export const MAGICLY_MODES = ["explain", "quiz", "summarize", "review", "file", "flashcards"] as const;
@@ -88,6 +95,103 @@ function nestedText(value: unknown, field: string): string {
  */
 export const FALLBACK_SUBJECT = "مادة غير محددة";
 export const FALLBACK_LESSON = "درس غير محدد";
+
+/**
+ * Phase 3.6.2 — حسم توجيه المجال التدريسي من بيانات سيرفر موثوقة فقط:
+ * المادة/الدرس من StudentContext (المبني سيرفر-سايد، مع استبعاد قيم
+ * الـ fallback غير الحقيقية) + التخصص كخلفية + كشف إشارات الرسالة.
+ * نقي وصفر تكلفة (regex) — وnull ⇒ بدون تعليمات مجال.
+ */
+export function buildDomainDirectiveFromStudentContext(
+  context: Pick<StudentContext, "subject" | "lesson" | "studyField">,
+  message: string,
+): string | null {
+  return resolveDomainDirective({
+    message,
+    explicitSubjects:
+      context.subject && context.subject !== FALLBACK_SUBJECT ? [context.subject] : null,
+    lessonContext:
+      context.lesson && context.lesson !== FALLBACK_LESSON ? context.lesson : null,
+    studyField: context.studyField || null,
+  });
+}
+
+/**
+ * Phase 3.6.3 — نقاط ضعف الطالب من user_weaknesses (قراءة فقط): الموضوع +
+ * نسبة الإتقان + آخر تحديث. error_count لا يُقرأ أبدًا كدليل إتقان (قرار
+ * المستخدم). فشل القراءة غير مانع ⇒ [] (لا توجيه مستوى).
+ */
+export async function getStudentWeaknesses(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<WeaknessSignal[]> {
+  try {
+    const { data, error } = await supabase
+      .from("user_weaknesses")
+      .select("topic_name, mastery_level, updated_at")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false })
+      .limit(8);
+    if (error) return [];
+    return ((data ?? []) as Array<{ topic_name: string | null; mastery_level: number | null; updated_at: string | null }>)
+      .map((row) => ({
+        topic: typeof row.topic_name === "string" ? row.topic_name.trim() : "",
+        mastery: typeof row.mastery_level === "number" ? row.mastery_level : null,
+        updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+      }))
+      .filter((w) => w.topic.length >= 3);
+  } catch {
+    return [];
+  }
+}
+
+/** توجيه المستوى من نقاط ضعف الطالب — يُفعَّل فقط بالربط بموضوع السؤال نفسه. */
+export function buildLevelDirectiveFromWeaknesses(
+  message: string,
+  weaknesses: WeaknessSignal[],
+  stage?: string | null,
+): string | null {
+  return buildLevelDirective({ message, weaknesses, stage: stage || null });
+}
+
+/** نتيجة حسم التكييف التدريسي — التوجيهات + بيانات القياس (معرفات فقط). */
+export interface AdaptiveDirectives {
+  domainDirective: string | null;
+  levelDirective: string | null;
+  domain: string | null;
+  domainSource: string;
+}
+
+/**
+ * Phase 3.6.4 — حسم توجيهي المجال والمستوى معًا من بيانات سيرفر موثوقة،
+ * مع إعادة بيانات القياس (معرف المجال ومصدر الحسم — بلا أي محتوى رسائل).
+ */
+export function buildAdaptiveDirectives(
+  context: Pick<StudentContext, "subject" | "lesson" | "studyField" | "stage">,
+  message: string,
+  weaknesses: WeaknessSignal[],
+): AdaptiveDirectives {
+  const resolution = detectDomain({
+    message,
+    explicitSubjects:
+      context.subject && context.subject !== FALLBACK_SUBJECT ? [context.subject] : null,
+    lessonContext:
+      context.lesson && context.lesson !== FALLBACK_LESSON ? context.lesson : null,
+    studyField: context.studyField || null,
+  });
+  return {
+    domainDirective: resolution.domain
+      ? getDomainProfile(resolution.domain)?.directive ?? null
+      : null,
+    levelDirective: buildLevelDirective({
+      message,
+      weaknesses,
+      stage: context.stage || null,
+    }),
+    domain: resolution.domain,
+    domainSource: resolution.source,
+  };
+}
 
 export function parseMode(value: unknown, latestMessage: string, intent?: ChatIntent): MagiclyMode {
   if (typeof value === "string" && (MAGICLY_MODES as readonly string[]).includes(value)) {
@@ -344,6 +448,25 @@ export interface MagiclySystemExtras {
   chatIntent?: ChatIntent | null;
   /** هل الوضع جاي من اختيار صريح للطالب؟ false ⇒ نية الفهم تشارك في اختيار الاستراتيجية. */
   modeIsExplicit?: boolean;
+  /** نية المهمة المكتشفة بالـ regex (Phase 3.2) — صفر تكلفة، تُستخدم لما الوضع مش صريح. */
+  taskHint?: string | null;
+  /** الطالب طلب إعادة شرح («مش فاهم، اشرح بطريقة تانية») (Phase 3.2). */
+  isReExplain?: boolean;
+  /** الاستراتيجية المحسوبة في الـ route عبر selectStrategy — تجاوز متسق مع temperature. */
+  strategy?: import("@/lib/ai/prompt-architecture").TeachingStrategy | null;
+  /** توجيه تقسيم الردود الطويلة — يُحقن في Zone 1 بدل اللصق بعد التجميع (Phase 3.2). */
+  segmentationDirective?: string | null;
+  /**
+   * توجيه المجال التدريسي المحسوم سيرفر-سايد (Phase 3.6.2) — يُحقن في Zone 1
+   * بعد الاستراتيجية. يُحسب من بيانات السيرفر فقط (المادة/الدرس/التخصص +
+   * كشف الرسالة) — العميل لا يرسل شيئًا، وnull ⇒ بدون تعليمات مجال.
+   */
+  domainDirective?: string | null;
+  /**
+   * توجيه المستوى المشروط (Phase 3.6.3) — Zone 1 بعد المجال. يُحسب سيرفر-سايد
+   * من user_weaknesses فقط بثلاثة شروط مجتمعة؛ null ⇒ بدون توجيه مستوى.
+   */
+  levelDirective?: string | null;
   /** توجيهات تحكم ديناميكية محسوبة من الـ route (مكان/تكملة/أسلوب/امتحان) — Zone 1. */
   extraInstructions?: string[];
 }
@@ -396,10 +519,11 @@ export function buildMagiclySystemPrompt(
     });
   }
 
-  // 🧭 Phase 1 → Phase 2: وضع الطالب الصريح يحدد الاستراتيجية دائمًا. لما
-  //    الوضع مستنتج (مش اختيار صريح) ونية الفهم بحث في ملفاته، الاستراتيجية
-  //    بتبقى تحليل مصدر (source_analysis) بدل شرح عام.
-  const modeIsExplicit = extras.modeIsExplicit !== false || !extras.chatIntent;
+  // 🧭 Phase 1 → Phase 3: وضع الطالب الصريح يحدد الاستراتيجية دائمًا. لما الوضع
+  //    مش صريح، نية المهمة (taskHint/isReExplain — regex صفري) ونية الفهم
+  //    بتحدد الاستراتيجية، والاحتياط teaching (نفس سلوك وضع explain الافتراضي
+  //    القديم) فمافيش تغيير للرسائل العادية بدون إشارة.
+  const modeIsExplicit = extras.modeIsExplicit === true;
 
   return assemblePromptV2(
     {
@@ -416,11 +540,18 @@ export function buildMagiclySystemPrompt(
       tools: extras.agentTools ? "full" : "none",
       examDirective: extras.examRequestRules ? EXAM_REQUEST_PROMPT_RULES : null,
       diagram: true,
+      segmentationDirective: extras.segmentationDirective ?? null,
+      domainDirective: extras.domainDirective ?? null,
+      levelDirective: extras.levelDirective ?? null,
       dataBlocks: [...dataBlocks, ...(extras.dataBlocks ?? [])],
     },
     {
+      override: extras.strategy ?? null,
       explicitMode: modeIsExplicit ? mode : null,
       chatIntent: extras.chatIntent ?? null,
+      taskHint: extras.taskHint ?? null,
+      isReExplain: extras.isReExplain ?? false,
+      fallback: "teaching",
     },
   );
 }
