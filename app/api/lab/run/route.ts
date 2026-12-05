@@ -16,6 +16,7 @@
 
 import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { CURRENT_AI_MODEL } from "@/lib/ai/model-access";
@@ -141,11 +142,13 @@ export async function POST(req: Request) {
     }
 
     // 9) أدلة الإتقان — صف واحد لكل تشغيل (يغذي Phase 9 لاحقًا).
+    // الكتابة عبر service role حصرًا: سياسات الكتابة للعملاء مرفوضة على
+    // lab_attempts (منع تزوير الأدلة عبر REST — مراجعة تكامل الجولة الثانية).
     const lastResult = results[results.length - 1];
     const failureResult =
       results.find((_, i) => merged.outcomes[i] && !merged.outcomes[i].passed) ?? lastResult;
 
-    const { data: attemptRow, error: insertError } = await supabase
+    const { data: attemptRow, error: insertError } = await createServiceClient()
       .from("lab_attempts")
       .insert({
         user_id: user.id,

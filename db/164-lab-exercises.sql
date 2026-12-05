@@ -86,15 +86,8 @@ CREATE POLICY "lab_attempts_select_owner" ON lab_attempts
   TO authenticated
   USING (user_id = auth.uid());
 
+-- الكتابة (INSERT/UPDATE) بلا أي سياسة ⇒ رفض افتراضي للعملاء.
+-- الصف يُكتب حصرًا من مسار التنفيذ عبر service role (createServiceClient) —
+-- منع تزوير أدلة الإتقان مباشرة عبر REST (مراجعة تكامل الجولة الثانية).
 DROP POLICY IF EXISTS "lab_attempts_insert_owner" ON lab_attempts;
-CREATE POLICY "lab_attempts_insert_owner" ON lab_attempts
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (user_id = auth.uid());
-
 DROP POLICY IF EXISTS "lab_attempts_update_owner" ON lab_attempts;
-CREATE POLICY "lab_attempts_update_owner" ON lab_attempts
-  FOR UPDATE
-  TO authenticated
-  USING (user_id = auth.uid())
-  WITH CHECK (user_id = auth.uid());

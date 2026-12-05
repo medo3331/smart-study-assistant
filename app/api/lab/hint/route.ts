@@ -12,6 +12,7 @@
 
 import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { getLabExerciseForRun, getHintAtLevel, isValidExerciseId } from "@/lib/lab/exercises";
 import { LAB_BURST_WINDOW_MS, LAB_ERRORS, LAB_HINT_BURST_LIMIT, LAB_LIMITS } from "@/lib/lab/limits";
 
@@ -84,8 +85,9 @@ export async function POST(req: Request) {
   if (!hint) return errorJson(LAB_ERRORS.HINTS_EXHAUSTED, "HINTS_EXHAUSTED", 404);
 
   // تحديث العداد على المحاولة (أدلة الصعوبة تغذي Phase 9: hints_used).
+  // عبر service role — سياسات الكتابة للعملاء مرفوضة على lab_attempts.
   if (hasAttempt && rawLevel > usedBefore) {
-    await supabase
+    await createServiceClient()
       .from("lab_attempts")
       .update({ hints_used: rawLevel })
       .eq("id", attemptId)
