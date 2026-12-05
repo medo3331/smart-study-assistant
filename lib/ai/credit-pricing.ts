@@ -44,6 +44,25 @@ export const CREDIT_COSTS = {
    * وcache-hit (web_search_cache) صفر تكلفة إطلاقًا.
    */
   "web-research": 2,
+  /**
+   * Phase 8 Coding Lab — تشغيل كود معزول واحد (كل اختبارات التمرين في نفس
+   * التشغيل = كريدت واحد، نمط refId الموحد). المسار: app/api/lab/run عبر
+   * guardAiAccessAndReserve({ cost: getCreditCost("lab-run") }).
+   * في هذه الجولة مزود التنفيذ mock فقط — الخصم يعمل عند الاستخدام الفعلي
+   * في تطبيق محلي، ولا دفع ولا نشر.
+   */
+  "lab-run": 1,
+  /**
+   * Phase 8 — تلميح عبر LLM fallback بعد نفاد القوالب المخزنة (مسار مؤجل
+   * وموثق). تلميحات القوالب من lab_exercises.hints **مجانية** — الراوت
+   * الحالي لا يخصم شيئًا؛ الثابت محجوز لمسار LLM عند تفعيله.
+   */
+  "lab-hint": 1,
+  /**
+   * Phase 8 — توليد تمرين جديد بالـ LLM عند فشل القوالب/البنك (مسار مؤجل —
+   * test cases الناتجة تُخزَّن سيرفر-فقط لحظة التوليد، نمط lesson_quiz_attempts).
+   */
+  "lab-exercise-generate": 2,
 } as const;
 
 export type CreditAction = keyof typeof CREDIT_COSTS;

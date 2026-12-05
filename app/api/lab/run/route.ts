@@ -1,0 +1,184 @@
+// app/api/lab/run/route.ts
+//
+// Phase 8 — تشغيل كود الطالب معزولًا وتقييمه سيرفر-فقط.
+//
+// القواعد (تقرير Phase 8 + قرار المستخدم):
+//   - لا تنفيذ كود على سيرفر التطبيق — التنفيذ حصرًا عبر ExecutionProvider
+//     (mock فقط في هذه الجولة؛ غياب LAB_EXECUTION_PROVIDER ⇒ فشل لطيف 503
+//     مع EXECUTION_NOT_CONFIGURED وrefund كامل).
+//   - test cases لا تغادر السيرفر أبدًا (نمط lesson_quiz_attempts) — الرد
+//     يمر حصرًا عبر buildClientRunSummary.
+//   - الكريدت: 1 لكل تشغيل (CREDIT_COSTS["lab-run"]) — reserve قبل التنفيذ،
+//     refund عند الفشل البنيوي (مزود غير مضبوط/تمرين مفقود/خطأ غير متوقع).
+//     فشل اختبارات الكود نفسه **تشغيل مشروع** — لا refund عنه.
+//   - السقوف: اندفاع 8/5 دقائق (LAB_RUN_BURST_LIMIT) + يومي 20 مجاني /
+//     100 مدفوع (مرجعية FREE/PREMIUM_DAILY_LIMIT) بعدّ lab_attempts.
+
+import { NextResponse } from "next/server";
+import { checkRateLimit, requireUser } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { CURRENT_AI_MODEL } from "@/lib/ai/model-access";
+import { isPremiumUser } from "@/lib/ai/rate-limit";
+import { getExecutionProvider, isCodeWithinLimits } from "@/lib/lab/execution-provider";
+import {
+  buildClientRunSummary,
+  gradeRun,
+  mergeGrades,
+  type LabGradeSummary,
+  type LabTestCase,
+} from "@/lib/lab/grade";
+import {
+  dailyRunCount,
+  getLabExerciseForRun,
+  isValidExerciseId,
+  type LabExerciseRow,
+} from "@/lib/lab/exercises";
+import {
+  LAB_BURST_WINDOW_MS,
+  LAB_ERRORS,
+  LAB_LIMITS,
+  LAB_RUN_BURST_LIMIT,
+  LAB_RUN_DAILY_LIMIT_FREE,
+  LAB_RUN_DAILY_LIMIT_PREMIUM,
+} from "@/lib/lab/limits";
+
+type RunBody = {
+  exerciseId?: unknown;
+  code?: unknown;
+};
+
+function errorJson(message: string, code: string, status: number, extra?: Record<string, unknown>) {
+  return NextResponse.json({ error: { message, code, ...(extra ?? {}) } }, { status });
+}
+
+export async function POST(req: Request) {
+  // 1) المختبر للمسجّلين فقط (الزائر يرى الخطأ اللطيف في الـ artifact).
+  const { user, supabase, response: authError } = await requireUser("message");
+  if (authError) return authError;
+
+  // 2) حد الاندفاع قبل أي حساب — نمط checkRateLimit المركزي.
+  const limited = await checkRateLimit(`lab-run:${user.id}`, LAB_RUN_BURST_LIMIT, LAB_BURST_WINDOW_MS, "message");
+  if (limited) return limited;
+
+  // 3) المدخلات.
+  const body = (await req.json().catch(() => null)) as RunBody | null;
+  const exerciseId = typeof body?.exerciseId === "string" ? body.exerciseId : "";
+  const code = typeof body?.code === "string" ? body.code : "";
+
+  if (!isValidExerciseId(exerciseId)) {
+    return errorJson("معرّف التمرين غير صالح.", "INVALID_EXERCISE_ID", 400);
+  }
+  if (!code.trim()) {
+    return errorJson("الكود فاضي — اكتب حلّك الأول.", "EMPTY_CODE", 400);
+  }
+  if (!isCodeWithinLimits(code)) {
+    return errorJson(LAB_ERRORS.CODE_TOO_LARGE, "CODE_TOO_LARGE", 413);
+  }
+
+  // 4) السقف اليومي (مرجعية FREE/PREMIUM_DAILY_LIMIT) — قبل reserve.
+  const premium = await isPremiumUser(supabase, user.id);
+  const dailyLimit = premium ? LAB_RUN_DAILY_LIMIT_PREMIUM : LAB_RUN_DAILY_LIMIT_FREE;
+  const usedToday = await dailyRunCount(supabase, user.id);
+  if (usedToday >= dailyLimit) {
+    return errorJson(LAB_ERRORS.DAILY_LIMIT, "LAB_DAILY_LIMIT", 429, { limit: dailyLimit });
+  }
+
+  // 5) reserve كريدت واحد (سعر السيرفر هو المصدر الوحيد — client لا يرسل cost).
+  const guard = await guardAiAccessAndReserve(supabase, user.id, CURRENT_AI_MODEL, {
+    cost: getCreditCost("lab-run"),
+  });
+  if (!guard.ok) return guard.response;
+
+  try {
+    // 6) التمرين كاملًا (test_cases سيرفر-فقط).
+    const exercise = await getLabExerciseForRun(supabase, exerciseId);
+    if (!exercise) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
+    }
+
+    // 7) مزود التنفيذ — mock فقط في هذه الجولة؛ غيابه ⇒ refund + 503 لطيف.
+    const provider = getExecutionProvider();
+    if (!provider) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_NOT_CONFIGURED", 503);
+    }
+
+    // 8) تنفيذ لكل اختبار (stdin خاص بكل واحد) + تقييم نقي.
+    const cases: LabTestCase[] = (exercise.test_cases ?? []).slice(0, LAB_LIMITS.maxTestsPerExercise);
+    const language = exercise.language || "python";
+    const grades: LabGradeSummary[] = [];
+    const results = [];
+    let execMsTotal = 0;
+
+    for (const tc of cases) {
+      const startedAt = Date.now();
+      let result;
+      try {
+        result = await provider.execute({
+          language,
+          code,
+          stdin: tc.stdin,
+          timeoutMs: LAB_LIMITS.executionTimeoutMs,
+        });
+      } catch {
+        await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+        return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_PROVIDER_FAILED", 502);
+      }
+      execMsTotal += Date.now() - startedAt;
+      results.push(result);
+      grades.push(gradeRun([tc], result, null));
+    }
+
+    const merged = mergeGrades(grades);
+    merged.execMs = execMsTotal;
+
+    // فشل بنية (مزود/حجم/مهلة بنية) ⇒ لا يُحاسب الطالب على عطل خارجي.
+    if (merged.runStatus === "provider_error") {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson(merged.failureSummary || LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_PROVIDER_ERROR", 502);
+    }
+
+    // 9) أدلة الإتقان — صف واحد لكل تشغيل (يغذي Phase 9 لاحقًا).
+    const lastResult = results[results.length - 1];
+    const failureResult =
+      results.find((_, i) => merged.outcomes[i] && !merged.outcomes[i].passed) ?? lastResult;
+
+    const { data: attemptRow, error: insertError } = await supabase
+      .from("lab_attempts")
+      .insert({
+        user_id: user.id,
+        exercise_id: exercise.id,
+        code,
+        run_status: merged.runStatus,
+        tests_total: merged.testsTotal,
+        tests_passed: merged.testsPassed,
+        passed: merged.passed,
+        hints_used: 0,
+        exec_ms: merged.execMs ?? null,
+      })
+      .select("id")
+      .single();
+
+    if (insertError || !attemptRow) {
+      // فشل كتابة الدليل ⇒ فشل بنية ⇒ refund (الطالب لا يدفع عن عطلنا).
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson("تعذّر تسجيل المحاولة — جرب تاني.", "ATTEMPT_WRITE_FAILED", 500);
+    }
+
+    // 10) الرد الآمن — buildClientRunSummary هو المخرج الوحيد المسموح:
+    //     بلا expectedStdout، بلا stdin، بلا test cases، وبلا أي تفاصيل مخفية.
+    return NextResponse.json({
+      attemptId: attemptRow.id,
+      result: buildClientRunSummary(merged, failureResult),
+    });
+  } catch (e) {
+    await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+    console.warn("[lab/run] unexpected failure:", (e as Error).message);
+    return errorJson("حصل خطأ غير متوقع في المختبر — جرب تاني.", "LAB_RUN_FAILED", 500);
+  }
+}
+
+/** للتحقق النوعي: النوع يمنع تمرير LabExerciseRow كامل في أي رد (سطر توثيق حي). */
+export type _ServerOnlyExerciseRow = LabExerciseRow;

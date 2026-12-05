@@ -18,7 +18,7 @@
 
 import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path";
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -31,6 +31,7 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "complete_task",
   "save_memory",
   "create_path",
+  "lab_open",
 ];
 
 export interface WebSearchAction {
@@ -148,6 +149,25 @@ export interface CreatePathAction {
   steps: Array<{ title: string; kind: PathStepKind }>;
 }
 
+/**
+ * 🧪 لغات مختبر الكود — allowlist مغلق (Phase 8). لغة جديدة = إدخال هنا فقط،
+ * ويبقى التنفيذ معطلًا حتى قرار بيئة التنفيذ (لا تنفيذ على سيرفر التطبيق أبدًا).
+ */
+export const LAB_LANGUAGES = ["python", "javascript", "java", "cpp", "c"] as const;
+export type LabLanguage = (typeof LAB_LANGUAGES)[number];
+
+/**
+ * 🧪 فتح مختبر كود — تمرين عملي بمحرر وتشغيل معزول واختبارات سيرفر-فقط.
+ * إما `exerciseId` (معرّف آمن [A-Za-z0-9_-]) أو `topic` حرة — واحد منهما على الأقل.
+ * التنفيذ الفعلي يمر عبر lab port في action-runner — غيابه = خطأ لطيف (نمط TAVILY_NOT_CONFIGURED).
+ */
+export interface LabOpenAction {
+  tool: "lab_open";
+  exerciseId?: string;
+  topic?: string;
+  language?: LabLanguage;
+}
+
 export type MagicAction =
   | WebSearchAction
   | DiagramAction
@@ -158,7 +178,8 @@ export type MagicAction =
   | ListTasksAction
   | CompleteTaskAction
   | SaveMemoryAction
-  | CreatePathAction;
+  | CreatePathAction
+  | LabOpenAction;
 
 /* -------------------------------------------------------------------------- */
 /* حدود الأمان                                                                 */
@@ -184,6 +205,12 @@ export const MAGIC_ACTION_LIMITS = {
   maxPathTitle: 120,
   maxPathSteps: 8,
   maxPathStepTitle: 120,
+  /** 🧪 مختبر الكود (Phase 8) — معرّف تمرين آمن + لغة + حجم كود + تلميحات متدرجة. */
+  maxLabExerciseId: 64,
+  maxLabLanguage: 20,
+  /** أقصى حجم كود يمر عبر أي مسار Lab (20KB) — يُقاس بالبايت لا بالحروف. */
+  maxLabCodeBytes: 20 * 1024,
+  maxLabHints: 5,
 } as const;
 
 const FENCE_RE = /```magic-action\s*\n([\s\S]*?)```/g;
@@ -331,6 +358,27 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
     return { tool: "create_path", title, subject, steps };
   }
 
+  if (tool === "lab_open") {
+    // معرّف آمن فقط — يمنع أي محاولة حقن مسار/استعلام عبر exerciseId.
+    const LAB_ID_RE = /^[A-Za-z0-9_-]+$/;
+    const exerciseId = clampStr(data.exerciseId, MAGIC_ACTION_LIMITS.maxLabExerciseId);
+    const topic = clampStr(data.topic, MAGIC_ACTION_LIMITS.maxTopic);
+    // لغة موجودة وخارج الـ allowlist ⇒ رفض صارم (أداة مشوهة، لا تخمين).
+    const rawLanguage = data.language;
+    if (rawLanguage !== undefined && rawLanguage !== null && !LAB_LANGUAGES.includes(rawLanguage as LabLanguage)) {
+      return null;
+    }
+    const language = LAB_LANGUAGES.find((l) => l === rawLanguage);
+    if (!exerciseId && !topic) return null;
+    if (exerciseId && !LAB_ID_RE.test(exerciseId)) return null;
+    return {
+      tool,
+      ...(exerciseId ? { exerciseId } : {}),
+      ...(topic ? { topic } : {}),
+      ...(language ? { language } : {}),
+    };
+  }
+
   return null;
 }
 
@@ -470,6 +518,22 @@ export interface PathCreatedArtifact {
   error?: string;
 }
 
+/**
+ * 🧪 تمرين مختبر كود فُتح (Phase 8) — التقييم سيرفر-فقط، وtest cases
+ * لا تغادر السيرفر أبدًا (نمط lesson_quiz_attempts). العرض عبر LabPanel.
+ */
+export interface LabOpenedArtifact {
+  kind: "lab_open";
+  title: string;
+  exerciseId?: string;
+  topic?: string;
+  language?: string;
+  brief?: string;
+  starterCode?: string;
+  /** رسالة فشل لطيفة — مثلاً EXECUTION_NOT_CONFIGURED أو «متاحة للمسجّلين». */
+  error?: string;
+}
+
 export type AgentArtifact =
   | WebResultsArtifact
   | DiagramArtifact
@@ -480,7 +544,8 @@ export type AgentArtifact =
   | TaskListArtifact
   | TaskCompletedArtifact
   | MemorySavedArtifact
-  | PathCreatedArtifact;
+  | PathCreatedArtifact
+  | LabOpenedArtifact;
 
 /* -------------------------------------------------------------------------- */
 /* تعليمات الأدوات — تُحقن في system prompt                                    */
@@ -522,4 +587,20 @@ export const EXAM_ACTION_DIRECTIVE = [
   "- نوّع شكل الأسئلة: اختيار من متعدد، صح/غلط (خلي الاختيارات [\"صح\",\"غلط\"])، أكمل (اكتب الاختيارات كاقتراحات) — بحيث الاختبار يحسّسه امتحان حقيقي.",
   "- ابدأ ردك بجملة قصيرة («جهزتلك اختبار سريع 👇») وبعدها الكتلة.",
   "- بعد الاختبار اعرض عليه: أسئلة أصعب، اختبار تاني، أو مولّد الامتحان الكامل في صفحة /exams لو عايز امتحان رسمي أطول من تفريغ محاضراته (كمعلومة إضافية مش بديل).",
+].join("\n");
+
+/**
+ * 🧪 توجيه مختبر الكود (Phase 8) — يُحقن شرطيًا في Zone 1 فقط عندما يكون
+ * المجال المحسوم `programming` أو `detectTaskHint === "code"` (البوابة في
+ * `lib/lab/suggest.ts` — نفس نمط shouldEscalateToLlm الضيقة).
+ *
+ * ⚠️ نقطة الحقن: app/api/unified-ai/route.ts — **مؤجلة في هذه الجولة**
+ * (الملف يملكه وكيل الأمن). حتى تُموَّر: الأداة صالحة في العقد والاختبارات،
+ * وغياب lab port يعيد خطأ لطيف EXECUTION_NOT_CONFIGURED — لا سلوك مكسور.
+ */
+export const LAB_ACTION_DIRECTIVE = [
+  "🧪 الطالب في سياق برمجة أو طلب كودًا: اقترح عليه تمرينًا عمليًا في مختبر الكود —",
+  "- استخدم الأداة: {\"tool\":\"lab_open\",\"topic\":\"موضوع التمرين (مثلاً: حلقات التكرار for)\",\"language\":\"python|javascript|java|cpp|c\"} — أو بمعرّف تمرين محدد إن كان في السياق: {\"tool\":\"lab_open\",\"exerciseId\":\"loops-01\",\"language\":\"python\"}.",
+  "- اقترح التمرين بعد الشرح لا بدلًا منه («شرحت الحلقة — تحب نجربها بإيدك في المختبر؟»)، ولا تفتح مختبرًا إلا لطلب برمجة فعلي.",
+  "- لا تكتب الحل داخل الاقتراح — التمرين في المختبر فيه اختبارات تُصحّح تلقائيًا وتلميحات متدرجة يطلبها الطالب بنفسه.",
 ].join("\n");
