@@ -136,9 +136,9 @@ export function tierLabel(tier: SourceTier): string {
 /* -------------------------------------------------------------------------- */
 
 /**
- * ⚠️ نسخ متزامنة يدويًا من app/api/unified-ai/route.ts:871-872 (غير مُصدَّرة
- * هناك). عند دمج S5 يستبدل الراوث استخدامه المباشر لـ webSearch بـ
- * shouldWebSearch + runWebResearch، ويُحذف التكرار لصالح التصديرة من هنا.
+ * ✅ S5 مكتمل: الراوث (app/api/unified-ai/route.ts) يستورد الصيغتين من هنا
+ * — لا نسخ مكررة بعد الآن. التنفيذ الفعلي عبر lib/ai/web-research-server.ts
+ * (بوابة + كاش + سقوف سيرفر + runWebResearch).
  */
 export const EXPLICIT_WEB_RE =
   /(ابحث في (النت|الإنترنت|الانترنت|الويب|جوجل)|دور في (النت|الإنترنت|الانترنت|الويب|جوجل)|search (the )?(web|internet)|google it)/i;

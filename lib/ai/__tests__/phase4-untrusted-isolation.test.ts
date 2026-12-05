@@ -174,8 +174,9 @@ describe("Phase 4.1 — حارس ثابت: المساران بلا لصق بيا
     expect(unifiedRoute).not.toContain("--- 🌐 بحث الويب ---");
     expect(unifiedRoute).toContain('label: "نتائج بحث الويب — مصدر خارجي"');
     expect(unifiedRoute).toContain("WEB_CITATION_DIRECTIVE");
-    // نداء البحث يسبق أول تجميع (buildMagiclySystemPrompt).
-    expect(unifiedRoute.indexOf("await webSearch(")).toBeLessThan(
+    // نداء البحث (عبر محرك S5: runWebResearchGated) يسبق أول تجميع
+    // (buildMagiclySystemPrompt).
+    expect(unifiedRoute.indexOf("runWebResearchGated(")).toBeLessThan(
       unifiedRoute.indexOf("buildMagiclySystemPrompt("),
     );
   });

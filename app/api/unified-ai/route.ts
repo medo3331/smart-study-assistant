@@ -52,7 +52,11 @@ import { extractJson } from "@/lib/ai/structured";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
-import { formatWebSearchBlock, webSearch } from "@/lib/ai/web-search";
+// 🌐 Phase 6 S5 — بوابة البحث وصيغها من المحرك (نسخ الراوث المكررة حُذفت لصالح
+//    التصدير من web-research.ts)، والتنفيذ عبر web-research-server (سلك الدمج).
+import { EXPLICIT_WEB_RE, shouldWebSearch } from "@/lib/ai/web-research";
+import { runWebResearchGated } from "@/lib/ai/web-research-server";
+import { webSearch } from "@/lib/ai/web-search";
 import { buildFilePath, ensureFileBucket, fileCategory, uploadObject } from "@/lib/files/storage";
 import { createServiceClient } from "@/lib/supabase/admin";
 import type { UnifiedAIInput, UnifiedAIResult } from "@/lib/unified-ai/types";
@@ -108,6 +112,8 @@ import {
   type MagiclyContextInput,
   type MagiclySystemExtras,
 } from "@/lib/magicly-ai";
+// 📚 Phase 5 — كتلة المعرفة المعتمدة (Zone 2) للمجال المحسوم سيرفريًا فقط.
+import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
 import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
@@ -866,26 +872,47 @@ export async function POST(req: Request) {
     //    (0.25 للحساب/الكود). تُحسب في الفرعين تحت ويُستهلك قبل unifiedAI.
     let strategyOverride: TeachingStrategy | null = null;
     let guestStrategy: TeachingStrategy | null = null;
-    // 🌐 Phase 4.1 (F5) — بحث الويب انتقل قبل التجميع: النتائج بيانات غير موثوقة
-    //    (مصدر خارجي) تدخل Zone 2 عبر dataBlocks بدل اللصق بعد التجميع، وتعليمة
-    //    الاستشهاد الموثوقة تدخل Zone 1 عبر WEB_CITATION_DIRECTIVE (ثابت سيرفر —
-    //    محتوى النتائج لا يعدّله ولا يتجاوزه). نفس البوابات والشروط القديمة بالضبط.
-    const EXPLICIT_WEB_RE = /(ابحث في (النت|الإنترنت|الانترنت|الويب|جوجل)|دور في (النت|الإنترنت|الانترنت|الويب|جوجل)|search (the )?(web|internet)|google it)/i;
-    const RECENCY_RE = /(20(2[4-9]|3[0-9])|أحدث|احدث|الأخبار|اخبار|أخبار|latest|news|سعر)/i;
+    // 🌐 Phase 6 S5 — بحث الويب عبر المحرك المؤجَّل: بوابة shouldWebSearch من
+    //    web-research.ts (نفس مخرجات البوابة القديمة حرفيًا — explicit/recency،
+    //    kbHit: null حتى توفر Phase 5)، ثم كاش web_search_cache (عميل خدمة —
+    //    الجدول RLS deny-all)، وعند الخطأ runWebResearch + تخزين best-effort
+    //    عبر toCacheRow، والكتلة عبر buildResearchBlock داخل dataBlocks تحت
+    //    (نفس مسار webBlock القائم). السقوف سيرفر فقط داخل runWebResearchGated
+    //    بمعرّف داخلي ثابت — context.agentId من العميل لا يدخل هنا إطلاقًا.
+    const contextWeb = (context as Record<string, unknown> | undefined)?.web === true;
+    const explicitWeb = contextWeb || EXPLICIT_WEB_RE.test(userPromptForMemory);
     let webBlock: string | null = null;
     let webUnavailableNotice: string | null = null;
-    if (continuationPart === 0) {
-      // 🌐 زر «بحث في الإنترنت» من الواجهة (context.web) = طلب صريح كمان.
-      const contextWeb = (context as Record<string, unknown> | undefined)?.web === true;
-      const explicitWeb = contextWeb || EXPLICIT_WEB_RE.test(userPromptForMemory);
-      const wantsWeb = explicitWeb || (intentResult.intent === "GENERAL_CHAT" && RECENCY_RE.test(userPromptForMemory));
-      if (wantsWeb) {
-        const outcome = await webSearch(userPromptForMemory, { deep: explicitWeb });
-        if (!outcome.ok) console.warn("[unified-ai] web search unavailable:", outcome.error);
-        webBlock = formatWebSearchBlock(outcome);
-        if (!webBlock && explicitWeb) {
-          webUnavailableNotice = "🌐 خدمة البحث في الإنترنت غير متاحة حاليًا — أخبر الطالب بذلك بصراحة وأجب من معرفتك مع التنويه أن المعلومة قد تكون قديمة.";
+    if (continuationPart === 0 && shouldWebSearch(userPromptForMemory, { explicitWeb, intent: intentResult.intent, kbHit: null })) {
+      const research = await runWebResearchGated(
+        {
+          supabase,
+          serviceFactory: () => createServiceClient(),
+          search: webSearch,
+          userId,
+          isGuest: !userId || isAnonymous,
+        },
+        { query: userPromptForMemory, explicitWeb, intent: intentResult.intent },
+      );
+      if (research.kind === "refused") {
+        // رفض سقف سيرفر/كريدت (429/402/...) — نُرجع حجز الطلب الأساسي أولًا
+        // (idempotent) ثم نعيد جسم الرفض كما أعاده الحارس.
+        if (userId && reserveRef && supabase) {
+          try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
         }
+        const body = research.body as Record<string, unknown> & { retryAfter?: number };
+        const headers = typeof body.retryAfter === "number" ? { "Retry-After": String(body.retryAfter) } : undefined;
+        return headers
+          ? NextResponse.json(body, { status: research.status, headers })
+          : NextResponse.json(body, { status: research.status });
+      }
+      // skipped (سقف basic اليومي) ⇒ webBlock يبقى null — الشات يكمل بلا بحث.
+      if (research.kind === "ran") {
+        webBlock = research.block;
+        void research.stored; // التخزين best-effort — لا ينتظر ولا يكسر الرد
+      }
+      if (!webBlock && explicitWeb) {
+        webUnavailableNotice = "🌐 خدمة البحث في الإنترنت غير متاحة حاليًا — أخبر الطالب بذلك بصراحة وأجب من معرفتك مع التنويه أن المعلومة قد تكون قديمة.";
       }
     }
     if (userId && supabase && !isAnonymous) {
@@ -1105,6 +1132,15 @@ export async function POST(req: Request) {
           levelDirective: Boolean(adaptive.levelDirective),
           feedbackDirective: Boolean(feedbackDirective),
         });
+        // 📚 Phase 5 — كتلة المعرفة المعتمدة: فقط عند وجود مجال محسوم من بيانات
+        //    سيرفر موثوقة (المادة/الدرس/إشارات الرسالة) — لا مجال ⇒ لا استدعاء
+        //    إطلاقًا. الكتلة تدخل dataBlocks (Zone 2 داخل untrustedEnvelope في
+        //    التجميع) — approved فقط داخل الاستعلام، وnull/خطأ ⇒ لا كتلة
+        //    (best-effort — فلسفة null ⇒ لا شيء، الدالة لا تُلقي).
+        if (adaptive.domain) {
+          const kbBlock = await retrieveApprovedKnowledgeBlock({ domain: adaptive.domain });
+          if (kbBlock) dataBlocks.push(kbBlock);
+        }
         // 🏗️ Phase 3.2 — توجيه التقسيم يحقن في Zone 1 عبر التجميع (المحرك بيتحقق
         //    من وجوده فمش بيتكرر)، بدل اللصق بعد Zone البيانات.
         magiclySystemExtras.segmentationDirective = SEGMENTATION_DIRECTIVE;
@@ -1125,6 +1161,11 @@ export async function POST(req: Request) {
       const guestFeedbackDirective = buildFeedbackDirective(intentResult, prompt);
       // 🎓 Phase 3.6.2/3.6.4 — الزائر: كشف مجال من رسالته فقط (regex صفري) مع قياس.
       const guestDomainRes = detectDomain({ message: prompt });
+      // 📚 Phase 5 — الزائر: نفس كتلة المعرفة المعتمدة — فقط مع مجال محسوم من
+      //    رسالته؛ لا مجال ⇒ لا استدعاء إطلاقًا. best-effort (null ⇒ لا كتلة).
+      const guestKbBlock = guestDomainRes.domain
+        ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain })
+        : null;
       recordAdaptiveOutcome({
         domain: guestDomainRes.domain,
         domainSource: guestDomainRes.source,
@@ -1143,9 +1184,11 @@ export async function POST(req: Request) {
             ...(guestFeedbackDirective ? [guestFeedbackDirective] : []),
           ],
           // 🌐 Phase 4.1 (F5) — نتائج الويب Zone 2 داخل untrustedEnvelope.
-          dataBlocks: webBlock
-            ? [{ label: "نتائج بحث الويب — مصدر خارجي", content: webBlock }]
-            : [],
+          //    📚 Phase 5 — كتلة المعرفة المعتمدة (مع مجال فقط) بنفس المسار.
+          dataBlocks: [
+            ...(webBlock ? [{ label: "نتائج بحث الويب — مصدر خارجي", content: webBlock }] : []),
+            ...(guestKbBlock ? [guestKbBlock] : []),
+          ],
           segmentationDirective: SEGMENTATION_DIRECTIVE,
           domainDirective: guestDomainRes.domain
             ? getDomainProfile(guestDomainRes.domain)?.directive ?? null
@@ -1445,6 +1488,11 @@ export async function POST(req: Request) {
         subject: typeof ctxInput?.subject === "string" ? ctxInput.subject : null,
         stage: null,
         tasks: userId && supabase && !isAnonymous ? makeAgentTasksPort(supabase, userId) : undefined,
+        // 💳 Phase 7 (V6) — منفذ الكريدت لأداة الصورة (runImage في action-runner):
+        //     موجود ⇒ توليد الصورة يمر ببوابة guardAiAccessAndReserve (نمط
+        //     /api/ai/image-gen — خصم محلي عبر الأنماط الموجودة). الزوار بلا
+        //     credits (null ⇒ السلوك القائم بلا بوابة — كما هو حرفيًا).
+        credits: userId && supabase && !isAnonymous ? { supabase, userId } : undefined,
         // 🧠 منفذ الذاكرة الدائمة — أداة save_memory بتحفظ عن الطالب فعلًا
         memory:
           userId && supabase && !isAnonymous
