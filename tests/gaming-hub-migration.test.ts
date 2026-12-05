@@ -147,7 +147,19 @@ describe("الشطرنج UX — نمط chess.com", () => {
   it("باج الكش: الكمبيوتر بيلعب حتى وهو في كش (مش بيقف)", () => {
     // الإنهاء بيتحقق بـ checkmate/stalemate — الـ check مش بيمنع نقلة الـ AI
     expect(chess).toMatch(/nextStatus === "checkmate" \|\| nextStatus === "stalemate"/);
-    expect(chess).toMatch(/aiTurn\(\); \/\/ ← الباج القديم: الكش كان بيوقف الكمبيوتر — اتصلح/);
+    // الباج الأصلي (60d07974): نقلة الـ AI بتعتمد على شرط الإيقاف، وشرط الإيقاف
+    // في aiTurn هو checkmate/stalemate فقط — «check» وحدها مش شرط إيقاف.
+    // (التعليق النصي القديم «الباج القديم» أزاله الـ rewrite في f81d5922 —
+    // نفتش السلوك بدل نص ماركر قابل للمسح في أي إعادة كتابة.)
+    expect(chess).toMatch(
+      /status\(current\) === "checkmate" \|\|\s*\n\s*status\(current\) === "stalemate"/,
+    );
+    // لا شرط إيقاف على «check» المجردة داخل حارس نقلة الـ AI.
+    expect(chess).not.toMatch(/status\(current\) === "check"(?!mate)/);
+    // بعد كش اللاعب على ملك الكومبيوتر: الصوت والرسالة ثم نقلة الـ AI تكمل.
+    expect(chess).toMatch(
+      /nextStatus === "check"[^\n]*\n\s*aiTurn\(playerColor\);/,
+    );
   });
 
   it("لوحة متجاوبة بمربعات مربعة دايمًا (aspect-square) — بتحترم كل الشاشات", () => {
