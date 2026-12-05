@@ -483,6 +483,19 @@ export interface AdaptiveOutcome {
   levelDirective: boolean;
   /** هل فُعّل توجيه الشكر/التأكيد؟ */
   feedbackDirective: boolean;
+  /**
+   * Phase 9 (S5) — نطاق الإتقان المحسوم للرسالة (basics/weak/reinforce/
+   * challenge/unknown — معرف نطاق فقط، اختياري). لا يُسجَّل اسم موضوع ولا
+   * أي محتوى — أرقام مجمعة فقط.
+   */
+  masteryBand?: string | null;
+  /**
+   * Phase 9 (S5) — نوع الدليل المقيَّد بالرسالة/الجلسة (diagnostic/exam/
+   * lesson_quiz/chat_quiz/coding_exercise — معرف فقط، اختياري).
+   * ⚠️ لا يوجد نوع «understood»: تأكيد الفهم («فهمت») ليس دليلًا إطلاقًا —
+   * قرار isUnderstoodMessage (استثناء النفي) باقٍ ويظل خارج أي دليل.
+   */
+  evidenceType?: string | null;
 }
 
 export interface AdaptiveStats {
@@ -495,6 +508,13 @@ export interface AdaptiveStats {
   domainActivations: Record<string, number>;
   levelDirectiveActive: number;
   feedbackDirectiveActive: number;
+  /**
+   * Phase 9 (S5) — توزيع الرسائل على نطاقات الإتقان (معرفات نطاقات وأرقام
+   * فقط — بلا أسماء مواضيع ولا أي محتوى شخصي).
+   */
+  masteryBandCounts: Record<string, number>;
+  /** Phase 9 (S5) — عدد الرسائل/الأدلة لكل evidence_type (معرفات فقط). */
+  evidenceByType: Record<string, number>;
 }
 
 const adaptiveStats: AdaptiveStats = {
@@ -505,6 +525,8 @@ const adaptiveStats: AdaptiveStats = {
   domainActivations: {},
   levelDirectiveActive: 0,
   feedbackDirectiveActive: 0,
+  masteryBandCounts: {},
+  evidenceByType: {},
 };
 
 export function recordAdaptiveOutcome(outcome: AdaptiveOutcome): void {
@@ -520,6 +542,17 @@ export function recordAdaptiveOutcome(outcome: AdaptiveOutcome): void {
     (adaptiveStats.domainBySource[outcome.domainSource] ?? 0) + 1;
   if (outcome.levelDirective) adaptiveStats.levelDirectiveActive += 1;
   if (outcome.feedbackDirective) adaptiveStats.feedbackDirectiveActive += 1;
+  // Phase 9 (S5) — عدادات الإتقان والأدلة: معرفات وأرقام فقط. القيمة تُقبل
+  // فقط إن كانت نصًا قصيرًا محصورًا بالحروف/الشرطة/الشرطة السفلية (معرف،
+  // ليس محتوى) — أي شيء آخر يُتجاهل صمتًا.
+  if (typeof outcome.masteryBand === "string" && /^[a-z_-]{1,20}$/.test(outcome.masteryBand)) {
+    adaptiveStats.masteryBandCounts[outcome.masteryBand] =
+      (adaptiveStats.masteryBandCounts[outcome.masteryBand] ?? 0) + 1;
+  }
+  if (typeof outcome.evidenceType === "string" && /^[a-z_]{1,24}$/.test(outcome.evidenceType)) {
+    adaptiveStats.evidenceByType[outcome.evidenceType] =
+      (adaptiveStats.evidenceByType[outcome.evidenceType] ?? 0) + 1;
+  }
 }
 
 export function getAdaptiveStats(): AdaptiveStats {
@@ -527,6 +560,8 @@ export function getAdaptiveStats(): AdaptiveStats {
     ...adaptiveStats,
     domainBySource: { ...adaptiveStats.domainBySource },
     domainActivations: { ...adaptiveStats.domainActivations },
+    masteryBandCounts: { ...adaptiveStats.masteryBandCounts },
+    evidenceByType: { ...adaptiveStats.evidenceByType },
   };
 }
 
@@ -538,6 +573,8 @@ export function resetAdaptiveStats(): void {
   adaptiveStats.domainActivations = {};
   adaptiveStats.levelDirectiveActive = 0;
   adaptiveStats.feedbackDirectiveActive = 0;
+  adaptiveStats.masteryBandCounts = {};
+  adaptiveStats.evidenceByType = {};
 }
 
 // ═══════════════════ أمان إشارات المصدر ═══════════════════
