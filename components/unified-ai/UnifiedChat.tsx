@@ -656,6 +656,18 @@ export function UnifiedChat({
           return;
         }
 
+        // 📦 الرسالة/الملف أطول من حدود الموديل (413) — رسالة واضحة مش «عطل فني»
+        if (res.status === 413 || code === "PAYLOAD_TOO_LARGE") {
+          const info = {
+            error: rawError || "الرسالة أو الملف المرفق أطول من الحد المسموح للموديل.",
+            message: "جرّب تقصّر رسالتك أو تقسّم الملف لأجزاء أصغر — وابعت الجزء اللي محتاجه بالظبط.",
+            actions: [supportAction],
+            kind: "limit" as const,
+          };
+          setRateLimitInfo(info);
+          return;
+        }
+
         // ??         (500/502/503    PROVIDER_ERROR/RESERVE_FAILED/INTERNAL_ERROR) ??
         const incidentId = (data?.incidentId as string | undefined) || "";
         const supportPhone = getSupportPhone();
