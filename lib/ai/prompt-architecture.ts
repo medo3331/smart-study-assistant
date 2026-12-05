@@ -218,6 +218,15 @@ export const DOMAIN_DIRECTIVE_FRAME =
   "إذا كان سؤال الطالب الحالي خارج مجال الدرس، فأجب عن السؤال نفسه بشكل طبيعي وبالأسلوب المناسب لموضوعه، " +
   "ولا تفرض عليه أمثلة أو تعليمات تخصصية غير مرتبطة به.";
 
+/**
+ * Phase 4.1 (F5) — تعليمة الاستشهاد بنتائج بحث الويب.
+ * تعليمات موثوقة من جهة السيرفر (ثابت) تُدرج في Zone 1 — منفصلة تمامًا عن
+ * محتوى النتائج نفسه الذي يدخل Zone 2 داخل untrustedEnvelope، فلا يمكن
+ * لمحتوى نتائج البحث تعديلها أو تجاوزها.
+ */
+export const WEB_CITATION_DIRECTIVE =
+  "🌐 نتائج بحث الويب: استخدمها في إجابتك مع ذكر المصادر (الروابط)، ووضّح لو المعلومة ناقصة أو قديمة.";
+
 /* -------------------------------------------------------------------------- */
 /* التجميع النهائي                                                            */
 /* -------------------------------------------------------------------------- */
@@ -259,6 +268,13 @@ export interface AssemblePromptInput {
   levelDirective?: string | null;
   /** كتل البيانات غير الموثوقة — تُجمَّع كلها في Zone 2 بعد كل التعليمات. */
   dataBlocks?: PromptDataBlock[] | null;
+  /**
+   * Phase 4.1 (F5) — كتل بيانات متأخرة تُلحق بعد Zone 2 كآخر ما يقرأه الموديل
+   * (حفظًا لنية recency الموثقة في مسار chat). **لا ترفع مستوى الثقة إطلاقًا**:
+   * كل كتلة داخل untrustedEnvelope مثل باقي البيانات، وترتيبها الأخير
+   * يعني القرب من الرد لا أولوية على التعليمات.
+   */
+  lateDataBlocks?: PromptDataBlock[] | null;
 }
 
 /** إشارات اختيار الاستراتيجية — تُمرَّر من Understanding Engine أو الـ caller. */
@@ -343,6 +359,14 @@ export function assemblePromptV2(
     for (const block of blocks) {
       parts.push(`${untrustedEnvelope(block.label)}\n${block.content.trim()}`);
     }
+  }
+
+  /* ---- Phase 4.1 (F5): كتل متأخرة — آخر ما يُقرأ، وبنفس عزل Zone 2 ---- */
+  const lateBlocks = (input.lateDataBlocks ?? []).filter(
+    (block) => block && block.label?.trim() && block.content?.trim(),
+  );
+  for (const block of lateBlocks) {
+    parts.push(`${untrustedEnvelope(block.label)}\n${block.content.trim()}`);
   }
 
   return parts.join("\n\n");

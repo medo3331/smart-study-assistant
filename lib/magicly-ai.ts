@@ -434,6 +434,11 @@ export const MODE_GUIDE: Record<MagiclyMode, string> = {
 export interface MagiclySystemExtras {
   /** كتل بيانات إضافية (ملف الطالب، نقاط الضعف، المهام، المقتطفات، الملخص...) — Zone 2. */
   dataBlocks?: PromptDataBlock[];
+  /**
+   * Phase 4.1 (F5) — كتل بيانات متأخرة تُلحق بعد Zone 2 كآخر ما يقرأه الموديل
+   * (recency). تبقى بيانات غير موثوقة داخل untrustedEnvelope — لا ترتفع ثقتها.
+   */
+  lateDataBlocks?: PromptDataBlock[];
   /** طباع الشخصية (magic_style) — تغلب STYLE_GUIDE الافتراضي عند توفرها. */
   styleDirective?: string | null;
   /** توجيه حوار التعارف (buildKnowYouDirective) — تعليمات مشروطة. */
@@ -544,6 +549,7 @@ export function buildMagiclySystemPrompt(
       domainDirective: extras.domainDirective ?? null,
       levelDirective: extras.levelDirective ?? null,
       dataBlocks: [...dataBlocks, ...(extras.dataBlocks ?? [])],
+      lateDataBlocks: extras.lateDataBlocks ?? null,
     },
     {
       override: extras.strategy ?? null,
