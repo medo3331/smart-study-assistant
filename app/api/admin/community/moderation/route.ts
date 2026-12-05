@@ -11,6 +11,7 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { resolveActor, actorHasPermission } from "@/lib/policy";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { banUserIps } from "@/lib/security/ip";
 
 export const dynamic = "force-dynamic";
 
@@ -430,5 +431,22 @@ export async function POST(req: Request) {
   if (!result.ok) {
     return NextResponse.json({ success: false, code: result.code, error: "Rejected." }, { status: 409 });
   }
+
+  // C24 — حظر أجهزة المخالف (IP): تلقائي مع الإيقاف (suspend) أو بطلب صريح banIp
+  if (rpcName === "mod_issue_action") {
+    const actionType = (body as { actionType?: string }).actionType;
+    const wantIpBan = (body as { banIp?: boolean }).banIp === true || actionType === "suspend";
+    const targetUserId = (args as { p_user_id?: string }).p_user_id;
+    if (wantIpBan && targetUserId && UUID_RE.test(targetUserId)) {
+      const bannedCount = await banUserIps(
+        g.service,
+        targetUserId,
+        (args as { p_reason?: string }).p_reason ?? "عقوبة إشراف",
+        g.userId,
+      );
+      return NextResponse.json({ success: true, banned_ips: bannedCount, ...(result as object) });
+    }
+  }
+
   return NextResponse.json({ success: true, ...(result as object) });
 }

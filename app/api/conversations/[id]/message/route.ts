@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { publishMessageNew, publishTypingIndicator } from "@/lib/messaging/realtime-publish";
 import { enforceContentViolation } from "@/lib/community/content-enforcement";
+import { getClientIp, isIpBanned, trackUserIp } from "@/lib/security/ip";
 
 export async function POST(
   req: Request,
@@ -16,6 +17,17 @@ export async function POST(
     const { data: { user }, error: authError } = await serverClient.auth.getUser();
     if (authError || !user) {
       return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
+    }
+
+    // C24 — الأمان: فحص حظر الجهاز (IP) + تسجيل جهاز المستخدم
+    const clientIp = getClientIp(req);
+    if (clientIp) {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const ipService = createServiceClient();
+      if (await isIpBanned(ipService, clientIp)) {
+        return NextResponse.json({ success: false, error: "الجهاز ده محظور من التواصل في المجتمع." }, { status: 403 });
+      }
+      void trackUserIp(ipService, user.id, clientIp);
     }
 
     const body = await req.json().catch(() => null);

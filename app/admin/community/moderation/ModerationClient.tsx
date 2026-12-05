@@ -66,7 +66,7 @@ function dt(iso: string | null): string {
 }
 
 export default function AdminModerationClient() {
-  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "groups" | "team" | "bans" | "chats" | "risk">("queue");
+  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "groups" | "team" | "bans" | "chats" | "risk" | "security">("queue");
   const [reports, setReports] = useState<Report[]>([]);
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>([]);
   const [actions, setActions] = useState<Action[]>([]);
@@ -90,6 +90,15 @@ export default function AdminModerationClient() {
   const [penaltyDays, setPenaltyDays] = useState("3");
   const [penaltyReason, setPenaltyReason] = useState("");
   const [reportNotes, setReportNotes] = useState("");
+  const [banIpDevice, setBanIpDevice] = useState(false); // C24 — حظر أجهزة (IP) مع العقوبة
+
+  // C24 — المساعد الأمني (دردشة)
+  type SecMsg = { role: "user" | "assistant"; content: string };
+  const [secMessages, setSecMessages] = useState<SecMsg[]>([]);
+  const [secInput, setSecInput] = useState("");
+  const [secBusy, setSecBusy] = useState(false);
+  const [secError, setSecError] = useState<string | null>(null);
+  const [secSeeded, setSecSeeded] = useState(false);
 
   // ملاحظات الاعتراض
   const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
@@ -214,10 +223,12 @@ export default function AdminModerationClient() {
       reason: penaltyReason,
       days,
       reportId: report?.id ?? null,
+      banIp: penaltyType === "suspend" ? true : banIpDevice, // C24 — الإيقاف يحظر الأجهزة تلقائيًا
     }, "issue");
     if (ok) {
       setPenaltyFor(null);
       setPenaltyReason("");
+      setBanIpDevice(false);
       if (report) {
         await post({ action: "resolve_report", reportId: report.id, status: "reviewed", notes: reportNotes || null }, "resolve");
       }
@@ -245,6 +256,7 @@ export default function AdminModerationClient() {
     { id: "groups" as const, label: `طلبات الجروبات (${groupRequests.filter((r) => r.status === "pending").length})`, icon: Users },
     { id: "chats" as const, label: "مراقبة المحادثات", icon: Eye },
     { id: "risk" as const, label: "🚨 مساعد المخاطر", icon: Siren },
+    { id: "security" as const, label: "🛡️ المساعد الأمني", icon: ShieldAlert },
     { id: "team" as const, label: `فريق الإشراف (${moderators.length})`, icon: Users },
     { id: "audit" as const, label: "سجل التدقيق", icon: ScrollText },
   ];
@@ -268,6 +280,42 @@ export default function AdminModerationClient() {
       setAiSuggestion((prev) => ({ ...prev, [reportId]: "error" }));
     }
   };
+
+  // 🛡️ C24 — المساعد الأمني: إرسال رسالة + بذر تقرير الوضع عند أول فتح
+  const sendSecurityChat = async (raw: string) => {
+    const text = raw.trim();
+    if (!text || secBusy) return;
+    const history = secMessages.slice(-10);
+    setSecMessages((prev) => [...prev, { role: "user", content: text }]);
+    setSecInput("");
+    setSecBusy(true);
+    setSecError(null);
+    try {
+      const res = await fetch("/api/admin/community/security-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, history }),
+      });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.success && d.reply) {
+        setSecMessages((prev) => [...prev, { role: "assistant", content: d.reply as string }]);
+      } else {
+        setSecError(d?.error ?? "المساعد الأمني مش متاح حاليًا.");
+      }
+    } catch {
+      setSecError("مشكلة شبكة — حاول تاني.");
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === "security" && !secSeeded) {
+      setSecSeeded(true);
+      void sendSecurityChat("اعمل لي تقرير الوضع الأمني الحالي: الأخطر، العقوبات النشطة، والبلاغات المعلقة.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, secSeeded]);
 
   return (
     <div className="space-y-6">
@@ -852,6 +900,73 @@ export default function AdminModerationClient() {
         </AdminCard>
       )}
 
+      {/* --------------------------------------------- المساعد الأمني (C24) */}
+      {tab === "security" && (
+        <AdminCard title="🛡️ المساعد الأمني — Magic AI" tone="default">
+          <p className="mb-3 text-xs text-slate-500">
+            اسأله عن أي طالب أو موقف — بيجاوب من البيانات الحقيقية: المخالفات، العقوبات، الحسابات المحظورة/المقيّدة،
+            البلاغات، وأجهزة (IP) المخالفين. وبيقترح إجراءات (مراقبة / تحذير / تقييد / حظر / حظر IP).
+          </p>
+          <div className="mb-3 max-h-[480px] space-y-3 overflow-y-auto rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
+            {secMessages.length === 0 && !secBusy ? (
+              <p className="py-8 text-center text-sm text-slate-400">ابدأ بسؤال — مثال: «مين أخطر مستخدم النهاردة؟»</p>
+            ) : (
+              secMessages.map((m, i) => (
+                <div key={i} className={`flex ${m.role === "user" ? "justify-start" : "justify-end"}`}>
+                  <div
+                    className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+                      m.role === "user"
+                        ? "bg-gradient-to-l from-violet-600 to-indigo-600 text-white"
+                        : "bg-white text-slate-700 ring-1 ring-slate-200"
+                    }`}
+                  >
+                    {m.content}
+                  </div>
+                </div>
+              ))
+            )}
+            {secBusy ? (
+              <div className="flex justify-end">
+                <div className="rounded-2xl bg-white px-3.5 py-2 text-sm text-slate-400 ring-1 ring-slate-200">
+                  <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> بيحلل البيانات…
+                </div>
+              </div>
+            ) : null}
+          </div>
+          {secError ? <p className="mb-2 rounded bg-rose-50 px-3 py-1.5 text-xs text-rose-700">{secError}</p> : null}
+          <div className="flex gap-2">
+            <input
+              value={secInput}
+              onChange={(e) => setSecInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendSecurityChat(secInput); } }}
+              placeholder="اسأل عن أي طالب أو موقف أمني…"
+              dir="rtl"
+              className="flex-1 rounded-lg border border-slate-200 px-3.5 py-2 text-sm focus:border-violet-400 focus:outline-none"
+              disabled={secBusy}
+            />
+            <button
+              onClick={() => void sendSecurityChat(secInput)}
+              disabled={secBusy || !secInput.trim()}
+              className="rounded-lg bg-gradient-to-l from-violet-600 to-indigo-600 px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              إرسال
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {["مين أخطر مستخدم؟", "اعرض أجهزة المخالفين", "الحسابات المقيّدة حاليًا", "هل فيه شغب في الجروبات؟"].map((q) => (
+              <button
+                key={q}
+                onClick={() => void sendSecurityChat(q)}
+                disabled={secBusy}
+                className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 hover:bg-slate-200 disabled:opacity-50"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+        </AdminCard>
+      )}
+
       {/* --------------------------------------------- نافذة إصدار عقوبة */}
       {penaltyFor ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
@@ -880,6 +995,19 @@ export default function AdminModerationClient() {
                     onChange={(e) => setPenaltyDays(e.target.value)}
                     className="mt-1 w-full rounded border border-slate-200 px-3 py-1.5"
                   />
+                </label>
+              ) : null}
+              {penaltyType !== "warning" ? (
+                <label className="flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                  <input
+                    type="checkbox"
+                    checked={penaltyType === "suspend" ? true : banIpDevice}
+                    disabled={penaltyType === "suspend"}
+                    onChange={(e) => setBanIpDevice(e.target.checked)}
+                    className="h-4 w-4 accent-rose-600"
+                  />
+                  🧱 حظر أجهزته (IP) — يمنع الجهاز اللي دخل منه من التواصل
+                  {penaltyType === "suspend" ? <span className="text-[10px] text-rose-500">(تلقائي مع الإيقاف)</span> : null}
                 </label>
               ) : null}
               <label className="block">

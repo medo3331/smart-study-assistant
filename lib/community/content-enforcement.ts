@@ -52,13 +52,49 @@ export async function enforceContentViolation(
       contentType === "message" ? "/inbox" : "/community",
     );
 
-    // ٣) تقييد تلقائي حسب الخطورة — عبر مسار العقوبات الرسمي (بيسجّل في
-    //    moderation_actions وبيظبط profiles.restriction_until)
-    if (severity.days && severity.days > 0) {
+    // ٣) عقوبات تدريجية (C24): التحذير مرتين — والتقييد من المخالفة الثالثة.
+    //    العدّ شامل للحالية (تسجّلت في سجل التدقيق فوق).
+    let priorViolations = 0;
+    try {
+      const { count, error: cntErr } = await service
+        .from("moderation_audit_log")
+        .select("id", { count: "exact", head: true })
+        .eq("actor_id", userId)
+        .eq("action", "ai_content_blocked");
+      if (!cntErr) priorViolations = count ?? 0;
+    } catch { /* لو فشل العد نعتبرها أولى */ }
+
+    const shouldRestrict = priorViolations >= 3 && !!severity.days && severity.days > 0;
+
+    // 🔔 تنبيه أمني فوري لكل فريق الإشراف ببيانات المخالف (C24)
+    try {
+      const { data: admins } = await service.from("site_admins").select("user_id").limit(50);
+      const { data: prof } = await service
+        .from("social_profiles")
+        .select("display_name, handle")
+        .eq("user_id", userId)
+        .maybeSingle();
+      const who = (prof?.display_name as string | null) ?? "طالب";
+      const handle = (prof?.handle as string | null) ? ` (@${prof?.handle})` : "";
+      const snippet = (text ?? "").slice(0, 80);
+      for (const a of (admins ?? []) as { user_id: string }[]) {
+        void socialNotify(
+          service,
+          a.user_id,
+          `🛡️ تنبيه أمني — ${severity.label}`,
+          `${who}${handle} حاول إرسال محتوى مخالف (${contentType}): «${snippet}» — مخالفة رقم ${priorViolations}${shouldRestrict ? " وتم تقييده تلقائيًا" : " (تحذير)"}.`,
+          "/admin/community/moderation",
+        );
+      }
+    } catch (e) {
+      console.error("[content-enforcement] admin notify failed:", e);
+    }
+
+    if (shouldRestrict) {
       const { error } = await (service as SupabaseClient).rpc("mod_issue_action", {
         p_user_id: userId,
         p_action_type: "restrict",
-        p_reason: `فرض تلقائي — ${severity.label} (${contentType})`,
+        p_reason: `فرض تلقائي — ${severity.label} (المخالفة رقم ${priorViolations})`,
         p_days: severity.days,
         p_report_id: null,
       });
@@ -69,7 +105,7 @@ export async function enforceContentViolation(
           service,
           userId,
           "⛔ حسابك اتقيّد مؤقتًا",
-          `التقييد ${severity.days} يوم بسبب ${severity.label}. تقدر تعترض من لوحة الاعتراضات في المجتمع.`,
+          `التقييد ${severity.days} يوم بسبب تكرار المخالفات (${severity.label} — المرة رقم ${priorViolations}). تقدر تعترض من لوحة الاعتراضات في المجتمع.`,
           "/community/moderation",
         );
       }
