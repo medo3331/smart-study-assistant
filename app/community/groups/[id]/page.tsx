@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState, use } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Lock, Globe, Users, ImagePlus, Check, X, UserPlus, Crown, Shield } from "lucide-react";
 import PostCard from "@/components/community/PostCard";
 import type { CommunityPostRow } from "@/lib/community/types";
@@ -51,13 +52,14 @@ const KIND_AR: Record<string, string> = {
 };
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
-const primaryBtn = `${btn} bg-marker text-white hover:opacity-90`;
+const primaryBtn = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
 const ghostBtn = `${btn} border border-rule text-ink hover:bg-paper-2`;
 const smallBtn = "inline-flex items-center gap-1.5 rounded-lg border border-rule px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-paper-2 disabled:opacity-50";
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
 
 export default function GroupPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const router = useRouter();
   const [group, setGroup] = useState<GroupDetails | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -85,7 +87,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
   const loadDetails = useCallback(async () => {
     const res = await fetch(`/api/community/groups/${id}`).catch(() => null);
     if (res?.status === 401) {
-      window.location.href = "/login?next=/community/groups/" + id;
+      router.push("/login?next=/community/groups/" + id);
       return;
     }
     const data = res?.ok ? await res.json().catch(() => null) : null;
@@ -96,7 +98,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
     }
     setGroup(data.group as GroupDetails);
     setLoading(false);
-  }, [id]);
+  }, [id, router]);
 
   const loadMembers = useCallback(async () => {
     setMembersLoading(true);
@@ -116,6 +118,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
   }, [id]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loader (also called after posting); setState is part of the async fetch lifecycle, not render sync
     void loadDetails();
     void loadMembers();
     void loadFeed();
@@ -408,7 +411,7 @@ export default function GroupPage({ params }: { params: Promise<{ id: string }> 
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={postImage} alt="صورة المنشور" className="max-h-40 rounded-xl" />
                   <button
-                    className="absolute -left-2 -top-2 rounded-full bg-danger p-1 text-white"
+                    className="absolute -left-2 -top-2 rounded-full bg-danger p-1 text-[var(--on-danger)]"
                     onClick={() => setPostImage(null)}
                     aria-label="إزالة الصورة"
                   >

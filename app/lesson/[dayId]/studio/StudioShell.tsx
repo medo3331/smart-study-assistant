@@ -1,32 +1,33 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Reveal } from "../components/LessonChrome";
-import { LessonBreadcrumb, LessonUnitProgress } from "../components/LessonBreadcrumb";
-import { LessonHero } from "../components/LessonHero";
+import { useRouter } from "next/navigation";
 import type { SpecializationContext } from "@/lib/education/specialization";
+import { lessonProgressPercent } from "@/lib/lesson/lesson-progress";
 import { useLessonStudio } from "./LessonStudioProvider";
 import { StudioBottomBar, StudioTabsBar } from "./StudioTabs";
 import StudyNavigator from "./navigator/StudyNavigator";
 import LearnTab, { type LearningStyle, type ResourceLink } from "./tabs/LearnTab";
-import VideoCenterTab from "./tabs/VideoCenterTab";
+import StartTab from "./tabs/StartTab";
 import NotesTab from "./tabs/NotesTab";
 import PracticeLabTab from "./tabs/PracticeLabTab";
 import FinishTab from "./tabs/FinishTab";
 import TutorPanel, { TutorChatHost } from "./tools/TutorPanel";
 import NotebookPanel from "./tools/NotebookPanel";
+import StudyToolsDock from "./tools/StudyToolsDock";
+import WelcomeTour from "./WelcomeTour";
 import MiniVideoPlayer from "./video/MiniVideoPlayer";
 import StudyWithMe from "./tools/StudyWithMe";
 
 /* ==========================================================================
-   StudioShell — تخطيط الـ Studio («شاشة واحدة، طبقة واحدة» — إلغاء التراكب):
-   Grid حقيقي: [عمود تنقّل ثابت | محتوى] — الـ Navigator aside حقيقي في السيل
-   (مش fixed overlay) على يمين المحتوى في RTL، عرض w-64 مع زر طي (شريط رفيع،
-   الحالة في localStorage). على الموبايل (< lg): drawer بـ overlay زي ما هو.
-   المحتوى هو البطل: التاب النشط بياخد المنطقة كاملة — اللوحات (المساعد/النوتة)
-   لوحات Dock مقسومة 60/40 بيتقلص معاها المحتوى — مفيش أي fixed فوقه ديسكتوب.
-   التابات keep-mounted بـ CSS `hidden` — مش unmount — عشان الـ state مايتمسش.
-   الموبايل: تابات علوية + Bottom Action Bar + اللوحات bottom sheets.
+   StudioShell — رحلة الدرس المقاودة (جولة Lesson Experience Redesign):
+   • هيدر هادئ واحد: رجوع للمادة · اسم المادة/الدرس (قابل للتعديل) · نسبة
+     تقدم الدرس (حساب محلي) · مؤشر «تم حفظ تقدمك ✓» المؤقت.
+   • تحته مخطط رحلة من 5 خطوات (StudioTabsBar) + أزرار: التنقل · Magic ·
+     أدوات المذاكرة — الأدوات الإضافية وقت الحاجة بس.
+   • المحتوى: الخطوات keep-mounted بـ CSS `hidden` — مش unmount — عشان
+     الـ state مايتمسش. اللوحات (Magic/النوتة/الأدوات) Dock مقسومة 60/40،
+     full screen على الموبايل.
    ========================================================================== */
 
 /** مفتاح حالة طيّ عمود التنقّل — عام (ليس لكل درس): تفضيل عرض بس. */
@@ -39,16 +40,10 @@ interface StudioShellProps {
   xpReward: number;
   dayNumber: number;
   isCompleted: boolean;
-  ctaState: "start" | "continue" | "review";
-  isSaved: boolean;
-  onToggleSave: () => void;
-  isFavorite: boolean;
-  onToggleFavorite: () => void;
-  onShare: () => void;
-  /** ✏️ إعادة تسمية الدرس (مطلب 3) — study_days per-user: تحديث مباشر على title/topic. */
+  /** ✏️ إعادة تسمية الدرس — study_days per-user: تحديث مباشر على title/topic. */
   onRename?: (newTitle: string) => Promise<boolean>;
+  /** 🎓 امتحان خارجي موجود — زر هادئ في خطوة «اختبر فهمك». */
   examHref?: string;
-  unitDays: { day_number: number; is_completed: boolean }[];
   planProgress: { completed: number; total: number } | null;
   dayId: string;
   topic: string;
@@ -60,13 +55,147 @@ interface StudioShellProps {
   edu: { stage?: string; grade?: string; track?: string; faculty?: string };
   learningStyle: LearningStyle;
   onLearningStyleChange: (style: LearningStyle) => void;
-  resourceLinks: ResourceLink[];
-  onResourceLinksChange: (links: ResourceLink[]) => void;
   specToolsCtx: SpecializationContext;
   feedback: React.ReactNode;
 }
 
+/** ⏳ مؤشر «تم حفظ تقدمك ✓» — يظهر 2.5 ثانية بعد أي حفظ (progressSavedAt). */
+function SavedIndicator() {
+  const { progressSavedAt } = useLessonStudio();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!progressSavedAt) return;
+    // setState جوه callbacks مؤجّلة (مش جسم الـ effect مباشرة) — نمط متوافق مع قواعد React.
+    const show = setTimeout(() => setVisible(true), 0);
+    const hide = setTimeout(() => setVisible(false), 2500);
+    return () => {
+      clearTimeout(show);
+      clearTimeout(hide);
+    };
+  }, [progressSavedAt]);
+
+  if (!visible) return null;
+  return (
+    <span className="text-[11px] font-bold text-emerald-700 whitespace-nowrap" role="status">
+      تم حفظ تقدمك ✓
+    </span>
+  );
+}
+
+/** ✏️ اسم المادة/الدرس — تعديل inline (نفس منطق LessonHero: Enter/blur يحفظ، Esc يلغي). */
+function EditableLessonTitle({
+  subject,
+  title,
+  onRename,
+}: {
+  subject?: string;
+  title: string;
+  onRename?: (newTitle: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const [renaming, setRenaming] = useState(false);
+
+  const startEditing = () => {
+    setDraft(title); // المسودة بتتجدد عند بدء التعديل — بدون effect.
+    setEditing(true);
+  };
+
+  const cancel = () => {
+    setEditing(false);
+    setDraft(title);
+  };
+
+  const commit = async () => {
+    const next = draft.trim().slice(0, 200);
+    if (!onRename || !next || next === title) {
+      cancel();
+      return;
+    }
+    setRenaming(true);
+    const ok = await onRename(next);
+    setRenaming(false);
+    if (ok) setEditing(false);
+  };
+
+  if (editing && onRename) {
+    return (
+      <div className="flex items-center gap-1.5 min-w-0">
+        <input
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void commit();
+            if (e.key === "Escape") cancel();
+          }}
+          onBlur={() => void commit()}
+          aria-label="اسم الدرس"
+          className="field py-1.5 text-[13px] font-bold w-full max-w-[22rem]"
+          disabled={renaming}
+        />
+        <button
+          onClick={() => void commit()}
+          disabled={renaming}
+          className="btn btn-marker text-[11px] px-2.5 py-1.5 shrink-0"
+          title="حفظ الاسم"
+        >
+          ✓
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <div className="min-w-0">
+        {subject && <span className="block text-[10.5px] font-bold text-ink-soft truncate">{subject}</span>}
+        <span className="block text-[13.5px] font-bold text-ink truncate max-w-[16rem] sm:max-w-[24rem]" title={title}>
+          {title}
+        </span>
+      </div>
+      {onRename && (
+        <button
+          onClick={startEditing}
+          className="btn btn-quiet text-[10px] px-1.5 py-1 shrink-0"
+          title="تعديل اسم الدرس"
+          aria-label="تعديل اسم الدرس"
+        >
+          ✏️
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 📊 نسبة تقدم الدرس — حساب محلي من مصادر الملخص (شرائح + checkpoints + إكمال). */
+function LessonProgressBadge() {
+  const { unitsTotal, unitsDoneCount, checkpointStats, lessonCompletion } = useLessonStudio();
+  const percent = lessonProgressPercent({
+    unitsTotal,
+    unitsDone: unitsDoneCount,
+    checkpointsTotal: checkpointStats.total,
+    checkpointsCorrect: checkpointStats.correct,
+    completed: Boolean(lessonCompletion),
+  });
+
+  return (
+    <div
+      className="flex items-center gap-2 shrink-0"
+      title="نسبة تقدم الدرس — من الشرائح اللي فهمتها وأسئلة الأقسام وإكمال الدرس"
+      aria-label={`تقدم الدرس ${percent}%`}
+    >
+      <span className="h-1.5 w-16 sm:w-24 overflow-hidden rounded-full bg-paper-3" aria-hidden>
+        <span className="block h-full bg-emerald-500 transition-all" style={{ width: `${percent}%` }} />
+      </span>
+      <span className="text-[11.5px] font-bold text-ink-soft ltr-num whitespace-nowrap">{percent}%</span>
+    </div>
+  );
+}
+
 export default function StudioShell(props: StudioShellProps) {
+  const router = useRouter();
   const studio = useLessonStudio();
   const { activeTab, navigatorOpen, toggleNavigator, dockId, toggleDock } = studio;
   // 🧭 حالة الطيّ — localStorage (قراءة واحدة عند التركيب).
@@ -95,81 +224,62 @@ export default function StudioShell(props: StudioShellProps) {
   };
 
   return (
-    <div className="min-h-screen p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-10 md:p-10 font-sans text-[var(--text)]" dir="rtl">
-      <div className="mx-auto max-w-[1500px] space-y-5">
-        {/* ─── فاتحة الصفحة: مسار التنقل ─── */}
-        <Reveal index={0}>
-          <LessonBreadcrumb subject={props.subject} title={props.title} />
-        </Reveal>
+    <div className="min-h-screen p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-10 font-sans text-[var(--text)]" dir="rtl">
+      <div className="mx-auto max-w-[1500px] space-y-4">
+        {/* ─── الشريط العلوي البسيط: رجوع · الاسم (قابل للتعديل) · التقدم · الحفظ ─── */}
+        <header className="flex items-center gap-2 sm:gap-3 flex-wrap rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/70 backdrop-blur-xl px-3 py-2.5">
+          <button
+            onClick={() => router.push("/dashboard")}
+            className="btn btn-quiet text-xs px-3 py-2 min-h-[40px] shrink-0"
+            title="رجوع للمادة"
+          >
+            ← رجوع للمادة
+          </button>
+          <EditableLessonTitle subject={props.subject} title={props.title} onRename={props.onRename} />
+          <div className="flex items-center gap-3 ms-auto">
+            <SavedIndicator />
+            <LessonProgressBadge />
+          </div>
+        </header>
 
-        {/* ─── تقدّم الوحدة المجزّأ ─── */}
-        {props.unitDays.length > 0 && (
-          <Reveal index={1}>
-            <LessonUnitProgress days={props.unitDays} currentDayNumber={props.dayNumber} />
-          </Reveal>
-        )}
-
-        {/* ─── هيرو الدرس — CTA بيبدّل لتاب Learn بدل scroll ─── */}
-        <Reveal index={2}>
-          <LessonHero
-            subject={props.subject}
-            title={props.title}
-            description={props.description}
-            xpReward={props.xpReward}
-            state={props.ctaState}
-            onStart={() => studio.setActiveTab("learn")}
-            isSaved={props.isSaved}
-            onToggleSave={props.onToggleSave}
-            isFavorite={props.isFavorite}
-            onToggleFavorite={props.onToggleFavorite}
-            onShare={props.onShare}
-            examHref={props.examHref}
-            onRename={props.onRename}
-          />
-        </Reveal>
-
-        {/* ─── شريط الرأس: التابات + أزرار اللوحات والتنقّل (الزر النشط واضح) ─── */}
+        {/* ─── مخطط رحلة الدرس + أزرار التنقّل والأدوات ─── */}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex-1 min-w-[16rem]">
             <StudioTabsBar />
           </div>
           <button
-            onClick={() => toggleDock("tutor")}
-            aria-pressed={dockId === "tutor"}
-            className={`text-xs px-3 py-2.5 shrink-0 rounded-xl border font-bold transition ${
-              dockId === "tutor"
-                ? "bg-ink text-paper-2 border-ink"
-                : "btn btn-quiet"
-            }`}
-            title="المساعد — لوحة مقسومة جنب الشرح (ضغطة تانية تقفلها)"
-          >
-            💬 المساعد
-          </button>
-          <button
-            onClick={() => toggleDock("notebook")}
-            aria-pressed={dockId === "notebook"}
-            className={`text-xs px-3 py-2.5 shrink-0 rounded-xl border font-bold transition ${
-              dockId === "notebook"
-                ? "bg-ink text-paper-2 border-ink"
-                : "btn btn-quiet"
-            }`}
-            title="النوتة — لوحة مقسومة جنب الشرح (ضغطة تانية تقفلها)"
-          >
-            📝 النوتة
-          </button>
-          <button
             onClick={toggleNavigator}
             aria-pressed={navigatorOpen}
-            className="btn btn-quiet text-xs px-3 py-2.5 shrink-0"
+            className="btn btn-quiet text-xs px-3 py-2.5 min-h-[40px] shrink-0"
             title="أقسام الدرس والتقدّم"
           >
-            🧭 الدرس
+            🧭 التنقّل
+          </button>
+          <button
+            onClick={() => toggleDock("tutor")}
+            aria-pressed={dockId === "tutor"}
+            className={`text-xs px-3 py-2.5 min-h-[40px] shrink-0 rounded-xl border font-bold transition ${
+              dockId === "tutor" ? "bg-ink text-paper-2 border-ink" : "btn btn-quiet"
+            }`}
+            title="Magic — لوحة مقسومة جنب الشرح (ضغطة تانية تقفلها)"
+          >
+            ✨ اسأل Magic
+          </button>
+          <button
+            onClick={() => toggleDock("tools")}
+            aria-pressed={dockId === "tools"}
+            className={`text-xs px-3 py-2.5 min-h-[40px] shrink-0 rounded-xl border font-bold transition ${
+              dockId === "tools" ? "bg-ink text-paper-2 border-ink" : "btn btn-quiet"
+            }`}
+            title="أدوات المذاكرة — وقت الحاجة بس"
+          >
+            🧰 أدوات المذاكرة
           </button>
         </div>
 
         {/* ─── الصف الرئيسي: [عمود تنقّل حقيقي | محتوى] — مفيش أي fixed overlay ─── */}
         <div className="flex items-stretch gap-4">
-          {/* الموبايل (< lg): drawer من اليمين بـ overlay — زي ما هو */}
+          {/* الموبايل/التابلت (< lg): drawer من اليمين بـ overlay — زي ما هو */}
           {navigatorOpen && (
             <>
               <div className="lg:hidden fixed inset-0 z-[58] bg-ink/45" onClick={toggleNavigator} aria-hidden />
@@ -233,8 +343,14 @@ export default function StudioShell(props: StudioShellProps) {
           {/* ─── المحتوى + اللوحة المقسومة: صف واحد — اللوحة شمال والمحتوى يمين (RTL) ─── */}
           <main className="flex-1 min-w-0">
             <div className="flex items-stretch gap-3">
-              {/* منطقة التابات — بتتقلص لما اللوحة تفتح (60/40)، ومخفية مؤقتًا في ملء الشاشة */}
+              {/* منطقة الخطوات — بتتقلص لما اللوحة تفتح (60/40)، ومخفية مؤقتًا في ملء الشاشة */}
               <div className={`flex-1 min-w-0 ${dockId && studio.dockFull ? "hidden" : ""}`}>
+                {/* بطاقة الترحيب (أول مرة بس) — فوق منطقة الفهم */}
+                <WelcomeTour />
+
+                {/* ١ ابدأ الدرس — بطاقة تعريف (بتترندر لحالها) */}
+                {activeTab === "start" && <StartTab />}
+
                 <div className={activeTab === "learn" ? "" : "hidden"}>
                   <LearnTab
                     dayId={props.dayId}
@@ -243,13 +359,8 @@ export default function StudioShell(props: StudioShellProps) {
                     edu={props.edu}
                     learningStyle={props.learningStyle}
                     onLearningStyleChange={props.onLearningStyleChange}
-                    resourceLinks={props.resourceLinks}
-                    onResourceLinksChange={props.onResourceLinksChange}
-                    specToolsCtx={props.specToolsCtx}
+                    videoSectionOpen={studio.videoSectionOpen}
                   />
-                </div>
-                <div className={activeTab === "video" ? "" : "hidden"}>
-                  <VideoCenterTab subject={props.quizSubject} topic={props.topic} learningStyle={props.learningStyle} />
                 </div>
                 <div className={activeTab === "notes" ? "" : "hidden"}>
                   <NotesTab />
@@ -266,6 +377,7 @@ export default function StudioShell(props: StudioShellProps) {
                     nextDayId={props.nextDayId}
                     dayNumber={props.dayNumber}
                     onCelebrationToggle={props.onCelebrationToggle}
+                    examHref={props.examHref}
                   />
                 </div>
                 <div className={activeTab === "finish" ? "" : "hidden"}>
@@ -277,17 +389,18 @@ export default function StudioShell(props: StudioShellProps) {
                 {/* تاب tutor القديم (resume قديم) — المساعد بقى لوحة: نعرض Learn بدل فراغ */}
                 <div className={activeTab === "tutor" ? "" : "hidden"}>
                   <div className="sheet-card p-5 sm:p-6 space-y-3 text-center">
-                    <p className="text-[13px] font-bold text-ink">المساعد بقى لوحة مقسومة جنب الشرح 💬</p>
+                    <p className="text-[13px] font-bold text-ink">Magic بقى لوحة مقسومة جنب الشرح ✨</p>
                     <button onClick={() => studio.openDock("tutor")} className="btn btn-marker text-xs px-4 py-2.5">
-                      افتح المساعد
+                      افتح Magic
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* اللوحة المقسومة (المساعد/النوتة) — جوه السيل، المحتوى مايتغطيش */}
+              {/* اللوحات المقسومة (Magic/النوتة/أدوات المذاكرة) — جوه السيل، المحتوى مايتغطيش */}
               {dockId && <TutorPanel />}
               {dockId === "notebook" && <NotebookPanel />}
+              {dockId && <StudyToolsDock specToolsCtx={props.specToolsCtx} />}
             </div>
           </main>
         </div>
@@ -295,7 +408,7 @@ export default function StudioShell(props: StudioShellProps) {
         {props.feedback}
       </div>
 
-      {/* ─── الطبقات: الميني بلاير + الشات الواحد + Bottom Bar (الموبايل) ─── */}
+      {/* ─── الطبقات: الميني بلاير + الشات الواحد + Bottom Bar (الموبايل) + جلسة المذاكرة ─── */}
       <MiniVideoPlayer />
       <StudyWithMe />
       <TutorChatHost />
@@ -303,3 +416,5 @@ export default function StudioShell(props: StudioShellProps) {
     </div>
   );
 }
+
+export type { ResourceLink };

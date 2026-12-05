@@ -19,7 +19,7 @@ async function getAuthClient() {
   });
 }
 
-async function pgQuery<T=any>(sql: string, params: any[] = []): Promise<T[]> {
+async function pgQuery<T=unknown>(sql: string, params: unknown[] = []): Promise<T[]> {
   const dbUrl = process.env.DATABASE_URL;
   if (!dbUrl) throw new Error("DATABASE_URL missing");
   const c = new pg.Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false }});
@@ -37,10 +37,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "غير مصرح", code: "FORBIDDEN" }, { status: 403 });
   }
 
-  let body: any = null;
+  let body: unknown = null;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: "JSON غير صالح", code: "INVALID_REQUEST" }, { status: 400 }); }
-  const targetUserId = typeof body?.userId === "string" ? body.userId.trim() : "";
-  const targetEmail = typeof body?.email === "string" ? body.email.trim() : "";
+  const bodyObj = (typeof body === "object" && body !== null ? body : {}) as { userId?: unknown; email?: unknown };
+  const targetUserId = typeof bodyObj.userId === "string" ? bodyObj.userId.trim() : "";
+  const targetEmail = typeof bodyObj.email === "string" ? bodyObj.email.trim() : "";
   if (!targetUserId && !targetEmail) {
     return NextResponse.json({ ok: false, error: "أدخل userId أو email", code: "INVALID_REQUEST" }, { status: 400 });
   }
@@ -74,25 +75,30 @@ export async function POST(req: Request) {
   const since5h = new Date(now - 5*3600*1000).toISOString();
   const since24h = new Date(now - 24*3600*1000).toISOString();
 
-  let rows: any[] = [];
+  /** صف من ai_credit_ledger (reason='ai_reserve') كما يُرجعه pg */
+  type LedgerRow = { created_at: string; metadata: { kind?: string; model?: string } | null; delta: number };
+  /** صف من entitlements كما يُرجعه pg */
+  type EntitlementRow = { kind: string; value: string; expires_at: string | null };
+
+  let rows: LedgerRow[] = [];
   try {
-    rows = await pgQuery(`SELECT created_at, metadata, delta FROM ai_credit_ledger WHERE user_id=$1 AND reason='ai_reserve' ORDER BY created_at DESC LIMIT 200`, [resolvedUserId]);
+    rows = await pgQuery<LedgerRow>(`SELECT created_at, metadata, delta FROM ai_credit_ledger WHERE user_id=$1 AND reason='ai_reserve' ORDER BY created_at DESC LIMIT 200`, [resolvedUserId]);
   } catch {}
 
   const textUsed = rows.filter(r => {
-    const kind = (r as any).metadata?.kind;
-    return kind !== "vision" && kind !== "file" && kind !== "image" && kind !== "ocr" && new Date((r as any).created_at).toISOString() >= since3h;
+    const kind = r.metadata?.kind;
+    return kind !== "vision" && kind !== "file" && kind !== "image" && kind !== "ocr" && new Date(r.created_at).toISOString() >= since3h;
   }).length;
   const visionUsed = rows.filter(r => {
-    const kind = (r as any).metadata?.kind;
-    return (kind === "vision" || kind === "file" || kind === "image" || kind === "ocr") && new Date((r as any).created_at).toISOString() >= since5h;
+    const kind = r.metadata?.kind;
+    return (kind === "vision" || kind === "file" || kind === "image" || kind === "ocr") && new Date(r.created_at).toISOString() >= since5h;
   }).length;
-  const guestUsed = isAnonymous ? rows.filter(r => new Date((r as any).created_at).toISOString() >= since24h).length : null;
+  const guestUsed = isAnonymous ? rows.filter(r => new Date(r.created_at).toISOString() >= since24h).length : null;
 
   let superUsed = 0, ultraUsed = 0;
   for (const r of rows) {
-    if (new Date((r as any).created_at).toISOString() < since24h) continue;
-    const m = (r as any).metadata?.model;
+    if (new Date(r.created_at).toISOString() < since24h) continue;
+    const m = r.metadata?.model;
     if (m === "nvidia/nemotron-3-super-120b-a12b") superUsed++;
     if (m === "nvidia/nemotron-3-ultra-550b-a55b") ultraUsed++;
   }
@@ -100,16 +106,16 @@ export async function POST(req: Request) {
   let balance = 0;
   try {
     const balRows = await pgQuery<{delta:number}>(`SELECT delta FROM ai_credit_ledger WHERE user_id=$1`, [resolvedUserId]);
-    balance = balRows.reduce((s, r) => s + ((r as any).delta || 0), 0);
+    balance = balRows.reduce((s, r) => s + (r.delta || 0), 0);
   } catch {}
 
-  let entitlements: any[] = [];
+  let entitlements: EntitlementRow[] = [];
   try {
-    entitlements = await pgQuery(`SELECT kind, value, expires_at FROM entitlements WHERE user_id=$1`, [resolvedUserId]);
+    entitlements = await pgQuery<EntitlementRow>(`SELECT kind, value, expires_at FROM entitlements WHERE user_id=$1`, [resolvedUserId]);
   } catch {}
 
-  const hasAdvanced = entitlements.some((e:any) => e.kind === "feature" && e.value === "advanced-study" && (!e.expires_at || new Date(e.expires_at) > new Date()));
-  const hasPremium = entitlements.some((e:any) => (e.kind === "plan" && e.value === "premium") || (e.kind === "feature" && e.value === "premium-ai"));
+  const hasAdvanced = entitlements.some((e) => e.kind === "feature" && e.value === "advanced-study" && (!e.expires_at || new Date(e.expires_at) > new Date()));
+  const hasPremium = entitlements.some((e) => (e.kind === "plan" && e.value === "premium") || (e.kind === "feature" && e.value === "premium-ai"));
 
   return NextResponse.json({
     ok: true,
@@ -126,6 +132,6 @@ export async function POST(req: Request) {
       phaseC: isAnonymous ? { guest: { limit: GUEST_LIMIT, used: guestUsed ?? 0, remaining: Math.max(0, GUEST_LIMIT - (guestUsed ?? 0)), windowHours: 24 } } : null,
     },
     credits: { balance, entitlements, hasAdvanced, hasPremium },
-    recent: rows.slice(0, 10).map((r:any) => ({ created_at: r.created_at, metadata: r.metadata, delta: r.delta })),
+    recent: rows.slice(0, 10).map((r) => ({ created_at: r.created_at, metadata: r.metadata, delta: r.delta })),
   });
 }

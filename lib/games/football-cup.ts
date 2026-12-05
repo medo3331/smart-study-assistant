@@ -122,6 +122,8 @@ export type CupPlayResult = {
   pens_win: boolean | null;
   events: MatchEvent[];
   coins: number;
+  /** 💵 جوايز الجنيه (تذاكر + جايزة الفوز/البطولة — db/153) */
+  cash?: number;
   cup_status: CupStatus;
   placement: number | null;
 };

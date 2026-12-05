@@ -18,6 +18,31 @@ export interface FileActionResult {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MANUAL_SQL_HINT = "عمود deleted_at غير موجود — نفّذ db/12-files-deleted-at.sql يدويًا (manual run #12)";
 
+/** صف من جدول files كما تقرأه دوال التصنيف. */
+type FileClassificationRow = {
+  id: string;
+  file_name: string;
+  classification: string | null;
+  stage: string | null;
+  grade: string | null;
+  subject: string | null;
+  deleted_at: string | null;
+};
+
+/** صف من جدول files كما تقرأه دوال الحذف/الاسترجاع. */
+type FileSoftDeleteRow = {
+  id: string;
+  file_name: string;
+  original_name: string | null;
+  profile_id: string | null;
+  file_type: string | null;
+  deleted_at: string | null;
+};
+
+/** استخراج رسالة الخطأ مع الحفاظ على السلوك الأصلي (e?.message || String(e)). */
+const errorMessage = (e: unknown): string =>
+  (e instanceof Error ? e.message : (e as { message?: string } | null | undefined)?.message) || String(e);
+
 /**
  * فحص files.moderate على السيرفر (إخفاء الزر في الصفحة مجرد UX) + BLOCKED audit.
  *
@@ -96,11 +121,12 @@ export async function updateFileClassification(
 
   try {
     const db = createServiceClient();
-    const { data: beforeRow } = await db
+    const { data } = await db
       .from("files")
       .select("id, file_name, classification, stage, grade, subject, deleted_at")
       .eq("id", fileId)
       .maybeSingle();
+    const beforeRow = (data ?? null) as FileClassificationRow | null;
 
     if (!beforeRow) {
       await recordAuditLog({ ...auditBase, details: { op: "classify", reason: "file_not_found" }, result: "FAIL" });
@@ -114,20 +140,20 @@ export async function updateFileClassification(
     }
 
     const before = {
-      classification: (beforeRow as any).classification,
-      stage: (beforeRow as any).stage,
-      grade: (beforeRow as any).grade,
-      subject: (beforeRow as any).subject,
+      classification: beforeRow.classification,
+      stage: beforeRow.stage,
+      grade: beforeRow.grade,
+      subject: beforeRow.subject,
     };
     await recordAuditLog({
       ...auditBase,
-      details: { op: "classify", file_name: (beforeRow as any).file_name, before, after: next },
+      details: { op: "classify", file_name: beforeRow.file_name, before, after: next },
       result: "PASS",
     });
-    return { ok: true, message: `تم حفظ تصنيف "${(beforeRow as any).file_name}"` };
-  } catch (e: any) {
-    await recordAuditLog({ ...auditBase, details: { op: "classify", reason: "unexpected_error", error: e?.message || String(e) }, result: "FAIL" });
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)) };
+    return { ok: true, message: `تم حفظ تصنيف "${beforeRow.file_name}"` };
+  } catch (e) {
+    await recordAuditLog({ ...auditBase, details: { op: "classify", reason: "unexpected_error", error: errorMessage(e) }, result: "FAIL" });
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e) };
   }
 }
 /** soft-delete ملف (deleted_at = now) — يتطلب SQL #12 اليدوي. */
@@ -161,16 +187,17 @@ export async function softDeleteFile(
       return { ok: false, message: MANUAL_SQL_HINT };
     }
 
-    const { data: row } = await db
+    const { data } = await db
       .from("files")
       .select("id, file_name, original_name, profile_id, file_type, deleted_at")
       .eq("id", fileId)
       .maybeSingle();
+    const row = (data ?? null) as FileSoftDeleteRow | null;
     if (!row) {
       await recordAuditLog({ ...auditBase, details: { op: "soft_delete", reason: "file_not_found" }, result: "FAIL" });
       return { ok: false, message: "الملف غير موجود" };
     }
-    if ((row as any).deleted_at) {
+    if (row.deleted_at) {
       await recordAuditLog({ ...auditBase, details: { op: "soft_delete", reason: "already_deleted" }, result: "FAIL" });
       return { ok: false, message: "الملف محذوف مسبقًا" };
     }
@@ -185,18 +212,18 @@ export async function softDeleteFile(
       ...auditBase,
       details: {
         op: "soft_delete",
-        file_name: (row as any).file_name,
-        original_name: (row as any).original_name,
-        profile_id: (row as any).profile_id,
-        file_type: (row as any).file_type,
+        file_name: row.file_name,
+        original_name: row.original_name,
+        profile_id: row.profile_id,
+        file_type: row.file_type,
         reason,
       },
       result: "PASS",
     });
-    return { ok: true, message: `تم حذف "${(row as any).file_name}" (قابل للاسترجاع)` };
-  } catch (e: any) {
-    await recordAuditLog({ ...auditBase, details: { op: "soft_delete", reason: "unexpected_error", error: e?.message || String(e) }, result: "FAIL" });
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)) };
+    return { ok: true, message: `تم حذف "${row.file_name}" (قابل للاسترجاع)` };
+  } catch (e) {
+    await recordAuditLog({ ...auditBase, details: { op: "soft_delete", reason: "unexpected_error", error: errorMessage(e) }, result: "FAIL" });
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e) };
   }
 }
 /** استرجاع ملف محذوف (deleted_at = null) — نفس حماية/audit الحذف. */
@@ -228,12 +255,13 @@ export async function restoreFile(
       return { ok: false, message: MANUAL_SQL_HINT };
     }
 
-    const { data: row } = await db.from("files").select("id, file_name, deleted_at").eq("id", fileId).maybeSingle();
+    const { data } = await db.from("files").select("id, file_name, deleted_at").eq("id", fileId).maybeSingle();
+    const row = (data ?? null) as FileSoftDeleteRow | null;
     if (!row) {
       await recordAuditLog({ ...auditBase, details: { op: "restore", reason: "file_not_found" }, result: "FAIL" });
       return { ok: false, message: "الملف غير موجود" };
     }
-    if (!(row as any).deleted_at) {
+    if (!row.deleted_at) {
       await recordAuditLog({ ...auditBase, details: { op: "restore", reason: "not_deleted" }, result: "FAIL" });
       return { ok: false, message: "الملف ليس محذوفًا أصلًا" };
     }
@@ -246,12 +274,12 @@ export async function restoreFile(
 
     await recordAuditLog({
       ...auditBase,
-      details: { op: "restore", file_name: (row as any).file_name, restored_from_deleted_at: (row as any).deleted_at },
+      details: { op: "restore", file_name: row.file_name, restored_from_deleted_at: row.deleted_at },
       result: "PASS",
     });
-    return { ok: true, message: `تم استرجاع "${(row as any).file_name}"` };
-  } catch (e: any) {
-    await recordAuditLog({ ...auditBase, details: { op: "restore", reason: "unexpected_error", error: e?.message || String(e) }, result: "FAIL" });
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)) };
+    return { ok: true, message: `تم استرجاع "${row.file_name}"` };
+  } catch (e) {
+    await recordAuditLog({ ...auditBase, details: { op: "restore", reason: "unexpected_error", error: errorMessage(e) }, result: "FAIL" });
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e) };
   }
 }

@@ -10,8 +10,10 @@ export async function GET() {
   if (authError) return authError;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let profileResult: any = { data: null, error: null };
-  let configResult: any = { data: null, error: null };
+  type ProfileResult = { data: { subject: string | null } | null; error: { message: string } | null };
+  type ConfigResult = { data: { id: string; subject: string | null } | null; error: { message: string } | null };
+  let profileResult: ProfileResult = { data: null, error: null };
+  let configResult: ConfigResult = { data: null, error: null };
   try {
     [profileResult, configResult] = await Promise.all([
       supabase.from("profiles").select("subject").eq("id", user.id).maybeSingle(),
@@ -28,7 +30,8 @@ export async function GET() {
   }
 
   const config = configResult?.data ?? null;
-  let daysResult: any = { data: [], error: null };
+  type DaysResult = { data: Array<{ id: string; day: number; topic: string | null; is_completed: boolean | null }> | null; error: { message: string } | null };
+  let daysResult: DaysResult = { data: [], error: null };
   try {
     daysResult = config
       ? await supabase

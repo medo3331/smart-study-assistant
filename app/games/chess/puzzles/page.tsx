@@ -66,6 +66,7 @@ export default function ChessPuzzlesPage() {
   const puzzle: Puzzle = PUZZLES[index % PUZZLES.length];
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating settings/stats from localStorage after mount — intentional external-store sync (SSR-safe)
     setSettings(loadSettings());
     setStats(loadStats());
   }, []);
@@ -81,7 +82,12 @@ export default function ChessPuzzlesPage() {
     setLastMove(null);
   }, []);
 
-  useEffect(() => { loadPuzzle(puzzle); }, [puzzle, loadPuzzle]);
+  // ضبط حالة الغز أثناء الرندر عند تغيّر الغز (نمط React الموصى به بدل effect)
+  const [prevPuzzle, setPrevPuzzle] = useState<Puzzle | null>(null);
+  if (prevPuzzle !== puzzle) {
+    setPrevPuzzle(puzzle);
+    loadPuzzle(puzzle);
+  }
 
   const advance = useCallback((correct: boolean) => {
     setStats((s) => {
@@ -222,7 +228,7 @@ export default function ChessPuzzlesPage() {
             <p className="text-sm font-bold">{puzzle.type} — {puzzle.mateIn === 1 ? "مات في نقلة" : "مات في نقلتين"} · الأبيض/الأسود: {state.turn === "w" ? "عليك انت تلعب بالأبيض" : "عليك تلعب بالأسود"}</p>
           </section>
 
-          <div className="overflow-x-auto pb-1" dir="ltr">
+          <div className="mx-auto w-full max-w-[512px] pb-1" dir="ltr">
             <BoardView
               state={state}
               theme={settings ? boardThemeById(settings.theme) : BOARD_THEMES[0]}

@@ -36,8 +36,8 @@ describe("C13 — messaging rebuild contract", () => {
     expect(msgRoute).toContain('.neq("participant_id", user.id)');
     expect(msgRoute).not.toContain('.eq("participant_id", "!=", user.id)');
     expect(msgRoute).not.toContain('from("message_state")');
-    // الإشعار بيرجّع لصندوق الرسايل
-    expect(msgRoute).toContain("`/inbox`");
+    // الإشعار بيرجّع لمحادثة محددة مباشرة (C21 — deep link)
+    expect(msgRoute).toContain("`/inbox?conv=${params.id}`");
   });
 
   it("message requests list is enriched with the sender identity", () => {

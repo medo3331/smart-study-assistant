@@ -44,7 +44,7 @@ export function PreparatoryAssistantCard({ context, displayName = "صديقي", 
             <span aria-hidden className="text-[1.35rem]">🎓</span>
             <span
               className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-[2.5px] border-paper-2"
-              style={{ background: "#7C5CFF", boxShadow: "0 0 0 1px rgba(124,92,255,0.2)" }}
+              style={{ background: "var(--accent)", boxShadow: "0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent)" }}
               aria-hidden
             />
           </div>
@@ -70,13 +70,13 @@ export function PreparatoryAssistantCard({ context, displayName = "صديقي", 
         <div className="flex flex-col gap-2" aria-live="polite">
           {baseLines.map((line, i) => (
             <p key={i} className="flex items-baseline gap-2.5 text-sm leading-[1.9] text-ink">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "#7C5CFF" }} aria-hidden />
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--accent)" }} aria-hidden />
               <span>{line}</span>
             </p>
           ))}
           {briefing.roleMessage && (
             <p className="flex items-baseline gap-2.5 text-sm leading-[1.9] text-ink">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "#7C5CFF" }} aria-hidden />
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--accent)" }} aria-hidden />
               <span>{briefing.roleMessage}</span>
             </p>
           )}

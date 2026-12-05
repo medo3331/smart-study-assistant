@@ -111,7 +111,7 @@ export async function POST(req: Request) {
  * List incoming AND sent message requests for the authenticated user —
  * كل طلب فيه direction: "incoming" | "sent" عشان الواجهة تعرض الطرفين.
  */
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const { createClient } = await import("@/lib/supabase/server");
     const serverClient = await createClient();

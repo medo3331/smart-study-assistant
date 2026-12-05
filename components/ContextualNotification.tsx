@@ -19,15 +19,9 @@ Requirements verified by audit (before any edit):
 - Does NOT redesign Dashboard — small contextual card integrated near existing step/progress area.
 */
 
-interface PrayerContext {
-  arabicName?: string;
-  time?: string;
-  remainingMinutes?: number;
-}
-
 export function ContextualNotification() {
   const reduceMotion = useReducedMotion();
-  const [prayerCtx, setPrayerCtx] = useState<PrayerContext | null>(null);
+  // Prayer context: معطّل حاليًا — مفيش endpoint للصلاة، فالحالة دي مش بتتعبّأ أبدًا.
   const [streakRisk, setStreakRisk] = useState(false);
   const [visible, setVisible] = useState(true);
 const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -35,25 +29,10 @@ const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 useEffect(() => {
   try {
     const raw = window.localStorage.getItem("dismissed_notifications");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating dismissed set from localStorage after mount — intentional external-store sync (SSR-safe)
     if (raw) setDismissed(new Set(JSON.parse(raw)));
   } catch {}
 }, []);
-
-  // Prayer context: load via existing prayer-time utilities only
-  useEffect(() => {
-    let cancelled = false;
-    async function loadPrayer() {
-      try {
-        // Prayer context disabled: no /api/prayer-times endpoint; avoid console errors.
-        return;
-      } catch {
-        // If prayer data unavailable: do not crash; do not invent message.
-        // This keeps the notification safe — only shows when real context exists.
-      }
-    }
-    loadPrayer();
-    return () => { cancelled = true; };
-  }, []);
 
   // Streak risk: use ONLY real profile data if available; never invent.
   // Note: the full profile data lives in Supabase profiles table; we check via a minimal safe read
@@ -89,13 +68,10 @@ useEffect(() => {
   }, []);
 
   // Only show if at least ONE contextual reason is genuinely supported by real data.
-  const hasPrayerContext = !!(prayerCtx?.remainingMinutes && prayerCtx.remainingMinutes <= 60);
+  // سياق الصلاة معطّل نهائيًا (مفيش endpoint) — الفرع تحته ميت ولا بيترندر أبدًا.
+  const hasPrayerContext = false;
   const hasStreakContext = streakRisk;
-  const notifKey = hasPrayerContext && prayerCtx
-  ? `prayer:${prayerCtx.arabicName}:${prayerCtx.remainingMinutes}`
-  : hasStreakContext
-  ? `streak:${cairoDateString()}`
-  : null;
+  const notifKey = hasStreakContext ? `streak:${cairoDateString()}` : null;
 const isDismissed = notifKey ? dismissed.has(notifKey) : false;
 const shouldShow = visible && !isDismissed && (hasPrayerContext || hasStreakContext);
 
@@ -127,11 +103,7 @@ const shouldShow = visible && !isDismissed && (hasPrayerContext || hasStreakCont
           </div>
 
           <h4 className="text-sm font-bold leading-relaxed" style={{ color: "var(--text)" }} dir="rtl">
-            {hasPrayerContext && prayerCtx ? (
-              <>
-                صلاة <span className="font-mono font-extrabold" style={{ color: "var(--accent)" }} dir="ltr">{prayerCtx.arabicName}</span> تقترب 🕌
-              </>
-            ) : hasStreakContext ? (
+            {hasStreakContext ? (
               <>متضيعش سلسلة مذاكرتك اليوم 🔥</>
             ) : (
               <>إشعار سياقي</>
@@ -139,11 +111,7 @@ const shouldShow = visible && !isDismissed && (hasPrayerContext || hasStreakCont
           </h4>
 
           <p className="text-xs mt-1 leading-6" style={{ color: "var(--muted)" }}>
-            {hasPrayerContext && prayerCtx ? (
-              <>
-                فاضل <span className="font-mono font-bold" style={{ color: "var(--text)" }}>{prayerCtx.remainingMinutes}</span> دقيقة تقريبًا — {prayerCtx.time ? `وقت الصلاة: ${prayerCtx.time}` : ""}
-              </>
-            ) : hasStreakContext ? (
+            {hasStreakContext ? (
               <>
                 سلسلة مذاكرتك في خطر اليوم لو ما خلصتش خطوة اليوم. 💙
               </>

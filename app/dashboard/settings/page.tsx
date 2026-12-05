@@ -359,7 +359,7 @@ export default function SettingsPage() {
 
   return (
     <main className="min-h-screen bg-paper" dir="rtl">
-      <div className="mx-auto max-w-2xl px-4 py-6 sm:py-8 space-y-5">
+      <div className="mx-auto max-w-2xl px-4 pt-6 pb-24 sm:pt-8 lg:pb-8 space-y-5">
         {/* ---- الترويسة ---- */}
         <header className="flex items-center justify-between gap-3">
           <div>
@@ -391,7 +391,7 @@ export default function SettingsPage() {
                 </div>
               )}
               <label
-                className="absolute -bottom-1 -left-1 cursor-pointer rounded-full bg-[var(--color-primary,#DC4C4C)] text-onmarker w-7 h-7 grid place-items-center shadow transition hover:opacity-90"
+                className="absolute -bottom-1 -left-1 cursor-pointer rounded-full bg-[var(--accent)] text-onmarker w-7 h-7 grid place-items-center shadow transition hover:opacity-90"
                 title="تغيير الصورة"
               >
                 {uploading ? (
@@ -493,8 +493,8 @@ export default function SettingsPage() {
                   title={ACCENT_META[id].label}
                   className={`relative h-10 w-10 shrink-0 rounded-full border-2 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
                     selected
-                      ? "border-[var(--accent)] shadow-[0_0_0_3px_var(--card-secondary,#2c261f)]"
-                      : "border-[var(--card-secondary,#2c261f)] hover:border-[var(--accent-highlight)]"
+                      ? "border-[var(--accent)] shadow-[0_0_0_3px_var(--surface-2)]"
+                      : "border-[var(--surface-2)] hover:border-[var(--accent-highlight)]"
                   }`}
                   style={{ backgroundColor: ACCENT_META[id].color }}
                 >
@@ -542,7 +542,7 @@ export default function SettingsPage() {
           <p className={SECTION_TITLE}>الدعم والمشاركة</p>
 
           <Link href="/dashboard/support" className={ROW}>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-sm)] bg-paper-3 text-[var(--color-primary,#DC4C4C)]">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-sm)] bg-paper-3 text-[var(--accent)]">
               <MessageCircle className="h-4 w-4" aria-hidden />
             </span>
             <span className="flex-1 min-w-0">

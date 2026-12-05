@@ -352,13 +352,42 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "مش قادرين نقفل الجلسة." }, { status: 500 });
   }
 
-  // 8) Rebuild the user_weaknesses cache from the audit trail. Idempotent.
-  const { data: masteryResult, error: masteryError } = await supabase.rpc(
-    "refresh_topic_mastery",
-    { p_session_id: sessionId }
-  );
+  // 8) Phase 9 (S3) — وسم مصدر الأدلة: كل TopicStat من scoreDiagnosticSession
+  //    (محسوب سيرفر-سايد من بنك الأسئلة) يصبح دليلًا في skill_evidence، ثم
+  //    الكاتب الموحد الوحيد refresh_user_skill_mastery يعيد بناء الإتقان
+  //    التراكمي (sum correct / sum attempts) من كل الأدلة — لا من جلسة واحدة.
+  //    ⚠️ best-effort: الإجابات والدرجة محفوظة بالفعل؛ فشل الأدلة لا يزيّف
+  //    النتيجة — يعود RPC لاحقًا (idempotent) أو مسار الامتحان/الكويز.
+  //    🔒 M1 — الاستدعاء عبر service client (EXECUTE مسحوب من authenticated في
+  //    db/166 ضد تزوير الأدلة من العميل). الملكية مثبتة قبلها: الجلسة قُرئت
+  //    وتم التحقق منها بعميل المستخدم نفسه (session.user_id = user.id).
+  let evidenceRecorded = false;
+  try {
+    for (const t of result.topic_performance) {
+      if (t.total <= 0) continue;
+      const { error: evidenceError } = await admin.rpc("record_skill_evidence", {
+        p_user: user.id,
+        p_evidence_type: "diagnostic",
+        p_source_id: sessionId,
+        p_topic: t.topic,
+        p_attempts: t.total,
+        p_correct: t.correct,
+        p_subject_id: session.subject_id ?? null,
+      });
+      if (evidenceError) throw evidenceError;
+    }
+    if (result.topic_performance.some((t) => t.total > 0)) {
+      const { error: refreshError } = await admin.rpc("refresh_user_skill_mastery", {
+        p_user: user.id,
+      });
+      if (refreshError) throw refreshError;
+      evidenceRecorded = true;
+    }
+  } catch (evidenceError) {
+    console.warn("[diagnostic] skill evidence rebuild skipped:", evidenceError);
+  }
 
-  if (masteryError) {
+  if (!evidenceRecorded) {
     // The answers and the session score are already committed. We do NOT
     // pretend the whole thing failed — the student earned this score.
     return NextResponse.json(
@@ -499,8 +528,9 @@ export async function POST(req: Request) {
   const payload = {
     ...buildResult(result, weakTopics, sessionId),
     mastery_updated: true,
-    topics_refreshed:
-      (masteryResult as { topics_refreshed?: number } | null)?.topics_refreshed ?? 0,
+    // Phase 9 — المصدر الآن skill_evidence عبر الكاتب الموحد؛ عدد المواضيع
+    // الملموسة = عدد الأدلة المسجلة لهذه الجلسة.
+    topics_refreshed: result.topic_performance.filter((t) => t.total > 0).length,
     plan_updated: planUpdated,
     plan_reasons: planReasons,
   };

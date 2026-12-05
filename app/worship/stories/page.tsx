@@ -85,7 +85,7 @@ function StoriesHome() {
       <Reveal index={0}>
         <div className="mb-6">
           <p className="text-sm text-[var(--text-muted)]">مركز العبادات</p>
-          <h1 className="mt-1 text-2xl font-bold text-white md:text-3xl">
+          <h1 className="mt-1 text-2xl font-bold text-[var(--white)] md:text-3xl">
             قصص الصحابة والتابعين
           </h1>
           <p className="mt-2 text-sm text-[var(--text-muted)]">
@@ -127,13 +127,13 @@ function StoriesHome() {
         <Reveal index={2}>
           <GlassCard glow className="p-6 mb-8">
             <div className="mb-4 flex items-center justify-between">
-              <span className="rounded-full bg-white/[0.04] px-3 py-1 text-xs text-[var(--text-muted)]">
+              <span className="rounded-full bg-[var(--tag-bg)] px-3 py-1 text-xs text-[var(--text-muted)]">
                 {openIndex + 1} / {filtered.length}
               </span>
               <button
                 type="button"
                 onClick={() => setOpenStoryId(null)}
-                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
+                className="flex items-center gap-1 rounded-xl px-3 py-1.5 text-sm text-[var(--text-muted)] hover:bg-[var(--tag-bg)] hover:text-[var(--white)]"
                 aria-label="إغلاق القارئ"
               >
                 <ChevronRight size={16} aria-hidden />
@@ -149,7 +149,7 @@ function StoriesHome() {
                 size={48}
               />
               <div>
-                <h2 className="text-xl font-bold text-white">{openStory.title}</h2>
+                <h2 className="text-xl font-bold text-[var(--white)]">{openStory.title}</h2>
                 <p className="text-sm text-[var(--success-ink)]">
                   {openStory.person} — {openStory.role}
                 </p>
@@ -174,15 +174,15 @@ function StoriesHome() {
                 <IconBadge icon={Lightbulb} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/20" size={32} />
                 <p className="text-sm font-bold text-[var(--success-ink)]">الدرس المستفاد</p>
               </div>
-              <p className="leading-relaxed text-white">{openStory.lesson}</p>
+              <p className="leading-relaxed text-[var(--white)]">{openStory.lesson}</p>
             </div>
 
-            <div className="mt-6 flex items-center justify-between border-t border-white/[0.06] pt-4">
+            <div className="mt-6 flex items-center justify-between border-t border-[var(--line)] pt-4">
               <button
                 type="button"
                 onClick={goNext}
                 disabled={openIndex === filtered.length - 1}
-                className="flex items-center gap-1 rounded-xl border border-white/[0.06] px-4 py-2 text-sm text-white disabled:opacity-40 hover:bg-white/[0.04]"
+                className="flex items-center gap-1 rounded-xl border border-[var(--line)] px-4 py-2 text-sm text-[var(--white)] disabled:opacity-40 hover:bg-[var(--tag-bg)]"
               >
                 <ChevronLeft size={16} aria-hidden />
                 القصة التالية
@@ -191,7 +191,7 @@ function StoriesHome() {
                 type="button"
                 onClick={goPrev}
                 disabled={openIndex === 0}
-                className="flex items-center gap-1 rounded-xl border border-white/[0.06] px-4 py-2 text-sm text-white disabled:opacity-40 hover:bg-white/[0.04]"
+                className="flex items-center gap-1 rounded-xl border border-[var(--line)] px-4 py-2 text-sm text-[var(--white)] disabled:opacity-40 hover:bg-[var(--tag-bg)]"
               >
                 القصة السابقة
                 <ChevronRight size={16} aria-hidden />
@@ -219,11 +219,11 @@ function StoriesHome() {
                         size={44}
                       />
                       <div>
-                        <p className="text-base font-bold text-white">{story.person}</p>
+                        <p className="text-base font-bold text-[var(--white)]">{story.person}</p>
                         <p className="text-xs text-[var(--text-muted)]">{story.role}</p>
                       </div>
                     </div>
-                    <span className="rounded-full bg-white/[0.04] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
+                    <span className="rounded-full bg-[var(--tag-bg)] px-2.5 py-0.5 text-xs text-[var(--text-muted)]">
                       {STORY_CATEGORY_INFO[story.category].label}
                     </span>
                   </div>
@@ -233,7 +233,7 @@ function StoriesHome() {
                     {story.paragraphs[0]}
                   </p>
 
-                  <div className="mt-4 flex items-center gap-1.5 border-t border-white/[0.04] pt-3 text-xs text-[var(--text-muted)]">
+                  <div className="mt-4 flex items-center gap-1.5 border-t border-[var(--line)] pt-3 text-xs text-[var(--text-muted)]">
                     <Landmark size={14} aria-hidden />
                     اقرأ القصة والدرس المستفاد
                   </div>
@@ -254,7 +254,7 @@ function StoriesHome() {
         <div className="mt-10 flex justify-center">
           <Link
             href="/worship"
-            className="flex items-center gap-2 rounded-2xl border border-white/[0.06] px-5 py-2.5 text-sm text-[var(--text-muted)] hover:bg-white/[0.04] hover:text-white"
+            className="flex items-center gap-2 rounded-2xl border border-[var(--line)] px-5 py-2.5 text-sm text-[var(--text-muted)] hover:bg-[var(--tag-bg)] hover:text-[var(--white)]"
           >
             <ChevronRight size={16} aria-hidden />
             رجوع إلى مركز العبادات
@@ -287,7 +287,7 @@ function CategoryChip({
         "rounded-full border px-4 py-1.5 text-sm transition-all",
         active
           ? "border-[var(--success)]/50 bg-[var(--success)]/15 text-[var(--success-ink)]"
-          : "border-white/[0.06] bg-white/[0.02] text-[var(--text-muted)] hover:text-white",
+          : "border-[var(--line)] bg-[var(--panel-tint)] text-[var(--text-muted)] hover:text-[var(--white)]",
       )}
     >
       {label}

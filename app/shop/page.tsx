@@ -258,17 +258,17 @@ export default function ShopPage() {
         break;
     }
     return out;
-  }, [cat, collection, query, sort, hideLocked, state]);
+  }, [cat, collection, query, sort, hideLocked, state, catalog]);
 
   const ownedItems = useMemo(
     () => (state ? catalog.filter((item) => state.ownedIds.has(item.id)) : []),
-    [state],
+    [state, catalog],
   );
   const recommended = useMemo(
     () => state && personalization?.completed
       ? recommendationsFor(catalog, personalization.interests, ownedItems, state.ownedIds)
       : [],
-    [state, personalization, ownedItems],
+    [state, personalization, ownedItems, catalog],
   );
   const personalizedCats = useMemo(
     () => personalization?.completed ? personalizedCategories(personalization.interests, ownedItems) : [],

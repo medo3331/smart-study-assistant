@@ -276,13 +276,15 @@ export function classifyByDictionary(
  */
 export function classifyIssue(
   text: string,
-  context?: {
+  /** الوسيط محجوز للمرحلة 2 (سياق التذكرة/اللغة) — غير مستخدم حاليًا. */
+  _context?: {
     /** معرف التذكرة لوضع سياق سريع */
     ticketId?: string;
     /** لغة الرسالة (ar | en) */
     language?: "ar" | "en";
   }
 ): SupportClassification {
+  void _context; // محجوز للمرحلة 2 — غير مستخدم حاليًا
   // في Phase 1، نستخدم القاموس البسيط كخلفية وسيطة.
   // المرحلة 2 ستستبدل هذا بدعوة نموذج حقيقية، مع التأكد من حصولها.
   const base = classifyByDictionary(text);
@@ -308,7 +310,6 @@ export function validateClassification(
     "category", "subcategory", "shortProblemSummary",
     "recommendedNextStep", "escalationReason",
   ];
-  const requiredNumberFields = ["confidenceScore"];
   const requiredArrayFields = ["missingInformation", "suggestedKnowledgeArticleIds"];
 
   // سلسلة مطلوبة
@@ -351,9 +352,11 @@ function mapConfidenceToSeverity(confidence: number): "low" | "medium" | "high" 
  * تُرجع مصفوفة بيضوية يمكن عرضها في واجهة الطالب.
  */
 export function suggestDiagnosticQuestions(
-  classification: SupportClassification,
-  originalMessage: string
+  /** الوسيطان محجوزان لواجهة المرحلة 2 — غير مستخدمين حاليًا. */
+  _classification: SupportClassification,
+  _originalMessage: string
 ): SupportDiagnosticQuestion[] {
+  void _classification; void _originalMessage; // محجوزان للمرحلة 2 — غير مستخدمين حاليًا
   const base: SupportDiagnosticQuestion[] = [
     {
       key: "what_happened",

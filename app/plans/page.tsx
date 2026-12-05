@@ -1,4 +1,5 @@
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
+import Link from "next/link";
 import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
 import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
@@ -118,9 +119,9 @@ export default async function PlansPageServer() {
                 </ul>
                 <div className="pt-4 border-t border-[var(--border-strong)]">
                   {p.plan_key === "free" ? (
-                    <a href="/dashboard" className="inline-block w-full text-center rounded-xl bg-slate-500/10 hover:bg-slate-500/20 text-slate-300 font-bold py-3.5 transition">متاح مجانًا</a>
+                    <Link href="/dashboard" className="inline-block w-full text-center rounded-xl bg-slate-500/10 hover:bg-slate-500/20 text-slate-300 font-bold py-3.5 transition">متاح مجانًا</Link>
                   ) : (
-                    <a href={`/checkout/${p.plan_key}`} className={`inline-block w-full text-center rounded-xl font-bold py-3.5 transition ${s.paymentsEnabled ? "bg-gradient-to-r from-[var(--interactive)] to-[var(--accent-highlight)] text-white" : "bg-[var(--interactive)]/15 text-[var(--interactive-ink)] hover:bg-[var(--interactive)]/25"}`}>
+                    <a href={`/checkout/${p.plan_key}`} className={`inline-block w-full text-center rounded-xl font-bold py-3.5 transition ${s.paymentsEnabled ? "bg-gradient-to-r from-[var(--interactive)] to-[var(--accent-highlight)] text-[var(--on-accent)]" : "bg-[var(--interactive)]/15 text-[var(--interactive-ink)] hover:bg-[var(--interactive)]/25"}`}>
                       {s.paymentsEnabled ? "اشترك الآن" : "تواصل للاشتراك"}
                     </a>
                   )}

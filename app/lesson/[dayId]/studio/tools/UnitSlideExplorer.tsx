@@ -131,7 +131,7 @@ export default function UnitSlideExplorer({
   /** 📄 معرّف ملف المادة في مكتبة الطالب (source_material.fileId أو مطابقة الاسم) — لو موجود: عارض الصفحات split. */
   fileId?: string | null;
 }) {
-  const { setLastUnitNumber, setActiveTab } = useLessonStudio();
+  const { setLastUnitNumber, setActiveTab, setUnitsDoneCount, notifySaved, sendTutorPrompt, openSlideUnit, consumeOpenSlide } = useLessonStudio();
   const [statuses, setStatuses] = useState<UnitStatusMap>(initialStatuses ?? {});
   // آخر مكان للطالب — localStorage لكل درس (مقفول بعدد الوحدات) — قراءة متزامنة أول مرة.
   const [current, setCurrent] = useState(() => {
@@ -166,6 +166,9 @@ export default function UnitSlideExplorer({
   const styleRef = useRef(style);
   const bilingualRef = useRef(bilingual);
   const firstNonce = useRef(true);
+  // 📄 «شريحة N» من ردود المساعد — آخر nonce اتعالج (منع إعادة التفعيل عند إعادة التركيب).
+  const handledSlideNonce = useRef<number>(-1);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // مزامنة المراجع بعد الـ render (مش أثناءه — قاعدة react-hooks/refs).
   useEffect(() => {
     statusesRef.current = statuses;
@@ -316,14 +319,33 @@ export default function UnitSlideExplorer({
     [current, selectUnit, loadUnit]
   );
 
-  /** 🏁 «فهمتها ✓» — تعليم/إلغاء للشريحة الحالية (localStorage فقط). */
+  // 📄 طلب فتح شريحة من ردود المساعد (شيب «شريحة N») — الانتقال + تمرير للمستكشف.
+  // يعمل كذلك عند التركيب الأول بطلب معلّق (التاب اتفتح للتو عبر requestOpenSlide).
+  useEffect(() => {
+    if (!openSlideUnit || openSlideUnit.nonce === handledSlideNonce.current) return;
+    handledSlideNonce.current = openSlideUnit.nonce;
+    selectUnit(openSlideUnit.number);
+    rootRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    consumeOpenSlide();
+  }, [openSlideUnit, selectUnit, consumeOpenSlide]);
+
+  /** 🏁 «فهمت الجزء ده ✓» — تعليم/إلغاء للشريحة الحالية (localStorage فقط) + مزامنة العدّاد للهيدر. */
   const toggleUnitDone = useCallback(
     (unitNumber: number) => {
       // setUnitDone بيكتب التخزين ويرجّع القائمة المحدَّثة — مزامنة معًا.
-      setUnitsDone(setUnitDone(dayId, unitNumber, !unitsDone.includes(unitNumber)));
+      const updated = setUnitDone(dayId, unitNumber, !unitsDone.includes(unitNumber));
+      setUnitsDone(updated);
+      setUnitsDoneCount(updated.filter((n) => n >= 1 && n <= material.units.length).length);
+      notifySaved();
     },
-    [dayId, unitsDone]
+    [dayId, unitsDone, material.units.length, setUnitsDoneCount, notifySaved]
   );
+
+  // أول تركيب: مزامنة عدّاد «فهمتها» المخزَّن مع الـ provider (نسبة التقدم في الهيدر).
+  useEffect(() => {
+    setUnitsDoneCount(unitsDone.filter((n) => n >= 1 && n <= material.units.length).length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- أول تركيب/تغيير مادة بس.
+  }, [material.uploadedAt]);
 
   // أول تركيب: لوحدة الحالية مالهاش شرح مخزَّن (أو قديم) → ولّدها فورًا.
   useEffect(() => {
@@ -437,18 +459,33 @@ export default function UnitSlideExplorer({
               ⚠️ الشرح من نسخة قديمة من المادة — أعد شرح الوحدة عشان يلتزم بالنسخة الجديدة.
             </span>
           )}
-          {/* 🏁 «فهمتها ✓» للشريحة الحالية — localStorage بدون سيرفر */}
+          {/* 🏁 «فهمت الجزء ده ✓» للجزء الحالي — localStorage بدون سيرفر + تلميح الجزء الجاي */}
           <button
             onClick={() => toggleUnitDone(current)}
             aria-pressed={currentDone}
-            title={currentDone ? "إلغاء علامة «فهمتها» لهذه الشريحة" : "علّم الشريحة دي كأنك فهمتها"}
-            className={`text-[11px] font-bold px-2.5 py-1 rounded-[6px] border transition shrink-0 ${
+            title={currentDone ? "إلغاء علامة الفهم لهذا الجزء" : "علّم الجزء ده كأنك فهمته"}
+            className={`text-[11px] font-bold px-3 py-1.5 min-h-[32px] rounded-[6px] border transition shrink-0 ${
               currentDone
                 ? "bg-emerald-600 text-paper-2 border-emerald-600"
                 : "bg-paper border-rule text-ink-soft hover:text-ink hover:bg-paper-3"
             }`}
           >
-            {currentDone ? "✓ فهمتها" : "فهمتها ✓"}
+            {currentDone ? "✓ فهمت الجزء ده" : "فهمت الجزء ده ✓"}
+          </button>
+          {currentDone && (
+            <span className="text-[11px] font-bold text-emerald-700" aria-hidden>
+              ⇐ جاهز للجزء الجاي
+            </span>
+          )}
+          {/* 🤔 مساعدة سريعة — برومبت جاهز لـ Magic بنفس قناة الـ Tutor */}
+          <button
+            onClick={() =>
+              sendTutorPrompt(`مش فاهم، اشرحلي بطريقة أبسط: ${currentUnit?.label ?? `وحدة ${current}`} — «${unitTopicHint(currentUnit?.text ?? "")}»`)
+            }
+            className="btn btn-quiet text-[11px] px-2.5 py-1.5 min-h-[32px] shrink-0"
+            title="افتح Magic بشرح أبسط للجزء ده"
+          >
+            🤔 مش فاهم، اشرحلي بطريقة أبسط
           </button>
           <button
             onClick={() => void loadUnit(current, mode, { force: true })}
@@ -521,7 +558,7 @@ export default function UnitSlideExplorer({
   ) : null;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" ref={rootRef}>
       {/* ── شريط الوحدات (Slide 1..N) بحالة كل واحدة ── */}
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -534,7 +571,7 @@ export default function UnitSlideExplorer({
           {/* 🏁 تقدم «فهمتها» — localStorage بدون سيرفر */}
           <span className="flex items-center gap-1.5" title="الشرائح المعلَّمة «فهمتها»">
             <span className="text-[11px] text-ink-soft ltr-num">
-              فهمتها {doneCount}/{material.units.length}
+              فهمت {doneCount}/{material.units.length} جزء
             </span>
             <span className="h-1.5 w-16 overflow-hidden rounded-full bg-paper-3" aria-hidden>
               <span

@@ -40,7 +40,8 @@ describe("validateNotebookWrite", () => {
   });
 
   it("falls back to the first heading when the title is missing", () => {
-    const { title, ...withoutTitle } = validPayload;
+    const withoutTitle = { ...validPayload };
+    delete (withoutTitle as { title?: unknown }).title;
 
     expect(validateNotebookWrite(withoutTitle).title).toBe("IP Addressing");
   });

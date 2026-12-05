@@ -33,6 +33,7 @@ export interface PersonaSelection {
  * اختيار الشخصية — صفر تكلفة وبدون أي نداء شبكة: دايمًا Magic Agent.
  */
 export function selectPersona(_input: PersonaRouterInput): PersonaSelection {
+  void _input;
   return { persona: "magic", reason: "unified_agent" };
 }
 

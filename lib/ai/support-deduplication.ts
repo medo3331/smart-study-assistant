@@ -64,9 +64,10 @@ export function isEventProcessed(
   eventSource: string,
   externalEventId: string
 ): Promise<boolean> {
-  const key = `${eventSource}:${externalEventId}`;
   // في Phase 1 لا توجد DB مُخّزَّن، لذلك نعيد false دائماً.
-  // المرحلة 2 ستنفذ هذا استعلاماً حقيقياً إلى support_ai_event_deduplication.
+  // المرحلة 2 ستنفذ هذا استعلاماً حقيقياً إلى support_ai_event_deduplication
+  // بمفتاح `${eventSource}:${externalEventId}` — المعاملان محجوزان لهذا الغرض.
+  void `${eventSource}:${externalEventId}`;
   return Promise.resolve(false);
 }
 

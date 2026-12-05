@@ -51,6 +51,8 @@ export default function NotesLibrary() {
   // Latch the guide's initial open state once the first load resolves.  // Passing a freshly computed `open` on every render would re-open the panel
   // while the student types in the name field, because `open` is a controlled
   // attribute on <details>.
+  // قفل افتراضي يُقرأ مرة واحدة عند الرندر — القيمة بتتثبّت في الـeffect من أول
+  // تحميل ناجح، والقراءة هنا مش بتعتمد على قيمة متغيّرة وقت الرندر.
   const initialGuideOpen = React.useRef<boolean | null>(null);
 
   // 🔍 مؤشر البحث — بيتبنى مرة، وبيتحدّث مع كل تحميل للنوتات.
@@ -104,6 +106,7 @@ export default function NotesLibrary() {
 
   useEffect(() => {
     if (!repo) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with create/rename/delete refresh; setState is part of the async fetch lifecycle, not render sync
     void load(repo).then((list) => {
       // Latch once, from the first resolved load — never from a stale render.
       if (initialGuideOpen.current === null && list !== null) {
@@ -300,10 +303,12 @@ export default function NotesLibrary() {
         </p>
       ) : null}
 
+      {/* eslint-disable react-hooks/refs -- latched once in an effect, read-only constant afterwards */}
       <NotesGuide
         variant="library"
         defaultOpen={initialGuideOpen.current ?? false}
       />
+      {/* eslint-enable react-hooks/refs */}
 
       {boot.phase === "ready" ? (
         <div className="notes-toolbar">

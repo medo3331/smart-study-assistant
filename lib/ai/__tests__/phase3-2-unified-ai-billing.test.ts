@@ -3,7 +3,7 @@
 // Tests for the unified AI billing and settlement engine.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect } from "vitest";
 import {
   settleUnifiedAiUsage,
   validateSettlement,
@@ -180,7 +180,6 @@ describe("Settlement Safety", () => {
 describe("Unit Tests (isolated)", () => {
   it("creating a usage context is deterministic", () => {
     const ctx1 = createUsageContext();
-    const ctx2 = createUsageContext();
     expect(ctx1.operationId).toBeTruthy();
     expect(ctx1.idempotencyKey).toBeTruthy();
     expect(ctx1.source).toBe("server");

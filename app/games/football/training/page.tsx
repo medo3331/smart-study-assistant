@@ -3,11 +3,13 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PlayerAvatar from "@/app/games/football/components/PlayerAvatar";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   ATTR_META, RARITY_META, rarityColor,
   type FootballPlayerRow,
 } from "@/lib/games/football";
+import { formatEgp, playerEgpValue } from "@/lib/games/football-cash";
 import {
   PROGRAMS, FOOTBALL_PROGRAM_IDS, FOOTBALL_PROGRAM_WEEKLY_CAP,
   programCost, programStatBonus,
@@ -66,6 +68,7 @@ export default function TrainingPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with program-start refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const activeProgram: FootballProgram = program?.program ?? "balanced";
@@ -223,6 +226,7 @@ export default function TrainingPage() {
                 style={{ borderInlineStart: `3px solid ${rarityColor(p.rarity)}` }}
               >
                 <div className="flex flex-wrap items-center gap-2">
+                  <PlayerAvatar seed={p.id} primary={rarityColor(p.rarity)} size={34} position={p.position} />
                   <span
                     className="fb-score rounded-lg px-2 py-0.5 text-sm text-white"
                     style={{ background: rarityColor(p.rarity), boxShadow: "0 3px 10px rgba(0,0,0,0.4)" }}
@@ -231,6 +235,8 @@ export default function TrainingPage() {
                   </span>
                   <span className="font-black">{p.name}</span>
                   <span className="text-xs fb-muted">{p.position} · {p.age} سنة · Pot. {p.potential}</span>
+                  {/* 💵 القيمة بالجنيه المصري (db/151) — عملة داخل اللعبة، عرض فقط */}
+                  <span className="text-xs font-bold fb-gold">القيمة: {formatEgp(playerEgpValue(p))}</span>
                   {p.squad_slot && (
                     <span className="fb-pill" style={{ background: "rgba(245,197,24,0.15)", color: "var(--fb-gold)" }}>
                       أساسي

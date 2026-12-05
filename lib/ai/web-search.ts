@@ -4,9 +4,15 @@
    والـ route يكمل عادي من غير ما يكسر الرد.
    ========================================================================== */
 
+import { sanitizeUntrustedContent } from "./content-sanitization";
+
 const TAVILY_ENDPOINT = "https://api.tavily.com/search";
 const TIMEOUT_MS = 12_000;
 const MAX_RESULTS = 5;
+// Phase 4.2 — ملخص Tavily (answer) يأتي بحجم حر من صفحات ويب خارجية؛ يُقيَّد
+// هنا عند المصدر (التعقيم الدلالي نفسه يجري مركزيًا في assemblePromptV2، وهنا
+// تعقيم ثانٍ عند المصدر عالي الخطورة — الوحيد الخارجي فعليًا).
+const MAX_ANSWER_CHARS = 1000;
 
 export interface WebResult {
   title: string;
@@ -64,7 +70,7 @@ export async function webSearch(query: string, opts?: { deep?: boolean }): Promi
         url: r.url as string,
         snippet: (r.content ?? "").slice(0, 500),
       }));
-    return { ok: true, answer: data?.answer || undefined, results };
+    return { ok: true, answer: (data?.answer || "").slice(0, MAX_ANSWER_CHARS) || undefined, results };
   } catch (e) {
     console.warn("[web-search] Tavily request failed:", e);
     return { ok: false, results: [], error: "TAVILY_FAILED" };
@@ -74,13 +80,23 @@ export async function webSearch(query: string, opts?: { deep?: boolean }): Promi
 /** تحويل النتيجة لكتلة تُحقن في system prompt — null لو مفيش حاجة مفيدة. */
 export function formatWebSearchBlock(outcome: WebSearchOutcome): string | null {
   if (!outcome.ok) return null;
+  // Phase 4.2 — كل نص خارجي (ملخص/عناوين/مقتطفات من صفحات ويب طرف ثالث) يمر
+  // عبر sanitizeUntrustedContent: رؤوس بنية مزيفة + override + أوامر أدوات
+  // تُزال سطريًا. (الكتلة الناتجة تمر مرة ثانية مركزيًا داخل assemblePromptV2.)
+  const clean = (s: string) => sanitizeUntrustedContent(s).content.trim();
   const lines: string[] = [];
-  if (outcome.answer) lines.push(`ملخص سريع من البحث: ${outcome.answer}`);
+  if (outcome.answer) {
+    const safeAnswer = clean(outcome.answer);
+    if (safeAnswer) lines.push(`ملخص سريع من البحث: ${safeAnswer}`);
+  }
   if (outcome.results.length > 0) {
     lines.push("مصادر:");
     for (const r of outcome.results) {
-      lines.push(`- ${r.title || r.url} — ${r.url}`);
-      if (r.snippet) lines.push(`  ${r.snippet}`);
+      lines.push(`- ${clean(r.title || r.url)} — ${r.url}`);
+      if (r.snippet) {
+        const safeSnippet = clean(r.snippet);
+        if (safeSnippet) lines.push(`  ${safeSnippet}`);
+      }
     }
   }
   if (lines.length === 0) return null;

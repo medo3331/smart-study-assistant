@@ -91,6 +91,7 @@ export default function SupportInbox({ mode, initialTicketId = null }: { mode: "
     } finally { setLoading(false); }
   }, [isAdmin]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadTickets is shared with reply/refresh flows; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadTickets(); }, [loadTickets]);
 
   const loadConversation = useCallback(async (id: string) => {
@@ -109,6 +110,7 @@ export default function SupportInbox({ mode, initialTicketId = null }: { mode: "
     } finally { setConversationLoading(false); }
   }, [isAdmin]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- selection change: async conversation load, or intentional reset of the selection state when no ticket is selected
   useEffect(() => { if (selectedId) void loadConversation(selectedId); else { setSelectedTicket(null); setMessages([]); } }, [selectedId, loadConversation]);
 
   useEffect(() => {

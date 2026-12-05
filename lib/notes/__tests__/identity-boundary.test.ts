@@ -11,10 +11,10 @@ import * as identityModule from "../identity";
  */
 describe("identity boundary", () => {
   it("does not expose a runtime identity replacement", () => {
-    const module = identityModule as unknown as Record<string, unknown>;
-    expect("setIdentitySource" in module).toBe(false);
-    expect("activeSource" in module).toBe(false);
-    expect("setIdentitySource" in module).toBe(false);
+    const mod = identityModule as unknown as Record<string, unknown>;
+    expect("setIdentitySource" in mod).toBe(false);
+    expect("activeSource" in mod).toBe(false);
+    expect("setIdentitySource" in mod).toBe(false);
   });
 
   it("does not expose a runtime identity replacement to TypeScript either", () => {

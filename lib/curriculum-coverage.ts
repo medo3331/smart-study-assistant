@@ -435,9 +435,24 @@ export async function getNextExamCountdown(
 
   if (error || !data || data.length === 0) return null;
 
-  const exam = data[0] as any;
+  /** صف من curriculum_exams كما يُقرأ هنا (مع subjects المتداخلة). */
+  type CurriculumExamRow = {
+    id: string;
+    exam_title: string | null;
+    exam_date: string;
+    exam_time: string | null;
+    timezone: string | null;
+    status: string | null;
+    is_verified: boolean | null;
+    source_name: string | null;
+    curriculum_id: string | null;
+    subject_id: string | null;
+    // PostgREST يرجع العلاقة كائنًا أو مصفوفة حسب اتجاهها — السلوك الأصلي كان يقرأ .name مباشرة
+    subjects: unknown;
+  };
+
+  const exam = data[0] as CurriculumExamRow;
   const examDateStr = exam.exam_date as string; // YYYY-MM-DD
-  const examDate = new Date(examDateStr + (exam.exam_time ? "T" + exam.exam_time : "T00:00:00"));
   const now = new Date();
 
   // Handle timezone difference safely (use local/browser time for countdown comparison)
@@ -491,7 +506,7 @@ export async function getNextExamCountdown(
     examTime: exam.exam_time ?? null,
     timezone: exam.timezone ?? "Africa/Cairo",
     subjectId: exam.subject_id ?? null,
-    subjectName: exam.subjects?.name ?? null,
+    subjectName: (exam.subjects as { name?: string | null } | null)?.name ?? null,
     curriculumId: exam.curriculum_id ?? null,
     daysRemaining: finalDays,
     hoursRemaining,

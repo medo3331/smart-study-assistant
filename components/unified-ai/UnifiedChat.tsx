@@ -14,11 +14,11 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExplanationView } from "@/components/unified-ai/ExplanationView";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
+import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
 import { FeatureGuide } from "@/components/FeatureGuide";
 import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
-import { SITE_LINKS } from "@/lib/site-links";
 import { getSupportPhone, buildWhatsAppReport, buildWhatsAppUrl } from "@/lib/unified-ai/whatsapp-report";
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
 import { isMagicPersonaId } from "@/lib/magic/personas";
@@ -97,9 +97,11 @@ export function UnifiedChat({
   initialDraft,
   compact = false,
   quickPrompts,
+  inputPlaceholder,
   externalPrompt,
   onExternalPromptConsumed,
   augmentContext,
+  onOpenSlide,
 }: {
   initialContext?: any;
   lesson?: LessonContext;
@@ -112,7 +114,9 @@ export function UnifiedChat({
   /** ⚡ أزرار سريعة فوق شريط الكتابة (Lesson Studio P2: شرح عام/تلخيصي/تفصيلي) —
       الضغطة بتبعت البرومبت مباشرة عبر نفس مسار الإرسال، و`onClick` اختياري
       لحالة جانبية (زي تحديث وضع الشرح في الـ provider). */
-  quickPrompts?: { label: string; prompt: string; onClick?: () => void }[];
+  quickPrompts?: { label: string; prompt?: string; onClick?: () => void }[];
+  /** 💬 نص placeholder خانة الكتابة (Lesson Studio: «اسأل Magic…») — اختياري. */
+  inputPlaceholder?: string;
   /** 📌 برومبت خارجي جاهز (Lesson Studio: «اسأل عن ده» / الصوت) — بتتبعت مرة واحدة
       لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
   externalPrompt?: { text: string; nonce: number } | null;
@@ -120,6 +124,8 @@ export function UnifiedChat({
   /** 🔍 إثراء سياق الطلب من رسالة الطالب قبل الإرسال (Lesson Studio: كشف
       «اشرح slide N» client-side وإضافة نص الوحدة للسياق) — نقية: بترجّع ctx. */
   augmentContext?: (prompt: string, ctx: Record<string, unknown>) => Record<string, unknown>;
+  /** 📄 شيبس «شريحة N» القابلة للضغط في ردود المساعد (Lesson Studio) — الضغطة بتفتح الشريحة في المستكشف. */
+  onOpenSlide?: (number: number) => void;
 }) {
   const router = useRouter();
   const { locale } = useLanguage();
@@ -142,6 +148,9 @@ export function UnifiedChat({
   const [renameValue, setRenameValue] = useState("");
   const [studyMode, setStudyMode] = useState<"explain" | "quiz" | "summarize" | "review">("explain");
   const [conversationId, setConversationId] = useState<string | null>(null);
+  // 🧭 Phase 1 — المصدر النشط: إشارة client-side فقط (sourceId من ردود السيرفر
+  //    الموثوقة) بتتبعت مع كل رسالة كـ hint — التصريح والملكية بيتحققوا server-side.
+  const [activeSource, setActiveSource] = useState<{ id: string; family: "lecture" | "material" } | null>(null);
   // رصيد الكريدت بعد آخر طلب — السيرفر هو مصدره الوحيد (metadata.balance)
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   // 📊 شرائح الشات — لوحة واحدة مفتوحة في المرة (index = رقم رسالة المساعد).
@@ -238,6 +247,7 @@ export function UnifiedChat({
   const newChat = useCallback(() => {
     setMessages([{ role: "assistant", content: buildChatWelcomeGreeting(null, new Date().getHours()) }]);
     setConversationId(null);
+    setActiveSource(null);
     setInput("");
     removeAttachment();
   }, [removeAttachment]);
@@ -459,6 +469,11 @@ export function UnifiedChat({
           description: lesson.description || "",
         };
       }
+      // 🧭 المصدر النشط كإشارة — السيرفر بيعيد التحقق من الملكية في كل طلب.
+      if (activeSource?.id && activeSource.family) {
+        ctx.activeSourceId = activeSource.id;
+        ctx.activeSourceFamily = activeSource.family;
+      }
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
 
@@ -476,11 +491,17 @@ export function UnifiedChat({
         artifacts?: AgentArtifact[];
         actions?: { label: string; href: string; external?: boolean }[];
         sourceTitle?: string;
+        sourceId?: string;
+        sourceFamily?: "lecture" | "material";
         metadata?: { balance?: number; persona?: string };
       };
 
       // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
       const applySuccess = async (data: SuccessPayload) => {
+        // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
+        if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
+          setActiveSource({ id: data.sourceId, family: data.sourceFamily });
+        }
         if (typeof data?.conversationId === "string" && data.conversationId) {
           setConversationId(data.conversationId);
           loadConversations();
@@ -639,6 +660,18 @@ export function UnifiedChat({
           return;
         }
 
+        // 📦 الرسالة/الملف أطول من حدود الموديل (413) — رسالة واضحة مش «عطل فني»
+        if (res.status === 413 || code === "PAYLOAD_TOO_LARGE") {
+          const info = {
+            error: rawError || "الرسالة أو الملف المرفق أطول من الحد المسموح للموديل.",
+            message: "جرّب تقصّر رسالتك أو تقسّم الملف لأجزاء أصغر — وابعت الجزء اللي محتاجه بالظبط.",
+            actions: [supportAction],
+            kind: "limit" as const,
+          };
+          setRateLimitInfo(info);
+          return;
+        }
+
         // ??         (500/502/503    PROVIDER_ERROR/RESERVE_FAILED/INTERNAL_ERROR) ??
         const incidentId = (data?.incidentId as string | undefined) || "";
         const supportPhone = getSupportPhone();
@@ -739,7 +772,7 @@ export function UnifiedChat({
                   <button
                     key={f.id}
                     onClick={() => { setInput(`اشرح لي الملف «${name}» اللي رفعته في مساحة العمل`); setSidebarOpen(false); }}
-                    className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-black/5 transition flex items-center gap-1.5"
+                    className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--panel-tint)] transition flex items-center gap-1.5"
                     title={`اسأل عن: ${name}`}
                   >
                     <FileText size={12} className="shrink-0 text-ink-soft" />
@@ -752,7 +785,7 @@ export function UnifiedChat({
                 <button
                   key={rec.id}
                   onClick={() => { setInput(`اشرح لي المحاضرة الصوتية «${rec.title}» — وقفز على أهم اللحظات فيها`); setSidebarOpen(false); }}
-                  className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-black/5 transition flex items-center gap-1.5"
+                  className="w-full text-right rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--panel-tint)] transition flex items-center gap-1.5"
                   title={`اسأل عن: ${rec.title}`}
                 >
                   <span className="shrink-0" aria-hidden>🎧</span>
@@ -769,7 +802,7 @@ export function UnifiedChat({
         <div className="overflow-y-auto flex-1 min-h-0 space-y-1">
           {loadingConversations && <p className="text-xs text-ink-soft">جارٍ التحميل...</p>}
           {conversations.map((c) => (
-            <div key={c.id} className={`group rounded-xl px-2 py-2 text-sm cursor-pointer ${conversationId === c.id ? "bg-[var(--accent)]/10" : "hover:bg-black/5"}`}>
+            <div key={c.id} className={`group rounded-xl px-2 py-2 text-sm cursor-pointer ${conversationId === c.id ? "bg-[var(--accent)]/10" : "hover:bg-[var(--panel-tint)]"}`}>
               {renamingId === c.id ? (
                 <input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} onBlur={() => renameConversation(c.id)} onKeyDown={(e) => e.key === "Enter" && renameConversation(c.id)} className="w-full text-xs border rounded px-1" autoFocus />
               ) : (
@@ -864,25 +897,45 @@ export function UnifiedChat({
               ) : (
                 <>
                   <ExplanationView content={displayContent} />
+                  {/* 📄 شيبس «شريحة N» — مراجع المساعد قابلة للضغط: بتفتح الشريحة في المستكشف. */}
+                  {onOpenSlide && (() => {
+                    const slideNums = collectSlideNumbers(displayContent).slice(0, 6);
+                    if (slideNums.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[var(--rule)]">
+                        {slideNums.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => onOpenSlide(n)}
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-full bg-[var(--tag-bg)] text-ink hover:opacity-80 transition ltr-num"
+                            aria-label={`فتح الشريحة ${n} في مستكشف المحاضرة`}
+                          >
+                            📄 شريحة {n}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
                 </>
               )}
               {msg.attachmentName && (
-                <span className="inline-block mt-2 text-[10px] opacity-80 bg-black/10 rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
+                <span className="inline-block mt-2 text-[10px] opacity-80 bg-[var(--tag-bg)] rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
               )}
               {(msg.sourceTitle || typeof msg.creditsUsed === "number" || (msg.persona && msg.persona !== "magic")) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft">
                   {msg.persona && msg.persona !== "magic" && isMagicPersonaId(msg.persona) && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">
                       🤖 Magic Agent
                     </span>
                   )}
                   {msg.sourceTitle && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
                   )}
                   {typeof msg.creditsUsed === "number" && (
-                    <span className="rounded-full bg-black/5 px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
+                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
                   )}
                 </div>
               )}
@@ -1041,7 +1094,7 @@ export function UnifiedChat({
           <button
             key={q.label}
             type="button"
-            onClick={() => { q.onClick?.(); void send(q.prompt); }}
+            onClick={() => { q.onClick?.(); if (q.prompt) void send(q.prompt); }}
             disabled={loading || continuing}
             className="text-[11px] font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:text-ink hover:bg-paper-3 transition disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -1103,7 +1156,7 @@ export function UnifiedChat({
              وبيحسب ارتفاع غلط. */
           data-navsmoke="chat-composer"
           className="flex-1 bg-transparent text-sm font-body resize-none outline-none py-2 min-h-[36px] max-h-[120px]"
-          placeholder="اسأل أي حاجة.. أو ارفع ملف/صورة (PDF والصور بتتقري تلقائياً)"
+          placeholder={inputPlaceholder ?? "اسأل أي حاجة.. أو ارفع ملف/صورة (PDF والصور بتتقري تلقائياً)"}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
@@ -1183,7 +1236,7 @@ export function UnifiedChat({
             </div>
             <button
               onClick={() => setRateLimitInfo(null)}
-              className="shrink-0 p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 text-amber-700 dark:text-amber-300"
+              className="shrink-0 p-1 rounded-lg hover:bg-[var(--panel-tint)] text-[var(--warning-ink)]"
               aria-label="إغلاق"
             >
               <X size={16} />

@@ -29,6 +29,24 @@ const MAX_SEGMENTS = 600;
 const MAX_WORDS = 20_000;
 const GROQ_MAX_BYTES = 25 * 1024 * 1024;
 
+/* Structural types for STT provider JSON payloads (loose on purpose: the
+ * providers may omit fields, and str()/num() already narrow at runtime). */
+interface GenericWordLike {
+  word?: unknown;
+  text?: unknown;
+  punctuated_word?: unknown;
+  start?: unknown;
+  end?: unknown;
+  speaker_id?: unknown;
+  speaker?: unknown;
+}
+interface GenericSegmentLike {
+  text?: unknown;
+  start?: unknown;
+  end?: unknown;
+  speaker?: unknown;
+}
+
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
@@ -95,12 +113,12 @@ async function transcribeWithGroq(blob: Blob, fileName: string): Promise<Lecture
   form.append("timestamp_granularities[]", "segment");
   let res: Response;
   try { res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
-  catch (e) { throw new TranscriptionError("NETWORK_ERROR", "groq network", 502); }
+  catch { throw new TranscriptionError("NETWORK_ERROR", "groq network", 502); }
   const raw = await res.text();
   if (!res.ok) throw new TranscriptionError("PROVIDER_ERROR", raw.slice(0, 200), res.status === 429 ? 503 : 502);
-  const p = JSON.parse(raw);
-  const words: TranscriptWord[] = Array.isArray(p.words) ? p.words.map((w: any) => ({ text: str(w.word ?? w.text) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: null })) : [];
-  const segs = Array.isArray(p.segments) ? p.segments.map((s: any) => ({ text: (str(s.text) ?? "").trim(), start: num(s.start) ?? 0, end: num(s.end) ?? 0, speaker: null })).filter((s: any) => s.text) : [];
+  const p = JSON.parse(raw) as { text?: unknown; language?: unknown; duration?: unknown; words?: GenericWordLike[]; segments?: GenericSegmentLike[] };
+  const words: TranscriptWord[] = Array.isArray(p.words) ? p.words.map((w) => ({ text: str(w.word ?? w.text) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: null })) : [];
+  const segs = Array.isArray(p.segments) ? p.segments.map((s) => ({ text: (str(s.text) ?? "").trim(), start: num(s.start) ?? 0, end: num(s.end) ?? 0, speaker: null })).filter((s) => s.text) : [];
   return normalizeGeneric({ text: str(p.text), language: str(p.language), duration: num(p.duration), words, segments: segs, model: GROQ_STT_MODEL, provider: "groq" });
 }
 
@@ -114,13 +132,13 @@ async function transcribeWithDeepgram(blob: Blob, mimeType: string): Promise<Lec
   const url = "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&language=ar";
   let res: Response;
   try { res = await fetch(url, { method: "POST", headers: { Authorization: `Token ${key}`, "Content-Type": mimeType || "audio/*" }, body: blob, signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
-  catch (e) { throw new TranscriptionError("NETWORK_ERROR", "deepgram network", 502); }
+  catch { throw new TranscriptionError("NETWORK_ERROR", "deepgram network", 502); }
   const raw = await res.text();
   if (!res.ok) throw new TranscriptionError("PROVIDER_ERROR", raw.slice(0, 200), 502);
-  const p = JSON.parse(raw);
+  const p = JSON.parse(raw) as { results?: { channels?: Array<{ alternatives?: Array<{ transcript?: unknown; words?: GenericWordLike[] }> }> }; metadata?: { duration?: unknown } };
   const alt = p?.results?.channels?.[0]?.alternatives?.[0];
   const transcriptText = str(alt?.transcript);
-  const words: TranscriptWord[] = Array.isArray(alt?.words) ? alt.words.map((w: any) => ({ text: str(w.punctuated_word ?? w.word) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: null })) : [];
+  const words: TranscriptWord[] = Array.isArray(alt?.words) ? alt.words.map((w) => ({ text: str(w.punctuated_word ?? w.word) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: null })) : [];
   const duration = num(p?.metadata?.duration);
   return normalizeGeneric({ text: transcriptText, language: "ar", duration, words, model: "nova-2", provider: "deepgram" });
 }
@@ -132,7 +150,7 @@ async function transcribeWithAssemblyAI(blob: Blob): Promise<LectureTranscript> 
   // 1. upload
   let uploadRes: Response;
   try { uploadRes = await fetch("https://api.assemblyai.com/v2/upload", { method: "POST", headers: { Authorization: key, "Content-Type": "application/octet-stream" }, body: blob, signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
-  catch (e) { throw new TranscriptionError("NETWORK_ERROR", "aai upload network", 502); }
+  catch { throw new TranscriptionError("NETWORK_ERROR", "aai upload network", 502); }
   const uploadRaw = await uploadRes.text();
   if (!uploadRes.ok) throw new TranscriptionError("PROVIDER_ERROR", uploadRaw.slice(0, 200), 502);
   const uploadUrl = JSON.parse(uploadRaw)?.upload_url;
@@ -140,7 +158,7 @@ async function transcribeWithAssemblyAI(blob: Blob): Promise<LectureTranscript> 
   // 2. create transcript
   let createRes: Response;
   try { createRes = await fetch("https://api.assemblyai.com/v2/transcript", { method: "POST", headers: { Authorization: key, "Content-Type": "application/json" }, body: JSON.stringify({ audio_url: uploadUrl, language_detection: true }), signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
-  catch (e) { throw new TranscriptionError("NETWORK_ERROR", "aai create network", 502); }
+  catch { throw new TranscriptionError("NETWORK_ERROR", "aai create network", 502); }
   const createRaw = await createRes.text();
   if (!createRes.ok) throw new TranscriptionError("PROVIDER_ERROR", createRaw.slice(0, 200), 502);
   const transcriptId = JSON.parse(createRaw)?.id;
@@ -150,12 +168,12 @@ async function transcribeWithAssemblyAI(blob: Blob): Promise<LectureTranscript> 
   while (Date.now() < deadline) {
     let pollRes: Response;
     try { pollRes = await fetch(`https://api.assemblyai.com/v2/transcript/${transcriptId}`, { headers: { Authorization: key }, signal: AbortSignal.timeout(30_000) }); }
-    catch (e) { throw new TranscriptionError("NETWORK_ERROR", "aai poll network", 502); }
+    catch { throw new TranscriptionError("NETWORK_ERROR", "aai poll network", 502); }
     const pollRaw = await pollRes.text();
     if (!pollRes.ok) throw new TranscriptionError("PROVIDER_ERROR", pollRaw.slice(0, 200), 502);
-    const data = JSON.parse(pollRaw);
+    const data = JSON.parse(pollRaw) as { status?: unknown; error?: unknown; text?: unknown; language_code?: unknown; audio_duration?: unknown; words?: GenericWordLike[] };
     if (data.status === "completed") {
-      const words: TranscriptWord[] = Array.isArray(data.words) ? data.words.map((w: any) => ({ text: str(w.text) ?? "", start: (num(w.start) ?? 0) / 1000, end: (num(w.end) ?? 0) / 1000, speaker: null })) : [];
+      const words: TranscriptWord[] = Array.isArray(data.words) ? data.words.map((w) => ({ text: str(w.text) ?? "", start: (num(w.start) ?? 0) / 1000, end: (num(w.end) ?? 0) / 1000, speaker: null })) : [];
       return normalizeGeneric({ text: str(data.text), language: str(data.language_code) ?? "ar", duration: num(data.audio_duration), words, model: "assemblyai", provider: "assemblyai" });
     }
     if (data.status === "error") {
@@ -177,12 +195,12 @@ async function transcribeWithElevenLabs(blob: Blob, fileName: string): Promise<L
   form.append("file", blob, fileName);
   let res: Response;
   try { res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": key, Accept: "application/json" }, body: form, signal: AbortSignal.timeout(STT_TIMEOUT_MS) }); }
-  catch (e) { throw new TranscriptionError("NETWORK_ERROR", "elevenlabs network", 502); }
+  catch { throw new TranscriptionError("NETWORK_ERROR", "elevenlabs network", 502); }
   const raw = await res.text();
   if (!res.ok) throw new TranscriptionError("PROVIDER_ERROR", raw.slice(0, 200), 502);
-  const p = JSON.parse(raw);
-  const words: TranscriptWord[] = Array.isArray(p.words) ? p.words.map((w: any) => ({ text: str(w.text) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: str(w.speaker_id) ?? str(w.speaker) })) : [];
-  const segs = Array.isArray(p.segments) ? p.segments.map((s: any) => ({ text: (str(s.text) ?? "").trim(), start: num(s.start) ?? 0, end: num(s.end) ?? 0, speaker: str(s.speaker) ?? null })).filter((s: any) => s.text) : [];
+  const p = JSON.parse(raw) as { text?: unknown; language_code?: unknown; words?: GenericWordLike[]; segments?: GenericSegmentLike[] };
+  const words: TranscriptWord[] = Array.isArray(p.words) ? p.words.map((w) => ({ text: str(w.text) ?? "", start: num(w.start) ?? 0, end: num(w.end) ?? 0, speaker: str(w.speaker_id) ?? str(w.speaker) })) : [];
+  const segs = Array.isArray(p.segments) ? p.segments.map((s) => ({ text: (str(s.text) ?? "").trim(), start: num(s.start) ?? 0, end: num(s.end) ?? 0, speaker: str(s.speaker) ?? null })).filter((s) => s.text) : [];
   return normalizeGeneric({ text: str(p.text), language: str(p.language_code), duration: null, words, segments: segs.length ? segs : undefined, model: "scribe_v2", provider: "elevenlabs" });
 }
 

@@ -4,7 +4,6 @@ import {
   text,
   timestamp,
   jsonb,
-  varchar,
   integer,
   pgEnum,
   boolean,

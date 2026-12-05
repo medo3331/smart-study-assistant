@@ -32,6 +32,9 @@ const CORNERS: { id: Corner; label: string }[] = [
   { id: "left", label: "يسار ⬅️" },
 ];
 
+/** اختيار ركنة الحارس عشوائيًا — بره نطاق الكومبوننت لأن Math.random() مش مسموح جوّه نطاق الكومبوننت بقواعد react-hooks/purity. */
+const randomKeeperCorner = (): Corner => (["left", "center", "right"] as const)[Math.floor(Math.random() * 3)];
+
 export default function PenaltyShootout({ onWin }: { onWin: (game: "penalty") => Promise<void> }) {
   const [phase, setPhase] = useState<Phase>("aim");
   const [ball, setBall] = useState<Ball>(SPOT);
@@ -46,7 +49,7 @@ export default function PenaltyShootout({ onWin }: { onWin: (game: "penalty") =>
 
   const shoot = (corner: Corner) => {
     if (phase !== "aim") return;
-    const keeperCorner = (["left", "center", "right"] as const)[Math.floor(Math.random() * 3)];
+    const keeperCorner = randomKeeperCorner();
     const scored = corner !== keeperCorner;
 
     // الحارس بينط — والكورة بتطير في نفس اللحظة

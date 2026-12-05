@@ -29,12 +29,12 @@ function buildPreviewDoc(title: string, body: string): string {
 <body style="margin:0;background:#0f172a;font-family:Tahoma,Arial,sans-serif;color:#e2e8f0;padding:12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#1e293b;border-radius:16px;overflow:hidden;">
-<tr><td style="padding:24px 28px;background:#f59e0b;color:#0f172a;font-size:20px;font-weight:700;">Magicly</td></tr>
+<tr><td style="padding:24px 28px;background:#f59e0b;color:#0f172a;font-size:20px;font-weight:700;">Magiclly</td></tr>
 <tr><td style="padding:28px;"><h1 style="margin:0 0 12px 0;font-size:22px;color:#f8fafc;">${esc(title || "عنوان الرسالة")}</h1>
 <div style="font-size:15px;line-height:1.8;color:#e2e8f0;">${bodyHtml || "<span style='color:#64748b'>اكتب نص الرسالة هنا وستظهر المعاينة مباشرة…</span>"}</div>
-<div style="margin-top:28px;"><a href="#" style="display:inline-block;background:#f59e0b;color:#0f172a;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;">فتح Magicly</a></div>
+<div style="margin-top:28px;"><a href="https://magiclly.com/dashboard" style="display:inline-block;background:#f59e0b;color:#0f172a;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px;">فتح Magiclly</a></div>
 </td></tr>
-<tr><td style="padding:18px 28px;font-size:11px;color:#64748b;border-top:1px solid #334155;">هذا بريد إداري من Magicly.</td></tr>
+<tr><td style="padding:18px 28px;font-size:11px;color:#64748b;border-top:1px solid #334155;">هذا بريد إداري من Magiclly.</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -72,36 +72,46 @@ export default function AnnouncementEmailCampaignsAdmin() {
   const [lastError, setLastError] = useState<string | null>(null);
   const stopSendRef = useRef(false);
 
-  useEffect(() => {
-    fetch("/api/announcements?all=1").then((r) => r.json()).then((d) => { if (d.success) setAnnouncements(d.announcements || []); else setMsg(d.error || "Failed to load announcements"); }).catch(() => setMsg("Failed to load announcements"));
-    loadCampaigns();
-  }, []);
-
   async function loadCampaigns() {
     const d = await (await fetch("/api/announcement-email-campaigns")).json();
     if (d.success) setCampaigns(d.campaigns || []);
   }
 
-  async function loadRecipients() {
-    setBusy(true);
-    try {
-      const p = new URLSearchParams({ q: query, audience, page: String(recipientPage) });
-      const d = await (await fetch(`/api/announcement-email-campaigns/recipients?${p}`)).json();
-      if (d.success) {
-        const pageRecipients = (d.recipients || []) as R[];
-        setCandidates(pageRecipients);
-        setRecipientDirectory((current) => new Map([...current, ...pageRecipients.map((recipient) => [recipient.id, recipient] as const)]));
-        setRecipientTotal(d.total || 0);
-        setHasMoreRecipients(Boolean(d.hasMore));
-      }
-      else setMsg(d.error || "Failed");
-    } finally { setBusy(false); }
+  useEffect(() => {
+    fetch("/api/announcements?all=1").then((r) => r.json()).then((d) => { if (d.success) setAnnouncements(d.announcements || []); else setMsg(d.error || "Failed to load announcements"); }).catch(() => setMsg("Failed to load announcements"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadCampaigns is shared with the send-refresh flow; its setState runs after await — the rule cannot see await
+    loadCampaigns();
+  }, []);
+
+  // ضبط أثناء الرندر عند تغيّر الفلتر (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevFilter, setPrevFilter] = useState({ query, audience });
+  if (prevFilter.query !== query || prevFilter.audience !== audience) {
+    setPrevFilter({ query, audience });
+    setRecipientPage(1);
+    setAllAudience(false);
+    setSelected(new Set());
+    setRecipientDirectory(new Map());
   }
 
-  useEffect(() => { setRecipientPage(1); setAllAudience(false); setSelected(new Set()); setRecipientDirectory(new Map()); }, [query, audience]);
-  useEffect(() => { loadRecipients(); }, [query, audience, recipientPage]);
+  useEffect(() => {
+    void (async () => {
+      setBusy(true);
+      try {
+        const p = new URLSearchParams({ q: query, audience, page: String(recipientPage) });
+        const d = await (await fetch(`/api/announcement-email-campaigns/recipients?${p}`)).json();
+        if (d.success) {
+          const pageRecipients = (d.recipients || []) as R[];
+          setCandidates(pageRecipients);
+          setRecipientDirectory((current) => new Map([...current, ...pageRecipients.map((recipient) => [recipient.id, recipient] as const)]));
+          setRecipientTotal(d.total || 0);
+          setHasMoreRecipients(Boolean(d.hasMore));
+        }
+        else setMsg(d.error || "Failed");
+      } finally { setBusy(false); }
+    })();
+  }, [query, audience, recipientPage]);
 
-  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; }); }
+  function toggle(id: string) { setSelected((prev) => { const n = new Set(prev); if (n.has(id)) { n.delete(id); } else { n.add(id); } return n; }); }
   function selectAll() { setSelected((prev) => { const n = new Set(prev); candidates.forEach((c) => n.add(c.id)); return n; }); }
   function selectEntireAudience() { setAllAudience(true); setSelected(new Set()); }
   function clearAll() { setSelected(new Set()); setAllAudience(false); }

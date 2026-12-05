@@ -2,7 +2,7 @@
 import { requireUser } from "@/lib/api-guard";
 import { createServiceClient } from "@/lib/supabase/admin";
 
-export async function GET(req: Request) {
+export async function GET() {
   const { user, response: authError } = await requireUser("message");
   if (authError) return authError;
 
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     .limit(1)
     .maybeSingle();
 
-  let planKey = (typeof ent?.value === "string" && ent.value) ? ent.value : (q?.plan_key || "free");
+  const planKey = (typeof ent?.value === "string" && ent.value) ? ent.value : (q?.plan_key || "free");
 
   const { data: plan } = await privileged
     .from("subscription_plans")

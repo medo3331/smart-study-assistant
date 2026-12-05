@@ -40,10 +40,15 @@ export async function GET(
     }
 
     // 3. Get messages (excluding soft-deleted by sender for other users)
+    // C22 — تفريغ الرسائل المجدولة اللي جه موعدها + إخفاء اللي لسه موعدها مجاش
+    const { flushScheduledMessages } = await import("@/lib/messaging/scheduled");
+    void flushScheduledMessages(params.id);
+    const visibleFrom = new Date().toISOString();
     const { data: messages, error: msgError } = await serverClient
       .from("messages")
       .select("*")
       .eq("conversation_id", params.id)
+      .or(`scheduled_at.is.null,scheduled_at.lte.${visibleFrom}`)
       .order("created_at", { ascending: true })
       .range(0, 100);
 
@@ -54,13 +59,33 @@ export async function GET(
 
     // Filter out messages that the sender has soft-deleted (will be hidden for other users)
     // But keep the record for the sender's own view
-    const visibleMessages = messages?.filter((m: any) => !m.is_deleted || m.sender_id === user.id) ?? [];
+    const visibleMessages = messages?.filter((m: { is_deleted: boolean | null; sender_id: string }) => !m.is_deleted || m.sender_id === user.id) ?? [];
+
+    // C22-fix — فتح المحادثة = قراءة: تحديث آخر قراءة ليا (عشان عدّاد غير المقروء يتصفّر)
+    // + آخر قراءة الطرف التاني (عشان علامات ✓✓ في الواجهة)
+    const nowIso = new Date().toISOString();
+    await serverClient
+      .from("conversation_participants")
+      .update({ last_read_at: nowIso })
+      .eq("conversation_id", params.id)
+      .eq("participant_id", user.id);
+    const { data: peerRows } = await serverClient
+      .from("conversation_participants")
+      .select("last_read_at")
+      .eq("conversation_id", params.id)
+      .neq("participant_id", user.id);
+    const peerLastReadAt = ((peerRows ?? []) as { last_read_at: string | null }[])
+      .map((r) => r.last_read_at)
+      .filter((t): t is string => !!t)
+      .sort()
+      .pop() ?? null;
 
     return NextResponse.json({
       success: true,
       conversation,
       participants: [],
       messages: visibleMessages,
+      peer_last_read_at: peerLastReadAt,
     });
   } catch (error) {
     console.error("[conversations] GET", error);

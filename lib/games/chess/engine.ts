@@ -28,6 +28,8 @@ export type GameState = {
   turn: Color;
   castling: Castling;
   ep: number | null; // مربع التجاوز المتاح
+  /** عدد أنصاف النقلات منذ آخر نقلة بيدق أو أكل (لقاعدة ٥٠ نقلة) */
+  halfmove?: number;
 };
 
 export const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"];
@@ -52,7 +54,7 @@ export function initialGame(): GameState {
     board[6 * 8 + f] = { t: "p", c: "w" };
     board[7 * 8 + f] = { t: back[f], c: "w" };
   }
-  return { board, turn: "w", castling: { wK: true, wQ: true, bK: true, bQ: true }, ep: null };
+  return { board, turn: "w", castling: { wK: true, wQ: true, bK: true, bQ: true }, ep: null, halfmove: 0 };
 }
 
 /** هل المربع مهاجم بلون معين؟ */
@@ -66,7 +68,7 @@ export function isAttacked(board: (Piece | null)[], sq: number, by: Color): bool
       if (p && p.c === by && p.t === "p") return true;
     }
   }
-  // فرسان
+  // الأحصنة
   const KNIGHT = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
   for (const [dr, df] of KNIGHT) {
     const nr = r + dr, nf = f + df;
@@ -235,6 +237,9 @@ export function makeMove(state: GameState, move: Move): GameState {
     }
   }
 
+  const isCapture = Boolean(state.board[move.to]) || move.flag === "ep";
+  const halfmove = piece.t === "p" || isCapture ? 0 : (state.halfmove ?? 0) + 1;
+
   board[move.to] = move.promo ? { t: move.promo, c: piece.c } : piece;
   board[move.from] = null;
 
@@ -250,7 +255,7 @@ export function makeMove(state: GameState, move: Move): GameState {
 
   const ep = move.flag === "double" ? (move.from + move.to) / 2 : null;
 
-  return { board, turn: state.turn === "w" ? "b" : "w", castling, ep };
+  return { board, turn: state.turn === "w" ? "b" : "w", castling, ep, halfmove };
 }
 
 /** الحركات القانونية — شبه-قانونية + الملك ميكشش بعد النقلة */
@@ -268,9 +273,90 @@ export function legalMoves(state: GameState): Move[] {
 }
 
 export type GameStatus = "playing" | "check" | "checkmate" | "stalemate";
+export type DrawReason = "stalemate" | "insufficient" | "fifty_move" | "threefold";
 
 export function status(state: GameState): GameStatus {
   const moves = legalMoves(state);
   if (moves.length === 0) return inCheck(state, state.turn) ? "checkmate" : "stalemate";
   return inCheck(state, state.turn) ? "check" : "playing";
+}
+
+/** التعادل لعدم كفاية القطع لتحقيق كش مات */
+export function hasInsufficientMaterial(state: GameState): boolean {
+  const minors: { c: Color; t: "b" | "n"; sq: number }[] = [];
+  for (let sq = 0; sq < 64; sq++) {
+    const p = state.board[sq];
+    if (!p || p.t === "k") continue;
+    if (p.t === "p" || p.t === "r" || p.t === "q") return false;
+    minors.push({ c: p.c, t: p.t, sq });
+  }
+  if (minors.length <= 1) return true; // K vs K, K+B vs K, K+N vs K
+  if (minors.length === 2 && minors[0].t === "b" && minors[1].t === "b" && minors[0].c !== minors[1].c) {
+    // فيل لكل طرف على نفس لون المربع → مستحيل المات
+    const color0 = (Math.floor(minors[0].sq / 8) + (minors[0].sq % 8)) % 2;
+    const color1 = (Math.floor(minors[1].sq / 8) + (minors[1].sq % 8)) % 2;
+    return color0 === color1;
+  }
+  return false;
+}
+
+/** قاعدة ٥٠ نقلة (١٠٠ نصف نقلة بدون حركة بيدق أو أكل) */
+export function isFiftyMoveRule(state: GameState): boolean {
+  return (state.halfmove ?? 0) >= 100;
+}
+
+/** مفتاح الموقف الفريد لحساب التكرار الثلاثي (حسب قواعد الفيديه: التجاوز يُحسب فقط لو قانوني) */
+export function positionKey(state: GameState): string {
+  let b = "";
+  for (let sq = 0; sq < 64; sq++) {
+    const p = state.board[sq];
+    b += p ? (p.c === "w" ? p.t.toUpperCase() : p.t) : ".";
+  }
+  const c = `${state.castling.wK ? "K" : ""}${state.castling.wQ ? "Q" : ""}${state.castling.bK ? "k" : ""}${state.castling.bQ ? "q" : ""}` || "-";
+  let epKey = "-";
+  if (state.ep !== null) {
+    const hasLegalEp = legalMoves(state).some((m) => m.flag === "ep");
+    if (hasLegalEp) epKey = String(state.ep);
+  }
+  return `${b}|${state.turn}|${c}|${epKey}`;
+}
+
+/** هل تكرر آخر موقف ٣ مرات على الأقل؟ */
+export function isThreefoldRepetition(keys: readonly string[]): boolean {
+  if (keys.length < 5) return false;
+  const latest = keys[keys.length - 1];
+  let count = 0;
+  for (const k of keys) {
+    if (k === latest && ++count >= 3) return true;
+  }
+  return false;
+}
+
+/** فحص أسباب التعادل الرسمية (غير الحصر الذي يسبقه `status`) */
+export function detectDraw(
+  state: GameState,
+  positionKeys?: readonly string[],
+): Exclude<DrawReason, "stalemate"> | null {
+  if (hasInsufficientMaterial(state)) return "insufficient";
+  if (isFiftyMoveRule(state)) return "fifty_move";
+  if (positionKeys && isThreefoldRepetition(positionKeys)) return "threefold";
+  return null;
+}
+
+/** إعادة بناء الحالة ومفاتيح المواقف من سجل النقلات الخام */
+export function replayMoves(
+  moves: readonly { from: number; to: number; promo?: string | null }[],
+  start: GameState = initialGame(),
+): { state: GameState; keys: string[] } {
+  let state = start;
+  const keys = [positionKey(state)];
+  for (const raw of moves) {
+    const candidates = legalMoves(state).filter((m) => m.from === raw.from && m.to === raw.to);
+    if (candidates.length === 0) break;
+    const wanted = (raw.promo ?? "q") as PieceType;
+    const move = candidates.find((m) => m.promo === wanted) ?? candidates[0];
+    state = makeMove(state, move);
+    keys.push(positionKey(state));
+  }
+  return { state, keys };
 }

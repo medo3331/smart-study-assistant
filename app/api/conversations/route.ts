@@ -18,7 +18,7 @@ import { NextResponse } from "next/server";
  * Service role is NOT used — all access is RLS-enforced via authenticated
  * server client.
  */
-export async function GET(req: Request) {
+export async function GET() {
   try {
     const serverClient = await (await import("@/lib/supabase/server")).createClient();
     const { data: { user }, error: authError } = await serverClient.auth.getUser();
@@ -41,6 +41,7 @@ export async function GET(req: Request) {
         updated_at,
         is_group,
         group_name,
+        group_code,
         messages (
           id
         )
@@ -55,13 +56,31 @@ export async function GET(req: Request) {
     }
 
     // Attach participant count + unread count per conversation
-    const convIds = conversations.map((c: any) => c.id);
+    type ConversationRow = {
+      id: string;
+      title: string | null;
+      status: string | null;
+      created_at: string;
+      updated_at: string;
+      is_group: boolean | null;
+      group_name: string | null;
+      group_code: string | null;
+      messages?: { id: string }[];
+    };
+    const convRows = (conversations ?? []) as ConversationRow[];
+    const convIds = convRows.map((c) => c.id);
+
+    // C22 — تفريغ الرسائل المجدولة اللي جه موعدها في محادثاتي (قبل العدّ)
+    if (convIds.length > 0) {
+      const { flushScheduledForConversations } = await import("@/lib/messaging/scheduled");
+      void flushScheduledForConversations(convIds);
+    }
 
     // أسماء المشاركين الآخرين (RLS: قراءة عضويات محادثاتي فقط)
     type MemberInfo = { display_name: string | null; avatar_url: string | null; last_active_at: string | null };
-    let otherByConv = new Map<string, MemberInfo>();
-    let memberListByConv = new Map<string, (MemberInfo & { user_id: string })[]>();
-    let lastMsgByConv = new Map<string, string>();
+    const otherByConv = new Map<string, MemberInfo>();
+    const memberListByConv = new Map<string, (MemberInfo & { user_id: string })[]>();
+    const lastMsgByConv = new Map<string, string>();
     const lastTypeByConv = new Map<string, string>();
     const unreadByConv = new Map<string, number>();
     const myStateByConv = new Map<string, { is_archived: boolean; is_muted: boolean }>();
@@ -69,16 +88,16 @@ export async function GET(req: Request) {
       const [partsRes, msgsRes] = await Promise.all([
         serverClient
           .from("conversation_participants")
-          .select("conversation_id, participant_id, last_read_at, is_archived, is_muted")
+          .select("conversation_id, participant_id, role, last_read_at, is_archived, is_muted")
           .in("conversation_id", convIds),
         serverClient
           .from("messages")
-          .select("conversation_id, body, created_at, sender_id, message_type")
+          .select("conversation_id, body, created_at, sender_id, message_type, scheduled_at")
           .in("conversation_id", convIds)
           .order("created_at", { ascending: false })
           .limit(convIds.length * 20),
       ]);
-      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; last_read_at: string | null; is_archived: boolean; is_muted: boolean }[];
+      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; role: string | null; last_read_at: string | null; is_archived: boolean; is_muted: boolean }[];
       const myReadByConv = new Map<string, string>();
       for (const p of parts) {
         if (p.participant_id === user.id) {
@@ -86,14 +105,13 @@ export async function GET(req: Request) {
           myStateByConv.set(p.conversation_id, { is_archived: p.is_archived, is_muted: p.is_muted });
         }
       }
-      const otherIds = [...new Set(parts.filter((p) => p.participant_id !== user.id).map((p) => p.participant_id))];
       const profIds = [...new Set(parts.map((p) => p.participant_id))];
       const profsRes = profIds.length > 0
         ? await serverClient
             .from("social_profiles")
             .select("user_id, display_name, avatar_url, last_active_at")
             .in("user_id", profIds)
-        : { data: [] as any[] | null };
+        : { data: null as { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null }[] | null };
       const profs = ((profsRes.data ?? []) as { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null }[]);
       const profById = new Map(profs.map((p) => [p.user_id, p]));
       const membersOf = (convId: string) =>
@@ -106,6 +124,7 @@ export async function GET(req: Request) {
               display_name: prof?.display_name ?? null,
               avatar_url: prof?.avatar_url ?? null,
               last_active_at: prof?.last_active_at ?? null,
+              role: p.role ?? "member",
             };
           });
       for (const p of parts) {
@@ -117,10 +136,13 @@ export async function GET(req: Request) {
           last_active_at: prof?.last_active_at ?? null,
         });
       }
-      for (const c of conversations as any[]) {
+      for (const c of convRows) {
         if (c.is_group) memberListByConv.set(c.id, membersOf(c.id));
       }
-      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null }[]) {
+      const nowIso = new Date().toISOString();
+      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null; scheduled_at: string | null }[]) {
+        // C22 — الرسايل المجدولة (موعدها لسه مجاش) مش بتتحسب في آخر رسالة ولا غير المقروء
+        if (m.scheduled_at && m.scheduled_at > nowIso) continue;
         if (!lastMsgByConv.has(m.conversation_id)) {
           lastMsgByConv.set(m.conversation_id, m.body);
           lastTypeByConv.set(m.conversation_id, m.message_type ?? "text");
@@ -133,7 +155,7 @@ export async function GET(req: Request) {
       }
     }
 
-    const result = (conversations as any[]).map((c) => {
+    const result = convRows.map((c) => {
       const other = otherByConv.get(c.id);
       const members = memberListByConv.get(c.id) ?? [];
       const msgCount = c.messages?.length || 0;
@@ -144,6 +166,7 @@ export async function GET(req: Request) {
         status: c.status,
         is_group: c.is_group ?? false,
         group_name: c.group_name ?? null,
+        group_code: c.group_code ?? null,
         members,
         participant_count: members.length,
         other_last_active_at: other?.last_active_at ?? null,

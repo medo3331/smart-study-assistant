@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { notFound } from "next/navigation";
 
@@ -21,7 +22,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
   return (
     <main dir="rtl" className="min-h-screen bg-[var(--surface-2)] text-[var(--text)] font-sans p-6 md:p-10">
       <div className="max-w-3xl mx-auto">
-        <a href="/exams" className="text-sm text-amber-300 hover:underline mb-4 inline-block">← العودة لبنك الامتحانات</a>
+        <Link href="/exams" className="text-sm text-amber-300 hover:underline mb-4 inline-block">← العودة لبنك الامتحانات</Link>
         <article className="rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-1)] shadow-xl p-6 md:p-8">
           <header className="mb-6">
             <h1 className="text-3xl font-extrabold leading-snug mb-3">{ex.title}</h1>
@@ -52,7 +53,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ exa
               <p className="text-red-400 text-sm">تعذر تحميل الأسئلة.</p>
             ) : questions && questions.length > 0 ? (
               <ol className="list-decimal list-inside space-y-3 text-sm leading-relaxed">
-                {questions.map((q: any) => (
+                {questions.map((q: { id: string | number; question_number: number | string; question_text: string; marks?: number | string | null }) => (
                   <li key={q.id} className="bg-[var(--surface-2)] border border-[var(--border-strong)] rounded-xl p-3">
                     <span className="font-bold">{q.question_number}. </span>
                     <span>{q.question_text}</span>

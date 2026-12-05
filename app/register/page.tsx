@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { authCallbackUrl, resolveNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
@@ -21,28 +23,15 @@ import { saveLastAccount } from "@/lib/auth/last-account";
  *   → شاشة «افحص بريدك» — والـproxy بيرجّعه للأونبوردنج أول ما يأكّد.
  */
 
-function safeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/onboarding";
-  return raw;
-}
-
-/** قراءة next وقت الضغط — نفس نمط resolveNext في صفحة اللوجين. */
-function currentNext(fallback = "/onboarding"): string {
-  if (typeof window === "undefined") return fallback;
-  return safeNext(new URLSearchParams(window.location.search).get("next"));
-}
-
-/** رابط واحد لكل رسائل Supabase — نفس منطق authCallbackUrl في اللوجين. */
-function authCallbackUrl(next: string): string {
-  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
-  const appUrl = configuredSiteUrl || window.location.origin;
-  return `${appUrl}/auth/callback?next=${encodeURIComponent(next)}`;
+/** الصفحة دي fallback الـnext بتاعها /onboarding — المنطق المشترك في lib/auth/signup-flow. */
+function currentNext(): string {
+  return resolveNext("/onboarding");
 }
 
 export default function RegisterPage() {
   const router = useRouter();
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -54,6 +43,8 @@ export default function RegisterPage() {
   const [otpCode, setOtpCode] = useState("");
   /** كود دعوة/برومو — متعبّي مسبقًا من ?ref= في الرابط، وممكن المستخدم يكتبه بإيده. */
   const [promoCode, setPromoCode] = useState("");
+  /** تهدئة زرار «إعادة إرسال الكود» — Supabase بيرفض العناد، والـHook بيكلّف رسالة فعلية. */
+  const { remaining: resendRemaining, canResend: canResendCode, start: startResendCooldown } = useResendCooldown(60);
 
   useEffect(() => {
     const stored = readStoredReferralCode();
@@ -62,14 +53,22 @@ export default function RegisterPage() {
     return () => clearTimeout(id);
   }, []);
 
-  /* حساب حقيقي داخل بالفعل؟ ملوش شغل هنا (تأكيد إضافي فوق شغل الـproxy). */
+  /** حساب حقيقي داخل بالفعل؟ منسيبوش نعمل redirect صامت — المستخدم يقرر: يكمّل على حسابه أو يعمل خروج ويبدأ جديد. */
+  const [existingAccount, setExistingAccount] = useState<string | null>(null);
+
+  /** العدّاد يبدأ أول ما شاشة الكود تظهر — مش عند أول ضغطة بس. */
+  useEffect(() => {
+    if (!pendingVerify) return;
+    startResendCooldown();
+  }, [pendingVerify, startResendCooldown]);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       if (!supabaseRef.current) supabaseRef.current = createClient();
       const { data } = await supabaseRef.current.auth.getUser();
       if (!cancelled && data.user && !data.user.is_anonymous) {
-        router.replace(currentNext());
+        setExistingAccount(data.user.email ?? " ");
       }
     })();
     return () => {
@@ -111,49 +110,23 @@ export default function RegisterPage() {
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
 
-    /* رقّية الزائر: نفس سلوك اللوجين الحالي — الجلسة تفضل شغالة. */
-    const { data: userData } = await supabase.auth.getUser();
-    if (userData.user?.is_anonymous) {
-      const { error } = await supabase.auth.updateUser(
-        { email, password, data: { full_name: fullName } },
-        { emailRedirectTo: authCallbackUrl(currentNext()) },
-      );
-      setLoading(false);
-      if (error) {
-        setMessage({ type: "error", text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup });
-        return;
-      }
-      // لو إعدادات Supabase مش محتاجة تأكيد لتغيير الإيميل، الحساب بقى حقيقي فورًا —
-      // نكمّل على طول بدل ما نعلّق المستخدم على شاشة كود عمره ما هيوصله.
-      const { data: afterData } = await supabase.auth.getUser();
-      if (afterData.user && !afterData.user.is_anonymous) {
-        window.location.href = currentNext();
-        return;
-      }
-      // تحديث إيميل حساب زائر = تأكيد من نوع email_change مش signup —
-      // استخدام النوع الغلط كان بيفشّل الكود دايمًا ويحبس المستخدم في حلقة مقفولة.
-      setMessage({ type: "success", text: t.login_ok_linked });
-      setPendingVerify("email_change");
-      setOtpCode("");
-      return;
-    }
-
-    const { data, error } = await supabase.auth.signUp({
+    /* تسجيل جديد أو ترقية حساب زائر — المنطق موحّد في lib/auth/signup-flow
+       (نفسه المستخدم في /login) عشان المسارين ما يتفكّوش تاني. */
+    const outcome = await signUpOrUpgrade(supabase, {
       email,
       password,
-      options: {
-        data: { full_name: fullName },
-        emailRedirectTo: authCallbackUrl(currentNext()),
-      },
+      fullName,
+      next: currentNext(),
+      errorText: { sendEmail: t.login_err_send_email, exists: t.login_err_exists, signup: t.login_err_signup },
     });
 
-    if (error) {
+    if (outcome.kind === "error") {
       setLoading(false);
-      setMessage({ type: "error", text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup });
+      setMessage({ type: "error", text: outcome.message });
       return;
     }
 
-    if (data.session) {
+    if (outcome.kind === "session") {
       // تأكيد الإيميل متجاوز أو الرابط سبق أكّده → جلسة جاهزة: يلا للأونبوردنج.
       // ملحوظة: كنا بنستخدم router.push() + router.refresh() مع بعض، وده كان بيسبق
       // أحيانًا مزامنة كوكي الجلسة بتاعة Supabase SSR فيحصل خطأ غير متوقع في الصفحة
@@ -165,10 +138,13 @@ export default function RegisterPage() {
       window.location.href = currentNext();
       return;
     }
-    // تأكيد البريد مفعّل → مفيش جلسة. الرسالة هي الشاشة المؤقتة لحد الضغط.
+
+    // تأكيد البريد مفعّل → مفيش جلسة. الرسالة هي الشاشة المؤقتة لحد الضغط/الكود.
     setLoading(false);
-    setMessage({ type: "success", text: t.login_otp_sent });
-    setPendingVerify("signup");
+    // تحديث إيميل حساب زائر = تأكيد من نوع email_change مش signup —
+    // استخدام النوع الغلط كان بيفشّل الكود دايمًا ويحبس المستخدم في حلقة مقفولة.
+    setMessage({ type: "success", text: outcome.kind === "verify_email_change" ? t.login_ok_linked : t.login_otp_sent });
+    setPendingVerify(outcome.kind === "verify_email_change" ? "email_change" : "signup");
     setOtpCode("");
   }
 
@@ -186,7 +162,19 @@ export default function RegisterPage() {
     });
     if (error) {
       setLoading(false);
-      setMessage({ type: "error", text: t.login_otp_err });
+      /* Supabase بيرجّع otp_expired (403) لأي كود غلط/منتهي/مستخدم —
+         أشهر سبب: الطالب كتب كود من إيميل قديم بعد ما طلب كود أحدث. */
+      const text =
+        error.code === "otp_expired" || /expired or is invalid/i.test(error.message)
+          ? locale === "ar"
+            ? "الكود غلط أو انتهى. استخدم آخر كود وصلك — لو طلبته أكتر من مرة، الكود الأقدم بيبطل."
+            : "Wrong or expired code. Use the latest code you received — older codes are void."
+          : error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit"
+            ? locale === "ar"
+              ? "محاولات كتير في وقت قصير — استنى دقيقة وبعدين اطلب كود جديد."
+              : "Too many attempts — wait a minute, then request a new code."
+            : t.login_otp_err;
+      setMessage({ type: "error", text });
       return;
     }
     // تسجيل إحالة الصديق بعد تأكيد الحساب بنجاح
@@ -196,9 +184,10 @@ export default function RegisterPage() {
   };
 
   const handleResendCode = async (): Promise<void> => {
-    if (loading) return;
+    if (loading || !canResendCode) return;
     setLoading(true);
     setMessage(null);
+    startResendCooldown();
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
     const { error } = await supabase.auth.resend(
@@ -209,7 +198,13 @@ export default function RegisterPage() {
     setLoading(false);
     setMessage({
       type: error ? "error" : "success",
-      text: error ? t.login_err_reset : t.login_otp_sent,
+      text: error
+        ? (locale === "ar"
+          ? "مقدرناش نبعت كود جديد دلوقتي — استنى شوية وحاول تاني."
+          : "Couldn't send a new code right now — wait a moment and try again.")
+        : (locale === "ar"
+          ? "بعتنا كود جديد ✉️ — استخدم آخر كود وصلك (الأكواد الأقدم بتبطل)."
+          : "New code sent ✉️ — use the latest one (older codes are void)."),
     });
   };
 
@@ -278,11 +273,11 @@ export default function RegisterPage() {
                 <button
                   type="button"
                   onClick={handleResendCode}
-                  disabled={loading}
+                  disabled={loading || !canResendCode}
                   className="small muted"
                   style={{ background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
                 >
-                  {t.login_otp_resend}
+                  {t.login_otp_resend}{resendRemaining > 0 ? ` (${resendRemaining}s)` : ""}
                 </button>
                 <button
                   type="button"
@@ -327,6 +322,41 @@ export default function RegisterPage() {
           {message && (
             <div className={`notice ${message.type === "error" ? "notice-error" : "notice-ok"}`} role={message.type === "error" ? "alert" : "status"}>
               {message.text}
+            </div>
+          )}
+
+          {existingAccount && (
+            <div className="notice notice-ok stack" style={{ gap: "10px" }} role="status">
+              <b className="small">
+                {locale === "ar"
+                  ? `إنت مسجّل دخول بالفعل${existingAccount.trim() ? ` بـ ${existingAccount}` : ""}.`
+                  : "You are already signed in."}
+              </b>
+              <span className="small muted">
+                {locale === "ar"
+                  ? "عايز تعمل حساب جديد؟ سجّل خروج الأول وابدأ من جديد، أو كمّل على حسابك الحالي."
+                  : "Want a new account? Sign out first, or continue with your current one."}
+              </span>
+              <div className="row" style={{ gap: "10px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    await supabaseRef.current?.auth.signOut();
+                    setExistingAccount(null);
+                    setMessage(null);
+                  }}
+                >
+                  {locale === "ar" ? "إنشاء حساب جديد — سجّل خروج" : "New account — sign out"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-marker"
+                  onClick={() => { window.location.href = currentNext(); }}
+                >
+                  {locale === "ar" ? "كمّل على حسابي" : "Continue with my account"}
+                </button>
+              </div>
             </div>
           )}
 

@@ -11,6 +11,10 @@ import {
   type FootballMatchRow,
   type MatchResultRow,
 } from "@/lib/games/football";
+import {
+  QUICK_MATCH_DAILY_CAP,
+  type QuickMatchResultRow,
+} from "@/lib/games/football-quick";
 
 /**
  * ⚔️ Match Center (Phase 4 — Match Engine).
@@ -19,6 +23,10 @@ import {
  * (db/140)، والمباراة بتتلعب عبر football_match_play — محاكاة ٩٠ دقيقة بأحداث
  * حية على السيرفر، ومكافأة الفوز بتترصص من award_coins (سقف ٢ فوز/يوم).
  * النتيجة بتتعرض حية على الملعب بمكوّن PitchLive المتحرك.
+ *
+ * ⚡ الماتش السريع (db/154): زر إضافي بجانب الماتش العادي — خصم AI مولّد
+ * (اسم/إيموجي/لون) عبر football_quick_play بنفس المحرك والجوايز (كوينز + جنيه)،
+ * بسقف ٦ ماتشات/يوم. نفس عرض PitchLive — الخصم من الريسبونس.
  */
 
 const TACTIC_GROUPS = [
@@ -39,6 +47,10 @@ export default function MatchPage() {
   const [noteKind, setNoteKind] = useState<"ok" | "err">("ok");
   const [last, setLast] = useState<MatchResultRow | null>(null);
   const [liveDone, setLiveDone] = useState(false);
+  // ⚡ الماتش السريع (db/154): نتيجة football_quick_play الكاملة —
+  //    الخصم المولّد (إيموجي/لون) + الجنيه + عدّاد السقف.
+  const [quick, setQuick] = useState<QuickMatchResultRow | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!supabase || session.status !== "ready") return;
@@ -51,6 +63,7 @@ export default function MatchPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with play-match refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const setTactic = async (key: TacticKey, value: string) => {
@@ -78,6 +91,20 @@ export default function MatchPage() {
     if (error) { setNoteKind("err"); setNote(error.message); return; }
     const r = (Array.isArray(data) ? data[0] : data) as MatchResultRow;
     setLast(r);
+    setQuick(null);
+    await load();
+  };
+
+  // ⚡ ماتش سريع ضد خصم AI مولّد — نفس عرض PitchLive على نتيجة football_quick_play
+  const playQuick = async () => {
+    if (!supabase) return;
+    setQuickBusy(true); setNote(""); setLast(null); setQuick(null); setLiveDone(false);
+    const { data, error } = await supabase.rpc("football_quick_play");
+    setQuickBusy(false);
+    if (error) { setNoteKind("err"); setNote(error.message); return; }
+    const r = (Array.isArray(data) ? data[0] : data) as QuickMatchResultRow;
+    setLast(r);
+    setQuick(r);
     await load();
   };
 
@@ -135,14 +162,23 @@ export default function MatchPage() {
       {/* انزال المباراة */}
       {!last && (
         <section className="fb-card flex flex-col items-center gap-3 p-8 text-center">
-          <span className="text-5xl">{busy ? "⏳" : "🏟️"}</span>
-          <p className="font-extrabold text-lg">{busy ? "الفريق نازل الملعب…" : "جاهز تنزل الملعب؟"}</p>
+          <span className="text-5xl">{busy || quickBusy ? "⏳" : "🏟️"}</span>
+          <p className="font-extrabold text-lg">{busy ? "الفريق نازل الملعب…" : quickBusy ? "بيتجهّز الخصم…" : "جاهز تنزل الملعب؟"}</p>
           <p className="fb-muted text-sm max-w-md">
             التكتيك وقوة لاعبيك بتحدد النتيجة — مكافأة الفوز 🪙 15 (سقف فوزين في اليوم)
           </p>
-          <button onClick={play} disabled={busy} className="fb-btn fb-btn-gold text-base fb-pulse disabled:opacity-50">
-            {busy ? "⚽ الماتش بيلعب…" : "⚽ انزل الملعب"}
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button onClick={play} disabled={busy || quickBusy} className="fb-btn fb-btn-gold text-base fb-pulse disabled:opacity-50">
+              {busy ? "⚽ الماتش بيلعب…" : "⚽ انزل الملعب"}
+            </button>
+            {/* ⚡ ماتش سريع (db/154): خصم AI مولّد — من غير موسم ولا دوري ولا صديق */}
+            <button onClick={playQuick} disabled={busy || quickBusy} className="fb-btn fb-btn-gold text-base fb-pulse disabled:opacity-50">
+              {quickBusy ? "⚡ بيتجهّز الخصم…" : `⚡ ماتش سريع (${QUICK_MATCH_DAILY_CAP}/يوم)`}
+            </button>
+          </div>
+          <p className="fb-muted text-xs">
+            ⚡ الماتش السريع: خصم AI بقوة قريبة منك — تذاكر الملعب 🎟️ + جايزة فوز 💵 (سقف {QUICK_MATCH_DAILY_CAP} ماتشات في اليوم)
+          </p>
         </section>
       )}
 
@@ -158,6 +194,14 @@ export default function MatchPage() {
           myColor={club.primary_color}
           onDone={() => {
             setLiveDone(true);
+            // ⚡ الماتش السريع: الكوينز + الجنيه (تذاكر + جايزة فوز) — من الريسبونس
+            if (quick) {
+              const parts: string[] = [];
+              if (quick.coins > 0) parts.push(`+${quick.coins} 🪙`);
+              if (quick.cash > 0) parts.push(`+${quick.cash.toLocaleString("ar-EG")} ج`);
+              if (parts.length > 0) { setNoteKind("ok"); setNote(`ماتش سريع ⚡ ${parts.join(" · ")}`); }
+              return;
+            }
             if (last.coins > 0) { setNoteKind("ok"); setNote(`فوز! 🏆 +${last.coins} 🪙`); }
           }}
         />
@@ -167,7 +211,16 @@ export default function MatchPage() {
       {last && liveDone && (
         <section className="flex flex-wrap items-center justify-center gap-3">
           <span className="fb-muted text-xs">قوتك {last.team_rating} · قوة الخصم {last.opp_rating}</span>
+          {/* ⚡ ملخص الماتش السريع: الخصم المولّد + الجنيه + المتبقي من السقف */}
+          {quick && (
+            <span className="fb-muted text-xs">
+              · ⚡ ضد {quick.opp_emoji} <span style={{ color: quick.opp_color }}>{last.opponent}</span>
+              {quick.cash > 0 && <> · 💵 +{quick.cash.toLocaleString("ar-EG")} ج</>}
+              {" "}· فاضل {quick.quick_remaining}/{QUICK_MATCH_DAILY_CAP} النهاردة
+            </span>
+          )}
           <button onClick={play} className="fb-btn fb-btn-gold text-sm">🔁 ماتش جديد</button>
+          <button onClick={playQuick} className="fb-btn fb-btn-gold text-sm">⚡ ماتش سريع</button>
         </section>
       )}
 

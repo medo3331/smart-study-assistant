@@ -7,11 +7,11 @@ export default function BreakTimer() {
   const [seconds, setSeconds] = useState(300);
   const [running, setRunning] = useState(false);
 
+  // إيقاف تلقائي لما العدّاد يوصل للصفر — ضبط أثناء الرندر (نمط React الموصى به بدل setState داخل الـeffect)
+  if (running && seconds === 0) setRunning(false);
+
   useEffect(() => {
-    if (!running || seconds === 0) {
-      if (running && seconds === 0) setRunning(false);
-      return;
-    }
+    if (!running || seconds === 0) return;
     const id = window.setInterval(() => setSeconds((v) => v - 1), 1000);
     return () => window.clearInterval(id);
   }, [running, seconds]);

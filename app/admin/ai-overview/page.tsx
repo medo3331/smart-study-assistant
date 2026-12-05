@@ -2,8 +2,58 @@
 import { useEffect, useState } from "react";
 import { AdminPageHeader, AdminCard, AdminStatCard, AdminNotice, AdminTableWrap } from "@/components/admin/ui";
 
+/* Shape of the /api/admin/ai-overview response as consumed below. */
+interface AiOverviewModel {
+  id: string;
+  displayName?: string | null;
+  provider?: string;
+  enabled?: boolean;
+  selectableByConfiguration?: boolean;
+  providerConfigured?: boolean;
+  providerHealth?: string;
+  capabilities?: string[];
+  tasks?: string[];
+  gated?: boolean;
+  entitlement?: string;
+}
+interface AiOverviewProvider {
+  configured?: boolean;
+  healthStatus?: string;
+  observedInThisProcess?: boolean;
+  successCount?: number;
+  failureCount?: number;
+  lastSuccessAt?: string;
+}
+interface AiOverviewTask { task: string; modelIds: string[] }
+interface AiOverviewAgent { id: string; label?: string; status?: string; priority?: number | string }
+interface AiOverviewLog { id: string; user_id?: string; agent?: string; provider?: string; created_at?: string }
+interface AiOverviewData {
+  ok?: boolean;
+  usageAvailable?: boolean;
+  dbError?: string | null;
+  overview?: {
+    totalRequests?: number;
+    last24h?: number;
+    last3h?: number;
+    entitlements?: number;
+    super24h?: number;
+    ultra24h?: number;
+    guest24h?: number;
+    recentLogs?: AiOverviewLog[];
+  };
+  limits?: {
+    phaseA?: { text?: { limit?: number; windowHours?: number }; vision?: { limit?: number; windowHours?: number } };
+    phaseC?: { guest?: { limit?: number; windowHours?: number } };
+  };
+  models?: AiOverviewModel[];
+  agents?: AiOverviewAgent[];
+  system?: { modelRegistrySize?: number; enabledModels?: number; gatedCount?: number; agentCount?: number };
+  providers?: Record<string, AiOverviewProvider>;
+  tasks?: AiOverviewTask[];
+}
+
 export default function AdminAiOverviewPage() {
-  const [data, setData] = useState<any>(null);
+  const [data, setData] = useState<AiOverviewData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     fetch("/api/admin/ai-overview")
@@ -68,7 +118,7 @@ export default function AdminAiOverviewPage() {
             <tr><th>النموذج</th><th>المزوّد</th><th>التفعيل/الاختيار</th><th>حالة التهيئة</th><th>القدرات</th><th>المهام</th><th>Gated</th></tr>
           </thead>
           <tbody>
-            {models.map((m: any) => (
+            {models.map((m) => (
               <tr key={m.id}>
                 <td className="font-mono text-[10px]" title={m.id}>{m.displayName || m.id}</td>
                 <td>{m.provider}</td>
@@ -87,13 +137,13 @@ export default function AdminAiOverviewPage() {
       <AdminCard title={`المزوّدون وحالة التشغيل (${Object.keys(providers).length})`} tone="blue">
         <AdminTableWrap>
           <thead><tr><th>المزوّد</th><th>الإعداد</th><th>الصحة المرصودة</th><th>نتائج حقيقية في هذه العملية</th><th>آخر نجاح</th></tr></thead>
-          <tbody>{Object.entries(providers).map(([name, provider]: [string, any]) => <tr key={name}><td>{name}</td><td>{provider.configured ? "المفتاح موجود" : "غير مهيأ"}</td><td>{provider.healthStatus === "NOT_CHECKED" ? "لم يُفحص/لا توجد نتيجة مرصودة" : provider.healthStatus}</td><td>{provider.observedInThisProcess ? `${provider.successCount} نجاح · ${provider.failureCount} فشل` : "لا توجد بيانات مرصودة"}</td><td>{provider.lastSuccessAt ? new Date(provider.lastSuccessAt).toLocaleString() : "غير متاح"}</td></tr>)}</tbody>
+          <tbody>{Object.entries(providers).map(([name, provider]) => <tr key={name}><td>{name}</td><td>{provider.configured ? "المفتاح موجود" : "غير مهيأ"}</td><td>{provider.healthStatus === "NOT_CHECKED" ? "لم يُفحص/لا توجد نتيجة مرصودة" : provider.healthStatus}</td><td>{provider.observedInThisProcess ? `${provider.successCount} نجاح · ${provider.failureCount} فشل` : "لا توجد بيانات مرصودة"}</td><td>{provider.lastSuccessAt ? new Date(provider.lastSuccessAt).toLocaleString() : "غير متاح"}</td></tr>)}</tbody>
         </AdminTableWrap>
         <p className="mt-2 text-xs text-slate-400">الحالة المرصودة داخل العملية قد تُصفّر عند إعادة تشغيل الخادم أو تختلف بين النسخ؛ وجود المفتاح لا يثبت أن اتصال المزوّد يعمل الآن.</p>
       </AdminCard>
 
       <AdminCard title={`توجيه المهام (${tasks.length})`} tone="amber">
-        <AdminTableWrap><thead><tr><th>المهمة</th><th>ترتيب النماذج</th></tr></thead><tbody>{tasks.map((task: any) => <tr key={task.task}><td>{task.task}</td><td className="font-mono text-[10px]">{task.modelIds.join(" ← ")}</td></tr>)}</tbody></AdminTableWrap>
+        <AdminTableWrap><thead><tr><th>المهمة</th><th>ترتيب النماذج</th></tr></thead><tbody>{tasks.map((task) => <tr key={task.task}><td>{task.task}</td><td className="font-mono text-[10px]">{task.modelIds.join(" ← ")}</td></tr>)}</tbody></AdminTableWrap>
       </AdminCard>
 
       <AdminCard title={`الوكلاء (Agents) (${agents.length})`} tone="purple">
@@ -102,7 +152,7 @@ export default function AdminAiOverviewPage() {
             <tr><th>المعرّف</th><th>التسمية</th><th>الحالة</th><th>الأولوية</th></tr>
           </thead>
           <tbody>
-            {agents.map((a: any) => (
+            {agents.map((a) => (
               <tr key={a.id}>
                 <td className="font-mono text-[10px]">{a.id}</td>
                 <td>{a.label}</td>
@@ -131,7 +181,7 @@ export default function AdminAiOverviewPage() {
               <tr><th>المستخدم</th><th>Agent</th><th>Provider</th><th>التاريخ</th></tr>
             </thead>
             <tbody>
-              {o.recentLogs.map((l: any) => (
+              {o.recentLogs.map((l) => (
                 <tr key={l.id}>
                   <td className="font-mono text-[10px]">{l.user_id}</td>
                   <td>{l.agent}</td>

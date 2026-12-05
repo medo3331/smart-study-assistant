@@ -349,8 +349,10 @@ function unitPromptHeader(input: {
   description?: string;
   style?: UnitExplanationStyle;
   bilingual?: boolean;
+  /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
+  teachingHint?: string | null;
 }): string {
-  const { topic, subject, material, unit, mode, prevSummaryLine, languageHint, description, style = "plain", bilingual = false } = input;
+  const { topic, subject, material, unit, mode, prevSummaryLine, languageHint, description, style = "plain", bilingual = false, teachingHint } = input;
 
   const modeLine =
     mode === "detailed"
@@ -366,6 +368,7 @@ function unitPromptHeader(input: {
     description ? `وصف الدرس: ${description.slice(0, 300)}` : "",
     bilingual ? UNIT_BILINGUAL_INSTRUCTION : "",
     languageHint ?? "",
+    teachingHint ?? "",
     modeLine,
     unitExplanationStyleLine(style),
     `هذه وحدة رقم ${unit.number} (${unit.label}) من مادة الدرس "${material.fileName}" (${material.units.length} وحدة).`,
@@ -399,6 +402,8 @@ export function buildUnitMessages(input: {
   style?: UnitExplanationStyle;
   /** عربي + EN (مصطلحات/تعريفات إنجليزي) — اختيار المستكشف بس. */
   bilingual?: boolean;
+  /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
+  teachingHint?: string | null;
 }): AiChatMessage[] {
   return [
     { role: "system", content: UNIT_SYSTEM },
@@ -436,6 +441,8 @@ export function buildUnitTextMessages(input: {
   description?: string;
   style?: UnitExplanationStyle;
   bilingual?: boolean;
+  /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
+  teachingHint?: string | null;
 }): AiChatMessage[] {
   return [
     { role: "system", content: UNIT_TEXT_SYSTEM },

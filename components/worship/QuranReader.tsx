@@ -139,8 +139,11 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
   );
   const progressRef = useRef(readProgress);
   const updatePositionRef = useRef(updatePosition);
-  progressRef.current = readProgress;
-  updatePositionRef.current = updatePosition;
+  // المزامنة في effect — كتابة ref وقت الرندر مخالفة لقواعد react-hooks/refs
+  useEffect(() => {
+    progressRef.current = readProgress;
+    updatePositionRef.current = updatePosition;
+  }, [readProgress, updatePosition]);
 
   const isPlaying = audioState === "playing";
   const isLoadingAudio = audioState === "loading";
@@ -149,6 +152,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
   useEffect(() => {
     try {
       const stored = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) ?? "[]");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating bookmarks from localStorage after mount — intentional external-store sync (SSR-safe)
       if (Array.isArray(stored)) setBookmarks(stored.filter((item) => typeof item === "string"));
     } catch {
       setBookmarks([]);
@@ -161,6 +165,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
       const stored = localStorage.getItem(VIEW_MODE_KEY);
       if (stored === "mushaf" || stored === "ayat") {
         viewModeRef.current = stored;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating view mode from localStorage after mount — intentional external-store sync (SSR-safe)
         setViewMode(stored);
       }
     } catch {
@@ -261,73 +266,6 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
     }
   };
 
-  // Restore the newest account position when available; otherwise use local storage.
-  useEffect(() => {
-    if (!progressLoaded || shared?.authStatus === "loading") return;
-    let cancelled = false;
-    void (async () => {
-      const localProgress = progressRef.current;
-      let resume = {
-        surahId: localProgress.surahId,
-        ayahId: localProgress.ayahId,
-        updatedAt: localProgress.updatedAt ?? "",
-      };
-      if (shared?.user && !shared.user.is_anonymous) {
-        try {
-          const cloudPosition = await fetchCloudQuranPosition(shared.supabase, shared.user.id);
-          if (cloudPosition && Date.parse(cloudPosition.updatedAt) > Date.parse(resume.updatedAt || "1970-01-01")) {
-            resume = cloudPosition;
-            updatePositionRef.current(resume.surahId, resume.ayahId, undefined, resume.updatedAt, false);
-          }
-        } catch {
-          // Keep the local position if account sync is unavailable.
-        }
-      }
-      if (cancelled) return;
-      try {
-        const data = await getAllSurahs();
-        if (cancelled) return;
-        setSurahs(data);
-        const resumeSurah = resume.updatedAt ? resume.surahId : initialSurahId;
-        const initial =
-          data.find((s) => s.id === resumeSurah) ||
-          data.find((s) => s.id === initialSurahId) ||
-          data[0];
-
-        if (initial) {
-          setSelectedSurah(initial);
-          setShowSurahList(false);
-          if (viewModeRef.current === "mushaf") {
-            // وضع المصحف: مفيش داعي لتحميل السورة كاملة — افتح صفحة الموضع المحفوظ مباشرة.
-            const location = resume.updatedAt
-              ? await getAyahLocation(resume.surahId, resume.ayahId)
-              : await getAyahLocation(initialSurahId, 1);
-            if (!cancelled) {
-              setCloudPositionReadyFor(shared?.user && !shared.user.is_anonymous ? shared.user.id : "guest");
-              void goToMushafPage(location?.pageNumber ?? 1);
-            }
-          } else {
-            await loadAyahs(initial.id, resume.updatedAt ? resume.ayahId : undefined);
-            if (!cancelled) {
-              setCloudPositionReadyFor(shared?.user && !shared.user.is_anonymous ? shared.user.id : "guest");
-            }
-          }
-        }
-      } catch (error) {
-        console.error("Failed to load surahs:", error);
-        // المصحف يشتغل حتى لو فشلت قائمة السور (الأسماء بس اللي هتنقص).
-        if (viewModeRef.current === "mushaf" && mushafPageRef.current == null) {
-          void goToMushafPage(1);
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [progressLoaded, shared?.authStatus, shared?.user, shared?.supabase, initialSurahId]);
-
   // مزامنة سحابية مؤجَّلة لموضع القراءة؛ الحفظ المحلي يبقى متاحاً إذا فشلت المزامنة.
   useEffect(() => {
     const ownerId = shared?.user && !shared.user.is_anonymous ? shared.user.id : "guest";
@@ -345,6 +283,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
     }
     if (lastSavedPosition.current.startsWith("guest:")) lastSavedPosition.current = "";
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- cloud position sync: marking saving state before the async save — intentional sync with an external system
     setPositionSync("saving");
     const timeout = window.setTimeout(() => {
       lastSavedPosition.current = key;
@@ -582,7 +521,6 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
       }
     },
     // loadAyahs دالة عادية داخل الكومبوننت — استدعاؤها بقيم الحالة الحالية مقصود.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [currentAnchorAyah, selectedSurah, goToMushafPage],
   );
 
@@ -596,6 +534,73 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
       void getMushafPage(neighbor);
     }
   }, [mushafPage, mushafVariant]);
+
+  // Restore the newest account position when available; otherwise use local storage.
+  useEffect(() => {
+    if (!progressLoaded || shared?.authStatus === "loading") return;
+    let cancelled = false;
+    void (async () => {
+      const localProgress = progressRef.current;
+      let resume = {
+        surahId: localProgress.surahId,
+        ayahId: localProgress.ayahId,
+        updatedAt: localProgress.updatedAt ?? "",
+      };
+      if (shared?.user && !shared.user.is_anonymous) {
+        try {
+          const cloudPosition = await fetchCloudQuranPosition(shared.supabase, shared.user.id);
+          if (cloudPosition && Date.parse(cloudPosition.updatedAt) > Date.parse(resume.updatedAt || "1970-01-01")) {
+            resume = cloudPosition;
+            updatePositionRef.current(resume.surahId, resume.ayahId, undefined, resume.updatedAt, false);
+          }
+        } catch {
+          // Keep the local position if account sync is unavailable.
+        }
+      }
+      if (cancelled) return;
+      try {
+        const data = await getAllSurahs();
+        if (cancelled) return;
+        setSurahs(data);
+        const resumeSurah = resume.updatedAt ? resume.surahId : initialSurahId;
+        const initial =
+          data.find((s) => s.id === resumeSurah) ||
+          data.find((s) => s.id === initialSurahId) ||
+          data[0];
+
+        if (initial) {
+          setSelectedSurah(initial);
+          setShowSurahList(false);
+          if (viewModeRef.current === "mushaf") {
+            // وضع المصحف: مفيش داعي لتحميل السورة كاملة — افتح صفحة الموضع المحفوظ مباشرة.
+            const location = resume.updatedAt
+              ? await getAyahLocation(resume.surahId, resume.ayahId)
+              : await getAyahLocation(initialSurahId, 1);
+            if (!cancelled) {
+              setCloudPositionReadyFor(shared?.user && !shared.user.is_anonymous ? shared.user.id : "guest");
+              void goToMushafPage(location?.pageNumber ?? 1);
+            }
+          } else {
+            await loadAyahs(initial.id, resume.updatedAt ? resume.ayahId : undefined);
+            if (!cancelled) {
+              setCloudPositionReadyFor(shared?.user && !shared.user.is_anonymous ? shared.user.id : "guest");
+            }
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load surahs:", error);
+        // المصحف يشتغل حتى لو فشلت قائمة السور (الأسماء بس اللي هتنقص).
+        if (viewModeRef.current === "mushaf" && mushafPageRef.current == null) {
+          void goToMushafPage(1);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [progressLoaded, shared?.authStatus, shared?.user, shared?.supabase, initialSurahId]);
 
   /** منطقة الضغط داخل صفحة المصحف — RTL: الثلث الأيمن = السابقة، الأيسر = التالية. */
   const mushafTapZone = (clientX: number, element: HTMLElement): "prev" | "next" | "center" => {
@@ -748,7 +753,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
 
           {/* مبدّل العرض: المصحف 📖 (افتراضي) | الآيات ✍️ — التفضيل يُحفظ في localStorage */}
           <div
-            className="flex items-center rounded-full border border-white/[0.08] bg-white/[0.04] p-1 flex-shrink-0"
+            className="flex items-center rounded-full border border-[var(--line)] bg-[var(--tag-bg)] p-1 flex-shrink-0"
             role="tablist"
             aria-label="نمط عرض القرآن"
           >
@@ -760,8 +765,8 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
               className={cn(
                 "px-3 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap",
                 viewMode === "mushaf"
-                  ? "bg-[var(--success)] text-white"
-                  : "text-[var(--text-muted)] hover:text-white",
+                  ? "bg-[var(--success)] text-[var(--on-accent)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--white)]",
               )}
             >
               المصحف 📖
@@ -774,8 +779,8 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
               className={cn(
                 "px-3 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap",
                 viewMode === "ayat"
-                  ? "bg-[var(--success)] text-white"
-                  : "text-[var(--text-muted)] hover:text-white",
+                  ? "bg-[var(--success)] text-[var(--on-accent)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--white)]",
               )}
             >
               الآيات ✍️
@@ -786,7 +791,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
             <div className="flex-1 flex items-center justify-end sm:justify-center gap-2 min-w-0">
               <div className="text-right sm:text-center min-w-0">
                 <p className="text-sm text-[var(--text-muted)]">سورة</p>
-                <p className="text-lg font-bold text-white truncate">
+                <p className="text-lg font-bold text-[var(--white)] truncate">
                   {selectedSurah.arabicName}
                 </p>
               </div>
@@ -819,7 +824,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   placeholder="ابحث عن سورة بالاسم أو الرقم..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full h-11 pl-4 pr-12 rounded-2xl bg-white/[0.04] border border-white/[0.08] text-white placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-white/[0.06]"
+                  className="w-full h-11 pl-4 pr-12 rounded-2xl bg-[var(--tag-bg)] border border-[var(--line)] text-[var(--white)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--success)]/50 focus:bg-[var(--bar-track)]"
                   dir="rtl"
                 />
               </div>
@@ -844,7 +849,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       key={surah.id}
                       onClick={() => handleSurahSelect(surah)}
                       className={cn(
-                        "w-full flex items-center gap-4 p-4 border-b border-white/[0.04] last:border-0 hover:bg-white/[0.02] transition-colors text-right",
+                        "w-full flex items-center gap-4 p-4 border-b border-[var(--line)] last:border-0 hover:bg-[var(--panel-tint)] transition-colors text-right",
                         selectedSurah?.id === surah.id && "bg-[var(--success)]/5"
                       )}
                       style={{ animationDelay: `${index * 0.02}s` }}
@@ -853,13 +858,13 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                         {surah.id}
                       </div>
                       <div className="flex-1 min-w-0 text-right">
-                        <p className="font-bold text-white">{surah.arabicName}</p>
+                        <p className="font-bold text-[var(--white)]">{surah.arabicName}</p>
                         <p className="text-xs text-[var(--text-muted)]">
                           {surah.name} • {surah.ayahCount} آية
                         </p>
                       </div>
                       <div className="flex items-center gap-2 text-[var(--text-muted)]">
-                        <span className="px-2 py-1 rounded-full text-xs bg-white/[0.04]">
+                        <span className="px-2 py-1 rounded-full text-xs bg-[var(--tag-bg)]">
                           {surah.revelationType === "Meccan" ? "مكية" : "مدنية"}
                         </span>
                         <ChevronLeft size={20} aria-hidden />
@@ -888,7 +893,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
             <Reveal index={0}>
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--success)]/25 bg-[var(--success)]/[0.06] px-4 py-3 mb-4">
                 <p className="text-sm text-[var(--text)]">
-                  متابعة القراءة: <span className="font-bold text-white">{resumeLocation.surahName}</span>
+                  متابعة القراءة: <span className="font-bold text-[var(--white)]">{resumeLocation.surahName}</span>
                   {resumeLocation.pageNumber ? (
                     <>
                       {" "}— صفحة <bdi>{resumeLocation.pageNumber}</bdi> من المصحف{" "}
@@ -915,11 +920,11 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
 
           {/* ورد اليوم بالوحدة المختارة — عرض فوق عدّاد الآيات (المكافأة على العدّاد) */}
           <Reveal index={0}>
-            <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 mb-4">
+            <div className="rounded-2xl border border-[var(--line)] bg-[var(--panel-tint)] px-4 py-3 mb-4">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="text-[var(--text-muted)]">
                   ورد اليوم:{" "}
-                  <bdi className="font-bold text-white">
+                  <bdi className="font-bold text-[var(--white)]">
                     {wordProgress.completedLabel}
                   </bdi>{" "}
                   من <bdi>{wordProgress.targetLabel}</bdi>
@@ -929,7 +934,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 </span>
                 <span className="font-mono font-bold text-[var(--success-ink)]">{Math.round(wordProgress.percent)}%</span>
               </div>
-              <div className="mt-2 h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+              <div className="mt-2 h-1.5 bg-[var(--bar-track)] rounded-full overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-[var(--success-ink)] to-[var(--success)] rounded-full transition-all duration-300"
                   style={{ width: `${wordProgress.percent}%` }}
@@ -947,7 +952,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <p className="text-sm text-[var(--text-muted)] truncate">
                       سورة{" "}
-                      <span className="font-bold text-white">{selectedSurah.arabicName}</span>
+                      <span className="font-bold text-[var(--white)]">{selectedSurah.arabicName}</span>
                     </p>
                     <Button
                       variant="ghost"
@@ -977,7 +982,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       aria-label="الذهاب إلى صفحة"
                       value={mushafJumpValue}
                       onChange={(e) => setMushafJumpValue(e.target.value)}
-                      className="w-24 h-9 px-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-white text-sm text-center placeholder-[var(--text-muted)]/70 focus:outline-none focus:border-[var(--success)]/50"
+                      className="w-24 h-9 px-2 rounded-xl bg-[var(--tag-bg)] border border-[var(--line)] text-[var(--white)] text-sm text-center placeholder-[var(--text-muted)]/70 focus:outline-none focus:border-[var(--success)]/50"
                     />
                     <Button variant="ghost" type="submit" className="px-3" aria-label="اذهب إلى الصفحة">
                       اذهب
@@ -988,7 +993,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 {/* صفحة المصحف: سحب باللمس + مناطق ضغط (يمين سابق/يسار تالي) + زوم بالنقر المزدوج */}
                 <div
                   className={cn(
-                    "relative rounded-2xl bg-[#0B0E24] ring-1 ring-white/[0.08] shadow-2xl shadow-black/50",
+                    "relative rounded-2xl bg-[var(--surface-1)] ring-1 ring-[var(--line)] shadow-2xl shadow-black/50",
                     mushafZoomed
                       ? "overflow-x-auto cursor-zoom-out"
                       : "overflow-hidden cursor-pointer",
@@ -1020,7 +1025,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                           {mushafImageStatus === "loading" ? (
                             <>
-                              <div className="absolute inset-0 bg-white/[0.03] animate-pulse" aria-hidden />
+                              <div className="absolute inset-0 bg-[var(--panel-tint)] animate-pulse" aria-hidden />
                               <Loader2 size={22} className="animate-spin relative" />
                               <p className="text-sm relative">جاري تحميل صفحة المصحف...</p>
                             </>
@@ -1073,7 +1078,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 </div>
 
                 {/* تلاوة السورة الحالية + حالة مزامنة الموضع — زي ما هي */}
-                <div className="flex flex-col items-center gap-3 mt-4 pt-4 border-t border-white/[0.06]">
+                <div className="flex flex-col items-center gap-3 mt-4 pt-4 border-t border-[var(--line)]">
                   <div className="w-full max-w-xs">
                     <ReciterSelector />
                   </div>
@@ -1124,7 +1129,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                 <div className="flex items-center gap-3 min-w-0">
                   <IconBadge icon={BookOpen} color="text-[var(--success)]" bg="bg-[var(--success)]/15" size={44} />
                   <div className="min-w-0">
-                    <p className="text-2xl font-bold text-white">{selectedSurah.arabicName}</p>
+                    <p className="text-2xl font-bold text-[var(--white)]">{selectedSurah.arabicName}</p>
                     <p className="text-sm text-[var(--text-muted)] flex items-center gap-2 flex-wrap">
                       <span>{selectedSurah.name}</span>
                       <span>•</span>
@@ -1132,7 +1137,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                       <span>•</span>
                       <span>جزء {surahJuz}</span>
                       <span>•</span>
-                      <span className="px-2 py-0.5 rounded-full text-xs bg-white/[0.04]">
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--tag-bg)]">
                         {selectedSurah.revelationType === "Meccan" ? "مكية" : "مدنية"}
                       </span>
                     </p>
@@ -1149,9 +1154,9 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   <span className="text-[var(--text-muted)]">
                     قرأت <bdi>{ayahsThroughPage}</bdi> من <bdi>{selectedSurah.ayahCount}</bdi> آية
                   </span>
-                  <span className="font-mono font-bold text-white">{Math.round(readPercent)}%</span>
+                  <span className="font-mono font-bold text-[var(--white)]">{Math.round(readPercent)}%</span>
                 </div>
-                <div className="h-1.5 bg-white/[0.06] rounded-full overflow-hidden">
+                <div className="h-1.5 bg-[var(--bar-track)] rounded-full overflow-hidden">
                   <div
                     className="h-full bg-gradient-to-r from-[var(--success-ink)] to-[var(--success)] rounded-full transition-all duration-300"
                     style={{ width: `${readPercent}%` }}
@@ -1196,19 +1201,19 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                             "w-full flex items-start gap-3 rounded-xl text-right transition-colors cursor-pointer",
                             isSelected
                               ? "bg-[var(--success)]/10 ring-1 ring-[var(--success)]/50 px-3 py-2"
-                              : "px-3 py-2 hover:bg-white/[0.03] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--success)]/40",
+                              : "px-3 py-2 hover:bg-[var(--panel-tint)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--success)]/40",
                           )}
                         >
                           <span
                             className={cn(
                               "flex-shrink-0 mt-1 flex h-8 min-w-8 px-1 items-center justify-center rounded-lg font-mono text-sm font-bold",
-                              isSelected ? "bg-[var(--success)] text-white" : "bg-[var(--success)]/10 text-[var(--success-ink)]",
+                              isSelected ? "bg-[var(--success)] text-[var(--on-accent)]" : "bg-[var(--success)]/10 text-[var(--success-ink)]",
                             )}
                           >
                             {ayah.number}
                           </span>
                           <p
-                            className="flex-1 text-right text-2xl leading-loose text-white font-medium whitespace-pre-wrap"
+                            className="flex-1 text-right text-2xl leading-loose text-[var(--white)] font-medium whitespace-pre-wrap"
                             style={{ fontFamily: "var(--font-plex-arabic)" }}
                           >
                             {ayah.text}
@@ -1219,7 +1224,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   </div>
 
                   {/* Audio Controls */}
-                  <div className="flex flex-col items-center gap-3 mt-6 pt-4 border-t border-white/[0.06]">
+                  <div className="flex flex-col items-center gap-3 mt-6 pt-4 border-t border-[var(--line)]">
                     <div className="w-full max-w-xs">
                       <ReciterSelector />
                     </div>
@@ -1272,7 +1277,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                     <div className="flex items-center gap-2 min-w-0">
                       <IconBadge icon={ScrollText} color="text-[var(--success-ink)]" bg="bg-[var(--success)]/15" size={34} />
                       <div className="min-w-0">
-                        <p className="font-bold text-white">تفسير الآية</p>
+                        <p className="font-bold text-[var(--white)]">تفسير الآية</p>
                         <p className="text-xs text-[var(--text-muted)]">
                           {selectedSurah?.arabicName} • آية <bdi>{selectedAyah.number}</bdi>
                         </p>
@@ -1297,7 +1302,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                   )}
 
                   {tafsirStatus === "error" && (
-                    <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4 text-center">
+                    <div className="rounded-xl border border-[var(--line)] bg-[var(--panel-tint)] p-4 text-center">
                       <p className="text-sm text-[var(--text-muted)]">
                         تعذّر جلب التفسير حاليًا — اتأكد من اتصالك وجرّب تاني.
                       </p>
@@ -1319,7 +1324,7 @@ export function QuranReader({ initialSurahId = 1, onProgressUpdate }: QuranReade
                         <details
                           key={entry.id}
                           open={index === 0}
-                          className="rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3"
+                          className="rounded-xl border border-[var(--line)] bg-[var(--panel-tint)] px-4 py-3"
                         >
                           <summary className="cursor-pointer list-none marker:content-none flex items-center justify-between text-sm font-semibold text-[var(--success-ink)] hover:text-[var(--success)] transition-colors">
                             {entry.name}

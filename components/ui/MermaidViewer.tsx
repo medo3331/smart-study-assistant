@@ -9,15 +9,21 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Check, Copy, Download, RefreshCw, ZoomIn, ZoomOut } from "lucide-react";
 import DOMPurify from "dompurify";
+import { visualDisclaimerFor } from "@/lib/ai/prompt-engine";
 
 interface MermaidViewerProps {
   chart: string;
   className?: string;
   /** عنوان اختياري بيظهر في شريط المخطط. */
   label?: string;
+  /**
+   * Phase 7 (V3) — شعار قاعدة الدقة: يظهر فقط عند true (محتوى طبي/علمي وصفي).
+   * غيابه أو false ⇒ لا شعار ولا أي تغيير في العرض القائم (شرطي حصرًا).
+   */
+  disclaimer?: boolean;
 }
 
-export function MermaidViewer({ chart, className = "", label }: MermaidViewerProps) {
+export function MermaidViewer({ chart, className = "", label, disclaimer }: MermaidViewerProps) {
   const uniqueId = useId().replace(/:/g, "_");
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgContent, setSvgContent] = useState<string>("");
@@ -110,6 +116,9 @@ export function MermaidViewer({ chart, className = "", label }: MermaidViewerPro
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // Phase 7 (V3) — الشعار شرطي حصرًا: null ⇒ لا شيء (نفس العرض القائم).
+  const disclaimerText = visualDisclaimerFor(disclaimer);
+
   const downloadSVG = () => {
     if (!svgContent) return;
     const blob = new Blob([svgContent], { type: "image/svg+xml" });
@@ -177,6 +186,17 @@ export function MermaidViewer({ chart, className = "", label }: MermaidViewerPro
           </button>
         </div>
       </div>
+
+      {/* Phase 7 (V3) — شعار قاعدة الدقة: يظهر فقط عند disclaimer={true} */}
+      {disclaimerText && (
+        <div
+          role="note"
+          className="border-b border-amber-500/30 bg-amber-950/30 px-4 py-2 text-[11px] font-medium text-amber-300"
+          dir="rtl"
+        >
+          {disclaimerText}
+        </div>
+      )}
 
       {/* مساحة عرض المخطط */}
       <div className="relative min-h-[160px] overflow-auto p-4 flex items-center justify-center">

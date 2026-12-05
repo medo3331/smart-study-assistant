@@ -67,6 +67,7 @@ export default function NotificationBell() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with the minute interval and open-refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   // تحديث كل دقيقة + إغلاق بالضغط بره
@@ -114,7 +115,7 @@ export default function NotificationBell() {
       >
         <Bell className="h-5 w-5" />
         {unread > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+          <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-[var(--on-accent)]">
             {unread > 99 ? "99+" : unread}
           </span>
         )}

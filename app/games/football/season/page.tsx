@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
 import PitchLive from "@/app/games/football/components/PitchLive";
+import { formatEgp } from "@/lib/games/football-cash";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   SEASON_ROUNDS, tierLeagueName, resultLabel,
@@ -59,6 +60,7 @@ export default function SeasonPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with join refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const join = async () => {
@@ -83,7 +85,7 @@ export default function SeasonPage() {
     setNoteKind("ok");
     setNote(
       r.result === "win"
-        ? `فوز ${r.my_goals}-${r.opp_goals} على ${r.opponent} 🎉 — 🪙 +${r.coins}`
+        ? `فوز ${r.my_goals}-${r.opp_goals} على ${r.opponent} 🎉 — 💵 +${formatEgp(r.cash ?? 0)}${r.coins > 0 ? ` · 🪙 +${r.coins}` : ""}`
         : r.result === "draw"
           ? `تعادل ${r.my_goals}-${r.opp_goals} مع ${r.opponent}`
           : `خسارة ${r.my_goals}-${r.opp_goals} قدام ${r.opponent}`,

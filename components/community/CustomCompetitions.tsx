@@ -60,6 +60,7 @@ export default function CustomCompetitions() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with play refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const startPlay = async (comp: CustomComp) => {

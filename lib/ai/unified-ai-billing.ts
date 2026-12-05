@@ -12,11 +12,11 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { createClient } from "@/lib/supabase/server";
-import { getPricingPolicy, convertProviderCostToCredits, PROVIDER_COST_RATES, CREDIT_CONVERSION } from "./pricing-config";
+import { PROVIDER_COST_RATES, CREDIT_CONVERSION } from "./pricing-config";
 import type { AiProviderName } from "./types";
 import { recordAiUsage } from "./usage-accounting";
 import type { UsageStatus } from "./usage-accounting";
-import type { AiUsageContext, UsageRequestContext } from "./usage-context";
+import type { UsageRequestContext } from "./usage-context";
 
 // ─────────────────────────────────────────────────────────────────────
 // TYPES

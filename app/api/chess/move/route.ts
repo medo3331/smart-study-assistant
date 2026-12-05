@@ -16,7 +16,7 @@ import { NextResponse } from "next/server";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import {
-  legalMoves, makeMove, status,
+  detectDraw, legalMoves, makeMove, replayMoves, status,
   type GameState, type PieceType,
 } from "@/lib/games/chess/engine";
 
@@ -108,6 +108,24 @@ export async function POST(req: Request) {
   const next = makeMove(g.state, move);
   const nextStatus = status(next);
   const newMoverMs = moverMs + g.increment_seconds * 1000;
+  const nowIso = new Date().toISOString();
+  const nextMoves = [...(Array.isArray(g.moves) ? g.moves : []), { from, to, promo: move.promo ?? null }];
+
+  // حفظ النقلة والحالة والساعة قبل إنهاء المباراة — عشان النقلة الأخيرة (المات/الحصر) تظهر للخصم وفي المراجعة
+  const { error: updErr } = await svc
+    .from("chess_games")
+    .update({
+      state: next,
+      moves: nextMoves,
+      ...(isWhite ? { white_ms: newMoverMs } : { black_ms: newMoverMs }),
+      last_move_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", g.id);
+
+  if (updErr) {
+    return NextResponse.json({ ok: false, error: "تعذر تسجيل النقلة.", code: "UPDATE_FAILED" }, { status: 500 });
+  }
 
   const finish = async (result: "white" | "black" | "draw", reason: string) => {
     await svc.rpc("chess_finish_game", { p_game_id: g.id, p_result: result, p_reason: reason });
@@ -121,20 +139,12 @@ export async function POST(req: Request) {
     return finish("draw", "stalemate");
   }
 
-  const nowIso = new Date().toISOString();
-  const { error: updErr } = await svc
-    .from("chess_games")
-    .update({
-      state: next,
-      moves: [...(Array.isArray(g.moves) ? g.moves : []), { from, to, promo: move.promo ?? null }],
-      ...(isWhite ? { white_ms: newMoverMs } : { black_ms: newMoverMs }),
-      last_move_at: nowIso,
-      updated_at: nowIso,
-    })
-    .eq("id", g.id);
-
-  if (updErr) {
-    return NextResponse.json({ ok: false, error: "تعذر تسجيل النقلة.", code: "UPDATE_FAILED" }, { status: 500 });
+  // فحص قواعد التعادل الرسمية: عدم كفاية القطع · ٥٠ نقلة · التكرار الثلاثي
+  const replayed = replayMoves(nextMoves);
+  const drawReason = detectDraw(replayed.state, replayed.keys);
+  if (drawReason) {
+    return finish("draw", drawReason);
   }
+
   return NextResponse.json({ ok: true, finished: false });
 }

@@ -4,6 +4,14 @@
 
 import { NextResponse } from "next/server";
 
+/** صف رسالة كما تُقرأه أعمدة جدول messages (select("*")). */
+type MessageRow = {
+  is_deleted: boolean | null;
+  sender_id: string | null;
+  created_at: string;
+  [key: string]: unknown;
+};
+
 export async function GET(
   req: Request,
   { params: paramsPromise }: { params: Promise<{ id: string }> }
@@ -20,7 +28,6 @@ export async function GET(
     const url = new URL(req.url);
     const cursor = url.searchParams.get("cursor");
     const limit = Math.min(Number(url.searchParams.get("limit")) || 50, 100);
-    const search = url.searchParams.get("search") || "";
 
     // 1. Load conversation
     const { data: conversation, error: convError } = await serverClient
@@ -61,6 +68,11 @@ export async function GET(
       query.gt("created_at", new Date(parseInt(cursor)).toISOString());
     }
 
+    // C22 — تفريغ الرسائل المجدولة المستحقة + إخفاء اللي موعدها لسه مجاش
+    const { flushScheduledMessages } = await import("@/lib/messaging/scheduled");
+    void flushScheduledMessages(params.id);
+    query.or(`scheduled_at.is.null,scheduled_at.lte.${new Date().toISOString()}`);
+
     const { data: messages, error: msgError } = await query.limit(limit + 1); // Fetch 1 extra to detect more pages
 
     if (msgError) {
@@ -69,7 +81,7 @@ export async function GET(
     }
 
     // 4. Filter out messages that the sender has soft-deleted (only the sender sees them)
-    const visibleMessages = messages?.filter((m: any) => !m.is_deleted || m.sender_id === user.id) ?? [];
+    const visibleMessages = (messages as MessageRow[] | null)?.filter((m) => !m.is_deleted || m.sender_id === user.id) ?? [];
 
     // 5. Check if there are more messages (1 extra fetched)
     const hasMore = visibleMessages.length > limit;

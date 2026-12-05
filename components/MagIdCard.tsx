@@ -17,7 +17,7 @@ export default function MagIdCard() {
         const { data, error: qErr } = await supabase.from("profiles").select("public_user_code").eq("id", user.id).maybeSingle();
         if (cancelled) return;
         if (qErr) setError("تعذّر تحميل MAG ID.");
-        else setCode((data as any)?.public_user_code ?? null);
+        else setCode((data as { public_user_code?: string | null } | null)?.public_user_code ?? null);
       } catch { if (!cancelled) setError("تعذّر تحميل MAG ID."); }
       finally { if (!cancelled) setLoading(false); }
     })();
@@ -29,7 +29,7 @@ export default function MagIdCard() {
       <p className="eyebrow" style={{ margin: 0 }}>معرّف حسابك — MAG ID</p>
       <p className="muted small" style={{ margin: "4px 0 0" }}>مرتبط بحسابك</p>
       {loading ? <p className="muted small" style={{ marginTop: "12px" }}>جارٍ التحميل...</p> :
-      error ? <p className="muted small" style={{ marginTop: "12px", color: "#b91c1c" }}>{error}</p> :
+      error ? <p className="muted small" style={{ marginTop: "12px", color: "var(--danger)" }}>{error}</p> :
       !code ? <p className="muted small" style={{ marginTop: "12px" }}>لا يوجد MAG ID مرتبط بحسابك حاليًا.</p> : (
         <>
           <div style={{ marginTop: "12px", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>

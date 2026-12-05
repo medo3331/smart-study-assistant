@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from "react";
-import { Search, User, MessageCircle, X, Mail, ExternalLink } from "lucide-react";
+import { Search, MessageCircle, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as ui from "../../components/ui";
 import Link from "next/link";
@@ -22,6 +22,9 @@ type Profile = {
 
 type SearchState = "idle" | "loading" | "error";
 
+/** طلب مراسلة وارد من /api/messages/requests — الحقول المستخدمة في العرض فقط. */
+type IncomingRequest = { id: string; sender_id?: string | null };
+
 export default function DiscoverPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -32,19 +35,7 @@ export default function DiscoverPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<Profile | null>(null);
   const [sendingRequest, setSendingRequest] = useState<string | null>(null);
-  const [requests, setRequests] = useState<any[]>([]);
-  const [requestsLoading, setRequestsLoading] = useState(false);
-
-  // Pre-fill query from URL if present
-  useEffect(() => {
-    const q = searchParams.get("q");
-    if (q) {
-      setQuery(q);
-      // Start searching after a small delay
-      const timer = setTimeout(() => searchProfiles(q), 300);
-      return () => clearTimeout(timer);
-    }
-  }, [searchParams]);
+  const [requests, setRequests] = useState<IncomingRequest[]>([]);
 
   const searchProfiles = async (searchQuery: string) => {
     if (searchQuery.length < 2) {
@@ -67,6 +58,18 @@ export default function DiscoverPage() {
       setLoading("idle");
     }
   };
+
+  // Pre-fill query from URL if present
+  useEffect(() => {
+    const q = searchParams.get("q");
+    if (q) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing initial query from URL search params (external system) on mount; a render-phase read would break SSR hydration
+      setQuery(q);
+      // Start searching after a small delay
+      const timer = setTimeout(() => searchProfiles(q), 300);
+      return () => clearTimeout(timer);
+    }
+  }, [searchParams]);
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     const q = e.target.value;
@@ -107,20 +110,19 @@ export default function DiscoverPage() {
     }
   };
 
-  const loadIncomingRequests = async () => {
-    try {
-      const res = await fetch("/api/messages/requests");
-      const data = await res.json();
-      if (data.success) {
-        setRequests(data.requests || []);
-      }
-    } catch {
-      // Ignore
-    }
-  };
-
   useEffect(() => {
-    loadIncomingRequests();
+    // الجلب داخل الـeffect مباشرة (نمط React الموثّق) — الـsetState بيحصل بعد الـawait
+    (async () => {
+      try {
+        const res = await fetch("/api/messages/requests");
+        const data = await res.json();
+        if (data.success) {
+          setRequests(data.requests || []);
+        }
+      } catch {
+        // Ignore
+      }
+    })();
   }, []);
 
   return (
@@ -196,11 +198,11 @@ export default function DiscoverPage() {
                   <p className="text-sm text-slate-400">لا ت Exist طلبات واردة</p>
                 ) : (
                   <div className="space-y-2">
-                    {requests.map((req: any) => (
+                    {requests.map((req) => (
                       <div key={req.id} className="bg-paper/30 rounded-xl p-3">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-7 h-7 rounded-full bg-amber-500 flex items-center justify-center text-white text-xs font-bold">
+                            <div className="w-7 h-7 rounded-full bg-amber-500 flex items-center justify-center text-onmarker text-xs font-bold">
                               {req.sender_id?.slice(0, 2)}
                             </div>
                             <span className="text-sm text-ink truncate">مرسل الطلب</span>
@@ -226,7 +228,7 @@ export default function DiscoverPage() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-500 to-rose-500 flex items-center justify-center text-white text-lg font-bold flex-shrink-0">
+                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-500 to-rose-500 flex items-center justify-center text-onmarker text-lg font-bold flex-shrink-0">
                           {profile.display_name?.charAt(0) || "?"}
                         </div>
                         <div className="min-w-0">
@@ -276,7 +278,7 @@ export default function DiscoverPage() {
           <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-50 p-4">
             <div className="bg-paper rounded-2xl p-6 max-w-sm w-full shadow-xl">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-full bg-amber-500 flex items-center justify-center text-white text-lg font-bold">
+                <div className="w-10 h-10 rounded-full bg-amber-500 flex items-center justify-center text-onmarker text-lg font-bold">
                   {selectedProfile.display_name?.charAt(0)}
                 </div>
                 <div>
@@ -294,7 +296,7 @@ export default function DiscoverPage() {
                     setSelectedProfile(null);
                   }}
                   disabled={sendingRequest === selectedProfile.profile_id}
-                  className="flex-1 py-2.5 rounded-xl bg-amber-500 text-white font-semibold hover:bg-amber-600 disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 text-onmarker font-semibold hover:bg-amber-600 disabled:opacity-50"
                 >
                   {sendingRequest === selectedProfile.profile_id ? "إرسال..." : "إرسال الطلب"}
                 </button>

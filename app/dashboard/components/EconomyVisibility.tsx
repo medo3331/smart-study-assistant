@@ -33,6 +33,8 @@ export function CoinsBalanceCard() {
   const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [burst, setBurst] = useState<number | null>(null);
+  // عدّاد لكل burst — بدل Date.now() في الـ key (مخالف لقواعد purity أثناء الرندر)
+  const [burstSeq, setBurstSeq] = useState(0);
   const reduceMotion = useReducedMotion();
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -56,6 +58,7 @@ export function CoinsBalanceCard() {
       setBalance(d.balance);
       // micro burst +N
       setBurst(d.awarded);
+      setBurstSeq((s) => s + 1);
       if (burstTimer.current) clearTimeout(burstTimer.current);
       burstTimer.current = setTimeout(() => setBurst(null), 1400);
     };
@@ -109,7 +112,7 @@ export function CoinsBalanceCard() {
       <AnimatePresence>
         {burst !== null && (
           <motion.div
-            key={`burst-${burst}-${Date.now()}`}
+            key={`burst-${burst}-${burstSeq}`}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.9 }}
             animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: -12, scale: 1 }}
             exit={{ opacity: 0, y: -22, scale: 0.95 }}

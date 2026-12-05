@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag } from "lucide-react";
 import type { CommunityCommentRow, CommunityPostRow } from "@/lib/community/types";
-import { postErrorAr, modErrorAr, POST_KIND_AR } from "@/lib/community/types";
+import { postErrorAr, POST_KIND_AR } from "@/lib/community/types";
 import ReportPanel from "@/components/community/ReportPanel";
 
 const KIND_BADGE: Record<string, string> = {
@@ -447,7 +447,7 @@ export default function PostCard({
       )}
 
       {/* الإجراءات */}
-      <div className="mt-3 flex items-center gap-4 border-t border-rule pt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-3">
         <button
           onClick={() => void toggleLike()}
           disabled={busy}
@@ -661,4 +661,4 @@ function CommentRow({
 }
 
 const smallBtn =
-  "inline-flex items-center justify-center rounded-lg bg-marker px-3 py-2 text-white transition hover:opacity-90 disabled:opacity-50";
+  "inline-flex items-center justify-center rounded-lg bg-marker px-3 py-2 text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50";

@@ -88,8 +88,13 @@ function useQuickStats(enabled: boolean): QuickStats | null {
         const data = await res.json();
         const g = data?.greeting;
         if (alive && g) {
-          // الاسم جاي جوه جملة الترحيب («صباح الخير يا فلان! ⚡»)
-          const name = typeof g.greeting === "string" ? (g.greeting.match(/يا ([^!]+)!/)?.[1] ?? null) : null;
+          // 🎯 الاسم بيجي كحقل جاهز — والتفكيك من الجملة fallback للتوافق القديم
+          const name =
+            typeof g.name === "string" && g.name.trim()
+              ? g.name.trim()
+              : typeof g.greeting === "string"
+                ? (g.greeting.match(/يا ([^!]+)!/)?.[1] ?? null)
+                : null;
           setStats({
             name,
             streak: g.stats?.streak ?? 0,
@@ -114,7 +119,7 @@ function useQuickStats(enabled: boolean): QuickStats | null {
 const pageHint = (pathname: string): string => {
   if (pathname.startsWith("/lesson/")) return "في نقطة مش واضحة في الدرس؟";
   if (pathname.startsWith("/dashboard")) return "عشان نراجع خطتك النهارده؟";
-  if (pathname.startsWith("/assessment")) return "محتاج مساعدة في بناء الخطة؟";
+  if (pathname.startsWith("/assessment") || (pathname.startsWith("/onboarding") && new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("step") === "assess")) return "محتاج مساعدة في بناء الخطة؟";
   if (pathname.startsWith("/exams")) return "محتاج مساعدة في الامتحانات؟";
   if (pathname.startsWith("/notes")) return "مساعدة في نوتاتك؟";
   if (pathname.startsWith("/missions")) return "نرتب مهامك النهارده؟";
@@ -236,6 +241,7 @@ export function FloatingAssistant() {
   // ── 🎭 طباع ماجيك + الصوت — اختيار الطالب نفسه (محفوظ في profiles) ──
   const [personaStyle, setPersonaStyle] = useState<MagicStyleId>("magic");
   const [personaVoice, setPersonaVoice] = useState<string | null>(null);
+  const [personaGender, setPersonaGender] = useState<"male" | "female" | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -246,6 +252,7 @@ export function FloatingAssistant() {
         if (alive && data?.ok) {
           setPersonaStyle(normalizeMagicStyleId(data.style));
           setPersonaVoice(magicVoiceElevenId(data.voice) ? (data.voice as string) : null);
+          setPersonaGender(data.gender === "female" ? "female" : data.gender === "male" ? "male" : null);
         }
       } catch { /* الافتراضي — الفقاعة تشتغل عادي */ }
     })();
@@ -338,7 +345,10 @@ export function FloatingAssistant() {
     if (welcomedRef.current || typeof window === "undefined") return;
     welcomedRef.current = true;
     const name = quickStats?.name;
-    const text = `أهلاً بيك${name ? ` يا ${name}` : ""}! أنا ماجيك، مساعدك الشخصي. عايز أساعدك إزاي النهاردة؟`;
+    const styleName = MAGIC_STYLES[personaStyle].name;
+    // 🚻 صيغ الجنس + 🎭 اسم الطباع المختار — الترحيب بيتبدل على مزاج الطالب
+    const hello = personaGender === "female" ? "أهلاً بيكي" : "أهلاً بيك";
+    const text = `${hello}${name ? ` يا ${name}` : ""}! أنا ${styleName}، مساعدك الشخصي. ${personaGender === "female" ? "عايزة" : "عايز"} أساعدك إزاي النهاردة؟`;
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
@@ -506,7 +516,7 @@ export function FloatingAssistant() {
         >
           {/* الهيدر — شخصية Magic (طباعها اختيار الطالب) */}
           <div
-            className="flex items-center gap-2 px-3 py-2.5 text-white"
+            className="flex items-center gap-2 px-3 py-2.5 text-[var(--on-accent)]"
             style={{
               background: `linear-gradient(90deg, ${MAGIC_STYLES[personaStyle].colors[0]}, ${MAGIC_STYLES[personaStyle].colors[1]})`,
             }}

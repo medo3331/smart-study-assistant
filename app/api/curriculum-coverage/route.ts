@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     const refresh = searchParams.get("refresh") === "true";
 
     // Fetch user profile for academic context
-    const { data: profileRow, error: profileError } = await supabase
+    const { data: profileRow } = await supabase
       .from("profiles")
       .select(
         "id, selected_curriculum_id, selected_stage_id, selected_grade_id, selected_track_id, selected_country_id"
@@ -77,10 +77,10 @@ export async function GET(req: NextRequest) {
         refreshRequested: refresh,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return NextResponse.json(
       {
-        error: err?.message || "خطأ في حساب التغطية.",
+        error: err instanceof Error ? err.message : "خطأ في حساب التغطية.",
         status: "error",
       },
       { status: 500 }

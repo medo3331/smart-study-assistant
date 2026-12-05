@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame } from "lucide-react";
 import type { SocialProfileSummary, CommunityPostRow } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
@@ -64,7 +65,7 @@ type SocialProfile = {
 type Tab = "feed" | "discover" | "friends" | "requests" | "saved" | "profile";
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
-const primaryBtn = `${btn} bg-marker text-white hover:opacity-90`;
+const primaryBtn = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
 const ghostBtn = `${btn} border border-rule text-ink hover:bg-paper-2`;
 const smallBtn = "inline-flex items-center gap-1.5 rounded-lg border border-rule px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-paper-2 disabled:opacity-50";
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
@@ -79,6 +80,7 @@ const TABS: { id: Tab; label: string; icon: typeof Search }[] = [
 ];
 
 export default function CommunityHubPage() {
+  const router = useRouter();
   const [tab, setTab] = useState<Tab>("feed");
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -228,17 +230,20 @@ export default function CommunityHubPage() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadFeed is shared with pagination handlers; setState is part of the async fetch lifecycle, not render sync
     if (tab === "feed" && feed.length === 0 && !feedDone) void loadFeed(null, false);
     if (tab === "saved" && savedPosts.length === 0) void loadSaved();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadLeaderboard is shared with refresh flows; setState is part of the async fetch lifecycle, not render sync
     void loadLeaderboard();
     void loadTrending();
   }, [loadLeaderboard, loadTrending]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loaders (also called after follow actions); setState is part of the async fetch lifecycle, not render sync
     void loadRelations();
     void loadSuggestions();
     void loadProfile();
@@ -324,7 +329,7 @@ export default function CommunityHubPage() {
         setActionError(data?.error || "تعذّر بدء المحادثة.");
         return;
       }
-      window.location.href = "/inbox";
+      router.push("/inbox");
     } catch {
       setActionError("مشكلة شبكة — حاول تاني.");
     }
@@ -390,7 +395,7 @@ export default function CommunityHubPage() {
             لاقي زمايلك في نفس جامعتك وتخصصك — أصدقاء، متابعة، واكتشاف طلاب بيذاكروا زيّك.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/community/groups"
             className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-paper/50"
@@ -422,14 +427,14 @@ export default function CommunityHubPage() {
             aria-current={tab === id ? "page" : undefined}
             className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
               tab === id
-                ? "bg-marker text-white"
+                ? "bg-marker text-[var(--on-accent)]"
                 : "border border-rule bg-paper-2 text-ink hover:bg-paper/50"
             }`}
           >
             <Icon className="h-4 w-4" />
             {label}
             {id === "requests" && pendingCount > 0 && (
-              <span className="rounded-full bg-danger px-1.5 text-xs font-bold text-white">{pendingCount}</span>
+              <span className="rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
             )}
           </button>
         ))}
@@ -443,7 +448,7 @@ export default function CommunityHubPage() {
           </span>
           <Link
             href="/community/moderation"
-            className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-amber-500"
+            className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-onmarker transition hover:bg-amber-500"
           >
             فتح لوحة الإشراف
           </Link>
@@ -958,7 +963,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   return (
     <label className="flex cursor-pointer items-center justify-between gap-3 text-sm text-ink">
       <span>{label}</span>
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--primary,#6366f1)]" />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 accent-[var(--accent)]" />
     </label>
   );
 }

@@ -36,12 +36,13 @@ import { useLessonStudio, type StudioTab } from "../LessonStudioProvider";
    ========================================================================== */
 
 const TAB_LABELS: Record<StudioTab, string> = {
-  learn: "الشرح",
-  video: "الفيديو",
-  notes: "النوتة",
-  practice: "التطبيق",
-  finish: "إنهاء الدرس",
-  tutor: "مساعد الدرس",
+  start: "ابدأ الدرس",
+  learn: "افهم",
+  video: "فيديو الدرس",
+  notes: "سجّل ملاحظاتك",
+  practice: "اختبر فهمك",
+  finish: "أنهِ الدرس",
+  tutor: "اسأل Magic",
 };
 
 export default function StudyNavigator({
@@ -142,7 +143,7 @@ export default function StudyNavigator({
   // ── 📉 نقاط التحسين (P5 + Checkpoints): أسئلة غلطت في آخر محاولات الاختبار
   //    + أسئلة الأقسام اللي إجابتها غلط — مدموجين من غير تكرار.
   const [weakPoints, setWeakPoints] = useState<string[]>([]);
-  // 🔁 عداد المراجعة المتباعدة (SRS): كروت مستحقة النهاردة.
+  // 🔁 عداد المراجعة الذكية (SRS): كروت مستحقة النهاردة.
   const [srsDue, setSrsDue] = useState(0);
   // 🔖 ماركرات الطالب (Bookmarks) — من GET الدرس (صف واحد مع الباقي).
   const [bookmarks, setBookmarks] = useState<LessonBookmark[]>([]);
@@ -233,7 +234,7 @@ export default function StudyNavigator({
           <p className="eyebrow eyebrow-flush mb-0">كمّل من حيث وقفت</p>
           {progress.lastTab && (
             <p className="text-[12px] text-ink leading-relaxed">
-              آخر موضع: تاب «{TAB_LABELS[progress.lastTab]}»
+              آخر موضع: خطوة «{TAB_LABELS[progress.lastTab]}»
               {progress.lastSectionId ? ` — قسم ${progress.lastSectionId.replace(/^sec-\d+-/, "")}` : ""}
             </p>
           )}
@@ -268,7 +269,7 @@ export default function StudyNavigator({
             )}
             {suggested.type === "practice" && (
               <button onClick={() => setActiveTab("practice")} className="btn btn-marker text-xs px-3.5 py-2 w-full">
-                افتح تاب التطبيق
+                روح لخطوة اختبر فهمك
               </button>
             )}
           </div>
@@ -306,15 +307,15 @@ export default function StudyNavigator({
             onClick={() => setActiveTab("practice")}
             className="btn btn-quiet text-[11px] px-2.5 py-1.5 w-full"
           >
-            راجعها في تاب التطبيق
+            راجعها في خطوة اختبر فهمك
           </button>
         </div>
       )}
 
-      {/* ── 🔁 المراجعة المتباعدة (SRS) — عداد الكروت المستحقة النهاردة ── */}
+      {/* ── 🔁 المراجعة الذكية (SRS) — عداد الكروت المستحقة النهاردة ── */}
       {srsDue > 0 && (
         <div className="rounded-2xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3.5 space-y-2">
-          <p className="eyebrow eyebrow-flush mb-0">مراجعة متباعدة</p>
+          <p className="eyebrow eyebrow-flush mb-0">مراجعة ذكية</p>
           <p className="text-[12px] text-ink leading-relaxed">
             عندك <span className="font-bold">{srsDue}</span> كارت مستحقين النهاردة.
           </p>
@@ -329,7 +330,7 @@ export default function StudyNavigator({
         <p className="eyebrow eyebrow-flush mb-2">أقسام الدرس</p>
         {outline.length === 0 ? (
           <p className="text-[11.5px] text-ink-soft leading-relaxed">
-            الأقسام بتظهر هنا بعد ما الشرح يتجهّز في تاب «الشرح».
+            الأقسام بتظهر هنا بعد ما الشرح يتجهّز في خطوة «افهم».
           </p>
         ) : (
           <ul className="space-y-0.5">

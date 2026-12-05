@@ -18,33 +18,91 @@ import type { UnifiedAIInput, UnifiedAIResult, UnifiedChatTurn } from "./types";
 import { routerSelectAgent } from "./router";
 import { extractTextFromFile, ExtractError } from "../extract-text";
 import { GeminiProvider } from "../ai/gemini";
-import { GroqProvider } from "../ai/groq";
 import { OpenRouterProvider } from "../ai/openrouter";
 import { NvidiaProvider } from "../ai/nvidia";
 import { detectFileKind } from "../extract-text";
 import { selectModelForTask, getModelCapability } from "../ai/capabilities";
 import { DIAGRAM_GUIDELINES } from "@/lib/ai/prompt-engine";
-import { CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { recordAiUsage, type UsageStatus } from "@/lib/ai/usage-accounting";
 import { scheduleUsageRecording } from "@/lib/ai/usage-scheduler";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { MODEL_REGISTRY } from "@/lib/ai/models";
+import { resolveLanguage, detectHistoryLanguage } from "@/lib/ai/understanding";
 
 // Groq adapter — verified working (key from env, HTTP 200)
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const GROQ_MODEL = CURRENT_AI_MODEL;
 
 // ═══ التوصيل التدريجي — شرح طويل على أجزاء بدل رد واحد ضخم ═══
 // 💡 **ليه:** الرد الواحد الطويل بياخد توكنز كتير (TPM) ووقت تفكير طويل —
 //    فبيضرب حدود المزوّد المجاني (429) أو مهلة الدالة (maxDuration 60s).
 //    بتقسيم الشرح لأجزاء، كل طلب صغير وسريع والواجهة تعرض جزء جزء ورا بعض.
 export const CONTINUE_MARKER = "[[متابعة]]";
-const SEGMENTATION_DIRECTIVE = `تقسيم الردود الطويلة (مهم جدًا): لو الإجابة محتاجة شرح طويل — شرح درس أو محاضرة كاملة أو مراجعة مطوّلة — لا تخرج كل شيء في رد واحد. قدّم الجزء الأول فقط بعمق ووضوح (نحو 300–500 كلمة)، ثم اختمه بسطر منفرد يحتوي فقط: ${CONTINUE_MARKER} وسيُطلب منك التكملة تلقائيًا في رد تالٍ. إذا اكتملت الإجابة فعلًا فلا تضع العلامة إطلاقًا.`;
+// 🏗️ Phase 3.2 — مُصدَّر: الـ routes بتمرره جوه التجميع (Zone 1 عبر
+//    segmentationDirective) بدل ما المحرك يلصقه بعد Zone البيانات،
+//    والمحرك بيتحقق من وجوده قبل الإلحاح (منع التكرار).
+export const SEGMENTATION_DIRECTIVE = `تقسيم الردود الطويلة (مهم جدًا): لو الإجابة محتاجة شرح طويل — شرح درس أو محاضرة كاملة أو مراجعة مطوّلة — لا تخرج كل شيء في رد واحد. قدّم الجزء الأول فقط بعمق ووضوح (نحو 300–500 كلمة)، ثم اختمه بسطر منفرد يحتوي فقط: ${CONTINUE_MARKER} وسيُطلب منك التكملة تلقائيًا في رد تالٍ. إذا اكتملت الإجابة فعلًا فلا تضع العلامة إطلاقًا.`;
 
 // 💡 ميزانية إجمالية لسجل المحادثة — 12 دور × 3000 حرف = 36k حرف كانت بتسحب
 //    الـ prompt بعيد عن حدود TPM للموديلات المجانية (سبب رئيسي للـ 429 في الشرح الطويل).
 const HISTORY_TOTAL_BUDGET = 9000;
 const HISTORY_TURN_CAP = 3000;
+
+// 📦 خطأ 413 — «Request too large … TPM: Limit N, Requested M»
+//
+// ⚠️ **ليه مش مجرد fallback:** الحد ده على **الحمولة** (عدد التوكنز في الطلب)،
+//    مش على المزوّد — فإعادة نفس الطلب على موديل تاني هتفشل بنفس الطريقة.
+//    الحل الحقيقي: تقليص تكيفي للحمولة (سجل المحادثة → الـ system → الرسالة)
+//    ورسالة خطأ توضّح للطالب إن الرسالة/الملف أطول من الحد المسموح.
+const CHARS_PER_TOKEN_ESTIMATE = 3; // تقدير محافظ للعربية (~2.5–3.5 حرف/توكن)
+
+/** آخر حد توكنز معروف من رد 413 — بيتستخدم في الفحص المسبق للطلبات الجاية. */
+let lastKnownTokenLimit = 0;
+
+interface PayloadBudget {
+  /** ميزانية سجل المحادثة بالحروف (0 = بلا سجل). */
+  historyTotal: number;
+  /** سقف الدور الواحد بالحروف. */
+  historyTurn: number;
+  /** سقف الـ system prompt بالحروف. */
+  systemMax: number;
+  /** سقف الرسالة بالحروف. */
+  promptMax: number;
+}
+
+/** مستويات التقليص — كل مستوى أصغر من اللي قبله. المستوى 0 هو السلوك الكامل. */
+const PAYLOAD_SHRINK_LEVELS: PayloadBudget[] = [
+  { historyTotal: HISTORY_TOTAL_BUDGET, historyTurn: HISTORY_TURN_CAP, systemMax: Number.POSITIVE_INFINITY, promptMax: Number.POSITIVE_INFINITY },
+  { historyTotal: 4000, historyTurn: 1500, systemMax: 12000, promptMax: 24000 },
+  { historyTotal: 1500, historyTurn: 800, systemMax: 6000, promptMax: 12000 },
+  { historyTotal: 0, historyTurn: 0, systemMax: 4000, promptMax: 8000 },
+];
+
+/** قصّ نص طويل مع الإبقاء على البداية والنهاية (السؤال أولًا + التعليمات آخرًا). */
+function truncateMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.max(0, Math.floor(max * 0.7));
+  const tail = Math.max(0, max - head - 40);
+  return `${text.slice(0, head)}\n…[تم اختصار جزء من النص لأنه أطول من الحد المسموح]…\n${text.slice(text.length - tail)}`;
+}
+
+/** قراءة حدود 413 من نص رد Groq: «Requested 9598 … Limit 8000». */
+function parseGroqLimit(detail: string): { requestedTokens?: number; limitTokens?: number } {
+  const requested = /Requested\s+(\d+)/i.exec(detail);
+  const limit = /Limit\s+(\d+)/i.exec(detail);
+  return {
+    requestedTokens: requested ? Number(requested[1]) : undefined,
+    limitTokens: limit ? Number(limit[1]) : undefined,
+  };
+}
+
+/** رسالة 413 النهائية — بتوضّح للطالب المشكلة الحقيقية (الرسالة/الملف طويل). */
+function payloadTooLargeMessage(info: { requestedTokens?: number; limitTokens?: number } | null): string {
+  const nums =
+    info?.requestedTokens && info?.limitTokens
+      ? ` (حجم الطلب حوالي ${info.requestedTokens} توكن والحد المسموح ${info.limitTokens})`
+      : "";
+  return `رسالتك أو الملف المرفق أطول من الحد المسموح للموديل${nums}. جرّب تقصّر رسالتك، أو قسّم الملف لأجزاء أصغر، أو ابدأ محادثة جديدة.`;
+}
 
 /**
  * 🛡️ سلسلة fallback من MODEL_REGISTRY — ممنوع hard-code موديلات خارج السجل.
@@ -83,7 +141,7 @@ function modelFallbackChain(primary: string): Array<{ provider: "groq" | "nvidia
   return chain.slice(0, 2);
 }
 
-async function callGroqWithModel(
+export async function callGroqWithModel(
   prompt: string,
   model: string,
   _language: string = "ar",
@@ -91,8 +149,12 @@ async function callGroqWithModel(
   usage?: AiUsageContext,
   history?: UnifiedChatTurn[],
   timeoutMs: number = 25000,
-  onDelta?: (delta: string) => void
-): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string; rateLimited?: boolean }> {
+  onDelta?: (delta: string) => void,
+  /** عدّاد محاولات مشترك على مستوى unifiedAI كلها — شوف recordAttempt. */
+  attemptSeq?: { n: number },
+  /** Phase 3.3 — درجة الحرارة حسب الاستراتيجية (0.25 للحساب/الكود). الافتراضي 0.7. */
+  temperature: number = 0.7
+): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string; rateLimited?: boolean; payloadTooLarge?: boolean; requestedTokens?: number; limitTokens?: number }> {
   const key = process.env.GROQ_API_KEY || "";
   if (!key) return { ok: false, error: "AI provider temporarily unavailable." };
 
@@ -119,15 +181,24 @@ async function callGroqWithModel(
   const startedAt = Date.now();
 
   type GroqAttempt =
-    | { ok: true; content: string; model: string; finishReason?: string }
-    | { ok: false; error: string; rateLimited?: boolean };
+    | { ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number }
+    | {
+        ok: false;
+        error: string;
+        rateLimited?: boolean;
+        payloadTooLarge?: boolean;
+        requestedTokens?: number;
+        limitTokens?: number;
+      };
 
   /**
-   * ًں§¾ سطر shadow واحد لكل محاولة مزوّد فعلية.
+   * 🔢 عدّاد محاولات مشترك على مستوى unifiedAI كلها (الأساسي + الـfallback).
    *
-   * ⚠️ **`await` إجباري:** مافيش `after()` ولا fire-and-forget. لو الكتابة
-   *   اتفلتت كـ floating promise، السيرفر المجمّد بيقتلها — وده بالظبط
-   *   اللي خلّى `max(created_at)` يتجمّد في C4.1.
+   * ⚠️ **ليه مش 0 ثابت:** مفتاح التفرد في `ai_usage_events` هو
+   *   `(user_id, idempotency_key, attempt_no)` مع ignoreDuplicates — لو
+   *   كل محاولة اتسجّلت بـ attemptNo=0، نجاح الـfallback كان بيتعارض مع
+   *   فشل الأساسي وبيترمى بصمت ⇒ الداشبورد بيقول «فشل» لطلب لمسته الطالب.
+   *   أول محاولة ناجحة بتفضل 0 (عقد C5).
    */
   const recordAttempt = async (
     status: UsageStatus,
@@ -142,7 +213,7 @@ async function callGroqWithModel(
         feature: usage.feature ?? "chat",
         operationId: usage.operationId,
         idempotencyKey: usage.idempotencyKey,
-        attemptNo: 0,
+        attemptNo: attemptSeq ? attemptSeq.n++ : 0,
         provider: attemptProvider as "groq",
         model: attemptModel,
         status,
@@ -158,32 +229,58 @@ async function callGroqWithModel(
   // 🤎 ميزانية إجمالية لسجل المحادثة: بناخد الأدوار من الآخر (الأحدث أمهم)
   //    لحد ما نمللئ الميزانية. من غيرها 12 دور × 3000 حرف = 36k حرف
   //    كانوا بيضربوا حدود TPM للموديلات المجانية → 429 في الشرح الطويل.
-  const buildMessages = (turns: UnifiedChatTurn[] | undefined) => {
+  //    📦 على 413 بنعيد البناء بمستوى تقليص أصغر (شوف PAYLOAD_SHRINK_LEVELS).
+  const buildMessages = (turns: UnifiedChatTurn[] | undefined, budget: PayloadBudget) => {
     const picked: UnifiedChatTurn[] = [];
     let used = 0;
     const list = turns ?? [];
     for (let i = list.length - 1; i >= 0; i--) {
-      const len = Math.min(list[i].content.length, HISTORY_TURN_CAP);
-      if (picked.length > 0 && used + len > HISTORY_TOTAL_BUDGET) break;
-      picked.unshift({ role: list[i].role, content: list[i].content.slice(0, HISTORY_TURN_CAP) });
+      const len = Math.min(list[i].content.length, budget.historyTurn);
+      if (picked.length > 0 && used + len > budget.historyTotal) break;
+      picked.unshift({ role: list[i].role, content: list[i].content.slice(0, budget.historyTurn) });
       used += len;
     }
     return [
-      ...(fullSystem ? [{ role: "system", content: fullSystem }] : []),
+      ...(fullSystem ? [{ role: "system", content: fullSystem.slice(0, budget.systemMax) }] : []),
       ...picked.map((t) => ({ role: t.role, content: t.content })),
-      { role: "user", content: prompt },
+      { role: "user", content: truncateMiddle(prompt, budget.promptMax) },
     ];
+  };
+
+  /** تقدير توكنز الطلب عند مستوى تقليص معيّن (للفحص المسبق ضد حد TPM المعروف). */
+  const estimatePayloadTokens = (budget: PayloadBudget): number => {
+    const historyChars = buildMessages(history, budget)
+      .reduce((sum, m) => sum + m.content.length, 0);
+    return Math.ceil(historyChars / CHARS_PER_TOKEN_ESTIMATE) + 2048; // +2048 = max_tokens
+  };
+
+  /** مستوى البداية: لو عندنا حد TPM معروف من 413 سابق، نبدأ من أول مستوى يتسع له الطلب. */
+  const pickInitialLevel = (): number => {
+    if (lastKnownTokenLimit <= 0) return 0;
+    for (let i = 0; i < PAYLOAD_SHRINK_LEVELS.length; i++) {
+      if (estimatePayloadTokens(PAYLOAD_SHRINK_LEVELS[i]) <= lastKnownTokenLimit) return i;
+    }
+    return PAYLOAD_SHRINK_LEVELS.length - 1;
   };
 
   /**
    * 🛡️ محاولة Groq واحدة مع إعادة محاولة على 429 — الحدود دقيقة-دقيقة،
    *    وانتظار قصير (Retry-After) كتير بيحلها من غير ما نحرق مرشّح
    *    الـ fallback. الـ timeout خطأ مكلّف زمنيًا — مفيش retry عليه.
+   *
+   * 📦 وعلى 413 (الحمولة أكبر من حد TPM): بنقلّص الحمولة لمستوى أدنى
+   *    ونجرّب على **نفس** الموديل — إعادة نفس الطلب أو تغيير الموديل
+   *    مش هيحلّا لأن الحد على التوكنز نفسها.
    */
   const attemptGroq = async (groqModel: string): Promise<GroqAttempt> => {
-    const messages = buildMessages(history);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
+    let lastPayload: { requestedTokens?: number; limitTokens?: number } | null = null;
+    const startLevel = pickInitialLevel();
+    for (let level = startLevel; level < PAYLOAD_SHRINK_LEVELS.length; level++) {
+      const budget = PAYLOAD_SHRINK_LEVELS[level];
+      const messages = buildMessages(history, budget);
+      let exhausted429 = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
         // ⚡ البث الحقيقي — لما onDelta موجود بنطلب stream من المزوّد ونوزّع
         //    الدلتا لحظة وصولها. الـ fallback chain بيفضل non-streamed.
         const streaming = typeof onDelta === "function";
@@ -193,8 +290,9 @@ async function callGroqWithModel(
           body: JSON.stringify({
             model: groqModel,
             messages,
-            temperature: 0.7,
+            temperature,
             // 2048 بدل 1200 — المخططات (Mermaid) والردود الطويلة محتاجة مساحة
+            // (قرار Phase 3: بدون رفع — دراسة ميزانية إخراج تكيفية لاحقًا).
             max_tokens: 2048,
             ...(streaming ? { stream: true, stream_options: { include_usage: true } } : {}),
           }),
@@ -203,11 +301,26 @@ async function callGroqWithModel(
         if (!res.ok) {
           const detail = await res.text().catch(() => "");
           console.error("Groq error", res.status, detail.slice(0, 200));
+          // 📦 413 — الطلب أكبر من حد TPM للموديل: قلّص الحمولة وجرّب تاني
+          //    على نفس الموديل (تغيير الموديل مايحلّش حد التوكنز).
+          if (res.status === 413) {
+            const info = parseGroqLimit(detail);
+            if (info.limitTokens && info.limitTokens > 0) lastKnownTokenLimit = info.limitTokens;
+            lastPayload = info;
+            await recordAttempt("failed_no_response", undefined, "groq", groqModel);
+            console.warn(
+              `[UnifiedAI] 413 payload too large on ${groqModel} — shrinking payload (level ${level} → ${level + 1})`,
+              info
+            );
+            exhausted429 = false;
+            break; // من حلقة المحاولات — انتقل لمستوى تقليص أعلى
+          }
           if (res.status === 429 && attempt === 0) {
             const rawRetry = res.headers.get("retry-after");
             const parsed = rawRetry === null ? NaN : Number(rawRetry);
             const delayMs = Number.isFinite(parsed) && parsed >= 0 ? Math.min(parsed * 1000, 6000) : 2500;
             await new Promise((r) => setTimeout(r, delayMs));
+            exhausted429 = true;
             continue;
           }
           await recordAttempt("failed_no_response", undefined, "groq", groqModel);
@@ -293,54 +406,112 @@ async function callGroqWithModel(
           content,
           model: groqModel,
           finishReason: String(data?.choices?.[0]?.finish_reason ?? ""),
+          // للقياس الفعلي — نداءات Understanding بتمر من هنا من غير usage events.
+          promptTokens: data?.usage?.prompt_tokens,
+          completionTokens: data?.usage?.completion_tokens,
         };
       } catch (e: unknown) {
         console.error("Groq exception:", e instanceof Error ? e.message : String(e));
         await recordAttempt("failed_no_response", undefined, "groq", groqModel);
         return { ok: false, error: "AI request failed. Please try again." };
       }
+      }
+      // 429 مرتين على نفس المستوى — الموديل مزدحم فعلًا وتقليص الحمولة مش هيفيد.
+      if (exhausted429) {
+        return { ok: false, error: "AI provider temporarily unavailable. Please try again.", rateLimited: true };
+      }
     }
-    return { ok: false, error: "AI provider temporarily unavailable. Please try again.", rateLimited: true };
+    // 📦 نفدت مستويات التقليص كلها والطلب لسه أكبر من الحد — رسالة واضحة للطالب.
+    return {
+      ok: false,
+      error: payloadTooLargeMessage(lastPayload),
+      payloadTooLarge: true,
+      requestedTokens: lastPayload?.requestedTokens,
+      limitTokens: lastPayload?.limitTokens,
+    };
   };
 
   return attemptGroq(model);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- legacy wrapper kept for external callers
-async function callGroq(prompt: string, _language: string = "ar"): Promise<{ ok: true; content: string } | { ok: false; error: string }> {
-  const r = await callGroqWithModel(prompt, GROQ_MODEL, _language);
-  if (!r.ok) return r;
-  return { ok: true, content: r.content };
-}
-
 /**
  * 🔄 محاولة NVIDIA كـ fallback عابر المزوّدين — لما Groq كله مشغول (429).
- * نفس ترتيب الرسائل ونفس الميزانية اللي يستخدمها مسار Groq.
+ * نفس ترتيب الرسائل ونفس **الميزانية الإجمالية** لسجل المحادثة اللي يستخدمها
+ * مسار Groq (كان بيطبّق سقف الدور بس — فمشكلة الـ 36k حرف كانت ترجع عبره).
+ * وبيسجّل usage زي أي محاولة مزوّد — نجاحه كان غير مرئي في القياس خالص.
  */
 async function attemptNvidiaFallback(
   prompt: string,
   model: string,
   _language: string,
   system?: string,
-  history?: UnifiedChatTurn[]
+  history?: UnifiedChatTurn[],
+  usage?: AiUsageContext,
+  attemptSeq?: { n: number }
 ): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string }> {
+  const startedAt = Date.now();
+  // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزانية.
+  const picked: UnifiedChatTurn[] = [];
+  let used = 0;
+  const list = history ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const len = Math.min(list[i].content.length, HISTORY_TURN_CAP);
+    if (picked.length > 0 && used + len > HISTORY_TOTAL_BUDGET) break;
+    picked.unshift({ role: list[i].role, content: list[i].content.slice(0, HISTORY_TURN_CAP) });
+    used += len;
+  }
   try {
     const provider = new NvidiaProvider();
     const res = await provider.completeChat({
       model,
       messages: [
         ...(system ? [{ role: "system" as const, content: system }] : []),
-        ...(history ?? []).map((t) => ({
-          role: t.role as "user" | "assistant",
-          content: t.content.slice(0, HISTORY_TURN_CAP),
-        })),
+        ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
         { role: "user" as const, content: prompt },
       ],
       maxTokens: 2048,
     });
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "nvidia",
+          model,
+          status: "completed",
+          units: 1,
+          promptTokens: res.usage?.promptTokens ?? null,
+          completionTokens: res.usage?.completionTokens ?? null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
     return { ok: true, content: res.content, model };
   } catch (e: unknown) {
     console.error("NVIDIA fallback failed:", e instanceof Error ? e.message : String(e));
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "nvidia",
+          model,
+          status: "failed_no_response",
+          units: 1,
+          promptTokens: null,
+          completionTokens: null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
     return { ok: false, error: "AI provider temporarily unavailable. Please try again." };
   }
 }
@@ -498,7 +669,6 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
          console.error("Extraction error:", ocrErr instanceof Error ? ocrErr.message : String(ocrErr));
          const isPdf = detectFileKind(file.type, file.name) === "pdf";
          if (isPdf) {
-           const message = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
            const code = ocrErr instanceof ExtractError ? ocrErr.code : undefined;
            return {
              ok: false,
@@ -543,7 +713,15 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     console.log("[UnifiedAI Router] selectedAgent=", decision.agentId, "reason=", decision.reason, "ocr=", decision.requiresOcr, "conf=", decision.confidence);
 
     // 3. Build combined prompt (user + OCR note if any) + lesson context injection (مخفي)
-    const lang = input.language || (String(input.context?.language || "").toLowerCase().startsWith("ar") ? "ar" : "en");
+    // 🧭 Phase 1 — لغة الرد بأولوية (قرار المستخدم #3): التفضيل الصريح > لغة الرسالة
+    //    > لغة المحادثة للمتابعات القصيرة جدًا > الافتراضي. «mixed» تتمنفذ كـ ar
+    //    (توجيه ar أصلاً بيقول: اتبع لغة سؤال الطالب — فالمزيج بيتصرف صح).
+    const langResolved = resolveLanguage({
+      explicit: input.language || input.context?.language,
+      message: input.prompt,
+      historyLanguage: detectHistoryLanguage(input.history),
+    });
+    const lang = langResolved.lang === "en" ? "en" : "ar";
     // حقن سياق الدرس الحقيقي إذا متوفر — hidden system prompt (المستخدم لا يراه)
     let lessonPrefix = "";
     const lesson = (input.context as Record<string, unknown> | undefined)?.lesson as
@@ -553,7 +731,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       const t = String(lesson.title || "").slice(0, 200);
       const s = String(lesson.subject || "").slice(0, 100);
       const c = String(lesson.content || lesson.description || "").slice(0, 4000);
-      lessonPrefix = `أنت المساعد التعليمي الذكي للدرس الحالي.\nعنوان الدرس: ${t}\nالمادة: ${s}\nمحتوى الدرس: ${c}\n\nأجب على أسئلة الطالب بناءً على محتوى هذا الدرس فق� وبأسلوب مبسء مع الإبقاء على المصطلحات التقنية بالإنجليزية كما هي.\n\n---\n\n`;
+      lessonPrefix = `أنت المساعد التعليمي الذكي للدرس الحالي.\nعنوان الدرس: ${t}\nالمادة: ${s}\nمحتوى الدرس: ${c}\n\nأجب على أسئلة الطالب بناءً على محتوى هذا الدرس فقط وبأسلوب مبسّط مع الإبقاء على المصطلحات التقنية بالإنجليزية كما هي.\n\n---\n\n`;
     }
     const ocrNote = extractedText
       ? (lang === "ar"
@@ -569,33 +747,53 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // حقن إرشادات المخططات (Mermaid) — المساعد بيرسم خرائط ذهنية/مخططات
     // داخل الشات مباشرة، وبيعرضها MermaidViewer في الواجهة.
     // Unified brain: system من السيرفر (شخصية + سياق الطالب) + إرشادات المخططات.
+    // 🏗️ Phase 3.2 — منع التكرار: التجميع الموحد (buildMagiclySystemPrompt) بيضيف
+    //    DIAGRAM_GUIDELINES و SEGMENTATION_DIRECTIVE جوه Zone 1 — المحرك يلحقهم
+    //    فقط لو مش موجودين (المسارات القديمة/الزوار اللي مش بتمر بالتجميع).
     const serverSystem = typeof input.system === "string" ? input.system.trim() : "";
-    const systemPrompt = serverSystem ? `${serverSystem}\n\n${DIAGRAM_GUIDELINES}` : DIAGRAM_GUIDELINES;
+    const systemPrompt = serverSystem
+      ? serverSystem.includes(DIAGRAM_GUIDELINES)
+        ? serverSystem
+        : `${serverSystem}\n\n${DIAGRAM_GUIDELINES}`
+      : DIAGRAM_GUIDELINES;
     // 📡 تعليمات التقسيم دائمًا — الردود القصيرة ماتتأسرش (العلامة للردود الطويلة فقط).
-    const systemWithSegmentation = `${systemPrompt}\n\n${SEGMENTATION_DIRECTIVE}`;
+    const systemWithSegmentation = systemPrompt.includes(SEGMENTATION_DIRECTIVE)
+      ? systemPrompt
+      : `${systemPrompt}\n\n${SEGMENTATION_DIRECTIVE}`;
 
     // 🛡️ سلسلة المرشّحين: الموديل المختار أولًا ثم بدائل السجل (Groq 20b → NVIDIA)
     // — عند 429/فشل المزوّد الأساسي بدل ما الخطأ يرجع للطالب فورًا.
     const chain = modelFallbackChain(modelToUse);
     type ProviderAttempt =
       | { ok: true; content: string; model: string; finishReason?: string }
-      | { ok: false; error: string };
+      | { ok: false; error: string; payloadTooLarge?: boolean; requestedTokens?: number; limitTokens?: number };
     let providerResult: Extract<ProviderAttempt, { ok: true }> | null = null;
     let lastFailure = "";
+    let lastPayloadTooLarge = false;
+    // 🔢 عدّاد محاولات مشترك — كل محاولة مزوّد (نجاح أو فشل) بياخد رقم
+    //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
+    const attemptSeq = { n: 0 };
     {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta);
+      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
       if (primary.ok) providerResult = primary;
-      else lastFailure = primary.error;
+      else {
+        lastFailure = primary.error;
+        lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
+      }
     }
-    if (!providerResult) {
+    // 📦 فشل 413 = مشكلة في حجم الطلب نفسه — الـ fallback لموديل تاني مش هيحلّها
+    //    (الحد على التوكنز مش على المزوّد)، والتقليص التكيفي جرّب كل المستويات جوه
+    //    attemptGroq. بنرجّع رسالة واضحة للطالب بدل حرق المحاولات على 413 متكرر.
+    if (!providerResult && !lastPayloadTooLarge) {
       for (const candidate of chain) {
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
         const r =
           candidate.provider === "groq"
-            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.usage, input.history, 20000)
-            : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.history);
+            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.usage, input.history, 20000, undefined, attemptSeq)
+            : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.history, input.usage, attemptSeq);
         if (r.ok) { providerResult = r; break; }
         lastFailure = r.error;
+        lastPayloadTooLarge = lastPayloadTooLarge || (r as { payloadTooLarge?: boolean }).payloadTooLarge === true;
       }
     }
     if (!providerResult) {
@@ -604,6 +802,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         agentUsed: decision.agentId,
         answer: "",
         error: lastFailure || "AI provider temporarily unavailable.",
+        ...(lastPayloadTooLarge ? { code: "PAYLOAD_TOO_LARGE", errorCode: "PAYLOAD_TOO_LARGE" } : {}),
         extractedText: extractedText || undefined,
         metadata: { ocrEngine: ocrMeta.engineUsed, confidence: ocrMeta.confidence, languageDetected: lang === "ar" ? "ar" : lang === "en" ? "en" : "mixed", imageProcessed: hasImage, visionFallback },
         reasoning: decision.reason,

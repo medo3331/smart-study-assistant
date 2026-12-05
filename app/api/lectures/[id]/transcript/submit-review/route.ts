@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import type {
   ReviewDecision,
   SubmitReviewResponse,
+  SuspectedTerm,
 } from "@/lib/ai/transcript-review";
 import { buildReviewedText, termIdFromSuspected } from "@/lib/ai/transcript-review";
 import { runAiTask } from "@/lib/ai/tasks/runner";
@@ -155,9 +156,9 @@ export async function POST(
       | { text?: string; segments?: Array<{ text?: string; words?: Array<{ text?: string; start?: number; end?: number }> }> }
       | undefined;
     const transcriptText = transcriptData?.text ?? "";
-    const suspectedTerms = Array.isArray(lecture.suspected_terms)
+    const suspectedTerms = (Array.isArray(lecture.suspected_terms)
       ? lecture.suspected_terms
-      : [];
+      : []) as SuspectedTerm[];
     // (enrichment removed; buildReviewedText now tolerates invalid start)
 
 const transcriptForBuild = transcriptData
@@ -173,11 +174,6 @@ const transcriptForBuild = transcriptData
       // Fallback: اطلب من AI إنتاج نص مراجع بديل (بدون تعديل الأصلي).
       try {
         const correctionList = decisions
-          .map((d) => {
-            const parts = d.termId.split(":");
-            // find term
-            return d;
-          })
           .map((d) => `- ${d.termId}: ${d.action}${d.finalValue ? ` → ${d.finalValue}` : ""}`)
           .join("\\n");
         const fallbackSystem = `أنت مساعد أكاديمي. لديك نص محاضرة أصلي وقائمة قرارات مراجعة. أنتج نصًا مراجعًا (بديلًا عن الأصلي) بتطبيق القرارات (accept/manual_edit) والاحتفاظ بالأصلي (reject). أرجع JSON فقط: {\"reviewed_text\": \"...\"}. لا تشرح.`;
@@ -222,7 +218,7 @@ const transcriptForBuild = transcriptData
     const decidedTermIds = new Set(decisions.map((d) => d.termId));
     const allDecided =
       totalSuspects > 0 &&
-      suspectedTerms.every((t: any) => decidedTermIds.has(termIdFromSuspected(t)));
+      suspectedTerms.every((t) => decidedTermIds.has(termIdFromSuspected(t)));
 
     const reviewStatus: "completed" | "needs_attention" = allDecided
       ? "completed"

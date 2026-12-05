@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Invalid request body." }, { status: 400 });
     }
 
-    const { name, participant_ids, owner_id } = body as {
+    const { name, participant_ids } = body as {
       name: string;
       participant_ids: string[];
       owner_id?: string;
@@ -85,7 +85,26 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "بعض الأعضاء المختارين مش موجودين." }, { status: 400 });
     }
 
-    // Create conversation (service — insert باسم المنشئ + أعمدة الجروب)
+    // Create conversation (service — insert باسم المنشئ + أعمدة الجروب + كود دعوة)
+    const genCode = () => {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let s = "";
+      const bytes = new Uint8Array(6);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < 6; i++) s += alphabet[bytes[i] % alphabet.length];
+      return s;
+    };
+    let groupCode = genCode();
+    for (let tries = 0; tries < 5; tries++) {
+      const { data: existing } = await service
+        .from("conversations")
+        .select("id")
+        .eq("group_code", groupCode)
+        .maybeSingle();
+      if (!existing) break;
+      groupCode = genCode();
+    }
+
     const { data: conversation, error: convError } = await service
       .from("conversations")
       .insert({
@@ -94,6 +113,7 @@ export async function POST(req: Request) {
         is_group: true,
         group_name: name.trim().slice(0, 60),
         created_by: owner,
+        group_code: groupCode,
       })
       .select("*")
       .single();
@@ -126,6 +146,7 @@ export async function POST(req: Request) {
         title: conversation.title,
         status: conversation.status,
         is_group: true,
+        group_code: conversation.group_code,
         owner_id: owner,
       },
     }, { status: 201 });

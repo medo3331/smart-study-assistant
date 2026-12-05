@@ -76,6 +76,7 @@ export function CreditPacksPanel({
         const value = (data as { value?: string } | null)?.value;
         if (alive) setInstructions(typeof value === "string" && value.trim() ? value.trim() : null);
       });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshRequests is shared with the order flow; setState is part of the async fetch lifecycle, not render sync
     void refreshRequests();
     return () => { alive = false; };
   }, [supabase, refreshRequests]);

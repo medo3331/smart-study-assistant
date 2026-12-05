@@ -14,6 +14,10 @@ import { generateDiagram } from "@/lib/ai/diagram-generator";
 import { generateEducationalImage } from "@/lib/ai/image-generator";
 import { generateFile } from "@/lib/ai/file-generator";
 import { webSearch } from "@/lib/ai/web-search";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
+import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAGIC_ACTION_LIMITS,
   type AddTaskAction,
@@ -22,9 +26,13 @@ import {
   type DiagramAction,
   type FileAction,
   type ImageAction,
+  type LabOpenedArtifact,
+  type LabOpenAction,
   type ListTasksAction,
   type MagicAction,
+  type CreatePathAction,
   type QuizAction,
+  type SaveMemoryAction,
   type WebSearchAction,
 } from "./actions";
 
@@ -59,6 +67,33 @@ export interface AgentActionRunnerContext {
   aiComplete: (messages: Array<{ role: string; content: string }>) => Promise<string>;
   /** منفذ المهام الشخصية — موجود للطالب المسجّل بس، وبدونه أدوات المهام ترجّع خطأ لطيف. */
   tasks?: AgentTasksPort;
+  /** 🧠 منفذ الذاكرة الدائمة — حفظ الحقائق عن الطالب (موجود للمسجّل بس). */
+  memory?: {
+    save(kind: string, value: string): Promise<void>;
+  };
+  /** 🛤️ منفذ المسارات — تسجيل خطوات المسار كمهام في مخطط الطالب (موجود للمسجّل بس). */
+  paths?: {
+    create(input: { pathTitle: string; steps: Array<{ title: string; kind: string }> }): Promise<{ ok: boolean; error?: string }>;
+  };
+  /**
+   * Phase 7 (V6) — منفذ الكريدت لتوليد الصور داخل الشات (اختياري):
+   * موجود ⇒ أداة image تمر ببوابة guardAiAccessAndReserve قبل التوليد
+   * (نمط /api/ai/image-gen — الخصم عبر الأنماط الموجودة فقط، محليًا).
+   * غائب ⇒ السلوك القائم كما هو حرفيًا (بلا بوابة) — الربط في المسار
+   * (unified-ai route) يتبع مالكه ويُفعَّل لاحقًا.
+   */
+  credits?: {
+    supabase: SupabaseClient;
+    userId: string | null;
+  };
+  /**
+   * 🧪 منفذ مختبر الكود (Phase 8) — فتح تمرين. يُموَّر من app/api/lab/*
+   * عبر ExecutionProvider (mock فقط في هذه الجولة — لا تنفيذ حقيقي).
+   * غيابه = خطأ لطيف EXECUTION_NOT_CONFIGURED (نمط TAVILY_NOT_CONFIGURED).
+   */
+  lab?: {
+    open(input: { exerciseId?: string; topic?: string; language?: string }): Promise<LabOpenedArtifact>;
+  };
 }
 
 async function runWebSearch(action: WebSearchAction): Promise<AgentArtifact> {
@@ -103,12 +138,57 @@ async function runDiagram(action: DiagramAction, ctx: AgentActionRunnerContext):
   }
 }
 
-async function runImage(action: ImageAction): Promise<AgentArtifact> {
+/**
+ * Phase 7 (V6) — توليد صورة داخل الشات خلف بوابة كريدت.
+ * - يوجد ctx.credits ⇒ guardAiAccessAndReserve (نمط /api/ai/image-gen) بسعر
+ *   CREDIT_COSTS["image-gen-chat"] قبل أي توليد، وrefund عند فشل التوليد.
+ * - لا يوجد ctx.credits ⇒ السلوك القائم كما هو حرفيًا.
+ * بوابة الحجز/الاسترجاع فقط — لا منطق آخر يتغير في هذه الأداة.
+ */
+async function runImage(action: ImageAction, ctx?: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const title = action.prompt.slice(0, 80);
+  const credits = ctx?.credits;
+
+  if (credits) {
+    let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>>;
+    try {
+      guard = await guardAiAccessAndReserve(
+        credits.supabase,
+        credits.userId,
+        OPENROUTER_IMAGE_MODELS["flux-2-pro"],
+        { cost: CREDIT_COSTS["image-gen-chat"] },
+      );
+    } catch (e) {
+      return { kind: "image", title, url: "", error: `فشل بوابة الكريدت: ${(e as Error).message}` };
+    }
+    if (!guard.ok) {
+      // رسالة الـ guard جاهزة للاستجابة HTTP — نستخرج نصها لعرضه داخل artifact.
+      const body = (await guard.response
+        .json()
+        .catch(() => null)) as { error?: { message?: string } } | null;
+      const reason =
+        body?.error?.message ??
+        (guard.response.status === 402
+          ? "وصلت لحد الكريدت المطلوب لتوليد الصورة."
+          : "تعذر توليد الصورة — رجّع المحاولة بعد شوية.");
+      return { kind: "image", title, url: "", error: reason };
+    }
+    try {
+      const result = await generateEducationalImage({ prompt: action.prompt });
+      return { kind: "image", title, url: result.url };
+    } catch (e) {
+      // التوليد فشل بعد الحجز ⇒ استرجاع الكريدت (نفس نمط المسار المستقل).
+      await refundAiCreditIfNeeded(credits.supabase, credits.userId, guard.refId);
+      return { kind: "image", title, url: "", error: (e as Error).message };
+    }
+  }
+
+  // بلا منفذ كريدت — السلوك القائم (بلا بوابة) كما هو.
   try {
     const result = await generateEducationalImage({ prompt: action.prompt });
-    return { kind: "image", title: action.prompt.slice(0, 80), url: result.url };
+    return { kind: "image", title, url: result.url };
   } catch (e) {
-    return { kind: "image", title: action.prompt.slice(0, 80), url: "", error: (e as Error).message };
+    return { kind: "image", title, url: "", error: (e as Error).message };
   }
 }
 
@@ -205,6 +285,58 @@ async function runCompleteTask(action: CompleteTaskAction, ctx: AgentActionRunne
   }
 }
 
+/** 🧠 حفظ حقيقة دائمة — صامت عند غياب المنفذ (زوار) وناجح بيشارة لطيفة. */
+async function runSaveMemory(action: SaveMemoryAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const title = action.value.slice(0, 80);
+  if (!ctx.memory) {
+    return { kind: "memory_saved", title, error: "الذاكرة الشخصية متاحة للطالب المسجّل بس." };
+  }
+  try {
+    await ctx.memory.save(action.kind, action.value);
+    return { kind: "memory_saved", title };
+  } catch (e) {
+    return { kind: "memory_saved", title, error: (e as Error).message || "فشل حفظ الذاكرة." };
+  }
+}
+
+/** 🛤️ إنشاء مسار تعلم — خطوات المسار بتتسجل في مخطط الطالب (زائر = خطأ لطيف). */
+async function runCreatePath(action: CreatePathAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "path_created" as const, title: action.title, subject: action.subject, steps: action.steps };
+  if (!ctx.paths) {
+    return { ...base, error: "المسارات متاحة للطالب المسجّل بس." };
+  }
+  try {
+    const result = await ctx.paths.create({ pathTitle: action.title, steps: action.steps });
+    if (!result.ok) return { ...base, error: result.error || "فشل حفظ المسار في المخطط." };
+    return base;
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل حفظ المسار في المخطط." };
+  }
+}
+
+/** 🧪 فتح مختبر كود — غياب المنفذ = خطأ لطيف (الزائر/قبل التموير) بدون كسر الرد. */
+async function runLabOpen(action: LabOpenAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = {
+    kind: "lab_open" as const,
+    title: action.exerciseId ? `تمرين ${action.exerciseId}` : `تمرين: ${action.topic || "برمجة"}`,
+    exerciseId: action.exerciseId,
+    topic: action.topic,
+    language: action.language,
+  };
+  if (!ctx.lab) {
+    return { ...base, error: "مختبر الكود غير مفعّل بعد — EXECUTION_NOT_CONFIGURED." };
+  }
+  try {
+    return await ctx.lab.open({
+      exerciseId: action.exerciseId,
+      topic: action.topic,
+      language: action.language,
+    });
+  } catch (e) {
+    return { ...base, error: `فشل فتح مختبر الكود: ${(e as Error).message || "خطأ غير معروف"}` };
+  }
+}
+
 /**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
@@ -217,12 +349,15 @@ export async function runAgentActions(
     try {
       if (action.tool === "web_search") artifacts.push(await runWebSearch(action));
       else if (action.tool === "diagram") artifacts.push(await runDiagram(action, ctx));
-      else if (action.tool === "image") artifacts.push(await runImage(action));
+      else if (action.tool === "image") artifacts.push(await runImage(action, ctx));
       else if (action.tool === "file") artifacts.push(await runFile(action));
       else if (action.tool === "quiz") artifacts.push(runQuiz(action));
       else if (action.tool === "add_task") artifacts.push(await runAddTask(action, ctx));
       else if (action.tool === "list_tasks") artifacts.push(await runListTasks(action, ctx));
       else if (action.tool === "complete_task") artifacts.push(await runCompleteTask(action, ctx));
+      else if (action.tool === "save_memory") artifacts.push(await runSaveMemory(action, ctx));
+      else if (action.tool === "create_path") artifacts.push(await runCreatePath(action, ctx));
+      else if (action.tool === "lab_open") artifacts.push(await runLabOpen(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

@@ -39,6 +39,16 @@ export interface PlanActionResult {
 
 const ACTION = "plans.manage";
 
+/** Preserve the previous `e?.message || String(e)` behavior for unknown errors. */
+function errorMessage(e: unknown): string {
+  if (e instanceof Error) return e.message || String(e);
+  if (typeof e === "object" && e !== null && "message" in e) {
+    const message = (e as { message: unknown }).message;
+    if (typeof message === "string" && message) return message;
+  }
+  return String(e);
+}
+
 /**
  * ⚠️ أمان (P0، 2026-11): كانت بتاخد actorId/actorEmail من المتصل وتبني
  * عليهما فحص "plans.manage" — انتحال شخصية المالك. دلوقتي الهوية من الجلسة.
@@ -81,8 +91,8 @@ export async function listPlans() {
       .order("plan_key", { ascending: true });
     if (error) throw error;
     return { ok: true, data: data ?? [], error: null };
-  } catch (e: any) {
-    return { ok: false, data: [], error: e?.message || String(e) };
+  } catch (e: unknown) {
+    return { ok: false, data: [], error: errorMessage(e) };
   }
 }
 
@@ -133,8 +143,8 @@ export async function createPlan(input: PlanInput): Promise<PlanActionResult> {
 
     const auditRes = await recordAuditLog({ actor: actorId, actor_email: actorEmail, action: ACTION, resource_type: "plan", resource_id: input.plan_key, details: { op: "create", plan_key: input.plan_key, price: input.price }, result: "PASS" });
     return { ok: true, message: `تم إضافة الخطة (${input.plan_key})`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e), error: String(e), auditId: null };
   }
 }
 
@@ -183,8 +193,8 @@ export async function updatePlan(planKey: string, input: PlanInput): Promise<Pla
 
     const auditRes = await recordAuditLog({ actor: actorId, actor_email: actorEmail, action: ACTION, resource_type: "plan", resource_id: planKey, details: { op: "update", price: input.price, discount: input.discount_percentage }, result: "PASS" });
     return { ok: true, message: `تم تحديث الخطة (${planKey})`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e), error: String(e), auditId: null };
   }
 }
 
@@ -208,8 +218,8 @@ export async function deletePlan(planKey: string): Promise<PlanActionResult> {
     }
     const auditRes = await recordAuditLog({ actor: actorId, actor_email: actorEmail, action: ACTION, resource_type: "plan", resource_id: planKey, details: { op: "delete" }, result: "PASS" });
     return { ok: true, message: `تم حذف الخطة (${planKey})`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e), error: String(e), auditId: null };
   }
 }
 
@@ -227,7 +237,7 @@ export async function togglePlanActive(planKey: string, active: boolean): Promis
     }
     const auditRes = await recordAuditLog({ actor: actorId, actor_email: actorEmail, action: ACTION, resource_type: "plan", resource_id: planKey, details: { op: "toggle_active", is_active: active }, result: "PASS" });
     return { ok: true, message: `تم ${active ? "تفعيل" : "تعطيل"} الخطة (${planKey})`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + errorMessage(e), error: String(e), auditId: null };
   }
 }

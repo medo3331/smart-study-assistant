@@ -55,6 +55,7 @@ export default function StoriesBar() {
     finally { setLoading(false); }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with story-create refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const pickFile = async (file: File) => {
@@ -129,7 +130,7 @@ export default function StoriesBar() {
       // eslint-disable-next-line @next/next/no-img-element
       <img src={url} alt="" className={`${cls} ${ring} shrink-0 rounded-full object-cover`} />
     ) : (
-      <div className={`${cls} ${ring} flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-marker to-amber-600 font-bold text-white`}>
+      <div className={`${cls} ${ring} flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-marker to-amber-600 font-bold text-[var(--on-accent)]`}>
         {(name ?? "؟").trim().charAt(0)}
       </div>
     );
@@ -148,7 +149,7 @@ export default function StoriesBar() {
             {mine
               ? avatarEl(mine.avatar_url, mine.display_name, "h-14 w-14 text-sm", "ring-2 ring-marker ring-offset-2 ring-offset-paper-2")
               : avatarEl(null, "أنا", "h-14 w-14 text-sm opacity-60", "")}
-            <span className="absolute -bottom-0.5 -left-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-marker text-white shadow">
+            <span className="absolute -bottom-0.5 -left-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-marker text-[var(--on-accent)] shadow">
               <Plus className="h-3 w-3" />
             </span>
           </span>
@@ -212,7 +213,7 @@ export default function StoriesBar() {
             <button
               onClick={() => void publishStory()}
               disabled={!pendingUrl || uploading}
-              className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40"
+              className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
             >
               {uploading && pendingUrl ? <Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> : null}
               نشر الحالة

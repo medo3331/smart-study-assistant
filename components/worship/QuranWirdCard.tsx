@@ -62,7 +62,7 @@ export function QuranWirdCard({
             </div>
           </div>
           {readingPosition && (
-            <p className="mb-3 text-xs text-[#9AA0C0]">{readingPosition}</p>
+            <p className="mb-3 text-xs text-[var(--muted)]">{readingPosition}</p>
           )}
 
           {/* Ayah Range */}
@@ -93,7 +93,7 @@ export function QuranWirdCard({
                 pct={progress}
                 size={100}
                 stroke={10}
-                color="#34D399"
+                color="var(--success)"
                 centerLabel={`${currentAyah}/${targetAyah}`}
                 className="flex-shrink-0"
               />

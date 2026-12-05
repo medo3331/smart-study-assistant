@@ -3142,6 +3142,10 @@ export default function NotebookEditor({
   const animateInkInsert = useCallback(
     async (newTexts: NoteText[], newImages: NoteImage[], newStrokes: Stroke[], doneMessage: string) => {
       if (!canWrite || newTexts.length + newImages.length === 0) return;
+      // النمط إلزامي مقصود: التوكن هو قناة الإلغاء بين المحاولات المتزامنة
+      // (الاستبدال عند بدء كتابة جديدة + التعليم من handlePointerDown)، والوصول
+      // للـref هنا مش وقت رندر فعلي — تشخيص الـcompiler بيتقرّر لأول وصول للقيمة.
+      // eslint-disable-next-line react-hooks/immutability -- token-based cancellation via shared ref, event-driven only
       if (inkAnimRef.current) inkAnimRef.current.cancelled = true;
       const token = { cancelled: false, aborted: false };
       inkAnimRef.current = token;
@@ -3371,7 +3375,7 @@ export default function NotebookEditor({
     setTextSize(element.size);
     setTextFont(element.font ?? FONT_OPTIONS[0].id);
     setColor(element.color);
-  }, [selection]);
+  }, [selection, multiCount]);
 
   /** 📁 رفع ملف على النوته مباشرة — يوزع حسب النوع:
    *  صورة → عنصر صورة على الصفحة · PDF → منتقي صفحات الخلفية ·

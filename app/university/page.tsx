@@ -1,21 +1,26 @@
 "use client";
 import React, { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { getEducationContext, type EducationContext } from "@/lib/education/context";
-import { TopControls } from "@/components/TopControls";
-import { BrandLock } from "@/components/BrandLogo";
+
+/** صف من university_subjects — الحقول المعروضة في الكروت والقائمة. */
+interface UniSubjectRow {
+  id: string;
+  name?: string | null;
+  name_en?: string | null;
+  code?: string | null;
+  type?: string | null;
+}
 
 export default function UniversityHubPage() {
-  const router = useRouter();
   const { locale } = useLanguage();
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [context, setContext] = useState<Partial<EducationContext>>({});
-  const [subjects, setSubjects] = useState<any[]>([]);
+  const [subjects, setSubjects] = useState<UniSubjectRow[]>([]);
   const [subjectsLoading, setSubjectsLoading] = useState(false);
   const [subjectsError, setSubjectsError] = useState<string | null>(null);
 
@@ -47,7 +52,7 @@ export default function UniversityHubPage() {
         } else {
           if (!cancelled) setSubjects([]);
         }
-      } catch (e) {
+      } catch {
         if (!cancelled) setError(locale === "ar" ? "حدث خطأ." : "Something went wrong.");
       }
       if (!cancelled) setLoading(false);
@@ -97,7 +102,7 @@ export default function UniversityHubPage() {
                 <div className="text-sm text-ink-soft">{t("لم تتم إضافة مواد لهذا المستوى بعد.", "No subjects added for this level yet.")}</div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {subjects.map((s: any) => (
+                  {subjects.map((s) => (
                     <Link key={s.id} href={`/university/${encodeURIComponent(s.id)}`} className="block border border-rule rounded-xl p-4 bg-paper-2 hover:border-ink-soft transition group">
                       <div className="font-semibold text-sm mb-1">{s.name || s.name_en || s.code}</div>
                       <div className="text-xs text-ink-soft mb-2">{s.code} {s.type ? `• ${s.type}` : ""}</div>
@@ -145,7 +150,7 @@ export default function UniversityHubPage() {
                 <div className="text-xs text-ink-soft">{t("لا توجد مواد لهذا المستوى بعد.", "No subjects for this level yet.")}</div>
               ) : (
                 <div className="space-y-2">
-                  {subjects.map((s: any) => (
+                  {subjects.map((s) => (
                     <Link key={s.id} href={`/university/${encodeURIComponent(s.id)}`} className="flex items-center justify-between rounded-lg border border-rule/50 hover:border-ink-soft hover:bg-paper px-3 py-2.5 transition">
                       <div>
                         <div className="text-sm font-medium">{s.name || s.name_en || s.code}</div>

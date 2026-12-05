@@ -107,7 +107,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ success: false, error: 'Invalid request body.' }, { status: 400 });
     }
 
-    const { body: messageBody, attachments } = body;
+    const { body: messageBody } = body;
 
     if (!messageBody || typeof messageBody !== 'string' || messageBody.trim().length < 1) {
       return NextResponse.json({ success: false, error: 'Message body is required.' }, { status: 400 });

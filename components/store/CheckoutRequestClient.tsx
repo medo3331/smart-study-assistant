@@ -134,7 +134,7 @@ export default function CheckoutRequestClient({
             </a>
           </div>
         )}
-        <p className="text-sm text-[#9AA0C0]">حولت المبلغ؟ سجّل وسيلة الدفع ورقم العملية ليتراجع طلبك.</p>
+        <p className="text-sm text-[var(--muted)]">حولت المبلغ؟ سجّل وسيلة الدفع ورقم العملية ليتراجع طلبك.</p>
         <PaymentConfirmForm
           requestId={requestId}
           onConfirmed={() => setSubmitted(true)}
@@ -185,7 +185,7 @@ export default function CheckoutRequestClient({
           </a>
         )}
       </div>
-      <p className="text-xs text-[#7A8298] text-center">
+      <p className="text-xs text-[var(--muted-2)] text-center">
         سينشئ طلبًا بحالة «بانتظار الدفع» — بعد التحويل أكّد الدفع هنا، والإدارة تراجع الطلب وتفعّل الاشتراك.
         ولو تحب، كمل مع الدعم من داخل المنصة أو عبر واتساب.
       </p>

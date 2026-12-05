@@ -11,7 +11,6 @@
 // ===========================================================================
 
 import { createClient } from "@/lib/supabase/server";
-import { hasPermission } from "@/lib/auth-roles";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -59,6 +58,19 @@ export interface ReadReceiptQuery {
   userId: string;
 }
 
+/** Shape of a row from the `announcements` table as used by this service.
+ *  The optional fields are the ones the audience filter and delivery
+ *  counters below actually touch. */
+interface AnnouncementRow {
+  audience?: string;
+  target_user_ids?: string[];
+  target_plan_ids?: string[];
+  target_faculty?: unknown;
+  target_stage?: unknown;
+  target_grade?: unknown;
+  announcement_deliveries?: Array<{ status?: string }> | null;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -80,66 +92,6 @@ export function matchesAudience(userId: string, audience: AudienceTarget): boole
     default:
       return true;
   }
-}
-
-/** Get users matching an audience target (Supabase version) */
-async function getUsersForAudience(audience: AudienceTarget, userId: string): Promise<string[]> {
-  const supabase = await createClient();
-  const users: string[] = [];
-
-  switch (audience.type) {
-    case 'all': {
-      // All authenticated users
-      const { data, error } = await supabase
-        .from('auth.users')
-        .select('id')
-        .neq('id', '00000000-0000-0000-0000-000000000000');
-      if (error) {
-        console.error('[announcements service] getUsersForAudience all:', error.message);
-      }
-      if (data) {
-        users.push(...data.map((u: any) => u.id));
-      }
-      break;
-    }
-    case 'users':
-      return audience.userIds;
-    case 'plans': {
-      // Query users with matching plan in app_metadata
-      const { data, error } = await supabase
-        .from('auth.users')
-        .select('id')
-        .eq('app_metadata->>\'plan\'', audience.planIds[0]);
-      if (error) {
-        console.error('[announcements service] getUsersForAudience plans:', error.message);
-      }
-      if (data) {
-        users.push(...data.map((u: any) => u.id));
-      }
-      break;
-    }
-    case 'faculty':
-    case 'stage':
-    case 'grade': {
-      const filter = audience.type === 'faculty' ? 'faculty' : audience.type;
-      const filterValue = filter === 'faculty' ? (audience as any).faculty : filter === 'stage' ? (audience as any).stage : (audience as any).grade;
-      const { data, error } = await supabase
-        .from('auth.users')
-        .select('id')
-        .eq(`coalesce(external_metadata->>'${filter}', '')`, filterValue);
-      if (error) {
-        console.error('[announcements service] getUsersForAudience', audience.type, ':', error.message);
-      }
-      if (data) {
-        users.push(...data.map((u: any) => u.id));
-      }
-      break;
-    }
-    default:
-      return [];
-  }
-
-  return users;
 }
 
 // ---------------------------------------------------------------------------
@@ -177,7 +129,7 @@ export async function getAnnouncementsForUser(
     throw new Error('Failed to load announcements.');
   }
 
-  const announcementsList = (data ?? []).filter((ann: any) => {
+  const announcementsList = ((data ?? []) as AnnouncementRow[]).filter((ann) => {
     const audience = ann.audience;
     switch (audience) {
       case 'all':
@@ -197,12 +149,12 @@ export async function getAnnouncementsForUser(
     }
   });
 
-  return announcementsList.map((a: any) => ({
+  return announcementsList.map((a) => ({
     ...a,
     isRead: false, // Not used in this service layer
     readCount: 0,
     deliverCount: a.announcement_deliveries?.length ?? 0,
-    clickedCount: a.announcement_deliveries?.filter((d: any) => d.status === 'clicked').length ?? 0
+    clickedCount: a.announcement_deliveries?.filter((d) => d.status === 'clicked').length ?? 0
   }));
 }
 
@@ -292,11 +244,11 @@ export async function getReadStats(
     return { total: 0, uniqueUsers: 0, lastRead: null };
   }
 
-  const records = data ?? [];
+  const records = (data ?? []) as Array<{ userId: string; readAt: string }>;
   const total = records.length;
-  const uniqueUsers = new Set(records.map((r: any) => r.userId)).size;
+  const uniqueUsers = new Set(records.map((r) => r.userId)).size;
   const lastRead = records.length > 0
-    ? new Date(Math.max(...records.map((r: any) => new Date(r.readAt).getTime())))
+    ? new Date(Math.max(...records.map((r) => new Date(r.readAt).getTime())))
     : null;
 
   return { total, uniqueUsers, lastRead };

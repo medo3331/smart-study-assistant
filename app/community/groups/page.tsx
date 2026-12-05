@@ -48,7 +48,7 @@ const KIND_AR: Record<string, string> = {
 };
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
-const primaryBtn = `${btn} bg-marker text-white hover:opacity-90`;
+const primaryBtn = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
 const ghostBtn = `${btn} border border-rule text-ink hover:bg-paper-2`;
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
 
@@ -97,6 +97,7 @@ export default function CommunityGroupsPage() {
   }, [kindFilter, query]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loader (re-runs on filter change and after group actions); setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 
@@ -226,12 +227,12 @@ export default function CommunityGroupsPage() {
   return (
     <div className="min-h-screen bg-paper text-ink" dir="rtl">
       <div className="mx-auto max-w-4xl px-4 py-6">
-        <header className="mb-5 flex items-center justify-between gap-3">
+        <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-extrabold">المجموعات</h1>
             <p className="text-sm text-ink-soft">مجتمعات الجامعة والكلية والتخصص ومجموعات المذاكرة.</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link href="/community" className={ghostBtn}>
               رجوع للمجتمع
             </Link>

@@ -85,9 +85,7 @@ export function isSupportMessageEligible(
  */
 export function isAdminMessageEligible(
   eventSource: string,
-  userId: string | null,
-  relatedUserIds: string[],
-  conversationType?: string
+  userId: string | null
 ): boolean {
   if (eventSource !== "admin_message" && eventSource !== "admin_reply") {
     return false;

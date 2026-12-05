@@ -49,7 +49,7 @@ function fakeSupabase(
     order: (col: string, opts?: { ascending?: boolean }) =>
       mk(table, filters, orCond, { col, ascending: opts?.ascending ?? true }),
     limit: (n: number) => {
-      let rows = [...(tables[table] ?? [])];
+      const rows = [...(tables[table] ?? [])];
       if (orderSpec) {
         rows.sort((a, b) => {
           const cmp = String(a[orderSpec.col]).localeCompare(String(b[orderSpec.col]));

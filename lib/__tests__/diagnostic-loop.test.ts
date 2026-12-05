@@ -797,7 +797,8 @@ describe("schema alignment with the migrations", () => {
     // The absence case is the one that matters now: a question reached
     // through past_exams.subject_id may carry no subject at all, and the
     // scorer must still produce a result for it.
-    const { subject_id: _omitted, ...withoutSubject } = q("no-subject", 0, "Arrays");
+    const withoutSubject = { ...q("no-subject", 0, "Arrays") };
+    delete (withoutSubject as { subject_id?: unknown }).subject_id;
     const absent: BankQuestion = withoutSubject;
     expect(absent.subject_id).toBeUndefined();
     const r = scoreDiagnosticSession(

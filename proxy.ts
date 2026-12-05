@@ -149,7 +149,11 @@ export async function proxy(request: NextRequest) {
 
   if (pathname === "/onboarding" && onboardedHint) {
     // خلّص خلاص؟ على طول لدوره — الصفحة نفسها هتتحقق من الداتابيز كمان.
-    return redirectWith(roleHome(meta.role), request);
+    // الاستثناء: ?step=assess — إعادة تحديد المستوى من الداشبورد (نفس الصفحة الموحدة).
+    if (request.nextUrl.searchParams.get("step") !== "assess") {
+      return redirectWith(roleHome(meta.role), request);
+    }
+    return supabaseResponse;
   }
 
   if (pathname !== "/onboarding" && onboardedHint) {

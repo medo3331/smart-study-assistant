@@ -9,11 +9,6 @@ import { Loader2, ShieldAlert, Gavel } from "lucide-react";
 import type { ModerationStatus } from "@/lib/community/types";
 import { modErrorAr } from "@/lib/community/types";
 
-const ACTION_AR: Record<string, string> = {
-  warning: "تحذير",
-  restrict: "تقييد مؤقت",
-  suspend: "إيقاف",
-};
 
 export default function ModerationStatus() {
   const [status, setStatus] = useState<ModerationStatus | null>(null);
@@ -35,6 +30,7 @@ export default function ModerationStatus() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with appeal refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   const submitAppeal = async () => {
@@ -102,13 +98,13 @@ export default function ModerationStatus() {
                     rows={3}
                     maxLength={1000}
                     placeholder="اكتب اعتراضك — ليه تعتقد إن الإجراء لازم يتزحزح؟ (10–1000 حرف)"
-                    className="w-full rounded border border-red-200 bg-white p-2 text-xs"
+                    className="w-full rounded border border-[var(--line)] bg-[var(--surface-1)] p-2 text-xs"
                   />
                   <div className="mt-2 flex items-center gap-2">
                     <button
                       onClick={() => void submitAppeal()}
                       disabled={busy || appealText.trim().length < 10}
-                      className="inline-flex items-center gap-1 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] hover:bg-red-700 disabled:opacity-50"
                     >
                       {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                       إرسال الاعتراض
@@ -121,7 +117,7 @@ export default function ModerationStatus() {
               ) : (
                 <button
                   onClick={() => setAppealOpen(true)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1.5 text-xs font-semibold text-[var(--on-accent)] hover:bg-red-700"
                 >
                   <Gavel className="h-3.5 w-3.5" />
                   تقديم اعتراض

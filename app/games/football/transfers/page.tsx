@@ -11,19 +11,28 @@ import {
 import {
   TRANSFER_BID_TTL_HOURS, TRANSFER_COUNTER_THRESHOLD, TRANSFER_LISTING_HOURS,
   TRANSFER_LIST_MAX_RATIO, TRANSFER_LIST_MIN_RATIO, TRANSFER_MAX_FAILED_NEGOS,
-  TRANSFER_OFFER_MAX, TRANSFER_OFFER_MIN, TRANSFER_POOL_SIZE,
-  type ListOwnResult, type NegotiateResult, type RespondResult,
-  type TransferBidRow, type TransferListingRow, type WorldPlayerRow,
+  TRANSFER_POOL_SIZE,
+  type NegotiateResult, type RespondResult,
+  type TransferBidRow,
 } from "@/lib/games/football-transfer";
+import {
+  CASH_TRANSFER_OFFER_MAX, CASH_TRANSFER_OFFER_MIN,
+  egpValue, formatEgp,
+  type CashNegotiateResult, type CashRespondResult,
+  type TransferListingCashRow, type WorldPlayerCashRow,
+} from "@/lib/games/football-cash";
 
 
 /**
- * 🤝 سوق الانتقالات — نظام الفاوضات (OSM-style) — db/148.
+ * 🤝 سوق الانتقالات — نظام الفاوضات (OSM-style) — db/148 + db/151.
+ *
+ * ⚠️ الجنيه المصري هنا عملة كرة القدم داخل اللعبة (مش فلوس حقيقية) —
+ * كل الفاوضات والأسعار بالجنيه (value_egp / ask_price_egp).
  *
  * تبويبان:
- *   «اشترِ من العالم» — pool من ٢٤ لاعب خيالي (قيمهم من السيرفر)، فاوضة
- *   بمبلغ تقترحه: أكتر من القيمة = قبول فوري، من ٨٥٪ = سعر مضاد، أقل = رفض
- *   واللاعب يختفي. ٣ فاوضات فاشلة على نفس اللاعب = سقف.
+ *   «اشترِ من العالم» — pool من ٢٤ لاعب خيالي (قيمهم من السيرفر بالجنيه)،
+ *   فاوضة بمبلغ تقترحه: أكتر من القيمة = قبول فوري، من ٨٥٪ = سعر مضاد،
+ *   أقل = رفض واللاعب يختفي. ٣ فاوضات فاشلة على نفس اللاعب = سقف.
  *   «قائمة البيع» — تحط لاعب من فريقك بسعر من ٠.٦×القيمة لـ ٣×القيمة،
  *   والـ tick بيولّد ٠–٢ عرض AI (صلاحية ساعة) تقبلها أو ترفضها.
  *
@@ -32,11 +41,7 @@ import {
 
 type Tab = "buy" | "sell";
 
-type SellablePlayer = FootballPlayerRow & { listed: boolean };
-
-function fmt(n: number): string {
-  return n.toLocaleString("en");
-}
+type SellablePlayer = FootballPlayerRow & { value_egp?: number | null; listed: boolean };
 
 function countdown(expiresAt: string, now: number): string {
   const secs = Math.max(0, Math.floor((new Date(expiresAt).getTime() - now) / 1000));
@@ -49,11 +54,12 @@ function countdown(expiresAt: string, now: number): string {
 export default function TransfersPage() {
   const { supabase, session } = useAuthUser();
   const [clubName, setClubName] = useState("");
-  const [pool, setPool] = useState<WorldPlayerRow[]>([]);
-  const [listings, setListings] = useState<TransferListingRow[]>([]);
+  const [pool, setPool] = useState<WorldPlayerCashRow[]>([]);
+  const [listings, setListings] = useState<TransferListingCashRow[]>([]);
   const [bids, setBids] = useState<TransferBidRow[]>([]);
   const [players, setPlayers] = useState<FootballPlayerRow[]>([]);
-  const [balance, setBalance] = useState<number | null>(null);
+  const [coins, setCoins] = useState<number | null>(null);
+  const [cash, setCash] = useState<number | null>(null); // خزينة الجنيه (عملة داخل اللعبة)
   const [tab, setTab] = useState<Tab>("buy");
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,7 +67,7 @@ export default function TransfersPage() {
   const [noteKind, setNoteKind] = useState<"ok" | "err">("ok");
 
   // فاوضة: اللاعب المفتوح عليه + قيمة العرض + آخر سعر مضاد وصل
-  const [nego, setNego] = useState<WorldPlayerRow | null>(null);
+  const [nego, setNego] = useState<WorldPlayerCashRow | null>(null);
   const [negoOffer, setNegoOffer] = useState("");
   const [negoCounter, setNegoCounter] = useState<number | null>(null);
   const [negoFailed, setNegoFailed] = useState(0);
@@ -88,7 +94,7 @@ export default function TransfersPage() {
       const tick = await supabase.rpc("football_transfer_tick");
       if (tick.error) throw tick.error;
 
-      const [poolRes, listRes, bidRes, plyRes, balRes] = await Promise.all([
+      const [poolRes, listRes, bidRes, plyRes, coinRes, cashRes] = await Promise.all([
         // refresh بيستبدل اللي ماتفاوضش عليهم بس — الفاوضات القايمة بتفضل
         supabase.rpc("football_transfer_pool", { p_refresh: refresh }),
         supabase.from("football_transfer_listings").select("*")
@@ -97,13 +103,15 @@ export default function TransfersPage() {
           .eq("status", "pending").order("created_at", { ascending: false }),
         supabase.from("football_players").select("*").order("overall", { ascending: false }),
         supabase.rpc("coin_balance"),
+        supabase.rpc("football_cash_balance"),
       ]);
 
-      if (!poolRes.error) setPool((poolRes.data as unknown as WorldPlayerRow[]) ?? []);
-      if (!listRes.error) setListings((listRes.data as TransferListingRow[]) ?? []);
+      if (!poolRes.error) setPool((poolRes.data as unknown as WorldPlayerCashRow[]) ?? []);
+      if (!listRes.error) setListings((listRes.data as unknown as TransferListingCashRow[]) ?? []);
       if (!bidRes.error) setBids((bidRes.data as TransferBidRow[]) ?? []);
       if (!plyRes.error) setPlayers((plyRes.data as FootballPlayerRow[]) ?? []);
-      if (!balRes.error) setBalance((balRes.data as number) ?? 0);
+      if (!coinRes.error) setCoins((coinRes.data as number) ?? 0);
+      if (!cashRes.error) setCash(Number((cashRes.data as bigint | number) ?? 0));
       setReady(true);
     } catch {
       setReady(true);
@@ -112,17 +120,18 @@ export default function TransfersPage() {
     }
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with bid/list refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(false); }, [load]);
 
   const say = (kind: "ok" | "err", msg: string) => { setNoteKind(kind); setNote(msg); };
 
   /* ---------------- فاوضة على لاعب من الـ Pool ---------------- */
 
-  const openNego = (p: WorldPlayerRow) => {
+  const openNego = (p: WorldPlayerCashRow) => {
     setNego(p);
     setNegoCounter(null);
     setNegoFailed(0);
-    setNegoOffer(String(p.value));
+    setNegoOffer(String(pEgpValue(p)));
   };
 
   const sendOffer = async (amount: number) => {
@@ -133,11 +142,11 @@ export default function TransfersPage() {
     });
     setBusy(false);
     if (error) { say("err", error.message); return; }
-    const res = data as NegotiateResult;
+    const res = data as CashNegotiateResult & NegotiateResult;
 
     if (res.status === "accepted") {
       setNego(null);
-      say("ok", `تم التعاقد مع ${nego.name} من ${nego.world_club_name} بـ 🪙 ${fmt(res.paid ?? amount)} ✅`);
+      say("ok", `تم التعاقد مع ${nego.name} من ${nego.world_club_name} بـ ${formatEgp(res.paid ?? amount)} ✅`);
       await load(false);
       return;
     }
@@ -145,7 +154,7 @@ export default function TransfersPage() {
       // السعر المضاد معروض بوضوح — الزر هو إعادة النداء بنفس المبلغ
       setNegoCounter(res.counter ?? null);
       setNegoFailed((f) => f + 1);
-      say("ok", `النادي رفض 👎 وقالب بسعر مضاد: 🪙 ${fmt(res.counter ?? 0)}`);
+      say("ok", `النادي رفض 👎 وقالب بسعر مضاد: ${formatEgp(res.counter ?? 0)}`);
       return;
     }
     // رفض — البايع زعل واللاعب اختفى من الـ Pool
@@ -154,7 +163,10 @@ export default function TransfersPage() {
     await load(false);
   };
 
-  const negoMin = nego ? Math.max(TRANSFER_OFFER_MIN, Math.ceil(nego.value * TRANSFER_COUNTER_THRESHOLD)) : 0;
+  /** القيمة الفعّالة بالجنيه — من السيرفر (value_egp) أو من المعادلة (db/151) */
+  const pEgpValue = (p: WorldPlayerCashRow) => p.value_egp ?? egpValue(p.rarity, p.overall);
+
+  const negoMin = nego ? Math.max(CASH_TRANSFER_OFFER_MIN, Math.ceil(pEgpValue(nego) * TRANSFER_COUNTER_THRESHOLD)) : 0;
   const negoValue = Number.parseInt(negoOffer, 10);
 
   /* ---------------- قائمة البيع ---------------- */
@@ -164,7 +176,7 @@ export default function TransfersPage() {
     [listings],
   );
   const sellables = useMemo(
-    () => players.map((p) => ({ ...p, listed: listedIds.has(p.id) })),
+    () => players.map((p) => ({ ...p, value_egp: (p as FootballPlayerRow & { value_egp?: number | null }).value_egp, listed: listedIds.has(p.id) })),
     [players, listedIds],
   );
   const incoming = useMemo(
@@ -175,10 +187,11 @@ export default function TransfersPage() {
   const submitListing = async () => {
     if (!supabase || !sellPlayer) return;
     const ask = Number.parseInt(sellAsk, 10);
-    const min = Math.max(10, Math.ceil(sellPlayer.value * TRANSFER_LIST_MIN_RATIO));
-    const max = sellPlayer.value * TRANSFER_LIST_MAX_RATIO;
+    const vEgp = sellPlayer.value_egp ?? egpValue(sellPlayer.rarity, sellPlayer.overall);
+    const min = Math.max(500_000, Math.ceil(vEgp * TRANSFER_LIST_MIN_RATIO));
+    const max = vEgp * TRANSFER_LIST_MAX_RATIO;
     if (!Number.isFinite(ask) || ask < min || ask > max) {
-      say("err", `السعر لازم بين 🪙 ${fmt(min)} و 🪙 ${fmt(max)}`);
+      say("err", `السعر لازم بين ${formatEgp(min)} و ${formatEgp(max)}`);
       return;
     }
     setBusy(true); setNote("");
@@ -187,10 +200,10 @@ export default function TransfersPage() {
     });
     setBusy(false);
     if (error) { say("err", error.message); return; }
-    const res = data as ListOwnResult;
+    const res = data as { listing_id: string; ask: number; min: number; max: number };
     setSellPlayer(null);
     setSellAsk("");
-    say("ok", `${sellPlayer.name} معروض بـ 🪙 ${fmt(res.ask)} — صلاحية ${TRANSFER_LISTING_HOURS} ساعة ⏳`);
+    say("ok", `${sellPlayer.name} معروض بـ ${formatEgp(res.ask)} — صلاحية ${TRANSFER_LISTING_HOURS} ساعة ⏳`);
     await load(false);
   };
 
@@ -202,9 +215,9 @@ export default function TransfersPage() {
     });
     setBusy(false);
     if (error) { say("err", error.message); return; }
-    const res = data as RespondResult;
+    const res = data as CashRespondResult & RespondResult;
     if (res.status === "accepted") {
-      say("ok", `تم البيع بـ 🪙 ${fmt(res.earned ?? bid.amount)} — الرصيد: 🪙 ${fmt(res.balance ?? 0)} ✅`);
+      say("ok", `تم البيع بـ ${formatEgp(res.earned ?? bid.amount)} — الخزينة: ${formatEgp(res.balance ?? 0)} ✅`);
     } else {
       say("ok", "تم رفض العرض");
     }
@@ -237,10 +250,12 @@ export default function TransfersPage() {
         </p>
       )}
 
-      {/* الرصيد + التبويبات */}
+      {/* الرصيد (الجنيه + الكوينز) + التبويبات */}
       <section className="fb-card flex flex-wrap items-center gap-3 p-4">
-        <span className="fb-score fb-gold text-2xl">🪙 {balance?.toLocaleString("en") ?? "—"}</span>
-        <span className="text-xs font-bold fb-muted">رصيدك</span>
+        <span className="fb-score fb-gold text-2xl">{cash != null ? formatEgp(cash) : "—"}</span>
+        <span className="text-xs font-bold fb-muted">خزينة النادي (الجنيه)</span>
+        <span className="text-sm fb-muted">🪙 {coins?.toLocaleString("en") ?? "—"}</span>
+        <span className="text-xs font-bold fb-muted">الكوينز (المتجر والأركيد)</span>
         <div className="flex gap-1.5 ms-auto">
           <button onClick={() => setTab("buy")} className="fb-chip" data-active={tab === "buy"}>
             🌍 اشترِ من العالم
@@ -266,31 +281,31 @@ export default function TransfersPage() {
 
               {negoCounter != null && (
                 <p className="fb-pill w-fit fb-gold" data-tone="gold">
-                  السعر المضاد من النادي: 🪙 {fmt(negoCounter)}
+                  السعر المضاد من النادي: {formatEgp(negoCounter)}
                   {negoFailed >= TRANSFER_MAX_FAILED_NEGOS && " — آخر فرصة!"}
                 </p>
               )}
               <p className="text-xs fb-muted">
-                القيمة السوقية: 🪙 {fmt(nego.value)} — عرض ≥ القيمة = قبول فوري،
-                عرض ≥ {fmt(Math.ceil(nego.value * TRANSFER_COUNTER_THRESHOLD))} = سعر مضاد،
+                القيمة السوقية: {formatEgp(pEgpValue(nego))} — عرض ≥ القيمة = قبول فوري،
+                عرض ≥ {formatEgp(Math.ceil(pEgpValue(nego) * TRANSFER_COUNTER_THRESHOLD))} = سعر مضاد،
                 أقل = رفض واللاعب يختفي. (فاوضات فاشلة: {negoFailed}/{TRANSFER_MAX_FAILED_NEGOS})
               </p>
 
               <div className="flex flex-wrap items-center gap-2">
                 <input
-                  type="number" min={TRANSFER_OFFER_MIN} max={TRANSFER_OFFER_MAX}
+                  type="number" min={CASH_TRANSFER_OFFER_MIN} max={CASH_TRANSFER_OFFER_MAX}
                   value={negoOffer}
                   onChange={(e) => setNegoOffer(e.target.value)}
-                  className="fb-input w-40"
-                  placeholder="عرضك"
-                  aria-label="قيمة العرض"
+                  className="fb-input w-44"
+                  placeholder="عرضك (جنيه)"
+                  aria-label="قيمة العرض بالجنيه"
                 />
                 <button
                   onClick={() => sendOffer(negoValue)}
                   disabled={busy || !Number.isFinite(negoValue)}
                   className="fb-btn fb-btn-gold text-sm disabled:opacity-50"
                 >
-                  قدّم العرض 🪙 {Number.isFinite(negoValue) ? fmt(negoValue) : "—"}
+                  قدّم العرض {Number.isFinite(negoValue) ? formatEgp(negoValue) : "—"}
                 </button>
                 {negoCounter != null && (
                   <button
@@ -298,7 +313,7 @@ export default function TransfersPage() {
                     disabled={busy}
                     className="fb-btn fb-btn-ghost text-sm"
                   >
-                    اقبل السعر المضاد 🪙 {fmt(negoCounter)}
+                    اقبل السعر المضاد {formatEgp(negoCounter)}
                   </button>
                 )}
               </div>
@@ -313,15 +328,16 @@ export default function TransfersPage() {
             <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {pool.map((p) => (
                 <div key={p.id} className="flex flex-col gap-2">
-                  <PlayerCard player={{ ...p, value: p.value }} />
+                  {/* القيمة بالجنيه تحت على الزر — الكارت من غير قيمة كوينز */}
+                  <PlayerCard player={{ ...p, value: undefined }} />
                   <p className="text-[11px] fb-muted text-center">{p.world_club_name} · {POSITION_LABELS[p.position]}</p>
                   <button
                     onClick={() => openNego(p)}
-                    disabled={busy || (balance ?? 0) < Math.ceil(p.value * TRANSFER_COUNTER_THRESHOLD)}
+                    disabled={busy || (cash ?? 0) < Math.ceil(pEgpValue(p) * TRANSFER_COUNTER_THRESHOLD)}
                     className="fb-btn fb-btn-gold text-sm disabled:opacity-50"
                     title="افتح فاوضة"
                   >
-                    🤝 فاوضة (القيمة 🪙 {fmt(p.value)})
+                    🤝 فاوضة (القيمة {formatEgp(pEgpValue(p))})
                   </button>
                 </div>
               ))}
@@ -342,21 +358,24 @@ export default function TransfersPage() {
             </p>
             {!sellPlayer ? (
               <div className="flex flex-wrap gap-1.5">
-                {sellables.map((p) => (
-                  <button
-                    key={p.id}
-                    disabled={p.listed}
-                    onClick={() => { setSellPlayer(p); setSellAsk(String(Math.max(10, Math.ceil(p.value * TRANSFER_LIST_MIN_RATIO)))); }}
-                    className="fb-chip disabled:opacity-40"
-                    data-active={false}
-                  >
-                    {p.name} ({p.overall}{p.listed ? " · معروض" : ""})
-                  </button>
-                ))}
+                {sellables.map((p) => {
+                  const vEgp = p.value_egp ?? egpValue(p.rarity, p.overall);
+                  return (
+                    <button
+                      key={p.id}
+                      disabled={p.listed}
+                      onClick={() => { setSellPlayer(p); setSellAsk(String(Math.max(500_000, Math.ceil(vEgp * TRANSFER_LIST_MIN_RATIO)))); }}
+                      className="fb-chip disabled:opacity-40"
+                      data-active={false}
+                    >
+                      {p.name} ({p.overall}{p.listed ? " · معروض" : ""} · {formatEgp(vEgp)})
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="fb-pill">{sellPlayer.name} — القيمة 🪙 {fmt(sellPlayer.value)}</span>
+                <span className="fb-pill">{sellPlayer.name} — القيمة {formatEgp(sellPlayer.value_egp ?? egpValue(sellPlayer.rarity, sellPlayer.overall))}</span>
                 <input
                   type="number"
                   value={sellAsk}
@@ -386,7 +405,7 @@ export default function TransfersPage() {
                       {p && <div className="w-40"><PlayerCard player={p} compact /></div>}
                       <div className="space-y-1">
                         <p className="font-black">{p?.name ?? "لاعب"}</p>
-                        <p className="text-sm fb-muted">مطلوب: 🪙 {fmt(l.ask_price)}</p>
+                        <p className="text-sm fb-muted">مطلوب: {formatEgp(l.ask_price_egp ?? l.ask_price)}</p>
                         <p className="fb-clock text-xs" title="الوقت المتبقي على انتهاء المعروض">
                           ⏳ {countdown(l.expires_at, now)} <span className="fb-muted">/ {TRANSFER_LISTING_HOURS} ساعة</span>
                         </p>
@@ -400,7 +419,7 @@ export default function TransfersPage() {
                         {myBids.map((b) => (
                           <div key={b.id} className="flex flex-wrap items-center gap-2">
                             <span className="fb-pill">🤖 مدير AI</span>
-                            <span className="font-black fb-gold">🪙 {fmt(b.amount)}</span>
+                            <span className="font-black fb-gold">{formatEgp(b.amount)}</span>
                             <span className="fb-clock text-xs" title="صلاحية العرض">
                               ⏳ {countdown(b.expires_at, now)} <span className="fb-muted">/ {TRANSFER_BID_TTL_HOURS} ساعة</span>
                             </span>

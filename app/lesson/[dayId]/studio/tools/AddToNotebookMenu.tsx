@@ -17,7 +17,7 @@ type ConversionKind = "flashcard" | "mcq";
 
 export default function AddToNotebookMenu({
   buildDraft,
-  /** نص المصدر للتحويل (الشرح/الملخص) — مطلوب للفلاش كارد/MCQ. */
+  /** نص المصدر للتحويل (الشرح/الملخص) — مطلوب للكارت مراجعة/MCQ. */
   convertSource,
   dayId,
   label = "أضف للنوتة",
@@ -66,7 +66,7 @@ export default function AddToNotebookMenu({
       queueNotebookDraft({
         title: draft.title,
         body,
-        source: kind === "flashcard" ? "فلاش كارد" : "سؤال اختياري",
+        source: kind === "flashcard" ? "كارت مراجعة" : "سؤال اختياري",
       });
       setOpen(false);
     } catch (error) {
@@ -131,7 +131,7 @@ export default function AddToNotebookMenu({
             <span>📝 نوتة</span>
             <span className="text-[9px] text-ink-soft">بالعرض قبل الإضافة</span>
           </button>
-          {conversionButton("flashcard", "🗂️ فلاش كارد")}
+          {conversionButton("flashcard", "🗂️ كارت مراجعة")}
           {conversionButton("mcq", "❓ سؤال اختياري (MCQ)")}
           {upcoming("🧠 خريطة ذهنية")}
           {convertError && <p className="px-3 py-1.5 text-[10px] text-redpen">{convertError}</p>}

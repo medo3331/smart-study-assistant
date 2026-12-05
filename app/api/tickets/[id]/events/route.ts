@@ -7,7 +7,7 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { support_tickets, support_ticket_events } from '@/lib/db/schema';
-import { eq, desc, and, sql } from 'drizzle-orm';
+import { eq, desc, sql } from 'drizzle-orm';
 import { createServiceClient } from '@/lib/supabase/admin';
 import { hasPermission } from '@/lib/auth-roles';
 

@@ -8,7 +8,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, Trash2, Sparkles, Trophy, Play, Square, RotateCcw } from "lucide-react";
+import { Loader2, Plus, Trash2, Sparkles, Trophy, Square, RotateCcw } from "lucide-react";
 
 type GenQuestion = { q: string; options: string[]; correct: number };
 type Competition = {
@@ -54,6 +54,7 @@ export default function QuizBuilderClient() {
     }
   }, []);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loader (also called from event handlers); its setState calls are part of the async fetch lifecycle (loading/data/error), not render sync
   useEffect(() => { void load(); }, [load]);
 
   const generate = async () => {

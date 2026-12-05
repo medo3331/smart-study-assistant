@@ -335,14 +335,25 @@ export async function POST(
   });
 
   /**
-   * 📈 **تراكم نقاط الضعف**: الكتابة في `user_weaknesses` بتخلّي المساعد
-   *    يعرف «إنت ضعيف في…» من امتحانات سابقة — `lib/education/context.ts`
-   *    بيقرا الجدول ده أصلاً (أعلى ٣ أخطاء وأقل إتقان).
+   * 📈 **تراكم نقاط الضعف — Phase 9 (S3): الكاتب الموحد.**
+   *    النتائج الجزئية (`summarizeByTopic` — محسوبة من الـinventory على
+   *    السيرفر) تتسجل كأدلة في `skill_evidence` عبر `record_skill_evidence`
+   *    (idempotent: unique(user_id, evidence_type, source_id, topic_name))،
+   *    ثم `refresh_user_skill_mastery` — **الكاتب الموحد الوحيد** لـ
+   *    `user_weaknesses` — يعيد بناء الإتقان التراكمي evidence-weighted
+   *    (sum correct / sum attempts عبر كل المصادر).
    *
-   * ⚠️ **مفيش unique constraint** على (user_id, topic_name) ⇒ مفيش upsert:
-   *    بنقرا ثم نحدّث/ندرج. التزامن هنا ضعيف (جلسة واحدة للطالب)، وأسوأ
-   *    حالة صف مكرر — مش تلفيق بيانات.
-   * ⚠️ **best-effort**: فشل الكتابة مايوقّعش التسليم (النتيجة اتحفظت خلاص).
+   *    ⚠️ **تغيير دلالة مقصود**: mastery_level كان يُكتب هنا كنسبة **آخر
+   *    جلسة فقط**؛ الآن يصبح **تراكميًا** من كل الأدلة (تشخيص + امتحان +
+   *    كويز الدرس). يحتاج release note + مقارنة قبل/بعد على staging
+   *    (موثق في db/161-skill-evidence.sql).
+   *
+   *    تحويل الدليل: attempts = topic.max وcorrect = topic.score (نقاط —
+   *    للأسئلة الآلية max=1 لكل سؤال فتساوي عدد الأسئلة؛ للمقالي self_score
+   *    من 5). الإتقان = score/max يطابق percent حرفيًا، والتجميع التراكمي
+   *    بين الجلسات evidence-weighted سليم.
+   *
+   * ⚠️ **best-effort**: فشل الأدلة مايوقّعش التسليم (النتيجة اتحفظت خلاص).
    */
   try {
     const rawSubjectId = (metadata as { subject_id?: unknown }).subject_id;
@@ -351,54 +362,40 @@ export async function POST(
         ? rawSubjectId
         : null;
 
-    const nowIso = new Date().toISOString();
+    let evidenceCount = 0;
     for (const topic of weaknesses) {
       // «عام» مش جزء حقيقي ⇒ مالوش معنى كضعف يتعلم منه المساعد.
       if (topic.topic === FALLBACK_TOPIC || topic.topic === "مراجعة عامة") continue;
+      if (topic.max <= 0) continue;
 
-      const wrong = Math.max(0, Math.round(topic.max - topic.score));
-      const mastery = Math.min(1, Math.max(0, topic.percent / 100));
+      const correct = Math.min(topic.max, Math.max(0, Math.round(topic.score)));
 
-      const { data: existing } = await admin
-        .from("user_weaknesses")
-        .select("id, error_count")
-        .eq("user_id", user.id)
-        .eq("topic_name", topic.topic)
-        .limit(1)
-        .maybeSingle();
-
-      if (existing) {
-        const { error: updateWeaknessError } = await admin
-          .from("user_weaknesses")
-          .update({
-            error_count: Number((existing as { error_count?: number }).error_count ?? 0) + wrong,
-            mastery_level: mastery,
-            updated_at: nowIso,
-          })
-          .eq("id", (existing as { id: string }).id);
-        if (updateWeaknessError) {
-          console.warn("[exam-sessions] weakness update skipped", {
-            topic: topic.topic,
-            detail: updateWeaknessError.message,
-          });
-        }
+      const { error: evidenceError } = await admin.rpc("record_skill_evidence", {
+        p_user: user.id,
+        p_evidence_type: "exam",
+        p_source_id: sessionId,
+        p_topic: topic.topic,
+        p_attempts: topic.max,
+        p_correct: correct,
+        p_subject_id: subjectId,
+      });
+      if (evidenceError) {
+        console.warn("[exam-sessions] evidence skipped", {
+          topic: topic.topic,
+          detail: evidenceError.message,
+        });
         continue;
       }
+      evidenceCount += 1;
+    }
 
-      // جزء اتجاوب كله صح ومفيش صف سابق ⇒ مفيش ضعف يتسجل.
-      if (wrong === 0) continue;
-
-      const { error: insertWeaknessError } = await admin.from("user_weaknesses").insert({
-        user_id: user.id,
-        subject_id: subjectId,
-        topic_name: topic.topic,
-        error_count: wrong,
-        mastery_level: mastery,
+    if (evidenceCount > 0) {
+      const { error: refreshError } = await admin.rpc("refresh_user_skill_mastery", {
+        p_user: user.id,
       });
-      if (insertWeaknessError) {
-        console.warn("[exam-sessions] weakness insert skipped", {
-          topic: topic.topic,
-          detail: insertWeaknessError.message,
+      if (refreshError) {
+        console.warn("[exam-sessions] mastery refresh skipped", {
+          detail: refreshError.message,
         });
       }
     }

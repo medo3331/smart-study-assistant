@@ -97,6 +97,72 @@
 
 **مسار الشات الواحد (§4.1):** تاب «مساعد الدرس» المنفصل اتشال من `StudioTabs` — `TutorChatHost` بيركّب UnifiedChat مرة واحدة وينقل الـ DOM لسلوتة اللوحة (`studio-tutor-dock-slot`)؛ `sendTutorPrompt`/«اسأل عن ده» بيفتحوا اللوحة (`setDockId("tutor")`)، و`setActiveTab("tutor")` من state قديم بيتحوّل لفتح اللوحة برضه — نفس المحادثة ونفس الحالة في الـ provider.
 
+### 1.1-c Lesson Experience Redesign — رحلة الدرس المقاودة (المنفَّذ)
+
+> **⚠️ محدَّث — إعادة تصميم بمنطق الطالب:** إعادة توزيع وتراتب بصري فقط —
+> **صفر ميزات جديدة · صفر API جديد · صفر migration** — كل الأنظمة والعقود زي ما هي.
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│ الهيدر البسيط: ← رجوع للمادة · اسم المادة/الدرس (✏️ editable) ·        │
+│ نسبة تقدم الدرس (محلية) · «تم حفظ تقدمك ✓» (مؤقت 2.5 ثانية)            │
+├────────────────────────────────────────────────────────────────────────┤
+│ مخطط الرحلة (StudioTabsBar): ١ ابدأ الدرس – ٢ افهم – ٣ سجّل ملاحظاتك    │
+│ – ٤ اختبر فهمك – ٥ أنهِ الدرس  + 🧭 التنقّل · ✨ اسأل Magic · 🧰 الأدوات │
+├───────────────┬────────────────────────────────────────────────────────┤
+│ عمود التنقّل  │ منطقة الخطوة النشطة (60% لما لوحة تفتح)                │
+│ (زي §1.1)     │ + بطاقة الترحيب (أول مرة بس — lesson-tour-done)        │
+└───────────────┴────────────────────────────────────────────────────────┘
+```
+
+**خريطة الرحلة (5 خطوات — تنقل حر، مع «خطوة مقترحة» من `suggestJourneyStep`):**
+
+| الخطوة | المصدر | ملاحظات |
+|---|---|---|
+| ١ ابدأ الدرس | `tabs/StartTab.tsx` (جديدة) | أهداف من description + وقت متوقع `estimateLessonMinutes` + CTA «يلا نبدأ الفهم». |
+| ٢ افهم | `tabs/LearnTab.tsx` | مساحة الفهم المبسطة: الجزء الحالي + الشرح + split PDF + سابق/تالي + «فهمت الجزء ده ✓» + «مش فاهم، اشرحلي بطريقة أبسط» (Magic). خيارات العرض في شريط مطوي واحد. الفيديو قسم مطوي جواها (`VideoCenter open` — مش تاب مستقل). |
+| ٣ سجّل ملاحظاتك | `tabs/NotesTab.tsx` | زي ما هي. |
+| ٤ اختبر فهمك | `tabs/PracticeLabTab.tsx` | زي ما هي + زر «امتحان خارجي» الهادئ (`examHref`). |
+| ٥ أنهِ الدرس | `tabs/FinishTab.tsx` | زي ما هو بالظبط. |
+
+**أدوات المذاكرة (`tools/StudyToolsDock.tsx` — Dock `id="tools"`):** النوتة ·
+الملخصات · كروت المراجعة · خريطة المفاهيم · جلسة مذاكرة (`studySessionNonce`) ·
+المحفوظات · الشرح الصوتي · قارن بين مفهومين · التدريب العملي · موارد الدرس —
+تفتح داخليًا في نفس اللوحة (ممنوع نافذة عائمة)، والأدوات كانت كروت مبعثرة في
+LearnTab اتنقلت هنا (LearnTab بقى فهم + شرائح + Magic بس).
+
+**النسبة والتقدم (`lib/lesson/lesson-progress.ts` — نقّي ومتاخد):**
+`lessonProgressPercent` (شرائح 0.5 / checkpoints 0.3 / إكمال 0.2 —
+المصدر الغايب وزنه يتوزع) + `estimateLessonMinutes` + `suggestJourneyStep` —
+من provider state (`unitsTotal/unitsDoneCount/checkpointStats/lessonCompletion`)
+بدون أي endpoint. حالة «فهمت الجزء» لأقسام الشرح في
+`lib/lesson/parts-done.ts` (localStorage — نظير units-done).
+
+**Magic المبسّط (TutorPanel):** 4 اقتراحات ثابتة عبر `quickPrompts`
+(اشرحلي ببساطة · اديني مثال · عيد الشرح بطريقة تانية · اختبر فهمي — الأخير
+`onClick` بينقّل لخطوة الاختبار بدون إرسال — `UnifiedChat inputPlaceholder`
+اختياري). السياق التلقائي (tutorContext) وVoiceTutorBar زي ما هما.
+
+**المصطلحات (نصوص المستخدم فقط — أسماء الملفات/الدوال/الـ keys ما اتلمستش):**
+
+| القديم | الجديد |
+|---|---|
+| AI Teaching / أوضاع الشرح | اشرحلي الدرس |
+| AI Assistant / المساعد الشخصي | اسأل Magic |
+| Practice Engine / الاختبار | اختبر فهمك |
+| Flashcards / فلاش كاردز | كروت المراجعة |
+| Knowledge Map | خريطة المفاهيم |
+| Labs | التدريب العملي |
+| SRS / المراجعة المتباعدة | مراجعة ذكية |
+| Compare Mode | قارن بين مفهومين |
+| Study with Me / مذاكرة معايا | جلسة مذاكرة |
+
+**Responsive (بند 8):** DockPanel على الموبايل بقى **full screen**
+(`fixed inset-0 h-[100dvh]` — مش bottom sheet 72dvh) للنوتة والمساعد
+والأدوات · الـ stepper بيلف `flex-wrap` (صفر horizontal scroll) · أزرار
+مهمة ≥40px ارتفاع لمس · Sidebar ⇒ drawer على tablet/mobile (زي §1.1) ·
+الـ PDF جوه لوحة split بعرض محصور · مسافات موحّدة 8/12/16/24/32.
+
 ### 1.2 موبايل (< lg)
 
 - **تابات علوية** (scrollable أفقيًا) تحت الـ Header.
@@ -513,6 +579,21 @@ alter table public.lesson_content
 | **الكلاينت** | `LearnTab` بيدمج `data.materialFileId` في نسخة `sourceMaterial` عند الـ boot (قبل أي استخدام) — والمطابقة الكلاينتية (`workspaceFiles` بالاسم) بقت **fallback تاني بعده**. اللوحة بتظهر فورًا مع أي ملف يتلقي. |
 | **الاختبار** | `materialWithFileId` — unit tests في `lib/lesson/__tests__/source-material.test.ts` (دمج بدون mutation · رفض raw تالف/معرّف فاضي · round-trip مع `readSourceMaterial` · قص 64 حرف). |
 
+#### 3.2-e-4 تحقّق تشغيلي كامل لرحلة المحاضرة + رسالة المادة الفاضية بدقة (المنفَّذ)
+
+> **E2E حقيقي (ديسمبر 2025):** المستخدم شكى إن الملف مش بيظهر في صفحة الدرس. بدل فحص كود، اتتبّعت الرحلة كلها **بتشغيل فعلي** على قاعدة حية (مستخدم اختبار معزول + PDF 5 صفحات + dev server) — كل حلقة بدليل استدعاء/صف DB.
+
+| الحلقة | الدليل التشغيلي الفعلي |
+|---|---|
+| **رفع** | `upload-ticket` 200 بـ fileId حقيقي → PUT للتخزين 200 → `complete` 200 (`stage='ready'`، `materialSynced: true`) → ظاهر في `GET /api/files`. |
+| **حفظ** | `set_source_material` 200 — `lesson_content.source_material` في DB فيه `fileName` + `fileId` + 5 وحدات (استخراج فعلي). |
+| **معالجة** | استخراج PDF (`unpdf`) وDOCX (`mammoth` → فقرات «فقرة 1..N») وملصوق نصي — كلهم 200 بوحدات صحيحة. |
+| **عرض** | `GET` بيرجّع `sourceMaterial` + `materialFileId` — والـ **fallback سيرفري متحقَّق**: شيلنا `fileId` من الـ jsonb مباشرة ⇒ GET رجّع `materialFileId` من جدول `files` بالمطابقة وكتبه **write-back** في DB. الرابط الموقّع: HTTP 200 بـ `content-type: application/pdf` و**بدون** `content-disposition: attachment` ⇒ الـ iframe بيعرضه inline سليم. |
+| **اختيار شريحة** | `unitStatuses` في GET بيرجّع ✅ للوحدة المتشرحة؛ الـ iframe بـ `key={unit.number}` + `src={signedUrl}#page=N` (remount يضمن الـ hash). |
+| **شرح شريحة** | `explain_unit` (وحدة 2) — 200، `kind: "cited"` بـ AI حقيقي، واقتباساته متطابقة مع نص الوحدة نفسها (trigram similarity 1.00) مش المادة كلها، ومتخزّنة في `unit_explanations` (استمرارية: GET تاني بيرجّعها). |
+
+**حالات الفشل (كلها 4xx برسائل عربية واضحة):** `complete` بمعرّف وهمي ⇒ 404 · نوع ممنوع ⇒ 400 · PDF نصه فاضي ⇒ 422 `MATERIAL_NO_TEXT` · **إصلاح رسالة:** الـ 422 كان بيتّهم «PDF ممسوح ضوئيًا» حتى للنص الملصوق — بقى **حسب المصدر** (ملصوق: «النص قصير جدًا (أقل من ١٢٠ حرفًا)…» · ملف: «النص المستخرج قصير جدًا… أو نصه قصير»).
+
 ### 3.2-f رحلة الدرس — بوابة المصدر + تجربة السلايدز + إنهاء الدرس (المنفَّذ)
 
 > **قرارات مقفولة:** ممنوع endpoint جديد (كل حاجة actions جوه `/api/lesson-content`) ·
@@ -550,6 +631,88 @@ alter table public.lesson_content
 | **الفشل best-effort** | نفس فلسفة الراوت الحالي: فشل الحفظ ما يكسرش الشاشة (الكاش المحلي بيغطي الزيارة). |
 | **RLS** | نفس النمط: owner-only على كل الأعمدة الجديدة (الأعمدة بتورّث RLS الجدول تلقائيًا — مفيش policies إضافية). |
 | **`lesson_quiz_cache` (G7)** | الجدول موجود مع RLS وunique index (`db/lesson-quiz-cache.sql`) بس مش متنادى. الإصلاح: `/api/lesson-quiz` يحسب `content_hash` من `sha256(topic + subject + description + mode-content-length)`، يقرا الكاش الأول، ولّد بس لو مفيش صف — ويكتب بعد التوليد. (تفاصيل في §4.5). |
+
+### 3.3-أ Adaptive Teaching Engine (المنفَّذ — المراحل 2 و3 و4 و5)
+
+> **قرارات مقفولة:** ممنوع endpoint جديد (matching_cards جوه `/api/lesson-content`، وباقي
+> الطرق خطوط prompt على البنى القائمة) · ممنوع migration · ممنوع مكتبات جديدة ·
+> ممنوع مفتاح AI/بحث جديد · ممنوع لمس عقد lesson-quiz/postMessage/explanation_lang/CSP.
+
+#### ١) بروفايلات التدريس (`lib/lesson/teaching-profile.ts` — نقي ومختبر)
+
+| المكوّن | العقود |
+|---|---|
+| `detectContentType(text)` | `equations` · `code` · `clinical` · `narrative-dates` · `diagrams-references` · `plain` — عتبات واضحة، و`null` بصدق للنص الأقصر من `MIN_CONTENT_SAMPLE_CHARS` (40 حرفًا). |
+| `detectTeachingProfile(subject, topic, contentSample)` | `medical` · `engineering` · `math` · `cs` · `humanities` · `general` — **حسب المادة + الموضوع** (الموضوع بوزن مضاعف) وعينة المحتوى بتكسر الجمود. طالب هندسة في مادة رياضيات ⇒ `math` لموضوع رياضي و`engineering` لموضوع دوائر. ملاحظة صدق: النص القصير مابيفسدش البروفايل — البروفايل يقدر يتحدد من المادة لوحدها، والـ `null` مخصوص لنوع المحتوى. |
+| `TEACHING_PROFILES` | تعليمات تدريس حقيقية لكل بروفايل (طبي: ربط تركيب بوظيفة + حالات سريرية + جداول مقارنة · هندسي: اشتقاق + خطوة بخطوة + وحدات وأبعاد · رياضيات: الفكرة قبل القانون + سبب كل خطوة + أخطاء شائعة · CS: كود + تحليل سطر بسطر + مقارنة خوارزميات · إنسانيات: السياق + شواهد النص بدون اختلاق اقتباسات). |
+| `teachingSystemPrompt(profile, contentType, lang)` | يترجمهم لتعليمات system — `null` لـ general+plain (مفيش حقن زايد). |
+
+**الربط:** كل برومبتات `/api/lesson-content` (unit/lesson/summaries/flashcards/checkpoints/labs/matching) بياخدوا
+`teachingSystemPrompt` فوق تعليمات اللغة — و`explain_unit` بيحسب الـ hint من نص كل وحدة بنفسها. `tutorContext`
+بيحمل البروفايل + نوع المحتوى + سطر «اشرح بطريقة تخصص {المادة}» بدون أي تعديل على عقد `/api/unified-ai`.
+
+#### ٢) الاسترجاع الهجين (`lib/lesson/retrieval.ts` — نقي ومختبر)
+
+- `rankUnits(query, units, opts)`: تطابق كلمات (بعد تطبيع عربي/إنجليزي + stopwords) + trigram (مقسوم على max لمنع درجات زائفة) + مكافأة عناوين/مصطلحات bold ⇒ top-K مع الأرقام/الصفحات ودرجة الصلة.
+- **الربط الاقتصادي:** سؤال المساعد بيستدعي `retrievalContextLine` بمقتطفات أعلى 2-3 وحدات صلة بأرقامها — **بدون إرسال المادة كلها**.
+- **أوضاع المصدر الثلاثة** (`lib/lesson/source-mode.ts`): selector في مساعد Magic — «من محاضرتي 📄 / مصادر خارجية 🌐 / اربط الاثنين 🔗» — `sourceModeLine` في tutorContext: الأولوية للمصدر + مرجع الشريحة + تنبيه صريح «دي معلومة إضافية من خارج محاضرتك» + ممنوع اختلاق محتوى. الحالة في provider + `localStorage` (`lesson-source-mode:<dayId>`).
+
+#### ٣) طرق الشرح التفاعلية (المرحلة 3)
+
+| الطريقة | التنفيذ | `suitableFor` |
+|---|---|---|
+| **Matching Cards** | action `matching_cards` جوه `/api/lesson-content` (نفس نمط flashcards — تخزين مدمج في `questions` jsonb بدون migration) + لوحة ضغط مطابقة في أدوات المذاكرة (`MatchingCards.tsx`). الخلط حتمي (دوران ثابت) للاختبار. | الكل |
+| **حل معايا** | `GUIDED_LAB_INSTRUCTION` في Labs القائم: الخطوة الجاية بس + تصحيح بعد محاولة الطالب — بدون كشف الحل مباشرة. | math/engineering/cs |
+| **اسألني أسئلة** | وضع مدرّس في المساعد: `tutorQuizMode` + `QUIZ_ME_TUTOR_LINE` في tutorContext + localStorage (`lesson-quiz-me:<dayId>`). | الكل |
+| **اختبر نقاط ضعفي** | `WeakPointsQuiz.tsx` — قراءة weaknesses الموجودة (attempts آخر 5 + checkpoints عبر `extractWeakQuestions`/`extractWeakFromCheckpoints`/`mergeWeakPoints`) + prop اختياري `focusWeakPoints` في LessonQuiz بيدمج في description المبعوت (بدون لمس عقد `/api/lesson-quiz`). | الكل |
+| **اشرح بالرسم** | إعادة استخدام Mind Map + زر يطلب مخططًا نصيًا من Magic. | humanities/medical |
+
+**الظهور الذكي:** `methodsForProfile`/`isMethodSuitable` بيقلّوا قائمة أدوات المذاكرة حسب بروفايل المادة —
+الطريقة المش مناسبة متتعرضش أصلًا (تطبيق محلي في `StudyToolsDock.tsx`).
+
+> **⚠️ إصلاح متعلق (اتكشف بالتحقق التشغيلي):** مصادر التوليد المشتق (summaries · flashcards · matching_cards)
+> كانت بتقرا `stored.cited`/`stored.modes` بس — ودول فاضيين في **مسار المادة** (الشرح بيتخزن وحدة وحدة في
+> `unit_explanations`). اتضافت طبقة ثالثة بالترتيب: `unit_explanations` (cited أو text) — فالأدوات المشتقة
+> تشتغل على دروس المادة فعلًا بدون endpoint أو migration.
+
+#### ٤) تكامل المصادر (المرحلة 4)
+
+- قسم الفيديو في خطوة «افهم» بقى **«🔗 مصادر إضافية»** (مطوي — مش أداة منفصلة) بنفس بوابة الصلة و«ليه اتيرشح».
+- **توصيات Magic:** لما فيديو مفتوح، tutorContext بيحمل تعليمات صريحة يقترح «شوف الفيديو ده للجزء X» مرتبطًا بالقسم/التوقيت الحالي.
+- **بحث خارجي/أكاديمي:** الـ infra موجود فعلًا (`lib/ai/web-search.ts` عبر Tavily — موصول بـ `/api/unified-ai` و`action-runner` بدون مفتاح جديد) — اتأكد تشغيليًا بمفتاح المستخدم: `node scripts/verify-tavily.mjs` ⇒ **Tavily: OK ✓** (نداء بحث عربي حقيقي بنتائج). مسار «مصادر خارجية 🌐» في المساعد بيستخدمه.
+
+#### ٥) الجودة والتكلفة (المرحلة 5)
+
+**مصفوفة الاختبار التعليمية** (`node scripts/education-quality-matrix.mjs` — تصنيف واسترجاع نقيين + نداءات AI حقيقية بـ gpt-oss-20b):
+
+| العينة | التصنيف (profile/type) | الاسترجاع | AI: دقة وملاءمة التخصص | AI: استناد للمصدر | AI: وضوح |
+|---|---|---|---|---|---|
+| طبي (قصور القلب) | ✓ medical / clinical | ✓ وحدة القلب تتصدر | ✓ (ربط وظيفة/سريري + citation شريحة 2) | ✓ | ✓ |
+| رياضيات (التفاضل) | ✓ math / equations | ✓ | ✓ (خطوات + سبب) | ✓ | ✓ |
+| هندسة (دائرة RL) | ✓ engineering / equations | — | — | — | — |
+| CS (بحث ثنائي) | ✓ cs / code | — | — | — | — |
+| أدبي/تاريخ (1882) | ✓ humanities / narrative-dates | — | — | — | — |
+| هندسة في رياضيات | ✓ math (من الموضوع) | — | — | — | — |
+| نص قصير بصدق | ✓ profile من المادة + type=null | — | — | — | — |
+| سؤال خارج المحاضرة (وضع 📄) | — | — | — | ✓ تنبيه صريح بدون اختلاق | — |
+| سؤال مفهوم ⇒ وحدته | — | ✓ 3/3 (top-1 صحيح) | — | — | — |
+
+نتيجة تشغيلين متتاليين: **تصنيف 7/7 · استرجاع 3/3 · AI 3/3** (النداءات على Groq بموديل الشات الاقتصادي نفسه).
+
+**جدول الكلفة (عملية → موديل → ملاحظة):**
+
+| العملية | موديل (TASK_MODEL_PREFERENCE) | ملاحظة كلفة |
+|---|---|---|
+| شرح الوحدة/الدرس | `openai/gpt-oss-120b` (استدلال — explain) | أقوى موديل لأن الشرح احتياج تفكير — مخزّن بعد أول توليد («ولّد مرة وخزّن») |
+| matching_cards · flashcards · summaries · checkpoints | `openai/gpt-oss-20b` (chat/flashcards — اقتصادي) | موديل سريع غير استدلالي — التخزين المدمج في `questions` jsonb يمنع إعادة الدفع |
+| سؤال المساعد | `openai/gpt-oss-20b` (chat — اقتصادي) | الـ retrieval بيمنع إرسال المادة كلها — مقتطفات 2-3 وحدات بس |
+| كويز الدرس | `openai/gpt-oss-20b` (exam_generation — اقتصادي) | cache موجود (`lesson_quiz_cache`) + focusWeakPoints بيوجه بدون تكلفة إضافية |
+| بحث خارجي 🌐 | Tavily (مفتاح موجود) | `isWebSearchConfigured` — بدون مفتاح الرد يكمل عادي بدون بحث |
+
+**usage context:** كل العمليات الجديدة (`matching_cards` وغيرها) بتمرّ على نفس `resolveUsageRequestContext`
++ `recordAiOperation` المشتركين في الراوتر — مفيش مسار توليد خارج المحاسبة.
+
+**التحقق التشغيلي (DoD):** `npx tsc --noEmit` نضيف · `npx eslint` على المتغيّر نضيف · `npx --no-install vitest run lib/lesson` ⇒ **285 ناجح** · نداءات AI حقيقية في مصفوفة الجودة أعلاه · **جلسة اختبار معزولة كاملة** (`node scripts/adaptive-engine-runtime-verify.mjs` — مستخدم مجهول + درسان حقيقيان في DB طبي/رياضي + dev server + نداءات HTTP حقيقية + تنظيف مثبَّت): **9/9** — set_source_material ×2 (200) · explain_unit طبي/رياضي (200 بنكهة بروفايل مختلفة فعلًا في الرد) · بوابة المصدر تحجب التوليد الكامل للمادة (400 بالتصميم) · matching_cards (200 · أزواج متطابقة مفحوصة بـ `isMatchCorrect`) · retrieval top-1 صحيح · سؤال مساعد بـ RAG بيجاوب من الوحدة الصحيحة (200).
 
 ---
 

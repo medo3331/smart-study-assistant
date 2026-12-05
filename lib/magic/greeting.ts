@@ -10,6 +10,8 @@
 
 import { levelFromXp, XP_PER_LEVEL } from "@/lib/shop/economy";
 import { computeStudyBadges, type StudyBadge } from "@/lib/magic/badges";
+import { buildGreetingLines, type StudentGender } from "./greeting-variants";
+import type { MagicStyleId } from "./magic-styles";
 
 export interface MagicSuggestion {
   id: string;
@@ -48,6 +50,12 @@ export interface MagicGreetingInput {
   tasks?: string[];
   /** عدد المهام المنجزة كلها — لحساب شارات Magic (اختياري). */
   tasksDoneTotal?: number;
+  /** 🎭 طباع ماجيك المختار — النبرة بتتغير معاه. */
+  styleId?: MagicStyleId;
+  /** 🚻 جنس الطالب — صيغ الفعل بتتظبط («نورت/نورتي»). */
+  gender?: StudentGender;
+  /** بذرة التنويع — «userId|اليوم» عشان كل يوم جمل مختلفة. */
+  seed?: string;
 }
 
 export interface MagicGreetingStats {
@@ -62,6 +70,8 @@ export interface MagicGreetingStats {
 }
 
 export interface MagicGreeting {
+  /** اسم الطالب — الواجهة بتستخدمه مباشرة بدل تفكيك الجملة. */
+  name: string;
   greeting: string;
   sub: string;
   suggestions: MagicSuggestion[];
@@ -124,12 +134,32 @@ function buildStats(economy: MagicEconomyStats): MagicGreetingStats {
 
 export function buildMagicGreeting(input: MagicGreetingInput): MagicGreeting {
   const name = (input.displayName || "").trim();
-  const greeting = `${timeGreeting(input.hour)}${name ? ` يا ${name}` : ""}! ⚡`;
-
-  const suggestions: MagicSuggestion[] = [];
 
   // 📋 مهام الطالب المفتوحة — الأولوية القصوى زي Duolingo: «ده اللي عليك النهارده».
   const tasks = (input.tasks ?? []).slice(0, 3);
+
+  // 🎭 الترحيب من محرك التنويع — طباع × جنس × حالة × بذرة اليوم.
+  const missedDays =
+    input.economy && input.economy.lastStudyDay
+      ? daysSinceStudy(input.economy.lastStudyDay, input.economy.today)
+      : null;
+  const { greeting, sub } = buildGreetingLines({
+    styleId: input.styleId ?? "magic",
+    gender: input.gender ?? null,
+    seed: input.seed ?? "magicly",
+    hour: input.hour,
+    displayName: name,
+    state: {
+      daysLeft: input.activePlan ? input.activePlan.daysLeft : null,
+      subject: input.activePlan?.subject ?? null,
+      missedDays,
+      streak: input.economy?.streak ?? 0,
+      tasksCount: tasks.length + (input.activePlan?.todayTask ? 1 : 0),
+    },
+  });
+
+  const suggestions: MagicSuggestion[] = [];
+
   if (tasks.length > 0) {
     suggestions.push({
       id: "open_tasks",
@@ -187,12 +217,6 @@ export function buildMagicGreeting(input: MagicGreetingInput): MagicGreeting {
     hint: "أنا معاك في كل الصفحات",
   });
 
-  const sub = input.activePlan
-    ? `عندك امتحان ${input.activePlan.subject} بعد ${input.activePlan.daysLeft} يوم — خطة جاهزة مستنياك.`
-    : tasks.length > 0
-      ? "مهام النهارده جاهزة تحت — خلّص واحدة واكسب كوينز 🪙"
-      : "أنا Magic، مدربك الشخصي. أقترحلك مهام يومية على مقاسك وأساعدك تنفّذها.";
-
   // 🏅 شريط المستوى + ملاحظة الغياب (best-effort — null لو البيانات مش متاحة).
   const nudge = input.economy ? buildAbsenceNudge(input.economy) : null;
   const stats = input.economy ? buildStats(input.economy) : null;
@@ -205,7 +229,7 @@ export function buildMagicGreeting(input: MagicGreetingInput): MagicGreeting {
     tasksDone: input.tasksDoneTotal ?? 0,
   });
 
-  return { greeting, sub, suggestions: suggestions.slice(0, 3), stats, nudge, tasks, badges };
+  return { name, greeting, sub, suggestions: suggestions.slice(0, 3), stats, nudge, tasks, badges };
 }
 
 /** رسالة الترحيب داخل الشات الموحد — نفس الهوية بدون تكرار كلام مزعج. */

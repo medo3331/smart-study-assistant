@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireAdminPermission } from "@/lib/admin/auth-check";
 import { getPlatformOverview } from "@/lib/admin/overview";
 import { isPgConfigured, pgQuery } from "@/lib/admin/pg";
-import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap } from "@/components/admin/ui";
+import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard } from "@/components/admin/ui";
 
 /* ⚡ الأداء: recharts + تبعياتها (~360KB غير مضغوط) بتتحمّل كـ chunk منفصلة
    بعد ما جدول الأرقام يظهر، مش مع أول بايت للصفحة. الغلاف ده Client Component

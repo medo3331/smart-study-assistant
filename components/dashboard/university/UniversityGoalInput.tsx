@@ -139,7 +139,7 @@ export function UniversityGoalInput({ onRecommendation, departmentName, external
             <h2 className="font-display text-[1.03rem] font-semibold text-ink">ما هدفك الأكاديمي اليوم؟</h2>
             <p className="mt-1 text-sm leading-6 text-ink-soft">هدف واضح يقود تقدمك الجامعي.</p>
           </div>
-          <span aria-hidden className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white">🎓</span>
+          <span aria-hidden className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-ink">🎓</span>
         </div>
 
         <div className="mt-4 flex gap-2">
@@ -155,7 +155,7 @@ export function UniversityGoalInput({ onRecommendation, departmentName, external
             dir="rtl"
             autoComplete="off"
           />
-          <button type="button" onClick={() => void submit(goal)} disabled={loading} className="inline-flex shrink-0 items-center justify-center rounded-xl bg-ink px-5 py-3 text-sm font-bold text-white hover:bg-ink/90 disabled:opacity-50">
+          <button type="button" onClick={() => void submit(goal)} disabled={loading} className="inline-flex shrink-0 items-center justify-center rounded-xl bg-ink px-5 py-3 text-sm font-bold text-paper hover:bg-ink/90 disabled:opacity-50">
             {loading ? "…" : "ابدأ"}
           </button>
         </div>
@@ -175,7 +175,7 @@ export function UniversityGoalInput({ onRecommendation, departmentName, external
             <p className="text-sm font-semibold text-ink">{result.message}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               {result.recommendedActions.map((a) => (
-                <button key={a.capability} type="button" onClick={() => void handleAction(a.capability, a.label)} disabled={!!explainLoading} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-xs font-bold text-white hover:bg-ink/90 disabled:opacity-50">
+                <button key={a.capability} type="button" onClick={() => void handleAction(a.capability, a.label)} disabled={!!explainLoading} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-xs font-bold text-paper hover:bg-ink/90 disabled:opacity-50">
                   <span>{a.label}</span>
                   {explainLoading === a.capability ? <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <span aria-hidden className="text-[10px]">→</span>}
                 </button>

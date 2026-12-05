@@ -15,6 +15,7 @@ import {
   ACHIEVEMENTS, ARCADE_GAME_NAMES, levelFor, xpForLevel,
   type GameProfileRow,
 } from "@/lib/games/arcade";
+import { recentGames, type RecentGame } from "@/lib/games/recent";
 
 /**
  * Magicly Arcade 🕹️ — مكان واحد لكل الألعاب.
@@ -26,9 +27,19 @@ import {
  */
 
 const UPCOMING = [
-  { emoji: "🧱", title: "Magic Blocks", desc: "ترتيب وتفجير بلوكات" },
   { emoji: "🎫", title: "Magic Battle Pass", desc: "مسار مكافآت موسمي بمستويات وجوائز" },
   { emoji: "🏆", title: "بطولات موسمية", desc: "مسابقات بين الكليات وجوائز Coins" },
+];
+
+/** مكتبة الألعاب — كل لعبة مستقلة بتصنيفها */
+type LibraryGame = { href: string; emoji: string; title: string; desc: string; cat: string };
+const CATEGORIES = ["الكل", "أركيد", "استراتيجية", "رياضة"] as const;
+const LIBRARY: LibraryGame[] = [
+  { href: "/games/run", emoji: "🏃‍♂️", title: "Magicly Run", desc: "اجرى واقفز وانزلق — كوينز وPower-ups", cat: "أركيد" },
+  { href: "/games/chess", emoji: "♟️", title: "Magicly Chess", desc: "شطرنج ضد الكمبيوتر + أونلاين + ترتيب", cat: "استراتيجية" },
+  { href: "/games/blocks", emoji: "🧱", title: "Magic Blocks", desc: "رتّب وفجّر بلوكات — كومبو ونتيجة قياسية", cat: "أركيد" },
+  { href: "/games/pool", emoji: "🎱", title: "Magic Pool", desc: "بلياردو ٨-بال ضد الكمبيوتر — تصويب ذكي", cat: "رياضة" },
+  { href: "/games/football", emoji: "⚽", title: "Magic Football", desc: "ناديك · لاعبيك · تشكيلتك — رحلة المدير", cat: "رياضة" },
 ];
 
 const DAILY_MISSIONS = [
@@ -46,6 +57,11 @@ export default function GamesPage() {
   const [leaders, setLeaders] = useState<LeaderRow[]>([]);
   const [ready, setReady] = useState(false);
   const [arcadeNote, setArcadeNote] = useState("");
+  const [recent, setRecent] = useState<RecentGame[]>([]);
+  const [cat, setCat] = useState<(typeof CATEGORIES)[number]>("الكل");
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only read of recent games from localStorage after mount — intentional external-store sync (SSR-safe)
+  useEffect(() => { setRecent(recentGames()); }, []); // «اللعبت مؤخرًا» — client-only
 
   useEffect(() => {
     if (!supabase || session.status !== "ready") return;
@@ -159,18 +175,54 @@ export default function GamesPage() {
         </section>
       </Link>
 
-      {/* ♟️ الشطرنج */}
-      <Link href="/games/chess" className="block">
-        <section className="sheet-card flex flex-col gap-3 p-6 transition hover:border-marker">
-          <div className="flex items-center gap-4">
-            <span className="text-5xl">♟️</span>
-            <div>
-              <h2 className="h2 font-extrabold">Magicly Chess</h2>
-              <p className="text-sm text-ink-soft">شطرنج ضد الكمبيوتر بـ ٣ مستويات — XP وترتيب</p>
-            </div>
+      {/* اللعبت مؤخرًا — من localStorage */}
+      {recent.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-bold text-ink-soft">⏱️ اللعبت مؤخرًا</h2>
+          <div className="flex flex-wrap gap-2">
+            {recent.map((r) => {
+              const g = LIBRARY.find((x) => x.href === `/games/${r.id}`);
+              return (
+                <Link key={r.id} href={g?.href ?? `/games/${r.id}`} className="tag text-sm transition hover:border-marker">
+                  {g ? `${g.emoji} ${g.title}` : ARCADE_GAME_NAMES[r.id as keyof typeof ARCADE_GAME_NAMES] ?? r.id}
+                </Link>
+              );
+            })}
           </div>
         </section>
-      </Link>
+      )}
+
+      {/* 🎮 مكتبة الألعاب — بتصنيفات */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-bold text-ink-soft">🎮 مكتبة الألعاب</h2>
+          <div className="flex flex-wrap gap-1.5">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c}
+                onClick={() => setCat(c)}
+                className={`rounded-full border px-3 py-1 text-xs font-bold transition ${cat === c ? "border-marker bg-marker/10 text-marker" : "border-rule text-ink-soft hover:border-marker/50"}`}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {LIBRARY.filter((g) => cat === "الكل" || g.cat === cat).map((g) => (
+            <Link key={g.href} href={g.href} className="block">
+              <div className="sheet-card flex h-full flex-col gap-2 p-5 transition hover:border-marker">
+                <div className="flex items-center justify-between">
+                  <span className="text-3xl">{g.emoji}</span>
+                  <span className="tag opacity-80">{g.cat}</span>
+                </div>
+                <h3 className="h4 font-extrabold">{g.title}</h3>
+                <p className="text-sm text-ink-soft">{g.desc}</p>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       {/* 🚪 غرفة الهروب */}
       <section className="space-y-3">

@@ -15,7 +15,6 @@
 // The queue is owner-bound: every record written carries the instance's ownerId.
 // All writes go through the IndexedDB transaction layer (idbPutRecordIfNewer)
 // so revision-CAS is automatic and atomic.
-import { idbPutRecordIfNewer } from "./idb";
 import { canonicalJson, notebookContent, pageContent } from "./content";
 import type { StoragePage, StorageNotebook } from "./types";
 import type { NoteStorage } from "./types";
@@ -132,7 +131,6 @@ export class SaveQueue {
     }
 
     // Pick the latest draft for each page id (the Map already holds the latest).
-    const draft = this.pageQueue.values().next().value;
 
     this.saving = true;
     this.error = false;
@@ -164,7 +162,7 @@ export class SaveQueue {
 
       this.saved = true;
       this.dirty = false;
-    } catch (e) {
+    } catch {
       this.error = true;
       this.dirty = true; // latest draft retained on failure
     } finally {
@@ -189,7 +187,7 @@ export class SaveQueue {
       // The queue tracks state and ensures only one notebook draft is pending.
       this.saved = true;
       this.dirty = false;
-    } catch (e) {
+    } catch {
       this.error = true;
       this.dirty = true;
     } finally {
@@ -276,7 +274,7 @@ export async function flushSaveQueue(
         queue.dirty = false;
         queue.saving = false;
         return { outcome: "applied", revision: draft.revision };
-      } catch (e) {
+      } catch {
         queue.error = true;
         queue.dirty = true;
         queue.saving = false;
@@ -294,7 +292,7 @@ export async function flushSaveQueue(
       queue.dirty = false;
       queue.saving = false;
       return { outcome: "applied", revision: retryNotebook.revision };
-    } catch (e) {
+    } catch {
       queue.error = true;
       queue.dirty = true;
       queue.saving = false;

@@ -38,13 +38,13 @@ export function AvatarOrbit({ user, size = 96, className }: AvatarOrbitProps) {
         aria-hidden
       >
         <span
-          className="absolute left-1/2 top-1/2 rounded-full bg-[#FB923C]"
+          className="absolute left-1/2 top-1/2 rounded-full bg-[var(--warning)]"
           style={{
             width: 12,
             height: 12,
             marginLeft: -6,
             marginTop: -6,
-            boxShadow: "0 0 12px #FB923C",
+            boxShadow: "0 0 12px var(--warning)",
             transform: `translateY(-${orbit / 2}px)`,
           }}
         />
@@ -56,7 +56,7 @@ export function AvatarOrbit({ user, size = 96, className }: AvatarOrbitProps) {
         style={{
           width: size,
           height: size,
-          background: "linear-gradient(160deg, #7C5CFF 0%, #9A7BFF 100%)",
+          background: "linear-gradient(160deg, var(--accent) 0%, var(--accent-highlight) 100%)",
           boxShadow:
             "0 0 0 3px rgba(124,92,255,0.5), 0 0 28px rgba(124,92,255,0.55)",
         }}
@@ -69,7 +69,7 @@ export function AvatarOrbit({ user, size = 96, className }: AvatarOrbitProps) {
             className="h-full w-full object-cover"
           />
         ) : (
-          <span className="flex h-full w-full items-center justify-center font-sans text-3xl font-bold text-white">
+          <span className="flex h-full w-full items-center justify-center font-sans text-3xl font-bold text-[var(--on-accent)]">
             {user.initials}
           </span>
         )}
@@ -77,7 +77,7 @@ export function AvatarOrbit({ user, size = 96, className }: AvatarOrbitProps) {
 
       {/* LV badge — amber, the ONLY yellow in the UI */}
       <span
-        className="absolute -bottom-1 left-1/2 z-20 -translate-x-1/2 rounded-full bg-[#FB923C] font-mono text-[11px] font-bold text-[#231402]"
+        className="absolute -bottom-1 left-1/2 z-20 -translate-x-1/2 rounded-full bg-[var(--warning)] font-mono text-[11px] font-bold text-onmarker"
         style={{ padding: "2px 10px", boxShadow: "0 0 14px rgba(251,146,60,0.6)" }}
         dir="ltr"
       >

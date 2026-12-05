@@ -76,8 +76,8 @@ export async function toggleModelStatus(modelId: string, enabled: boolean): Prom
     }
     const auditRes = await recordAuditLog({ actor: adminUserId, actor_email: adminEmail, action: "models.manage", resource_type: "model", resource_id: modelId, details: { enabled_target: enabled, status: enabled ? "enabled" : "disabled" }, result: "PASS" });
     return { ok: true, message: `تم ${enabled ? "تفعيل" : "تعطيل"} الموديل (${modelId})`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + (e instanceof Error ? e.message : String(e)), error: String(e), auditId: null };
   }
 }
 
@@ -100,8 +100,8 @@ export async function updateModelPriority(modelId: string, priority: number): Pr
     }
     const auditRes = await recordAuditLog({ actor: adminUserId, actor_email: adminEmail, action: "models.manage", resource_type: "model", resource_id: modelId, details: { priority_target: priority }, result: "PASS" });
     return { ok: true, message: `تم تحديث أولوية (${modelId}) إلى ${priority}`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + (e instanceof Error ? e.message : String(e)), error: String(e), auditId: null };
   }
 }
 
@@ -124,7 +124,7 @@ export async function updateModelDailyLimit(modelId: string, dailyLimit: number 
     }
     const auditRes = await recordAuditLog({ actor: adminUserId, actor_email: adminEmail, action: "models.manage", resource_type: "model", resource_id: modelId, details: { daily_limit_target: dailyLimit ?? "unlimited" }, result: "PASS" });
     return { ok: true, message: dailyLimit === null ? `تم إزالة الحد اليومي عن (${modelId})` : `تم ضبط الحد اليومي لـ(${modelId}) على ${dailyLimit}`, auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "خطأ غير متوقع: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e: unknown) {
+    return { ok: false, message: "خطأ غير متوقع: " + (e instanceof Error ? e.message : String(e)), error: String(e), auditId: null };
   }
 }

@@ -40,7 +40,7 @@ function QuizHome() {
       <Reveal index={0}>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-white">الأسئلة الدينية</h1>
+            <h1 className="text-2xl font-bold text-[var(--white)]">الأسئلة الدينية</h1>
             <p className="mt-1 text-[var(--text-muted)]">
               شات مساعد ديني بيجاوبك ويسألك — واكسب كوينز من «اختبرني»
             </p>
@@ -66,12 +66,12 @@ function QuizHome() {
 
       {/* Info Card */}
       <Reveal index={2}>
-        <div className="flex items-start gap-4 rounded-[24px] border border-white/[0.06] bg-[var(--surface-1)]/70 p-6">
+        <div className="flex items-start gap-4 rounded-[24px] border border-[var(--line)] bg-[var(--surface-1)]/70 p-6">
           <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-[var(--success)]/15 text-[var(--success-ink)]">
             <MessagesSquare size={24} aria-hidden />
           </div>
           <div>
-            <h3 className="mb-2 text-lg font-bold text-white">عن الشات</h3>
+            <h3 className="mb-2 text-lg font-bold text-[var(--white)]">عن الشات</h3>
             <p className="leading-relaxed text-[var(--text)]">
               اسأل عن أي موضوع ديني والمساعد بيجاوبك بمصادر موثوقة فقط: آيات
               قرآنية بأسماء السور وأرقام الآيات، وأحاديث من الصحيحين والكتب

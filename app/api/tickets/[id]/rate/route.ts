@@ -7,9 +7,8 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
 import { support_tickets, support_ticket_ratings, support_ticket_events } from '@/lib/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { createServiceClient } from '@/lib/supabase/admin';
-import { hasPermission } from '@/lib/auth-roles';
 
 // POST /api/tickets/[id]/rate
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -26,12 +25,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (authError || !user) {
       return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
     }
-
-    const service = createServiceClient();
-    const isAgent = await hasPermission(service, user.id, user.email ?? null, 'support.reply');
-    const isManager = await hasPermission(service, user.id, user.email ?? null, 'support.assign');
-    const isOwner = await hasPermission(service, user.id, user.email ?? null, 'site.owner');
-    const isSupportStaff = isAgent || isManager || isOwner;
 
     // Check ticket exists
     const [ticket] = await db

@@ -96,8 +96,7 @@ describe("صفحة الشطرنج — تكامل Phase 1", () => {
     expect(chessPage).toContain("[1, 2, 3, 4, 5, 6, 7, 8] as Difficulty[]");
     expect(chessPage).toContain("AI_PERSONALITIES.map");
     expect(chessPage).toContain("boardThemeById");
-    expect(chessPage).toContain("pieceStyleFor");
-    expect(chessPage).toContain("glyphFor");
+    expect(chessPage).toContain("PieceSvg"); // قطع SVG حقيقية — بنمط المنصات العالمية
     expect(chessPage).toContain("playSound");
     expect(chessPage).toContain("updateSettings({ flipped");
   });
@@ -113,10 +112,11 @@ describe("صفحة الشطرنج — تكامل Phase 1", () => {
     expect(chessPage).toContain('p_game: "chess"');
     // اللوحة بقت في BoardView المشترك (Phase 3) — والصفحة بتستخدمه
     expect(chessPage).toContain("BoardView");
-    expect(boardView).toContain("h-[57px] w-[57px]");
-    expect(boardView).toContain("sm:h-16 sm:w-16");
-    expect(boardView).toContain("!bg-[#a3c98a]");
-    expect(boardView).toContain("!bg-[#d98d7c]");
+    expect(boardView).toContain("aspect-square"); // مربعات مربعة متجاوبة
+    expect(boardView).toContain("max-w-[512px]");
+    // النقلات الممكنة بنمط chess.com: نقطة + حلقة أكل (من غير تلوين المربع كله)
+    expect(boardView).toContain("bg-[#3f6212]/45");
+    expect(boardView).toContain("ring-[#a04b38]/70");
     expect(boardView).toContain("!bg-[#f2e394]");
     expect(chessPage).toContain("↩️ تراجع");
     expect(chessPage).toContain("ماجِك — مدربك");

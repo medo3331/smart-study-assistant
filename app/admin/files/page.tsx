@@ -1,10 +1,8 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { FolderOpen, Search, Tags, Trash2, Undo2 } from "lucide-react";
 import { requireAdminPermission } from "@/lib/admin/auth-check";
 import { isPgConfigured, pgQuery } from "@/lib/admin/pg";
 import { createServiceClient, isServiceKeyConfigured } from "@/lib/supabase/admin";
-import { updateFileClassification, softDeleteFile, restoreFile } from "@/app/admin/actions/files-manage";
 import { filesFormAction } from "@/app/admin/actions/files-forms";
 import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap } from "@/components/admin/ui";
 
@@ -40,6 +38,17 @@ interface FileRow {
   owner_email: string | null;
   owner_name: string | null;
 }
+
+/** الصفوف اللي مسار service_role بيقراها من profiles (id/email/display_name) */
+type ProfileRow = { id: string; email: string | null; display_name: string | null };
+
+/** أعمدة جدول files كما تُختار في مسار service_role (deleted_at اختياري لحد SQL #12).
+ * ملاحظة: select() بعمود ديناميكي (string) بيرجّع ParserError في أنواع supabase-js،
+ * فالحسم بيتم بكاست عبر unknown — نفس النتيجة وقت التشغيل. */
+type FileServiceRow = Pick<
+  FileRow,
+  "id" | "profile_id" | "file_name" | "original_name" | "file_size" | "file_type" | "classification" | "stage" | "grade" | "subject" | "created_at"
+> & { deleted_at?: string | null };
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
@@ -84,7 +93,7 @@ export default async function AdminFilesPage({
       try {
         const svc = createServiceClient();
         const { data: codeRow } = await svc.from("user_codes").select("user_id").eq("code", fUser).maybeSingle();
-        if (codeRow) resolvedUserId = (codeRow as any).user_id;
+        if (codeRow) resolvedUserId = (codeRow as { user_id: string }).user_id;
         else userNotFound = true;
       } catch {
         userNotFound = true;
@@ -124,14 +133,14 @@ export default async function AdminFilesPage({
 
     const { data, error, count } = await q.order("created_at", { ascending: false }).range(offset, offset + PAGE_SIZE - 1);
     if (error) throw error;
-    rows = ((data ?? []) as any[]).map((r) => ({ ...r, deleted_at: r.deleted_at ?? null, owner_email: null, owner_name: null })) as FileRow[];
+    rows = (((data ?? []) as unknown) as FileServiceRow[]).map((r) => ({ ...r, deleted_at: r.deleted_at ?? null, owner_email: null, owner_name: null }));
     totalCount = count;
 
     // هوية أصحاب الملفات (دفعة واحدة) للعرض والرابط لصفحة المستخدم
     const ids = [...new Set(rows.map((r) => r.profile_id))];
     if (ids.length) {
       const { data: profiles } = await service.from("profiles").select("id, email, display_name").in("id", ids);
-      const map = new Map(((profiles ?? []) as any[]).map((p) => [p.id, p]));
+      const map = new Map((((profiles ?? []) as unknown) as ProfileRow[]).map((p) => [p.id, p]));
       rows = rows.map((r) => {
         const p = map.get(r.profile_id);
         return { ...r, owner_email: p?.email ?? null, owner_name: p?.display_name ?? null };
@@ -139,7 +148,7 @@ export default async function AdminFilesPage({
     }
     if (resolvedUserId) {
       const { data: own } = await service.from("profiles").select("id, email, display_name").eq("id", resolvedUserId).maybeSingle();
-      ownerInfo = own ? { id: (own as any).id, email: (own as any).email ?? null, name: (own as any).display_name ?? null } : null;
+      ownerInfo = own ? { id: (own as ProfileRow).id, email: (own as ProfileRow).email ?? null, name: (own as ProfileRow).display_name ?? null } : null;
     }
     source = "service_role";
   } catch (serviceError) {

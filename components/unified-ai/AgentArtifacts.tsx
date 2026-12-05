@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { MermaidViewer } from "@/components/ui/MermaidViewer";
 import { importArtifactToNotes } from "@/lib/notes/agent-import";
+import { LabPanel } from "@/components/lab/LabPanel";
 import type { AgentArtifact, FileArtifact, QuizArtifact, TaskCompletedArtifact, TaskListArtifact, TaskSavedArtifact } from "@/lib/agent/actions";
 
 const FORMAT_LABELS: Record<string, string> = {
@@ -27,8 +28,8 @@ function Card({ title, accent, children }: { title: string; accent?: string; chi
   return (
     <div className="my-2 rounded-xl border border-rule bg-paper overflow-hidden shadow-sm">
       <div
-        className="px-3 py-2 text-xs font-bold text-white border-b border-rule"
-        style={{ background: accent || "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+        className="px-3 py-2 text-xs font-bold text-[var(--on-accent)] border-b border-rule"
+        style={{ background: accent || "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
       >
         🛠️ {title}
       </div>
@@ -97,8 +98,8 @@ function DownloadButton({ artifact }: { artifact: FileArtifact }) {
       <a
         href={href}
         download={artifact.filename || `${artifact.title}.${artifact.format}`}
-        className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full text-white hover:opacity-90 transition"
-        style={{ background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+        className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full text-[var(--on-accent)] hover:opacity-90 transition"
+        style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
       >
         ⬇️ تحميل {FORMAT_LABELS[artifact.format] || artifact.format}
         {typeof artifact.size === "number" && artifact.size > 0 && (
@@ -133,11 +134,11 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
 
   const grade = useMemo(() => {
     const pct = total > 0 ? (correctCount / total) * 100 : 0;
-    if (pct === 100) return { emoji: "🏆", text: "علامة كاملة — انت جبار!", color: "#059669" };
-    if (pct >= 80) return { emoji: "🌟", text: "ممتاز جدًا! كمل كده.", color: "#059669" };
-    if (pct >= 60) return { emoji: "👍", text: "كويس — راجع اللي فاتك وهتتوحّد.", color: "#D97706" };
-    if (pct >= 40) return { emoji: "💪", text: "محتاج مراجعة — متقلقش، مع بعض هنوصل.", color: "#D97706" };
-    return { emoji: "📚", text: "يبقى نرجع للمحتوى تاني — عايزين شوية تركيز.", color: "#DC2626" };
+    if (pct === 100) return { emoji: "🏆", text: "علامة كاملة — انت جبار!", color: "var(--success)" };
+    if (pct >= 80) return { emoji: "🌟", text: "ممتاز جدًا! كمل كده.", color: "var(--success)" };
+    if (pct >= 60) return { emoji: "👍", text: "كويس — راجع اللي فاتك وهتتوحّد.", color: "var(--warning-ink)" };
+    if (pct >= 40) return { emoji: "💪", text: "محتاج مراجعة — متقلقش، مع بعض هنوصل.", color: "var(--warning-ink)" };
+    return { emoji: "📚", text: "يبقى نرجع للمحتوى تاني — عايزين شوية تركيز.", color: "var(--danger)" };
   }, [correctCount, total]);
 
   function restart() {
@@ -175,8 +176,8 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
           <button
             type="button"
             onClick={restart}
-            className="text-xs font-bold px-3 py-1.5 rounded-full text-white hover:opacity-90 transition"
-            style={{ background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+            className="text-xs font-bold px-3 py-1.5 rounded-full text-[var(--on-accent)] hover:opacity-90 transition"
+            style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
           >
             🔄 حاول تاني
           </button>
@@ -203,7 +204,7 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
         <div className="h-2 rounded-full bg-paper-3 overflow-hidden" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
           <div
             className="h-full rounded-full transition-all duration-300"
-            style={{ width: `${progress}%`, background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+            style={{ width: `${progress}%`, background: "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
           />
         </div>
       </div>
@@ -216,12 +217,12 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
           <div
             key={qi}
             className="rounded-xl border-2 p-3 bg-paper transition"
-            style={{ borderColor: isRevealed ? (choice === q.answerIndex ? "#059669" : "#DC2626") : "#E2E8F0" }}
+            style={{ borderColor: isRevealed ? (choice === q.answerIndex ? "var(--success)" : "var(--danger)") : "var(--border)" }}
           >
             <p className="text-sm font-bold mb-2">
               <span
-                className="inline-flex items-center justify-center w-6 h-6 rounded-full text-white text-[11px] font-black me-1.5"
-                style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[var(--on-accent)] text-[11px] font-black me-1.5"
+                style={{ background: "linear-gradient(135deg, var(--accent), var(--accent-highlight))" }}
               >
                 {qi + 1}
               </span>
@@ -260,8 +261,8 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
                   <button
                     type="button"
                     onClick={() => setFinished(true)}
-                    className="mt-1 text-xs font-bold px-4 py-1.5 rounded-full text-white hover:opacity-90 transition"
-                    style={{ background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+                    className="mt-1 text-xs font-bold px-4 py-1.5 rounded-full text-[var(--on-accent)] hover:opacity-90 transition"
+                    style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
                   >
                     شوف نتيجتك 🎯
                   </button>
@@ -272,8 +273,8 @@ function QuizCard({ artifact }: { artifact: QuizArtifact }) {
                 type="button"
                 disabled={typeof choice !== "number"}
                 onClick={() => setRevealed((r) => ({ ...r, [qi]: true }))}
-                className="mt-2 text-[11px] font-bold px-3 py-1 rounded-full text-white disabled:opacity-40 hover:opacity-90 transition"
-                style={{ background: "linear-gradient(90deg, #7C3AED, #4F46E5)" }}
+                className="mt-2 text-[11px] font-bold px-3 py-1 rounded-full text-[var(--on-accent)] disabled:opacity-40 hover:opacity-90 transition"
+                style={{ background: "linear-gradient(90deg, var(--accent), var(--accent-highlight))" }}
               >
                 صحّح الإجابة
               </button>
@@ -379,7 +380,7 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
       {artifacts.map((a, i) => {
         if (a.kind === "web_results") {
           return (
-            <Card key={i} title={a.title} accent="linear-gradient(90deg, #0EA5E9, #6366F1)">
+            <Card key={i} title={a.title} accent="linear-gradient(90deg, var(--info), var(--interactive))">
               {a.answer && <p className="text-xs mb-2 leading-relaxed">{a.answer}</p>}
               {a.results.length === 0 && !a.answer && (
                 <p className="text-xs text-ink-soft">خدمة البحث غير متاحة حاليًا.</p>
@@ -399,18 +400,21 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
         }
         if (a.kind === "diagram") {
           return (
-            <Card key={i} title={a.title} accent="linear-gradient(90deg, #059669, #0EA5E9)">
+            <Card key={i} title={a.title} accent="linear-gradient(90deg, var(--success), var(--info))">
               {a.error || !a.mermaidCode ? (
                 <p className="text-xs text-rose-600">⚠️ {a.error || "تعذّر توليد المخطط."}</p>
               ) : (
-                <MermaidViewer chart={a.mermaidCode} label={a.title} />
+                // 🎓 Phase 10 — الشعار التعليمي دائمًا على الرسومات المولّدة:
+                //    كل رسم مولّد هو «توضيحي تعليمي — ليس مرجعًا» بلا استثناء
+                //    (disclaimer={true} ⇒ نص visualDisclaimerFor في MermaidViewer).
+                <MermaidViewer chart={a.mermaidCode} label={a.title} disclaimer />
               )}
             </Card>
           );
         }
         if (a.kind === "image") {
           return (
-            <Card key={i} title={a.title} accent="linear-gradient(90deg, #D97706, #DC2626)">
+            <Card key={i} title={a.title} accent="linear-gradient(90deg, var(--warning), var(--danger))">
               {a.error || !a.url ? (
                 <p className="text-xs text-rose-600">⚠️ {a.error || "تعذّر توليد الصورة."}</p>
               ) : (
@@ -429,27 +433,97 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
         }
         if (a.kind === "task_saved") {
           return (
-            <Card key={i} title="مهمة شخصية جديدة" accent="linear-gradient(90deg, #059669, #7C3AED)">
+            <Card key={i} title="مهمة شخصية جديدة" accent="linear-gradient(90deg, var(--success), var(--interactive))">
               <TaskSavedCard artifact={a} />
             </Card>
           );
         }
         if (a.kind === "task_list") {
           return (
-            <Card key={i} title="مهامك المفتوحة" accent="linear-gradient(90deg, #D97706, #7C3AED)">
+            <Card key={i} title="مهامك المفتوحة" accent="linear-gradient(90deg, var(--warning), var(--interactive))">
               <TaskListCard artifact={a} />
             </Card>
           );
         }
         if (a.kind === "task_completed") {
           return (
-            <Card key={i} title="مهمة خلصت 🎉" accent="linear-gradient(90deg, #059669, #D97706)">
+            <Card key={i} title="مهمة خلصت 🎉" accent="linear-gradient(90deg, var(--success), var(--warning))">
               <TaskCompletedCard artifact={a} />
             </Card>
           );
         }
+        if (a.kind === "memory_saved") {
+          return (
+            <Card
+              key={i}
+              title={a.error ? "معرفتش أحفظها 🧠" : "اتسجلت في ذاكرتي 🧠"}
+              accent="linear-gradient(90deg, #7C3AED, #4F46E5)"
+            >
+              <p className="m-0 text-xs leading-6 text-ink-soft">
+                {a.error ? `${a.error} — «${a.title}»` : `«${a.title}» — هفتكرها في كل حواراتنا الجاية.`}
+              </p>
+            </Card>
+          );
+        }
+        if (a.kind === "path_created") {
+          const KIND_LABELS: Record<string, string> = {
+            lesson: "درس 📖",
+            quiz: "اختبار 📝",
+            practice: "تمارين ✍️",
+            review: "مراجعة 🔁",
+          };
+          return (
+            <Card
+              key={i}
+              title={a.error ? "معرفتش أسجّل المسار 🛤️" : `مسار تعليم جديد 🛤️ ${a.subject ? `— ${a.subject}` : ""}`}
+              accent="linear-gradient(90deg, #7C3AED, #DB2777)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">{a.error} — «{a.title}»</p>
+              ) : (
+                <>
+                  <p className="m-0 mb-1.5 text-xs leading-6 text-ink-soft">
+                    «{a.title}» — اتسجّل في مخططك، امشي عليه خطوة خطوة وأنا هتابع معاك 👣
+                  </p>
+                  <ol className="m-0 space-y-1 pr-5 text-xs leading-6">
+                    {a.steps.map((s, si) => (
+                      <li key={si} className="text-ink-soft">
+                        <span className="font-bold text-ink">{s.title}</span>
+                        <span className="mr-1 text-[11px]">({KIND_LABELS[s.kind] || s.kind})</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </Card>
+          );
+        }
+        if (a.kind === "lab_open") {
+          // 🧪 Phase 8 — مختبر الكود: خطأ لطيف للزائر/قبل التموير، وإلا اللوحة كاملة.
+          return (
+            <Card
+              key={i}
+              title={a.error ? "مختبر الكود 🧪" : `مختبر كود 🧪 ${a.language ? `— ${a.language}` : ""}`}
+              accent="linear-gradient(90deg, #0EA5E9, #7C3AED)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">⚠️ {a.error}</p>
+              ) : (
+                <LabPanel
+                  exerciseId={a.exerciseId}
+                  topic={a.topic}
+                  language={a.language}
+                  title={a.title}
+                  starterCode={a.starterCode}
+                  brief={a.brief}
+                  compact
+                />
+              )}
+            </Card>
+          );
+        }
         return (
-          <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, #7C3AED, #DB2777)">
+          <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />
           </Card>
         );

@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { personaToRole, roleHome, safeNext } from "@/lib/auth-roles";
+import { personaToRole, safeNext } from "@/lib/auth-roles";
 
 /** الأدوار المعروفة فقط — أي segment تاني تحت /dashboard يرجع 404
     زي ما كان قبل وجود المسار الديناميكي ده (بدون regression). */
@@ -49,8 +49,10 @@ export default async function DashboardRolePage({
 
   if (!profile?.onboarded_at) redirect(nextParam ? `/onboarding?next=${encodeURIComponent(nextParam)}` : "/onboarding");
 
-  if (actualRole && actualRole !== roleParam) redirect(roleHome(actualRole));
-  if (!actualRole && roleParam !== "student") redirect("/dashboard");
+  /* الداشبورد الفعلي (/dashboard) بيتعامل مع كل الأدوار بناءً على profiles.persona.
+     roleHome() بيرجّع /dashboard/<role> — نفس الراوت ده — فتحويل ليه كان بيعمل
+     حلقة redirect لا نهائية ("This page couldn't load"). وجهة واحدة آمنة: /dashboard. */
+  if (!actualRole) redirect("/dashboard");
 
-  redirect(nextParam || roleHome(actualRole ?? "student"));
+  redirect(nextParam ? `/dashboard?next=${encodeURIComponent(nextParam)}` : "/dashboard");
 }

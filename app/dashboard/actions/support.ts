@@ -82,17 +82,34 @@ export async function listMyNotifications() {
   if (!user) return { data: [], error: "unauth" };
   const db = createServiceClient();
   const { data: modern, error: modernError } = await db.from("notifications").select("*").eq("recipient_id", user.id).order("created_at", { ascending: false }).limit(20);
-  let legacy: any[] = [];
+  /** صف إشعار بالحد الأدنى اللي القراءة/الدمج محتاجينه — العمود legacy (user_id) مالوش أنواع مولّدة. */
+  type NotificationRow = {
+    id: string;
+    created_at: string;
+    title?: string | null;
+    type?: string | null;
+    body?: string | null;
+    message?: string | null;
+    read_at?: string | null;
+    is_read?: boolean | null;
+  };
+  let legacy: NotificationRow[] = [];
   // Keep pre-migration user_id notices visible, but never include global NULL-recipient rows.
   try {
     const { data, error } = await db.from("notifications").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(20);
-    if (!error) legacy = data ?? [];
+    if (!error) legacy = (data as NotificationRow[] | null) ?? [];
   } catch { /* legacy column may not exist in a newer-only schema */ }
-  const byId = new Map<string, any>();
-  for (const item of [...(modern ?? []), ...legacy]) byId.set(item.id, item);
+  const byId = new Map<string, NotificationRow>();
+  for (const item of [...((modern ?? []) as NotificationRow[]), ...legacy]) byId.set(item.id, item);
   const data = [...byId.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 20);
   return {
-    data: data.map((item) => ({ ...item, message: item.body ?? item.message ?? "", is_read: Boolean(item.read_at ?? item.is_read) })),
+    data: data.map((item) => ({
+      ...item,
+      title: item.title ?? "",
+      type: item.type ?? "info",
+      message: item.body ?? item.message ?? "",
+      is_read: Boolean(item.read_at ?? item.is_read),
+    })),
     error: modernError?.message ?? null,
   };
 }

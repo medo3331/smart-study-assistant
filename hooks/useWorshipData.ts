@@ -21,7 +21,6 @@ import {
   fetchCloudSettings,
   syncWorshipProgress,
   saveCloudSettings,
-  todayUtc,
   recordToCloud,
   type WorshipSummary,
 } from "@/lib/worship-data";
@@ -226,7 +225,7 @@ export function useWorshipData(): UseWorshipDataReturn {
     if (!user || user.is_anonymous) return;
     const s = await fetchWorshipSummary(supabase);
     if (s) setSummary(s);
-  }, [supabase, user, settings.timezone]);
+  }, [supabase, user]);
 
   useEffect(() => {
     if (!user || user.is_anonymous) return;

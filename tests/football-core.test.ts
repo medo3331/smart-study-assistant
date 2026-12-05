@@ -162,7 +162,8 @@ describe("الواجهة — الصفحات والربط", () => {
     expect(squadPage).toContain('rpc("football_squad_save"');
     expect(squadPage).toContain('rpc("football_market_sell"');
     expect(marketPage).toContain('rpc("football_market_refresh"');
-    expect(marketPage).toContain('rpc("football_market_buy"');
+    // db/151: الشرا بقى بالجنيه المصري — football_market_buy (كوينز) اتقفل
+    expect(marketPage).toContain('rpc("football_market_buy_cash"');
   });
 });
 

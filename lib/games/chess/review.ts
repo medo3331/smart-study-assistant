@@ -14,6 +14,7 @@ import {
   legalMoves, makeMove, status, sqName, isAttacked, PIECE_VALUES,
   type GameState, type Move, type PieceType,
 } from "./engine";
+import { toSan } from "./san";
 import { bestMove } from "./ai";
 
 export type MoveClass = "brilliant" | "best" | "good" | "inaccuracy" | "mistake" | "blunder";
@@ -61,7 +62,7 @@ export type GameReview = {
 
 export const REVIEW_DEPTH = 3;
 
-const AR_PIECE: Record<PieceType, string> = { p: "بيدق", n: "فرس", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
+const AR_PIECE: Record<PieceType, string> = { p: "بيدق", n: "حصان", b: "فيل", r: "رخ", q: "ملكة", k: "ملك" };
 
 /** قيمة البحث بعد النقلة — من منظور الأبيض (مطابق لـ ai.ts) */
 function evalAfterMove(state: GameState, depth: number): number {
@@ -189,7 +190,7 @@ export function analyzeOne(
     if (deepSame) cls = "brilliant";
   }
 
-  const san = `${moved ? AR_PIECE[moved.t] : ""} ${sqName(move.from)}${victim ? "×" : "–"}${sqName(move.to)}`;
+  const san = toSan(state, move, next);
   return {
     review: {
       ply, side, from: move.from, to: move.to, san, cls, loss,

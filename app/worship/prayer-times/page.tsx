@@ -71,7 +71,7 @@ function PrayerTimesHome() {
         <p className="text-[var(--warning)]">⚠️ {error}</p>
         <button
           onClick={() => void refetch()}
-          className="mt-4 rounded-lg bg-[var(--success)] px-4 py-2 text-white transition-colors hover:bg-[var(--success-hover)]"
+          className="mt-4 rounded-lg bg-[var(--success)] px-4 py-2 text-[var(--white)] transition-colors hover:bg-[var(--success-hover)]"
         >
           إعادة المحاولة
         </button>
@@ -130,7 +130,7 @@ function PrayerTimesHome() {
       <Reveal index={0}>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-white">مواقيت الصلاة</h1>
+            <h1 className="text-2xl font-bold text-[var(--white)]">مواقيت الصلاة</h1>
             <p className="mt-1 flex items-center gap-2 text-[var(--text-muted)]">
               <MapPin size={14} aria-hidden />
               {locationLabel}
@@ -191,7 +191,7 @@ function PrayerTimesHome() {
       {/* Info Card */}
       <Reveal index={3}>
         <GlassCard className="p-6">
-          <h3 className="mb-4 text-lg font-bold text-white">حول مواقيت الصلاة</h3>
+          <h3 className="mb-4 text-lg font-bold text-[var(--white)]">حول مواقيت الصلاة</h3>
           <div className="space-y-3 leading-relaxed text-[var(--text)]">
             <p>
               تُحسب مواقيت الصلاة بناءً على موقعك الجغرافي وطريقة الحساب

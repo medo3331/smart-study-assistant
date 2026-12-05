@@ -22,10 +22,10 @@
 // transactions (idbPutRecordIfNewer) so CAS is automatic and atomic.
 import { SaveQueue, type SaveQueueResult } from "./save-queue";
 import { idbPutRecordIfNewer, openDB } from "./idb";
-import { canonicalJson, notebookContent, normalizeRevision, pageContent } from "./content";
-import type { StoragePage, StorageNotebook } from "./types";
+import { normalizeRevision, pageContent } from "./content";
+import type { StoragePage } from "./types";
 import type { NoteStorage } from "./types";
-import { normalizeNotebook, normalizePage } from "./storage";
+import { normalizePage } from "./storage";
 
 /**
  * Session state for a single page.
@@ -230,7 +230,7 @@ export class PageSession {
           this.notify();
           this.pendingSavePromise = null;
           resolve(result);
-        } catch (e) {
+        } catch {
           this.state.saving = false;
           this.state.error = true;
           this.state.dirty = true; // latest draft retained on failure
@@ -238,7 +238,7 @@ export class PageSession {
           this.notify();
           resolve({ outcome: "failed", revision: this.state.revision });
         }
-      }).catch((openError) => {
+      }).catch(() => {
         this.state.saving = false;
         this.state.error = true;
         this.state.dirty = true;
@@ -296,7 +296,7 @@ export class PageSession {
     // Await the in-flight save's completion Promise, then return the
     // outcome based on the latest session state (which may have been
     // updated by a newer save that already completed).
-    return savePromise.then((result) => {
+    return savePromise.then(() => {
       // After the in-flight save completes, return the correct outcome
       // for the latest revision based on current state.
       if (this.state.saved) {
@@ -325,7 +325,7 @@ export class PageSession {
       // After save completes, mark as disposed.
       this.state.disposed = true;
       this.notify();
-    }).catch((e) => {
+    }).catch(() => {
       // If save failed, still mark as disposed but retain the error state.
       // The latest draft is retained - we do not silently discard it.
       this.state.disposed = true;

@@ -27,6 +27,9 @@ interface MagicPersonaPickerProps {
   onSaved?: (style: MagicStyleId, voice: string | null) => void;
 }
 
+/** 🚻 جنس الطالب — بيظبط صيغ الترحيب («نورت/نورتي»). */
+type StudentGender = "male" | "female" | null;
+
 export default function MagicPersonaPicker({
   compact = false,
   initialStyle,
@@ -35,6 +38,7 @@ export default function MagicPersonaPicker({
 }: MagicPersonaPickerProps) {
   const [style, setStyle] = useState<MagicStyleId>(initialStyle ?? "magic");
   const [voice, setVoice] = useState<string | null>(initialVoice ?? null);
+  const [gender, setGender] = useState<StudentGender>(null);
   const [loaded, setLoaded] = useState(initialStyle !== undefined);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const sampleRef = useRef<HTMLAudioElement | null>(null);
@@ -50,6 +54,7 @@ export default function MagicPersonaPicker({
         if (alive && data?.ok) {
           setStyle(normalizeMagicStyleId(data.style));
           setVoice(magicVoiceElevenId(data.voice) ? (data.voice as string) : null);
+          setGender(data.gender === "male" || data.gender === "female" ? data.gender : null);
         }
       } catch { /* الافتراضي */ } finally {
         if (alive) setLoaded(true);
@@ -58,11 +63,13 @@ export default function MagicPersonaPicker({
     return () => { alive = false; };
   }, [loaded]);
 
-  const save = (patch: { style?: MagicStyleId; voice?: string }) => {
+  const save = (patch: { style?: MagicStyleId; voice?: string; gender?: StudentGender }) => {
     const nextStyle = patch.style ?? style;
     const nextVoice = patch.voice !== undefined ? patch.voice || null : voice;
+    const nextGender = patch.gender !== undefined ? patch.gender : gender;
     setStyle(nextStyle);
     setVoice(nextVoice);
+    setGender(nextGender);
     onSaved?.(nextStyle, nextVoice);
     void fetch("/api/magic/persona", {
       method: "POST",
@@ -119,8 +126,8 @@ export default function MagicPersonaPicker({
               aria-pressed={selected}
               className={`rounded-xl border p-2 text-start transition ${
                 selected
-                  ? "border-transparent text-white shadow"
-                  : "border-rule bg-paper text-ink hover:border-[#7C3AED]/40"
+                  ? "border-transparent text-[var(--on-accent)] shadow"
+                  : "border-rule bg-paper text-ink hover:border-[var(--accent)]/40"
               }`}
               style={
                 selected
@@ -131,7 +138,7 @@ export default function MagicPersonaPicker({
               <span className={`${compact ? "text-xs" : "text-sm"} font-black`}>
                 {s.emoji} {s.name}
               </span>
-              <p className={`mt-0.5 text-[9px] leading-snug ${selected ? "text-white/85" : "text-ink-soft"}`}>
+              <p className={`mt-0.5 text-[9px] leading-snug ${selected ? "text-[var(--on-accent)]/85" : "text-ink-soft"}`}>
                 {s.tagline}
               </p>
             </button>
@@ -139,8 +146,37 @@ export default function MagicPersonaPicker({
         })}
       </div>
 
-      <p className={`mt-3 ${compact ? "text-[11px]" : "text-sm"} font-black text-ink`}>🗣️ صوته</p>
-      <div className={`mt-1 ${compact ? "space-y-1" : "grid grid-cols-1 gap-1 sm:grid-cols-2"}`}>
+      <p className={`mt-3 ${compact ? "text-[11px]" : "text-sm"} font-black text-ink`}>🚻 عشان يتكلم معاك صح — إنت؟</p>
+      <div className={`mt-1 flex gap-1.5`}>
+        {([
+          { id: "male" as const, label: "ولد 👦" },
+          { id: "female" as const, label: "بنت 👧" },
+          { id: null, label: "مش محدد" },
+        ]).map((opt) => {
+          const selected = gender === opt.id;
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              onClick={() => save({ gender: opt.id })}
+              aria-pressed={selected}
+              className={`rounded-lg border px-2 py-1 ${compact ? "text-[10px]" : "text-xs"} font-bold transition ${
+                selected
+                  ? "border-[var(--accent)] bg-[var(--panel-tint)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:text-ink"
+              }`}
+            >
+              {opt.label}
+              {selected && <span className="ms-1 text-[var(--accent)]">✓</span>}
+            </button>
+          );
+        })}
+      </div>
+      <p className={`mt-1 ${compact ? "text-[9px]" : "text-[11px]"} leading-snug text-ink-soft`}>
+        بيظبط صيغ الكلام («نورت / نورتي») — وبيتحفظ على حسابك.
+      </p>
+
+      <p className={`mt-3 ${compact ? "text-[11px]" : "text-sm"} font-black text-ink`}>🗣️ صوته</p>      <div className={`mt-1 ${compact ? "space-y-1" : "grid grid-cols-1 gap-1 sm:grid-cols-2"}`}>
         {MAGIC_VOICES.map((v) => {
           const selected = voice === v.id;
           return (
@@ -153,12 +189,12 @@ export default function MagicPersonaPicker({
                   compact ? "text-[10px]" : "text-xs"
                 } font-bold transition ${
                   selected
-                    ? "border-[#7C3AED] bg-[#F5F3FF] text-ink"
+                    ? "border-[var(--accent)] bg-[var(--panel-tint)] text-ink"
                     : "border-rule bg-paper text-ink-soft hover:text-ink"
                 }`}
               >
                 {v.label} <span className="font-normal">— {v.desc}</span>
-                {selected && <span className="ms-1 text-[#7C3AED]">✓</span>}
+                {selected && <span className="ms-1 text-[var(--accent)]">✓</span>}
               </button>
               <button
                 type="button"

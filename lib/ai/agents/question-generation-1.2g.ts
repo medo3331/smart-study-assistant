@@ -4,7 +4,7 @@
 // Uses agent='quiz_generator'; router=AgentRouter; provider=existing; structured JSON output
 // Not official: Not MOE/past_exam; clearly labeled as AI practice
 
-import type { AgentResult } from "./types";
+import type { AgentResult, AgentContext, AgentId } from "./types";
 
 export interface GeneratedQuestionBatch {
   source_type: "ai_generated";
@@ -38,7 +38,7 @@ export async function generatePracticeBatch(
     count: number;
     difficulty_distribution?: { easy?: number; medium?: number; hard?: number };
     batch_id: string;
-    runAgent?: (opts: any) => Promise<AgentResult>;
+    runAgent?: (opts: { agent: AgentId; prompt: string; context?: AgentContext; options?: Record<string, unknown> }) => Promise<AgentResult>;
   }
 ): Promise<{ batch: GeneratedQuestionBatch; ok: boolean; message?: string }> {
   // Call AgentRouter via existing agent framework (reuses existing infrastructure)

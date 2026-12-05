@@ -169,7 +169,7 @@ export default async function DiagnosticPage() {
       <main dir="rtl" className="max-w-2xl mx-auto p-6 text-center space-y-3">
         <h1 className="text-2xl font-bold">تشخيص سريع</h1>
         <p className="text-[var(--muted-foreground)] leading-relaxed">
-          مفيش أسئلة منشورة لسه. إحنا بنجهّز bank's أول اختبار متاح قريب.
+          مفيش أسئلة منشورة لسه. إحنا بنجهّز bank&apos;s أول اختبار متاح قريب.
         </p>
         <Link href="/dashboard" className="inline-block text-sm underline underline-offset-4">
           ارجع للداشبورد

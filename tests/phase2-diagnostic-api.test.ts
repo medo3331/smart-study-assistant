@@ -429,9 +429,12 @@ describe("CONTRACT: the API never writes answers directly", () => {
     const writes = submitCode.match(/\.(?:insert|upsert|update)\s*\(/g) ?? [];
     expect(writes.length).toBeGreaterThan(0);
   });
-  it("the API writes the session and the recommendations, and calls both RPCs", () => {
+  it("the API writes the session, records evidence, and calls the unified mastery writer (Phase 9)", () => {
     expect(submitCode).toMatch(/rpc\(\s*"submit_diagnostic_answers"/);
-    expect(submitCode).toMatch(/rpc\(\s*"refresh_topic_mastery"/);
+    // Phase 9 — refresh_topic_mastery استُبدل عمدًا بالكاتب الموحد:
+    // أدلة سيرفر + rebuild تراكمي evidence-weighted لـ user_weaknesses.
+    expect(submitCode).toMatch(/rpc\(\s*"record_skill_evidence"/);
+    expect(submitCode).toMatch(/rpc\(\s*"refresh_user_skill_mastery"/);
   });
 
   it("no route ships the raw bank rows to the client", () => {

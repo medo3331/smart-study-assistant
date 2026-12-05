@@ -33,6 +33,84 @@ export interface UserSearchResult {
   created_at: string | null;
 }
 
+/** profiles صف كما تُقرأ من استعلامات البحث (created_at غير موجود في استعلام الـretry). */
+type ProfileSearchRow = {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  persona: string | null;
+  role: string | null;
+  public_user_code: string | null;
+  is_banned: boolean | null;
+  banned_at: string | null;
+  ban_reason: string | null;
+  created_at?: string | null;
+};
+
+type EntitlementRow = {
+  user_id: string;
+  kind: string | null;
+  value: string | null;
+  metadata: Record<string, unknown> | null;
+  expires_at?: string | null;
+  created_at?: string | null;
+};
+
+type ActivationRow = {
+  id: string;
+  user_id: string;
+  plan_key: string | null;
+  duration_days: number | null;
+  created_at: string | null;
+  revoked_at: string | null;
+};
+
+type PaymentRow = {
+  user_id: string;
+  amount: number | string | null;
+  currency: string | null;
+  method: string | null;
+  paid_at: string | null;
+};
+
+type AdminRecordRow = {
+  user_id: string;
+  category: string | null;
+  payment_status: string | null;
+  paid_amount: number | string | null;
+  currency: string | null;
+  payment_method: string | null;
+  paid_at: string | null;
+  issue_status: string | null;
+  internal_note: string | null;
+};
+
+type TicketRow = {
+  user_id: string;
+  status: string | null;
+  subject: string | null;
+  category: string | null;
+  updated_at: string | null;
+};
+
+type EnrichedUserRow = ProfileSearchRow & {
+  user_codes: { code: string | null; is_active: boolean | null }[];
+  entitlements: EntitlementRow[];
+  entitlements_available?: boolean;
+};
+
+type MappableUserRow = EnrichedUserRow & Partial<UserOperationalData>;
+
+/** رسالة خطأ آمنة من قيمة مرةولة غير معروفة (Error أو كائن فيه message). */
+function errMessage(e: unknown): string | undefined {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null && "message" in e) {
+    const m = (e as { message?: unknown }).message;
+    if (typeof m === "string") return m;
+  }
+  return undefined;
+}
+
 /**
  * بحث المستخدمين — Phase 4.4: فلاتر حقيقية على الداتابيز عبر service client.
  *
@@ -124,16 +202,16 @@ export async function searchUsers(
       ? baseQuery.range((pageNum - 1) * pageSize, pageNum * pageSize - 1)
       : baseQuery.limit(50));
     if (usePaging && opts?.totalRef) opts.totalRef.value = totalCount ?? null;
-    let searchRows = data ?? [];
-    if (!error && codeMatchUserId && !searchRows.some((row: any) => row.id === codeMatchUserId)) {
+    let searchRows = (data ?? []) as ProfileSearchRow[];
+    if (!error && codeMatchUserId && !searchRows.some((row) => row.id === codeMatchUserId)) {
       const { data: codeProfile } = await privileged.from("profiles").select("id, display_name, email, persona, role, public_user_code, is_banned, banned_at, ban_reason, created_at").eq("id", codeMatchUserId).maybeSingle();
-      if (codeProfile) searchRows = [codeProfile, ...searchRows].slice(0, 50);
+      if (codeProfile) searchRows = [codeProfile as ProfileSearchRow, ...searchRows].slice(0, 50);
     }
     // Enrich emails from auth.users (profiles.email is often NULL).
     // مسح دفعي واحد (صفحات 1000) بدل نداء getUserById لكل صف — يسمح بجلب كل المسجلين بسرعة.
-    let emailMap: Record<string, string> = {};
+    const emailMap: Record<string, string> = {};
     try {
-      const wanted = new Set<string>(searchRows.map((row: any) => row.id).filter(Boolean));
+      const wanted = new Set<string>(searchRows.map((row) => row.id).filter(Boolean));
       for (let page = 1; page <= 100 && wanted.size > 0; page++) {
         const { data: accountsPage, error: accountsError } = await privileged.auth.admin.listUsers({ page, perPage: 1000 });
         if (accountsError) break;
@@ -150,9 +228,9 @@ export async function searchUsers(
     }
 
     // Fetch related codes/entitlements separately (no FK dependency on PostgREST joins)
-    const profileIds = searchRows.map((r: any) => r.id).filter(Boolean);
+    const profileIds = searchRows.map((r) => r.id).filter(Boolean);
     const codesByUser: Record<string, string | null> = {};
-    const entitlementsByUser: Record<string, any[]> = {};
+    const entitlementsByUser: Record<string, EntitlementRow[]> = {};
     let entitlementsAvailable = true;
     if (profileIds.length) {
       try {
@@ -181,14 +259,14 @@ export async function searchUsers(
     }
 
     // Attach nested-like fields for mapRows compatibility
-    const enrichedData = searchRows.map((r: any) => ({
+    const enrichedData: EnrichedUserRow[] = searchRows.map((r) => ({
       ...r,
       user_codes: codesByUser[r.id] ? [{ code: codesByUser[r.id], is_active: true }] : [],
       entitlements: entitlementsByUser[r.id] ?? [],
       entitlements_available: entitlementsAvailable,
     }));
     const operationalData = await loadUserOperationalData(privileged, profileIds);
-    const rowsWithOperations = enrichedData.map((row: any) => ({ ...row, ...(operationalData[row.id] ?? {}) }));
+    const rowsWithOperations: MappableUserRow[] = enrichedData.map((row) => ({ ...row, ...(operationalData[row.id] ?? {}) }));
 
     if (error) {
       if (error?.message?.includes("created_at")) {
@@ -198,9 +276,9 @@ export async function searchUsers(
           .limit(50);
         if (retry.error || !retry.data) throw new Error(retry.error?.message || "profiles retry failed");
         // enrich retry too
-        const retryIds = (retry.data ?? []).map((r: any) => r.id).filter(Boolean);
+        const retryIds = ((retry.data ?? []) as ProfileSearchRow[]).map((r) => r.id).filter(Boolean);
         const retryCodes: Record<string, string | null> = {};
-        const retryEnts: Record<string, any[]> = {};
+        const retryEnts: Record<string, EntitlementRow[]> = {};
         if (retryIds.length) {
           try {
             const { data: cr } = await privileged.from("user_codes").select("user_id, code, is_active").in("user_id", retryIds);
@@ -215,20 +293,20 @@ export async function searchUsers(
             }
           } catch {}
         }
-        const retryEnriched = (retry.data ?? []).map((r: any) => ({
+        const retryEnriched = ((retry.data ?? []) as ProfileSearchRow[]).map((r) => ({
           ...r,
           user_codes: retryCodes[r.id] ? [{ code: retryCodes[r.id], is_active: true }] : [],
           entitlements: retryEnts[r.id] ?? [],
         }));
         const retryOps = await loadUserOperationalData(privileged, retryIds);
-        const mappedRetry = mapRows(retryEnriched.map((row: any) => ({ ...row, ...(retryOps[row.id] ?? {}), entitlements_available: true })) as any[], planFilter);
+        const mappedRetry = mapRows(retryEnriched.map((row) => ({ ...row, ...(retryOps[row.id] ?? {}), entitlements_available: true as const })), planFilter);
         return mappedRetry.map((u) => ({ ...u, email: u.email || emailMap[u.id] || null }));
       }
       throw new Error(error.message || "profiles query failed");
     }
     if (!data) throw new Error("profiles query returned no data");
 
-    const mapped = mapRows(rowsWithOperations as any[], planFilter);
+    const mapped = mapRows(rowsWithOperations, planFilter);
     const enriched = mapped.map((u) => ({ ...u, email: u.email || emailMap[u.id] || null }));
     // fallback: profiles.email غالباً NULL...
     if (q && enriched.length === 0) {
@@ -246,9 +324,9 @@ export async function searchUsers(
             .in("id", matchedIds)
             .limit(50);
           if (fallbackRows) {
-            const fbIds = fallbackRows.map((r: any) => r.id).filter(Boolean);
+            const fbIds = (fallbackRows as ProfileSearchRow[]).map((r) => r.id).filter(Boolean);
             const fbCodes: Record<string, string | null> = {};
-            const fbEnts: Record<string, any[]> = {};
+            const fbEnts: Record<string, EntitlementRow[]> = {};
             if (fbIds.length) {
               try {
                 const { data: cr } = await privileged.from("user_codes").select("user_id, code, is_active").in("user_id", fbIds);
@@ -263,14 +341,14 @@ export async function searchUsers(
                 }
               } catch {}
             }
-            const fbEnriched = fallbackRows.map((r: any) => ({
+            const fbEnriched = (fallbackRows as ProfileSearchRow[]).map((r) => ({
               ...r,
               user_codes: fbCodes[r.id] ? [{ code: fbCodes[r.id], is_active: true }] : [],
               entitlements: fbEnts[r.id] ?? [],
               entitlements_available: true,
             }));
             const fbOps = await loadUserOperationalData(privileged, fbIds);
-            return mapRows(fbEnriched.map((row: any) => ({ ...row, ...(fbOps[row.id] ?? {}) })) as any[], planFilter).map((u) => ({ ...u, email: u.email || emailMap[u.id] || null }));
+            return mapRows(fbEnriched.map((row) => ({ ...row, ...(fbOps[row.id] ?? {}) })), planFilter).map((u) => ({ ...u, email: u.email || emailMap[u.id] || null }));
           }
         }
       } catch {
@@ -279,9 +357,9 @@ export async function searchUsers(
     }
 
     return enriched;
-  } catch (e: any) {
-    console.error("[admin users-search] failed:", e?.message || e);
-    throw new Error(e?.message || "searchUsers failed");
+  } catch (e: unknown) {
+    console.error("[admin users-search] failed:", errMessage(e) || e);
+    throw new Error(errMessage(e) || "searchUsers failed");
   }
 }
 
@@ -371,8 +449,8 @@ async function loadUserOperationalData(
   const adminOperationsAvailable = !adminRecordsResult.error;
   const activationHistoryAvailable = !activationsResult.error;
   const entitlementHistoryAvailable = !entitlementsResult.error;
-  const entitlementByUser = new Map<string, any>();
-  for (const row of entitlementsResult.data ?? []) {
+  const entitlementByUser = new Map<string, EntitlementRow>();
+  for (const row of (entitlementsResult.data ?? []) as EntitlementRow[]) {
     if (row.kind !== "plan") continue;
     const expiry = row.expires_at ? new Date(row.expires_at).getTime() : Infinity;
     if (expiry <= now) continue;
@@ -382,13 +460,13 @@ async function loadUserOperationalData(
     if (!previous || currentCreated >= previousCreated) entitlementByUser.set(row.user_id, row);
   }
 
-  const activationByUser = new Map<string, any>();
-  for (const row of activationsResult.data ?? []) {
+  const activationByUser = new Map<string, ActivationRow>();
+  for (const row of (activationsResult.data ?? []) as ActivationRow[]) {
     if (!activationByUser.has(row.user_id)) activationByUser.set(row.user_id, row);
   }
 
   const paymentsByUser = new Map<string, { total: number; currency: string; lastPaidAt: string | null; method: string | null }>();
-  for (const row of paymentsResult.data ?? []) {
+  for (const row of (paymentsResult.data ?? []) as PaymentRow[]) {
     const previous = paymentsByUser.get(row.user_id);
     if (previous) {
       if (previous.currency === row.currency) previous.total += Number(row.amount) || 0;
@@ -397,10 +475,10 @@ async function loadUserOperationalData(
       paymentsByUser.set(row.user_id, { total: Number(row.amount) || 0, currency: row.currency ?? "EGP", lastPaidAt: row.paid_at ?? null, method: row.method ?? null });
     }
   }
-  const categoriesByUser = new Map<string, any>();
-  for (const row of adminRecordsResult.data ?? []) categoriesByUser.set(row.user_id, row);
-  const ticketsByUser = new Map<string, any>();
-  for (const row of ticketsResult.data ?? []) if (!ticketsByUser.has(row.user_id)) ticketsByUser.set(row.user_id, row);
+  const categoriesByUser = new Map<string, AdminRecordRow>();
+  for (const row of (adminRecordsResult.data ?? []) as AdminRecordRow[]) categoriesByUser.set(row.user_id, row);
+  const ticketsByUser = new Map<string, TicketRow>();
+  for (const row of (ticketsResult.data ?? []) as TicketRow[]) if (!ticketsByUser.has(row.user_id)) ticketsByUser.set(row.user_id, row);
 
   for (const id of userIds) {
     const entitlement = entitlementByUser.get(id);
@@ -414,7 +492,7 @@ async function loadUserOperationalData(
       : null;
     const activationIsActive = !!activationExpiry && activationExpiry.getTime() > now;
     const isTrial = entitlement?.metadata?.source === "premium_trial_0_5";
-    let planKey = entitlement?.value ?? (activationIsActive ? activation.plan_key : null);
+    let planKey = entitlement?.value ?? (activationIsActive ? (activation?.plan_key ?? null) : null);
     let planStatus: UserOperationalData["plan_status"] = "unknown";
     if (entitlement || activationIsActive) {
       planStatus = "active";
@@ -429,19 +507,19 @@ async function loadUserOperationalData(
       plan_key: planKey ?? null,
       plan_status: planStatus,
       plan_expires_at: entitlement?.expires_at ?? (activationIsActive ? activationExpiry?.toISOString() ?? null : null),
-      active_activation_id: activationIsActive ? activation.id : null,
-      payment_status: adminRecord?.payment_status ?? (paymentsResult.error || adminRecordsResult.error || !adminRecord && !hasLegacyPayment ? "unknown" : hasLegacyPayment ? "paid" : "unknown"),
-      payment_total: adminRecord?.payment_status === "paid" && adminRecord.paid_amount != null ? Number(adminRecord.paid_amount) : payment?.total ?? null,
+      active_activation_id: activationIsActive ? (activation?.id ?? null) : null,
+      payment_status: (adminRecord?.payment_status as UserOperationalData["payment_status"]) ?? (paymentsResult.error || adminRecordsResult.error || !adminRecord && !hasLegacyPayment ? "unknown" : hasLegacyPayment ? "paid" : "unknown"),
+      payment_total: adminRecord?.payment_status === "paid" && adminRecord?.paid_amount != null ? Number(adminRecord.paid_amount) : payment?.total ?? null,
       payment_currency: adminRecord?.payment_status === "paid" ? adminRecord.currency : payment?.currency ?? null,
       payment_method: adminRecord?.payment_status === "paid" ? adminRecord.payment_method : payment?.method ?? null,
       last_payment_at: adminRecord?.payment_status === "paid" ? adminRecord.paid_at : payment?.lastPaidAt ?? null,
       admin_category: adminRecord?.category ?? null,
       issue_status: adminRecord?.issue_status === "in_progress"
         ? "in_progress"
-        : ticket && !["resolved", "closed"].includes(ticket.status)
+        : ticket && !["resolved", "closed"].includes(ticket.status ?? "")
           ? "open"
           : adminRecord?.issue_status ?? (ticketsResult.error ? null : ticket ? "resolved" : "none"),
-      issue_note: ticket && !["resolved", "closed"].includes(ticket.status)
+      issue_note: ticket && !["resolved", "closed"].includes(ticket.status ?? "")
         ? ticket.subject
         : adminRecord?.internal_note ?? (ticketsResult.error ? null : ticket?.subject ?? null),
       internal_note: adminRecord?.internal_note ?? null,
@@ -452,13 +530,13 @@ async function loadUserOperationalData(
   return result;
 }
 
-function mapRows(rows: any[], planFilter: string): UserSearchResult[] {
+function mapRows(rows: MappableUserRow[], planFilter: string): UserSearchResult[] {
   return rows
-    .map((row: any) => {
-      const ents = row.entitlements as any[] | undefined;
-      const isTrial = !!ents?.some?.((e: any) => e.kind === "plan" && e.metadata?.source === "premium_trial_0_5");
-      const operational = row.admin_record_available === undefined ? {} : row;
-      const activePlanEntitlement = ents?.find?.((e: any) => e.kind === "plan" && (!e.expires_at || new Date(e.expires_at).getTime() > Date.now()));
+    .map((row) => {
+      const ents = row.entitlements;
+      const isTrial = !!ents?.some?.((e) => e.kind === "plan" && e.metadata?.source === "premium_trial_0_5");
+      const operational: Partial<UserOperationalData> = row.admin_record_available === undefined ? {} : row;
+      const activePlanEntitlement = ents?.find?.((e) => e.kind === "plan" && (!e.expires_at || new Date(e.expires_at).getTime() > Date.now()));
       const fallbackPlan = activePlanEntitlement?.value ?? row.plan_key ?? (row.entitlements_available === false ? null : "free");
       const planKey = operational.plan_key ?? fallbackPlan;
       const planStatus = operational.plan_status ?? (row.entitlements_available === false ? "unknown" : activePlanEntitlement ? "active" : "free");

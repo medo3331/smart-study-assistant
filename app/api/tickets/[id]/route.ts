@@ -6,8 +6,8 @@
 
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
-import { support_tickets, support_ticket_assignments, support_ticket_events, support_ticket_attachments } from '@/lib/db/schema';
-import { eq, or, desc, sql, and } from 'drizzle-orm';
+import { support_tickets, support_ticket_events, support_ticket_attachments } from '@/lib/db/schema';
+import { eq, sql, and } from 'drizzle-orm';
 import { createServiceClient } from '@/lib/supabase/admin';
 import { hasPermission } from '@/lib/auth-roles';
 
@@ -131,7 +131,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 
     // Allowed fields to update for non-admin users
     const allowedNonAdminFields = ['description', 'status', 'priority'];
-    const allowedAdminFields = ['subject', 'category', 'priority', 'status', 'assigned_to', 'closed_reason', 'rating'];
 
     // For support staff, allow all fields
     // For regular users, only allow limited fields

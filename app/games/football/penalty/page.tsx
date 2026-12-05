@@ -970,6 +970,7 @@ function DuelsPanel({
 
   useEffect(() => {
     let alive = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- guard + loading reset when supabase/authed change; loading toggles are part of the duels fetch lifecycle
     if (!supabase || !authed) { setLoading(false); return; }
     setLoading(true);
     void supabase.rpc("football_penalty_challenge_open").then(({ data, error }) => {

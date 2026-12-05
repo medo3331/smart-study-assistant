@@ -56,11 +56,14 @@ function aladhanPayload(timings: Record<string, string>, timezone: string, local
 }
 
 function mockFetch(payload: unknown) {
-  return vi.fn(async (_url: string) => ({
-    ok: true,
-    status: 200,
-    json: async () => payload,
-  }));
+  return vi.fn(async (url: string) => {
+    void url; // kept in the signature so mock.calls[0][0] stays typed as the request URL
+    return {
+      ok: true,
+      status: 200,
+      json: async () => payload,
+    };
+  });
 }
 
 const CAIRO_NOV_TIMINGS = {

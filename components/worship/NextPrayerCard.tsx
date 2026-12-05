@@ -99,7 +99,7 @@ export function NextPrayerCard({ prayer, location }: NextPrayerCardProps) {
               pct={dayProgress}
               size={140}
               stroke={10}
-              color="#10B981"
+              color="var(--success)"
               centerLabel={prayer.time}
               className="relative"
             />

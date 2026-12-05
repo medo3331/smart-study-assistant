@@ -12,8 +12,9 @@ function adapter(name: AiProviderName, impl: () => AsyncGenerator<AiStreamChunk>
 
 async function drain(gen: AsyncGenerator<AiStreamChunk>) {
   try {
-    for await (const _ of gen) {
-      /* consume */
+    let step = await gen.next();
+    while (!step.done) {
+      step = await gen.next();
     }
   } catch {
     /* expected */

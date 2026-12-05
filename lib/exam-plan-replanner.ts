@@ -28,7 +28,7 @@
       للطالب في Phase 3 («عدّلنا خطتك لأن مستواك في Trees 40%»).
    ========================================================================== */
 
-import { addDaysISO, diffDaysISO, type ExamPlanDay } from "./exam-plans";
+import { addDaysISO, type ExamPlanDay } from "./exam-plans";
 import type { WeakTopic } from "./diagnostic-mastery";
 import { UNTAGGED_TOPIC } from "./diagnostic-mastery";
 

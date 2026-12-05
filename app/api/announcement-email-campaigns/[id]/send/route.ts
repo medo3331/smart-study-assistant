@@ -56,7 +56,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!announcement) return NextResponse.json({ success: false, error: "Announcement not found." }, { status: 404 });
 
     // claim recipients
-    let statusFilter = retryFailed ? ["failed"] : ["queued"];
+    const statusFilter = retryFailed ? ["failed"] : ["queued"];
     const { data: toSend, error: rErr } = await service
       .from("announcement_email_recipients")
       .select("*")
@@ -79,7 +79,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }).eq("id", id).eq("status", campaign.status).select("id").maybeSingle();
     if (claimError || !claimed) return NextResponse.json({ success: false, error: "Campaign is already being processed." }, { status: 409 });
 
-    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://magicly.app").replace(/\/$/, "");
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://magiclly.com").replace(/\/$/, "");
     const email = buildAnnouncementEmail({
       title: announcement.title,
       body: announcement.body,
@@ -124,6 +124,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         html: email.html,
         text: email.text,
         from: fromSender,
+        // Gmail (منذ 2024) يشترط List-Unsubscribe على البريد الجماعي — غيابه
+        // عامل Spam مباشر. mailto لغاية ما نبنى صفحة إلغاء اشتراك.
+        headers: {
+          "List-Unsubscribe": `<mailto:${process.env.OWNER_EMAIL?.trim() || "no-reply@magiclly.com"}?subject=unsubscribe>`,
+        },
       });
 
       if (result.ok) {
@@ -151,7 +156,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       await sleep(120);
     }
 
-    const finalStatus = failed > 0 ? "partial_failed" : "completed";
     // Send in bounded batches so a large campaign can continue across admin requests.
     const [{ count: acceptedTotal }, { count: failedTotal }, { count: queuedTotal }, { count: failedPending }] = await Promise.all([
       service.from("announcement_email_recipients").select("id", { count: "exact", head: true }).eq("campaign_id", id).eq("status", "accepted"),

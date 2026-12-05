@@ -47,14 +47,18 @@ export default function ChessTournamentsPage() {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<ChessCategory>("blitz");
   const [hours, setHours] = useState(24);
+  // طابع زمني للرندر — Date.now() أثناء الرندر مخالف لقواعد purity؛ بيتحدّث مع كل تحميل للبطولات
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc("chess_tournament_list");
     if (error) { setNote(error.message); return; }
     setTournaments((data ?? []) as TournamentRow[]);
+    setNowMs(Date.now());
   }, [supabase]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with create/join handlers and the interval; setState is part of the async fetch lifecycle, not render sync
     void load();
     const id = window.setInterval(() => void load(), 10_000);
     return () => window.clearInterval(id);
@@ -147,7 +151,7 @@ export default function ChessTournamentsPage() {
         ) : (
           <div className="divide-y">
             {tournaments.map((t) => {
-              const active = t.status === "active" && new Date(t.ends_at).getTime() > Date.now();
+              const active = t.status === "active" && new Date(t.ends_at).getTime() > nowMs;
               return (
                 <div key={t.id} className="py-3">
                   <div className="flex flex-wrap items-center gap-3">

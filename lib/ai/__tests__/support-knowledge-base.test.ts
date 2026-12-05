@@ -8,7 +8,6 @@ import {
   getPublishedArticles,
   createDraftArticle,
 } from "../support-knowledge-base";
-import type { KnowledgeArticle } from "../types";
 
 describe("support-knowledge-base – search", () => {
   it("returns published articles matching a term", () => {

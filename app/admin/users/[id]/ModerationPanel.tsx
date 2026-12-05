@@ -43,6 +43,8 @@ export function UserModerationPanel({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  // طابع زمني ثابت للرندر — مقارنة restriction_until بـ Date.now() أثناء الرندر مخالفة لقواعد purity
+  const [nowMs] = useState(() => Date.now());
   const [msg, setMsg] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
   const [reason, setReason] = useState("");
   const [days, setDays] = useState("7");
@@ -86,7 +88,7 @@ export function UserModerationPanel({
 
   const statusLabel = status.is_banned
     ? { text: "محظور (موقوف)", cls: "bg-rose-500/15 text-rose-300 border-rose-500/40" }
-    : status.restriction_until && new Date(status.restriction_until).getTime() > Date.now()
+    : status.restriction_until && new Date(status.restriction_until).getTime() > nowMs
       ? { text: "مقيّد حتى " + fmtDate(status.restriction_until), cls: "bg-amber-500/15 text-amber-300 border-amber-500/40" }
       : { text: "سليم — لا توجد قيود", cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40" };
 

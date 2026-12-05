@@ -357,7 +357,6 @@ export function ExamGenerator({
       }
     }
     return filtered;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial ثابت للشاشة
   }, [lectures, matchesSubject, preselectId]);
 
   const selectedRows = lectures.filter((row) => selected.has(row.id));

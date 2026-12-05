@@ -1,13 +1,9 @@
 "use client";
 
-/* eslint-disable react-hooks/exhaustive-deps */
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, Send, Sparkles, Trash2 } from "lucide-react";
 import { PageShell, EmptyState, LoadingSheets } from "../components/PageShell";
 import { useAuthUser, formatArabicDate } from "../components/use-page-data";
-import { createClient } from "@/lib/supabase/client";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -78,10 +74,12 @@ export default function MentorPage() {
   }, [session.status]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadConversations is shared with send/delete handlers; setState is part of the async fetch lifecycle, not render sync
     loadConversations();
   }, [loadConversations]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadMemories is shared with the delete handler; setState is part of the async fetch lifecycle, not render sync
     loadMemories();
   }, [loadMemories]);
 

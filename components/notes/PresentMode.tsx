@@ -31,6 +31,40 @@ export type PresentModeProps = {
 
 type LaserPoint = { x: number; y: number; t: number };
 
+/** مصغّرة السلايد في نظرة العرض — مكوّن بنطاق الوحدة (مش callback جوّه الكومبوننت)
+ *  حتى تُستدعى الـhooks فيه بشكل ثابت — قواعد react-hooks/rules-of-hooks. */
+function ThumbCanvas({
+  thumbPage,
+  renderPage,
+  pageSize,
+}: {
+  thumbPage: UiPage;
+  renderPage: (
+    page: UiPage,
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ) => void;
+  pageSize: { width: number; height: number };
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const width = 160;
+    const scale = width / pageSize.width;
+    canvas.width = width * 2;
+    canvas.height = Math.round(pageSize.height * scale) * 2;
+    ctx.setTransform(2 * scale, 0, 0, 2 * scale, 0, 0);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageSize.width, pageSize.height);
+    renderPage(thumbPage, ctx, pageSize.width, pageSize.height);
+  }, [thumbPage, renderPage, pageSize]);
+  return <canvas ref={ref} aria-hidden="true" className="present-thumb-canvas" />;
+}
+
 const LASER_LIFE_MS = 700;
 const LASER_COLOR = "#ef4444";
 
@@ -68,7 +102,8 @@ export default function PresentMode({
   const drawingRef = useRef<Stroke | null>(null);
   const laserRef = useRef<LaserPoint[]>([]);
   const laserRafRef = useRef(0);
-  const startedAtRef = useRef(Date.now());
+  // لحظة بداية العرض — في state initializer لأن useRef(Date.now()) بيقيّم النداء غير النقي في كل رندر (مخالف لقواعد purity)
+  const [startedAt] = useState(() => Date.now());
   const [elapsed, setElapsed] = useState(0);
 
   const page = pages[index] ?? null;
@@ -131,11 +166,11 @@ export default function PresentMode({
 
   useEffect(() => {
     const timer = window.setInterval(
-      () => setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000)),
+      () => setElapsed(Math.floor((Date.now() - startedAt) / 1000)),
       1000,
     );
     return () => window.clearInterval(timer);
-  }, []);
+  }, [startedAt]);
 
   // ---- حلقة الليزر ----
 
@@ -304,28 +339,6 @@ export default function PresentMode({
 
   // ---- نظرة عامة ----
 
-  const ThumbCanvas = useCallback(
-    ({ thumbPage }: { thumbPage: UiPage }) => {
-      const ref = useRef<HTMLCanvasElement>(null);
-      useEffect(() => {
-        const canvas = ref.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        const width = 160;
-        const scale = width / pageSize.width;
-        canvas.width = width * 2;
-        canvas.height = Math.round(pageSize.height * scale) * 2;
-        ctx.setTransform(2 * scale, 0, 0, 2 * scale, 0, 0);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, pageSize.width, pageSize.height);
-        renderPage(thumbPage, ctx, pageSize.width, pageSize.height);
-      }, [thumbPage, renderPage, pageSize]);
-      return <canvas ref={ref} aria-hidden="true" className="present-thumb-canvas" />;
-    },
-    [renderPage, pageSize],
-  );
-
   const minutes = String(Math.floor(elapsed / 60)).padStart(2, "0");
   const seconds = String(elapsed % 60).padStart(2, "0");
 
@@ -445,7 +458,7 @@ export default function PresentMode({
                 }}
                 aria-label={`انتقل للسلايد ${thumbIndex + 1}`}
               >
-                <ThumbCanvas thumbPage={thumbPage} />
+                <ThumbCanvas thumbPage={thumbPage} renderPage={renderPage} pageSize={pageSize} />
                 <span>{thumbIndex + 1}</span>
               </button>
             ))}

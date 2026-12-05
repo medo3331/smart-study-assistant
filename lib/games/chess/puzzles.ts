@@ -73,7 +73,7 @@ export const PUZZLES: readonly Puzzle[] = [
     solution: ["h6f7"],
     mateIn: 1,
     type: "مات خنق",
-    hint: "الملك محبوس بجنوده — الفرس بس اللي يوصله.",
+    hint: "الملك محبوس بجنوده — الحصان بس اللي يوصله.",
   },
   {
     id: "qd8-sac-mate2",

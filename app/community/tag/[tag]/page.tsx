@@ -41,6 +41,7 @@ export default function HashtagPage({ params }: { params: Promise<{ tag: string 
 
   useEffect(() => {
     if (!tag) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with the load-more handler; setState is part of the async fetch lifecycle, not render sync
     void load(tag, null, false);
     void fetch("/api/community/profile")
       .then((r) => r.json())

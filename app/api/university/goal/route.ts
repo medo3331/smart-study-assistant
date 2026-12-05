@@ -76,7 +76,7 @@ export async function POST(req: Request) {
         const {data: subs}=await supabase.from("university_subjects").select("name").eq("university_id", ctx.universityId).eq("department_id", ctx.departmentId).eq("academic_level_id", ctx.academicLevelId).eq("semester_id", ctx.semesterId);
         if(subs) subjectHints=subs.map((s:{name:string})=>s.name).slice(0,12);
       } else if(ctx.stageId){
-        let q=supabase.from("curricula").select("id").eq("stage_id", ctx.stageId);
+        const q=supabase.from("curricula").select("id").eq("stage_id", ctx.stageId);
         const {data: cur}=await q;
         if(cur && cur.length>0){ const ids=cur.map((c:{id:string})=>c.id); const {data: subs}=await supabase.from("subjects").select("name").in("curriculum_id", ids); if(subs) subjectHints=subs.map((s:{name:string})=>s.name).slice(0,12); }
       }

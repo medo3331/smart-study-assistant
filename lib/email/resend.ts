@@ -6,21 +6,14 @@ export type ResendSendResult = {
   error: string | null;
 };
 
-function getSender(): string | null {
-  const from =
-    process.env.FEEDBACK_EMAIL_FROM?.trim() ||
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    process.env.RESEND_FROM?.trim();
-  if (!from) return null;
-  return `ماجيكلي <${from}>`;
-}
-
 export async function sendResendEmail(input: {
   to: string;
   subject: string;
   html: string;
   text: string;
   from?: string | null;
+  /** رؤوس إضافية — أهمها List-Unsubscribe (شرط Gmail للمُرسلين بالجملة ضد الـSpam). */
+  headers?: Record<string, string>;
 }): Promise<ResendSendResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const envFrom =
@@ -49,6 +42,7 @@ export async function sendResendEmail(input: {
         subject: input.subject,
         html: input.html,
         text: input.text,
+        ...(input.headers && Object.keys(input.headers).length > 0 ? { headers: input.headers } : {}),
       }),
     });
 

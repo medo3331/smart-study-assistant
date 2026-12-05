@@ -180,6 +180,8 @@ export type SeasonPlayResult = {
   opp_rating: number;
   events: import("./football").MatchEvent[];
   coins: number;
+  /** 💵 جايزة الجولة بالجنيه (db/153) — اختيارية للاسترجاع الآمن من نسخ قديمة */
+  cash?: number;
   others: SeasonOtherResult[];
   season_done: boolean;
   champion: string | null;

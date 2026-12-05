@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
 import PitchLive from "@/app/games/football/components/PitchLive";
+import { formatEgp } from "@/lib/games/football-cash";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
   AI_CLUB_NAMES,
@@ -58,6 +59,7 @@ export default function CupPage() {
     }
   }, [supabase]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- loadList is shared with join/play refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void loadList(); }, [loadList]);
 
   const join = async (cupId: string | null) => {
@@ -82,7 +84,10 @@ export default function CupPage() {
     if (error) { setNoteKind("err"); setNote(error.message); return; }
     const r = (Array.isArray(data) ? data[0] : data) as CupPlayResult;
     setLast(r);
-    if (r.coins > 0) { setNoteKind("ok"); setNote(`🏆 كسبت الكأس! +${r.coins} 🪙`); }
+    if (r.coins > 0 || (r.cash ?? 0) > 0) {
+      setNoteKind("ok");
+      setNote(`🏆 كسبت الكأس! 💵 +${formatEgp(r.cash ?? 0)}${r.coins > 0 ? ` · 🪙 +${r.coins}` : ""}`);
+    }
     await loadList();
     await loadState(r.cup_id);
   };
@@ -241,6 +246,9 @@ export default function CupPage() {
               )}
               {last.coins > 0 && (
                 <span className="fb-pill" style={{ background: "rgba(245,197,24,0.18)", color: "var(--fb-gold)" }}>🪙 +{last.coins}</span>
+              )}
+              {(last.cash ?? 0) > 0 && (
+                <span className="fb-pill" style={{ background: "rgba(134,239,172,0.15)", color: "#86efac" }}>💵 +{formatEgp(last.cash ?? 0)}</span>
               )}
             </div>
           )}

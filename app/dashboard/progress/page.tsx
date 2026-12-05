@@ -256,6 +256,7 @@ export default function ProgressExperiencePage() {
   }, [supabase, router]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with retry flow; setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 
@@ -300,7 +301,7 @@ export default function ProgressExperiencePage() {
 
   return (
     <main className="min-h-screen" dir="rtl" style={{ background: "var(--app-bg)" }}>
-      <div className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-[1120px] px-4 pt-6 pb-24 sm:px-6 sm:pt-8 lg:pb-8">
         {/* Breadcrumb */}
         <nav aria-label="مسار التنقل" className="mb-4 flex items-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
           <Link href="/dashboard" className="hover:underline" style={{ color: "var(--muted)" }}>
@@ -824,7 +825,7 @@ function EmptyState({ subject }: { subject: string }) {
           <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن — أنشئ خطتك <span aria-hidden>←</span>
           </Link>
-          <Link href="/assessment" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
+          <Link href="/onboarding?step=assess" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
             تحديد المستوى
           </Link>
         </div>

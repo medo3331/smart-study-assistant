@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { awardCoins } from "@/lib/shop/shop-data";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 /**
  * POST /api/lesson-quiz/submit — تصحيح سيرفري لكويز الدرس (D-M-04)
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
 
     const { data: attempt, error: loadError } = await supabase
       .from("lesson_quiz_attempts")
-      .select("id, user_id, questions, status, expires_at")
+      .select("id, user_id, day_id, questions, status, expires_at")
       .eq("id", attemptId)
       .eq("user_id", user.id)
       .maybeSingle();
@@ -81,6 +82,44 @@ export async function POST(req: Request) {
     if (updateError) {
       console.error("lesson-quiz submit update failed:", updateError.message);
       return NextResponse.json({ error: { message: "تعذّر تسجيل نتيجة الاختبار." } }, { status: 500 });
+    }
+
+    // Phase 9 (S3) — دليل مهارة من نتيجة مصححة سيرفر-سايد (score/total
+    // محسوبان أعلاه من المحاولة المحفوظة — العميل أرسل اختياراته فقط).
+    // الموضوع من `study_days.topic` عبر day_id (بيانات سيرفر) — محاولة
+    // موضوع حر بلا day_id لا تولّد دليلًا (لا موضوع موثوق ⇒ لا دليل).
+    // ⚠️ best-effort: فشل الدليل مايوقّعش تسليم النتيجة ولا الكوينز —
+    // التحديث اللاحق للإتقان (refresh_user_skill_mastery) هو الكاتب الموحد.
+    if (attempt.day_id) {
+      try {
+        const { data: day } = await supabase
+          .from("study_days")
+          .select("topic")
+          .eq("id", attempt.day_id as string)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        const topic = typeof (day as { topic?: unknown } | null)?.topic === "string"
+          ? ((day as { topic: string }).topic).trim()
+          : "";
+        if (topic) {
+          // 🔒 M1 — الاستدعاء عبر service client (EXECUTE مسحوب من authenticated
+          // في db/166 ضد تزوير الأدلة من العميل). الملكية مثبتة قبلها: المحاولة
+          // قُرئت بعميل المستخدم بـ .eq("user_id", user.id)، وday/الدرجة محسوبة
+          // سيرفر-سايد من المحاولة المحفوظة.
+          const admin = createServiceClient();
+          await admin.rpc("record_skill_evidence", {
+            p_user: user.id,
+            p_evidence_type: "lesson_quiz",
+            p_source_id: attemptId,
+            p_topic: topic,
+            p_attempts: total,
+            p_correct: score,
+          });
+          await admin.rpc("refresh_user_skill_mastery", { p_user: user.id });
+        }
+      } catch (e) {
+        console.warn("[lesson-quiz] skill evidence skipped (متجاهَل):", e);
+      }
     }
 
     // المكافأة — لو نجح. فشلها صامت: الاختبار شغّال من غير كوينز.

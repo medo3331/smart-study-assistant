@@ -10,14 +10,6 @@ import { createClient } from '@/lib/supabase/server';
 import { createServiceClient } from '@/lib/supabase/admin';
 
 // Types
-interface TicketFilter {
-  status?: string;
-  priority?: string;
-  category?: string;
-  assigned_to?: string;
-  search?: string;
-}
-
 const SUPPORT_CATEGORIES = ['login', 'account', 'payment', 'bug', 'content', 'performance', 'other'];
 const VALID_PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 

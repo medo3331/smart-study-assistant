@@ -6,12 +6,25 @@ import type { OutlineSection } from "@/lib/lesson/outline";
 import { EXPLANATION_MODE_LABELS, type ExplanationMode } from "@/lib/lesson/explanations";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import type { LessonCompletion } from "@/lib/lesson/completion";
+import type { LessonSummaries } from "@/lib/lesson/summaries";
 import {
   resolveExplanationLanguage,
   tutorLanguageLine,
   type ContentLanguage,
   type ExplanationLanguageChoice,
 } from "@/lib/lesson/language";
+import {
+  detectContentType,
+  detectTeachingProfile,
+  tutorTeachingLine,
+} from "@/lib/lesson/teaching-profile";
+import {
+  isSourceMode,
+  sourceModeLine,
+  sourceModeStorageKey,
+  type SourceMode,
+} from "@/lib/lesson/source-mode";
+import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -20,7 +33,17 @@ import {
    أي تاب أو أداة بتقرا/تكتب عبر الـ hooks تحت — مفيش props drilling.
    ========================================================================== */
 
-export type StudioTab = "learn" | "video" | "notes" | "practice" | "finish" | "tutor";
+/**
+ * خطوات رحلة الدرس (جولة Lesson Experience Redesign) — "start" بطاقة التعريف،
+ * و"video" مش خطوة بقى (يدخل جوه «افهم») — فضلت قيمة صالحة للتوافق مع resumes قديمة.
+ */
+export type StudioTab = "start" | "learn" | "video" | "notes" | "practice" | "finish" | "tutor";
+
+/** اللوحات المقسومة (Dock) — "tools" = لوحة أدوات المذاكرة (جولة إعادة التصميم). */
+export type StudioDockId = "tutor" | "notebook" | "tools";
+
+/** إحصاء أسئلة الأقسام (Checkpoints) — مصدر حساب التقدم المحلي في الهيدر. */
+export type CheckpointStats = { total: number; answered: number; correct: number };
 
 export type NotebookDraft = {
   title: string;
@@ -130,6 +153,13 @@ type LessonStudioContextValue = {
   setLanguageState: (next: { stored: "ar" | "en" | null; detected: ContentLanguage | null }) => void;
   /** تغيير الاختيار — بيتحفظ في lesson_content.explanation_lang (best-effort). */
   setExplanationLangChoice: (choice: ExplanationLanguageChoice) => void;
+  // ── أوضاع مصدر الإجابة (المرحلة 2 — قرار المستخدم): محاضرتي / خارجية / اربط ──
+  /** الوضع الحالي للدرس — محفوظ في localStorage (بدون migration). */
+  sourceMode: SourceMode;
+  setSourceMode: (mode: SourceMode) => void;
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع ──
+  tutorQuizMode: boolean;
+  setTutorQuizMode: (on: boolean) => void;
   // ── التقدم والـ Resume ──
   progress: ResumeState;
   saveResume: () => void;
@@ -144,20 +174,51 @@ type LessonStudioContextValue = {
   sendTutorPrompt: (text: string) => void;
   /** بعد ما الـ UnifiedChat يستهلك البرومبت — نفضّي سياق التحديد. */
   clearTutorSelection: () => void;
-  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح تاب التطبيق. */
+  /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح خطوة اختبر فهمك. */
   examModeNonce: number;
   requestExamMode: () => void;
+  // ── 📄 فتح شريحة من ردود المساعد (شيب «شريحة N») — نفس نمط examModeNonce ──
+  /** آخر طلب فتح شريحة — UnitSlideExplorer بيرصده وينتقل لها (consume يفضّيه). */
+  openSlideUnit: { number: number; nonce: number } | null;
+  requestOpenSlide: (number: number) => void;
+  /** بعد ما المستكشف يعالج الطلب — منع إعادة التفعيل عند إعادة تركيب التاب. */
+  consumeOpenSlide: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
   // ── اللوحات المقسومة (Dock — بديل النوافذ العائمة) ──
-  /** اللوحة المفتوحة: tutor | notebook | null — واحدة بس في نفس الوقت. */
-  dockId: "tutor" | "notebook" | null;
+  /** اللوحة المفتوحة: tutor | notebook | tools | null — واحدة بس في نفس الوقت. */
+  dockId: StudioDockId | null;
   /** ملء الشاشة — اللوحة 100% والمحتوى مخفي مؤقتًا (بيفضل mounted). */
   dockFull: boolean;
-  openDock: (id: "tutor" | "notebook") => void;
-  toggleDock: (id: "tutor" | "notebook") => void;
+  openDock: (id: StudioDockId) => void;
+  toggleDock: (id: StudioDockId) => void;
   closeDock: () => void;
   setDockFull: (full: boolean) => void;
+  // ── 🎬 قسم الفيديو داخل خطوة «افهم» (مش خطوة مستقلة) ──
+  videoSectionOpen: boolean;
+  setVideoSectionOpen: (open: boolean) => void;
+  // ── 📊 التقدم المحلي (شرائح + أسئلة الأقسام + الإكمال — بدون endpoint) ──
+  unitsTotal: number;
+  setUnitsTotal: (n: number) => void;
+  unitsDoneCount: number;
+  setUnitsDoneCount: (n: number) => void;
+  checkpointStats: CheckpointStats;
+  setCheckpointStats: (stats: CheckpointStats) => void;
+  /** آخر لحظة حفظ محلي — الهيدر بيعرض «تم حفظ تقدمك ✓» بعدها مؤقتًا. */
+  progressSavedAt: number | null;
+  /** تنبيه الحفظ من أي كتابة محلية (فهمتها/إنهاء…) — بخلاف الـ resume التلقائي. */
+  notifySaved: () => void;
+  // ── ⏱️ جلسة مذاكرة — طلب فتحها من أدوات المذاكرة (نفس نمط examModeNonce) ──
+  studySessionNonce: number;
+  requestStudySession: () => void;
+  // ── 📋 الملخصات (P4) — مصدر واحد: الطباعة في خطوة «افهم» + العرض في أدوات المذاكرة ──
+  lessonSummaries: LessonSummaries | null;
+  summariesLoading: boolean;
+  summariesError: string | null;
+  /** نداء AI واحد مجمّع — تتولد مرة وتخزّن (force = إعادة توليد). */
+  loadLessonSummaries: (force?: boolean) => Promise<void>;
+  /** بذر الملخصات المخزّنة من GET عند فتح الدرس (بدون نداء). */
+  restoreLessonSummaries: (summaries: LessonSummaries | null) => void;
   // ── مستكشف الـ Slides (شرح الوحدات لوحدها) ──
   /** مادة الدرس المرفوعة — مصدر كتالوج الوحدات للـ Tutor وأزرار «اشرح Slide». */
   studioSourceMaterial: LessonSourceMaterial | null;
@@ -186,12 +247,12 @@ export function LessonStudioProvider({
   const { dayId } = lesson;
 
   // ── التنقل ──
-  const [activeTab, setActiveTabState] = useState<StudioTab>("learn");
+  const [activeTab, setActiveTabState] = useState<StudioTab>("start");
   const [navigatorOpen, setNavigatorOpen] = useState(false);
 
   // ── اللوحات المقسومة (Dock — بديل النوافذ العائمة): لوحة واحدة مفتوحة ──
-  //   tutor | notebook | null · dockFull = ملء الشاشة (المحتوى مخفي مؤقتًا).
-  const [dockId, setDockId] = useState<"tutor" | "notebook" | null>(null);
+  //   tutor | notebook | tools | null · dockFull = ملء الشاشة (المحتوى مخفي مؤقتًا).
+  const [dockId, setDockId] = useState<StudioDockId | null>(null);
   const [dockFull, setDockFull] = useState(false);
 
   const closeDock = useCallback(() => {
@@ -199,13 +260,13 @@ export function LessonStudioProvider({
     setDockFull(false);
   }, []);
 
-  const openDock = useCallback((id: "tutor" | "notebook") => {
+  const openDock = useCallback((id: StudioDockId) => {
     setDockId(id);
     setDockFull(false);
   }, []);
 
   /** زر الهيدر: ضغطة على اللوحة النشطة تقفلها (toggle واضح). */
-  const toggleDock = useCallback((id: "tutor" | "notebook") => {
+  const toggleDock = useCallback((id: StudioDockId) => {
     setDockId((prev) => {
       if (prev === id) {
         setDockFull(false);
@@ -222,6 +283,8 @@ export function LessonStudioProvider({
 
   // ── الفيديو: مقفول افتراضيًا — صفر نداء بحث عند تحميل الصفحة ──
   const [videoOpen, setVideoOpen] = useState(false);
+  // 🎬 الفيديو مش خطوة مستقلة (جولة إعادة التصميم) — قسم مطوي جوه خطوة «افهم».
+  const [videoSectionOpen, setVideoSectionOpenState] = useState(false);
   const [videoActive, setVideoActive] = useState<VideoCandidate | null>(null);
   const [videoCandidates, setVideoCandidates] = useState<VideoCandidate[]>([]);
   const [videoLoading, setVideoLoading] = useState(false);
@@ -354,6 +417,12 @@ export function LessonStudioProvider({
     setMiniPlayerOn(false);
   }, []);
 
+  /** فتح/قفل قسم الفيديو جوه خطوة «افهم» — القفل والفيديو شغّال ⇒ Mini Player. */
+  const setVideoSectionOpen = useCallback((open: boolean) => {
+    setVideoSectionOpenState(open);
+    if (!open) setMiniPlayerOn(true); // video.open بيفصل ظهور الميني بلاير فعليًا
+  }, []);
+
   // ── النوتة — تعيش في اللوحة المقسومة (dockId === "notebook") ──
   const notebookOpen = dockId === "notebook";
   const [pendingDraft, setPendingDraft] = useState<NotebookDraft | null>(null);
@@ -427,6 +496,47 @@ export function LessonStudioProvider({
   // 🏁 إكمال الدرس — بيتعرّف من GET أو بعد action: complete_lesson (تاب الإنهاء).
   const [lessonCompletion, setLessonCompletion] = useState<LessonCompletion | null>(null);
 
+  // ── حساب التقدم المحلي (جولة إعادة التصميم — نفس مصادر ملخص الإنهاء، بدون endpoint) ──
+  //   شرائح «فهمتها» / الكل + أسئلة الأقسام + الإكمال — بتتغذى من المستكشف والتابات.
+  const [unitsTotal, setUnitsTotal] = useState(0);
+  const [unitsDoneCount, setUnitsDoneCount] = useState(0);
+  const [checkpointStats, setCheckpointStats] = useState<CheckpointStats>({ total: 0, answered: 0, correct: 0 });
+  // 💾 مؤشر «تم حفظ تقدمك ✓» — بينور مؤقتًا بعد أي حفظ محلي (debounced).
+  const [progressSavedAt, setProgressSavedAt] = useState<number | null>(null);
+  const notifySaved = useCallback(() => setProgressSavedAt(Date.now()), []);
+  // ⏱️ جلسة مذاكرة — طلب فتح لوحتها من أدوات المذاكرة (نفس نمط examModeNonce).
+  const [studySessionNonce, setStudySessionNonce] = useState(0);
+  const requestStudySession = useCallback(() => setStudySessionNonce((n) => n + 1), []);
+
+  // ── 📋 الملخصات (P4) — تحميل/تخزين واحد للدرس (نفس action: summaries) ──
+  const [lessonSummaries, setLessonSummaries] = useState<LessonSummaries | null>(null);
+  const [summariesLoading, setSummariesLoading] = useState(false);
+  const [summariesError, setSummariesError] = useState<string | null>(null);
+  const loadLessonSummaries = useCallback(
+    async (force = false) => {
+      if (summariesLoading) return;
+      setSummariesLoading(true);
+      setSummariesError(null);
+      try {
+        const response = await fetch("/api/lesson-content", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dayId, action: "summaries", force }),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.ok || !data?.summaries) {
+          throw new Error(data?.error?.message || "التلخيص فشل — جرّب تاني.");
+        }
+        setLessonSummaries(data.summaries as LessonSummaries);
+      } catch (error) {
+        setSummariesError(error instanceof Error ? error.message : "التلخيص فشل — جرّب تاني.");
+      } finally {
+        setSummariesLoading(false);
+      }
+    },
+    [dayId, summariesLoading]
+  );
+
   // ── طريقة الشرح (P2): الوضع الافتراضي = شرح عام ──
   const [explanationMode, setExplanationMode] = useState<ExplanationMode>("general");
   const [explanationSnapshot, setExplanationSnapshot] = useState<string | null>(null);
@@ -464,6 +574,14 @@ export function LessonStudioProvider({
     setActiveTabState("practice");
   }, []);
 
+  // 📄 فتح شريحة من شيب «شريحة N» في ردود المساعد — nonce + فتح خطوة «افهم».
+  const [openSlideUnit, setOpenSlideUnit] = useState<{ number: number; nonce: number } | null>(null);
+  const requestOpenSlide = useCallback((number: number) => {
+    setOpenSlideUnit((prev) => ({ number, nonce: (prev?.nonce ?? 0) + 1 }));
+    setActiveTabState("learn");
+  }, []);
+  const consumeOpenSlide = useCallback(() => setOpenSlideUnit(null), []);
+
   // ── لغة الشرح (مطلب «الشرح واعي بلغة المادة») ──
   const [explanationLangChoice, setExplanationLangChoiceState] = useState<ExplanationLanguageChoice>("auto");
   const [detectedLanguage, setDetectedLanguage] = useState<ContentLanguage | null>(null);
@@ -485,6 +603,52 @@ export function LessonStudioProvider({
       }).catch(() => {
         /* الحفظ best-effort — التبديل الفوري أهم */
       });
+    },
+    [dayId]
+  );
+
+  // ── أوضاع مصدر الإجابة (المرحلة 2): محاضرتي / خارجية / اربط — localStorage للدرس ──
+  const [sourceMode, setSourceModeState] = useState<SourceMode>("material");
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(sourceModeStorageKey(dayId));
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع localStorage (نفس نمط resume)
+      if (isSourceMode(raw)) setSourceModeState(raw);
+    } catch {
+      /* تجاهل */
+    }
+  }, [dayId]);
+  const setSourceMode = useCallback(
+    (mode: SourceMode) => {
+      setSourceModeState(mode);
+      try {
+        localStorage.setItem(sourceModeStorageKey(dayId), mode);
+      } catch {
+        /* الحفظ محلي best-effort */
+      }
+    },
+    [dayId]
+  );
+
+  // ── 🎤 «اسألني أسئلة» (المرحلة 3): وضع المدرّس — localStorage للدرس ──
+  const [tutorQuizMode, setTutorQuizModeState] = useState(false);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`lesson-quiz-me:${dayId}`);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع localStorage (نفس نمط resume)
+      if (raw === "1") setTutorQuizModeState(true);
+    } catch {
+      /* تجاهل */
+    }
+  }, [dayId]);
+  const setTutorQuizMode = useCallback(
+    (on: boolean) => {
+      setTutorQuizModeState(on);
+      try {
+        localStorage.setItem(`lesson-quiz-me:${dayId}`, on ? "1" : "0");
+      } catch {
+        /* الحفظ محلي best-effort */
+      }
     },
     [dayId]
   );
@@ -542,6 +706,8 @@ export function LessonStudioProvider({
         };
         setProgress(next);
         localStorage.setItem(`lesson-resume:${dayId}`, JSON.stringify(next));
+        // 💾 أي حفظ تقدم ⇒ مؤشر «تم حفظ تقدمك ✓» في الهيدر (مؤقت).
+        setProgressSavedAt(Date.now());
       } catch {
         /* تجاهل */
       }
@@ -551,21 +717,22 @@ export function LessonStudioProvider({
     };
   }, [activeTab, currentSectionId, videoActive?.id, dayId]);
 
-  /** تبديل التاب — مع منطق الـ Mini Player: ساب تاب الفيديو والفيديو شغّال ⇒ Mini Player.
-   *  «tutor» مش تاب بقى — المساعد بيتفتح في اللوحة المقسومة (resume قديم/نداء خارجي). */
+  /** تبديل الخطوة — «tutor» بيفتح لوحة المساعد، و«video» بيرجع لخطوة «افهم»
+   *  مع فتح قسم الفيديو جواها (الفيديو مش خطوة مستقلة — جولة إعادة التصميم). */
   const setActiveTab = useCallback(
     (tab: StudioTab) => {
       if (tab === "tutor") {
         openDock("tutor");
         return;
       }
-      setActiveTabState((prev) => {
-        if (prev === "video" && tab !== "video" && videoOpen) setMiniPlayerOn(true);
-        if (tab === "video") setMiniPlayerOn(false);
-        return tab;
-      });
+      if (tab === "video") {
+        setVideoSectionOpenState(true);
+        setActiveTabState("learn");
+        return;
+      }
+      setActiveTabState(tab);
     },
-    [videoOpen, openDock]
+    [openDock]
   );
 
   const toggleNavigator = useCallback(() => setNavigatorOpen((v) => !v), []);
@@ -576,15 +743,28 @@ export function LessonStudioProvider({
    *  ولغة الشرح (مطلب اللغة): المساعد يرد بنفس لغة الشرح المختارة. */
   const tutorContext = useCallback((): TutorContextPayload => {
     const snapshotExcerpt = explanationSnapshot?.trim().slice(0, 1500) ?? "";
+    // 🎓 Adaptive Teaching Engine (المرحلة 2): البروفايل ونوع المحتوى من
+    // المادة + الموضوع + عينة الشرح المتاح — مش اسم الكلية (نقّي ومشترك سيرفرًا).
+    const teachingSample = snapshotExcerpt || lesson.description;
+    const teachingProfile = detectTeachingProfile(lesson.subject, lesson.topic, teachingSample);
+    const teachingContentType = detectContentType(teachingSample);
     const lines = [
       currentSectionId ? `القسم الحالي في الشرح: ${currentSectionId.replace(/^sec-\d+-/, "")}` : null,
       `مستوى الشرح المختار: ${explanationLevel}`,
       `طريقة الشرح المختارة: ${EXPLANATION_MODE_LABELS[explanationMode]} — لو الطالب طلب شرح، التزم بنفس الطريقة دي.`,
+      tutorTeachingLine(lesson.subject, teachingProfile, teachingContentType),
       tutorLanguageLine(resolvedExplanationLanguage),
+      // 📄🌐🔗 وضع مصدر الإجابة — تعليمات صريحة: الأولوية للمصدر + تنبيه المعلومات الخارجية.
+      sourceModeLine(sourceMode),
+      // 🎤 وضع «اسألني أسئلة» — Magic يبقى مدرّس يسأل ويتابع إجابات الطالب.
+      tutorQuizMode ? QUIZ_ME_TUTOR_LINE : null,
       snapshotExcerpt
         ? `مقتطف من الشرح المخزّن للدرس (ارجع له وخلي إجابتك متسقة معه):\n${snapshotExcerpt}`
         : null,
-      videoOpen && videoActive ? `الفيديو المفتوح: ${videoActive.title}${lastTimestamp ? ` عند التوقيت ${lastTimestamp} ثانية` : ""}` : null,
+      // 🎬 توصيات Magic (المرحلة 4): لما فيديو مفتوح، المساعد يرشّحه للجزء المناسب صراحةً.
+      videoOpen && videoActive
+        ? `🎬 فيديو مفتوح: «${videoActive.title}»${lastTimestamp ? ` — الطالب واقف عند التوقيت ${lastTimestamp} ثانية` : ""}. لو الشرح الحالي أو سؤال الطالب يغطيه الفيديو ده، اقترح عليه صراحةً «شوف الفيديو ده للجزء ${currentSectionId ? currentSectionId.replace(/^sec-\d+-/, "") : "اللي إحنا فيه"}» بالتوقيت المناسب — من غير ما تعيد شرح اللي فيه.`
+        : null,
       tutorSelection ? `الطالب حدّد النص ده من الشرح وبيسأل عنه:\n«${tutorSelection}»` : null,
     ].filter(Boolean);
     return {
@@ -597,7 +777,7 @@ export function LessonStudioProvider({
       extraContext: lines.join("\n"),
       language: resolvedExplanationLanguage,
     };
-  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage]);
+  }, [currentSectionId, explanationLevel, explanationMode, explanationSnapshot, videoOpen, videoActive, lastTimestamp, tutorSelection, lesson, resolvedExplanationLanguage, sourceMode, tutorQuizMode]);
 
   const value = useMemo<LessonStudioContextValue>(
     () => ({
@@ -644,6 +824,10 @@ export function LessonStudioProvider({
       resolvedExplanationLanguage,
       setLanguageState,
       setExplanationLangChoice,
+      sourceMode,
+      setSourceMode,
+      tutorQuizMode,
+      setTutorQuizMode,
       progress,
       saveResume,
       tutorSelection,
@@ -653,6 +837,9 @@ export function LessonStudioProvider({
       clearTutorSelection,
       examModeNonce,
       requestExamMode,
+      openSlideUnit,
+      requestOpenSlide,
+      consumeOpenSlide,
       tutorContext,
       dockId,
       dockFull,
@@ -660,6 +847,23 @@ export function LessonStudioProvider({
       toggleDock,
       closeDock,
       setDockFull,
+      videoSectionOpen,
+      setVideoSectionOpen,
+      unitsTotal,
+      setUnitsTotal,
+      unitsDoneCount,
+      setUnitsDoneCount,
+      checkpointStats,
+      setCheckpointStats,
+      progressSavedAt,
+      notifySaved,
+      studySessionNonce,
+      requestStudySession,
+      lessonSummaries,
+      summariesLoading,
+      summariesError,
+      loadLessonSummaries,
+      restoreLessonSummaries: setLessonSummaries,
       studioSourceMaterial,
       setStudioSourceMaterial,
       lastUnitNumber,
@@ -674,9 +878,15 @@ export function LessonStudioProvider({
       openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
+      sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
-      dockId, dockFull, openDock, toggleDock, closeDock, studioSourceMaterial, lastUnitNumber, lessonCompletion,
+      openSlideUnit, requestOpenSlide, consumeOpenSlide,
+      dockId, dockFull, openDock, toggleDock, closeDock, videoSectionOpen,
+      unitsTotal, unitsDoneCount, checkpointStats, progressSavedAt, notifySaved, studySessionNonce,
+      requestStudySession, setVideoSectionOpen,
+      lessonSummaries, summariesLoading, summariesError, loadLessonSummaries,
+      studioSourceMaterial, lastUnitNumber, lessonCompletion,
     ]
   );
 
@@ -725,6 +935,12 @@ export function useStudioExplanation() {
 export function useStudioLanguage() {
   const { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice } = useLessonStudio();
   return { explanationLangChoice, detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice };
+}
+
+/** وضع مصدر الإجابة (المرحلة 2): محاضرتي / خارجية / اربط الاثنين. */
+export function useSourceMode() {
+  const { sourceMode, setSourceMode } = useLessonStudio();
+  return { sourceMode, setSourceMode };
 }
 
 export function useStudioResume() {

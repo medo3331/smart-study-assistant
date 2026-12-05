@@ -120,7 +120,7 @@ export function verifyAiAction(
 /**
  * قائمة أسباب التصعيد (مثالاً للبحث عنها في واجهة الإدارة).
  */
-export function listEscalationReasons(runId: string): string[] {
+export function listEscalationReasons(): string[] {
   // في Phase 1 لا توجد حصص — نعيد قائمة افتراضية
   return [
     "confidence_below_threshold",

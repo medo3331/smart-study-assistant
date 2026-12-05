@@ -128,17 +128,17 @@ export function DailyMicroChallenge() {
           </div>
         </>
       ) : (
-        <div className="rounded-xl px-3 py-3 flex items-center gap-3" style={{ backgroundColor: "color-mix(in srgb, #15803d 10%, transparent)", border: "1px solid #15803d" }} aria-label="التحدي مكتمل">
-          <CheckCircle2 size={22} style={{ color: "#15803d" }} aria-hidden />
+        <div className="rounded-xl px-3 py-3 flex items-center gap-3" style={{ backgroundColor: "color-mix(in srgb, var(--success) 10%, transparent)", border: "1px solid var(--success)" }} aria-label="التحدي مكتمل">
+          <CheckCircle2 size={22} style={{ color: "var(--success-ink)" }} aria-hidden />
           <div>
-            <p className="font-semibold text-sm" style={{ color: "#15803d" }}>مكتمل اليوم — ممتاز! 💙</p>
+            <p className="font-semibold text-sm" style={{ color: "var(--success-ink)" }}>مكتمل اليوم — ممتاز! 💙</p>
             <p className="text-xs" style={{ color: "var(--muted)" }}>{msg || "+١٠ XP • +٥ كوين"}</p>
           </div>
         </div>
       )}
 
       {msg && !done && (
-        <p className="mt-2 text-xs" style={{ color: msg.includes("ممتاز") || msg.includes("تمت") ? "#15803d" : "#b45309" }} aria-live="polite">{msg}</p>
+        <p className="mt-2 text-xs" style={{ color: msg.includes("ممتاز") || msg.includes("تمت") ? "var(--success-ink)" : "var(--warning-ink)" }} aria-live="polite">{msg}</p>
       )}
     </motion.section>
   );

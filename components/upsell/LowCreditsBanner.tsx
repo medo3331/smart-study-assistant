@@ -21,6 +21,7 @@ export function LowCreditsBanner() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag + sessionStorage dismiss window — hydration-safe external-store sync (see comment above)
     setMounted(true);
     try {
       const until = Number(sessionStorage.getItem(DISMISS_KEY) ?? "0");
@@ -67,7 +68,7 @@ export function LowCreditsBanner() {
         </div>
         <Link
           href={status.checkout_url ?? "/pricing"}
-          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold text-black ${
+          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold text-onmarker ${
             isCritical ? "bg-rose-400 hover:bg-rose-300" : "bg-amber-400 hover:bg-amber-300"
           }`}
         >

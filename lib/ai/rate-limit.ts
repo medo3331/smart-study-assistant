@@ -53,6 +53,13 @@ export const AGENT_LIMITS: Record<string, { limit: number; windowHours: number; 
   research: { limit: 6, windowHours: 5, windowSeconds: 5 * 3600 },
   document_analyzer: { limit: 6, windowHours: 5, windowSeconds: 5 * 3600 },
   image: { limit: 4, windowHours: 5, windowSeconds: 5 * 3600 },
+  /**
+   * Phase 6 — سقف البحث العميق (runWebResearch بـ deep=true: حتى 3
+   * استعلامات Tavily لكل عملية). ثابت توثيقي هذه الجولة — السلك الفعلي
+   * (فحص العدّاد قبل النداء) عند دمج S5 في unified-ai route.
+   * البحث basic يسقف بـ WEB_RESEARCH_BASIC_DAILY_LIMIT (lib/ai/web-research.ts).
+   */
+  web_research_deep: { limit: 10, windowHours: 24, windowSeconds: 24 * 3600 },
 };
 
 // ── Phase C: Guest Limits ──

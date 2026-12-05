@@ -46,6 +46,7 @@ export function FirstSession({
   const [miniDismissed, setMiniDismissed] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag for hydration-safe animation + localStorage dismiss flags — intentional external-store sync (SSR-safe)
     setMounted(true);
     try {
       setDismissed(localStorage.getItem(LS_DISMISSED) === "1");
@@ -563,7 +564,7 @@ export function FirstSession({
           type="button"
           onClick={handleDismissMini}
           aria-label="إخفاء شريط الاختيار السريع"
-          className="hidden h-7 w-7 items-center justify-center rounded-full text-xs transition hover:bg-white/10 sm:inline-flex"
+          className="hidden h-7 w-7 items-center justify-center rounded-full text-xs transition hover:bg-[var(--panel-tint)] sm:inline-flex"
           style={{ color: "var(--muted)", border: "1px solid transparent" }}
           title="إخفاء"
         >

@@ -54,16 +54,27 @@ describe("المساعد — طلب امتحان بينفّذ فورًا (من �
     const route = read("app/api/chat/route.ts");
     expect(route).toContain("detectExamRequestFromHistory(safeMessages)");
     expect(route).toContain("buildExamHref(examRequest");
-    expect(route).toContain("EXAM_REQUEST_PROMPT_RULES");
+    // ⚠️ Phase 2.4: القواعد بتبقى جوّه buildMagiclySystemPrompt (lib/magicly-ai.ts)
+    //    والـroute بيبعتها كخيار examRequestRules عند إشارة امتحان فقط.
+    expect(route).toContain("examRequestRules");
+    expect(read("lib/magicly-ai.ts")).toContain("EXAM_REQUEST_PROMPT_RULES");
   });
 
   it("/api/unified-ai: التاريخ من الداتابيز + حفظ الدور (عشان مايضيعش السياق)", () => {
     const route = read("app/api/unified-ai/route.ts");
     expect(route).toContain("detectExamRequestFromHistory(examTurns)");
     expect(route).toContain("loadConversationTurns");
-    expect(route).toContain("saveTurn");
-    expect(route).toContain("افتح مولّد الامتحان");
-    expect(route).toContain("EXAM_REQUEST_PROMPT_RULES");
+    // ⚠️ بعد refactor: الحفظ بقى inline عبر `persistConversation` (مش نسخة
+    //    `saveTurn` بتاعة chat/route.ts) — والهدف نفسه: دور المستخدم
+    //    والرد بيتحفظوا في chat_messages بعد نجاح الرد.
+    expect(route).toContain("persistConversation");
+    // ⚠️ بعد refactor: طلب الامتحان في unified-ai بينفّذ فورًا عبر كتلة
+    //    magic-action (EXAM_ACTION_DIRECTIVE) بدل روابط «افتح مولّد الامتحان».
+    expect(route).toContain("EXAM_ACTION_DIRECTIVE");
+    // ⚠️ Phase 2.3: قواعد طلب الامتحان بتبقى جوّه buildMagiclySystemPrompt
+    //    (lib/magicly-ai.ts) والـroute بيبعتها عند إشارة امتحان فقط.
+    expect(route).toContain("examRequestRules");
+    expect(read("lib/magicly-ai.ts")).toContain("EXAM_REQUEST_PROMPT_RULES");
   });
 
   it("الطلب الناقص كمان بياخد الزر فورًا (الشات مش form)", () => {
@@ -382,8 +393,11 @@ describe("🌍 المولّد الذكي — مصدر «موضوع عام» + ر
     expect(sources).toContain("userHasExamSources");
     const chat = read("app/api/chat/route.ts");
     expect(chat).toContain("userHasExamSources");
-    const unified = read("app/api/unified-ai/route.ts");
-    expect(unified).toContain("userHasExamSources");
+    // ⚠️ بعد refactor: unified-ai ما بياخدش `userHasExamSources` مباشرة —
+    //    الحالة «مافيش ملفات ⇒ معلومات عامة» بتتوجّه عبر EXAM_ACTION_DIRECTIVE
+    //    (الوكيل بيعمل quiz من محتوى الملفات أو معلومات عامة في المادة).
+    expect(read("lib/agent/actions.ts")).toContain("لو مفيش اعتمد على معلومات عامة صحيحة في المادة");
+    expect(read("app/api/unified-ai/route.ts")).toContain("EXAM_ACTION_DIRECTIVE");
   });
 
   it("قاعدة البيانات: استعلامات مستقلة عن الـschema (topic ناقص ⇒ fallback)", () => {
@@ -572,12 +586,16 @@ describe("استرجاع الكريدت عند فشل الجلسة", () => {
     expect(read("lib/ai/exam-sessions.ts")).toContain("export function isSessionExhausted");
   });
 
-  it("الراوت بيسجل نقاط الضعف في user_weaknesses", () => {
+  it("الراوت بيسجل أدلة الإتقان ويستدعي الكاتب الموحد — بلا كتابة مباشرة في user_weaknesses (Phase 9)", () => {
     const route = read(ANSWERS_ROUTE);
     expect(route).toContain("summarizeByTopic");
-    expect(route).toContain('from("user_weaknesses")');
     // «عام» مش جزء حقيقي ⇒ ممنوع يتسجل كضعف.
     expect(route).toContain("FALLBACK_TOPIC");
+    // Phase 9 — الأدلة عبر RPC security definer والكاتب الموحد الوحيد.
+    expect(route).toContain('rpc("record_skill_evidence"');
+    expect(route).toContain('rpc("refresh_user_skill_mastery"');
+    // الكتابة المباشرة القديمة (read-then-upsert) أُزيلت عمدًا.
+    expect(route).not.toContain('from("user_weaknesses")');
   });
 });
 

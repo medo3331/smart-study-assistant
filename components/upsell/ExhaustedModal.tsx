@@ -33,7 +33,7 @@ export function ExhaustedModal({
           <AlertTriangle className="text-amber-400" size={20} />
         </span>
         <div>
-          <h3 className="text-base font-bold text-white">خلصت الكريدت</h3>
+          <h3 className="text-base font-bold text-[var(--white)]">خلصت الكريدت</h3>
           <p className="text-xs text-slate-400">
             تقدر تكمل باقي المنصة عادي — ولو محتاج كريدت أكتر، شوف الباقات.
           </p>
@@ -42,7 +42,7 @@ export function ExhaustedModal({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="mr-auto rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+          className="mr-auto rounded p-1 text-slate-400 transition hover:bg-[var(--surface-2)] hover:text-[var(--white)]"
         >
           ✕
         </button>
@@ -51,7 +51,7 @@ export function ExhaustedModal({
       {status.next_plan ? (
         <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
           <p className="text-sm text-slate-300">
-            الخطة التالية: <span className="font-bold text-white">{status.next_plan.toUpperCase()}</span>
+            الخطة التالية: <span className="font-bold text-[var(--white)]">{status.next_plan.toUpperCase()}</span>
           </p>
           <p className="mt-1 text-xs text-slate-500">
             رصيد أكبر وحدود أعلى — التفاصيل والسعر في صفحة الباقات.
@@ -62,7 +62,7 @@ export function ExhaustedModal({
       <div className="flex gap-2">
         <Link
           href={status.checkout_url ?? "/pricing"}
-          className="flex-1 rounded-lg bg-amber-500 px-4 py-2 text-center text-sm font-bold text-black transition hover:bg-amber-400"
+          className="flex-1 rounded-lg bg-amber-500 px-4 py-2 text-center text-sm font-bold text-onmarker transition hover:bg-amber-400"
         >
           شوف الباقات
         </Link>

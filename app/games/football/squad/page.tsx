@@ -3,21 +3,24 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FootballShell } from "@/app/games/football/components/FootballShell";
+import PlayerAvatar from "@/app/games/football/components/PlayerAvatar";
 import PlayerCard from "../components/PlayerCard";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import {
-  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, rarityColor, teamRating,
+  FORMATIONS, FORMATION_IDS, POSITION_LABELS, positionGroup, teamRating,
   type FootballClubRow, type FootballPlayerRow,
 } from "@/lib/games/football";
+import { formatEgp, playerEgpValue } from "@/lib/games/football-cash";
 
 /**
  * 👥 Squad & Tactics — الملعب البصري (Phase 1) — هوية Magic Football Night.
  *
  * اختيار التشكيل + توزيع اللاعبين على الـ slots (كل slot بيقبل لاعبين من
  * نفس المجموعة: GK/DEF/MID/ATT — نفس تحقق السيرفر في db/137)، والاحتياطي
- * تحت الملعب مع زر بيع (نص القيمة — السيرفر هو اللي بيحسب ويكتب السجل).
- * اللاعبون على الملعب قمصان fb-jersey: الرقم = Overall وتحته الاسم، والضغط
- * يفتح قائمة اختيار (select شفاف فوق القميص).
+ * تحت الملعب مع زر بيع (نص القيمة بالجنيه المصري — عملة داخل اللعبة مش
+ * فلوس حقيقية — السيرفر هو اللي بيحسب ويكتب السجل في db/151).
+ * اللاعبون على الملعب أفاتارات كاملة (وش + قميص ناديك بألوانه ورقم الـ
+ * Overall) وتحته الاسم، والضغط يفتح قائمة اختيار (select شفاف فوق الأفاتار).
  */
 
 export default function SquadPage() {
@@ -46,6 +49,7 @@ export default function SquadPage() {
     setReady(true);
   }, [supabase, session.status]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with save-lineup refresh; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void load(); }, [load]);
 
   // عند تغيير التشكيل: حافظ على اللاعبين اللي مراكزهم متوافقة مع الـ slots الجديدة
@@ -101,13 +105,15 @@ export default function SquadPage() {
 
   const sell = async (p: FootballPlayerRow) => {
     if (!supabase || !club) return;
-    if (!window.confirm(`بيع ${p.name}؟ هترجع بنص قيمته (🪙 ${Math.max(10, Math.round(p.value / 2))})`)) return;
+    // 💵 db/151: البيع بالجنيه المصري — السيرفر بيدفع نص القيمة (value_egp)
+    const refund = Math.max(500_000, Math.round(playerEgpValue(p) / 2));
+    if (!window.confirm(`بيع ${p.name}؟ هترجع بنص قيمته (${formatEgp(refund)})`)) return;
     setBusy(true); setNote("");
-    const { error } = await supabase.rpc("football_market_sell", { p_player_id: p.id });
+    const { data, error } = await supabase.rpc("football_market_sell", { p_player_id: p.id });
     setBusy(false);
     if (error) { setNoteKind("err"); setNote(error.message); return; }
     setNoteKind("ok");
-    setNote(`تم بيع ${p.name} 🪙`);
+    setNote(`تم بيع ${p.name} — وصلت الخزينة ${formatEgp(Number(data) || refund)} 💵`);
     await load();
   };
 
@@ -177,7 +183,7 @@ export default function SquadPage() {
             <div className="fb-pitch-line" style={{ left: "24%", right: "24%", top: "3%", height: "13%", borderTop: 0, borderRadius: 0 }} />
             <div className="fb-pitch-line" style={{ left: "24%", right: "24%", bottom: "3%", height: "13%", borderBottom: 0, borderRadius: 0 }} />
 
-            {/* القمصان — select شفاف فوق القميص */}
+            {/* الأفاتارات — select شفاف فوق الأفاتار */}
             {slots.map((s) => {
               const p = bySlot[s.slot];
               return (
@@ -188,7 +194,14 @@ export default function SquadPage() {
                 >
                   {p ? (
                     <>
-                      <div className="fb-jersey-num" style={{ background: rarityColor(p.rarity) }}>{p.overall}</div>
+                      <PlayerAvatar
+                        seed={p.id}
+                        primary={club.primary_color}
+                        secondary={club.secondary_color}
+                        size={54}
+                        number={p.overall}
+                        position={p.position}
+                      />
                       <div className="fb-jersey-name">{p.name}</div>
                     </>
                   ) : (
@@ -226,16 +239,18 @@ export default function SquadPage() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {bench.map((p) => (
               <div key={p.id} className="flex flex-col gap-2">
-                <PlayerCard player={p} compact />
+                {/* القيمة بالجنيه تحت الكارت — من غير سعر كوينز */}
+                <PlayerCard player={{ ...p, value: undefined }} compact clubColors={{ primary: club.primary_color, secondary: club.secondary_color }} />
+                <p className="text-[11px] fb-muted text-center">القيمة: {formatEgp(playerEgpValue(p))}</p>
                 <button onClick={() => sell(p)} disabled={busy} className="fb-btn fb-btn-danger text-sm">
-                  بيع — 🪙 {Math.max(10, Math.round(p.value / 2))}
+                  بيع — {formatEgp(Math.max(500_000, Math.round(playerEgpValue(p) / 2)))}
                 </button>
               </div>
             ))}
           </div>
         )}
         <p className="text-xs fb-muted">
-          البيع بيرجع نص القيمة، والسيرفر بيمنع الفريق ينزل تحت ١٤ لاعبًا أو حارسين 💪
+          البيع بيرجع نص القيمة بالجنيه المصري (عملة داخل اللعبة)، والسيرفر بيمنع الفريق ينزل تحت ١٤ لاعبًا أو حارسين 💪
         </p>
       </section>
     </FootballShell>

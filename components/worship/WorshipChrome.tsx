@@ -83,7 +83,7 @@ export function WorshipChrome({
           coins={data.coinsBalance}
         />
         <main className="flex-1 px-4 py-6 md:px-6 md:py-8 pb-[calc(10rem+env(safe-area-inset-bottom,0.5rem))] md:pb-8">
-          <div className={`mx-auto flex ${maxWidth} flex-col gap-6`}>
+          <div className={`mx-auto flex ${maxWidth} flex-col gap-4 sm:gap-6`}>
             {children}
           </div>
         </main>

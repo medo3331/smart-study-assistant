@@ -202,6 +202,7 @@ export type Dictionary = {
   login_err_credentials: string;
   login_err_exists: string;
   login_err_signup: string;
+  login_err_send_email: string;
   login_err_guest: string;
   login_ok_linked: string;
   login_ok_created: string;
@@ -662,6 +663,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_err_credentials: 'الإيميل أو كلمة السر غلط. راجعهم وحاول تاني.',
     login_err_exists: 'الإيميل ده مسجّل قبل كده. سجّل دخول بدل إنشاء حساب.',
     login_err_signup: 'مقدرناش نكمّل إنشاء الحساب. حاول تاني بعد لحظة.',
+    login_err_send_email: 'طلباتنا وصلت بس فيه مشكلة في إرسال إيميل التأكيد. راجع إن الإيميل مكتوب صح وجرّب تاني، أو سجّل بحساب جوجل.',
     login_err_guest: 'مقدرناش ندخّلك كزائر. حاول تاني بعد لحظة.',
     login_ok_linked: 'ربطنا حسابك. راجع إيميلك وأكّد التسجيل.',
     login_ok_created: 'الحساب اتعمل. راجع إيميلك وأكّد التسجيل قبل الدخول.',
@@ -1101,6 +1103,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_err_credentials: 'That email or password is wrong. Check them and try again.',
     login_err_exists: 'That email is already registered. Sign in instead.',
     login_err_signup: "We couldn't finish creating your account. Try again in a moment.",
+    login_err_send_email: "We received your request but couldn't send the confirmation email. Double-check your email address and try again, or sign up with Google.",
     login_err_guest: "We couldn't sign you in as a guest. Try again in a moment.",
     login_ok_linked: 'Your account is linked. Check your email to confirm it.',
     login_ok_created: 'Account created. Check your email to confirm it before signing in.',

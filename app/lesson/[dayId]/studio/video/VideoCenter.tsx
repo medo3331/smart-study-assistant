@@ -22,10 +22,13 @@ export default function VideoCenter({
   subject,
   lesson,
   learningStyle,
+  open,
 }: {
   subject: string;
   lesson: string;
   learningStyle: string;
+  /** 🎬 مفتاح الظهور — الفيديو بقى قسم جوه خطوة «افهم» مش تاب مستقل (undefined ⇒ يورّث تاب video القديم). */
+  open?: boolean;
 }) {
   const { video, openVideo, ensureVideoLoaded, dismissVideoCandidate, activeTab, outline, setActiveTab, setCurrentSectionId } = useLessonStudio();
 
@@ -38,10 +41,13 @@ export default function VideoCenter({
     }, 350);
   };
 
-  // أول فتح لتاب الفيديو ⇒ ابدأ البحث (مرة واحدة — guard جوه الـ provider).
+  // ظهور المركز: prop `open` من القسم المطوي، أو تاب video القديم (توافق خلفي).
+  const isTabActive = open ?? activeTab === "video";
+
+  // أول فتح للمركز ⇒ ابدأ البحث (مرة واحدة — guard جوه الـ provider).
   useEffect(() => {
-    if (activeTab === "video") ensureVideoLoaded();
-  }, [activeTab, ensureVideoLoaded]);
+    if (isTabActive) ensureVideoLoaded();
+  }, [isTabActive, ensureVideoLoaded]);
 
   // 🔍 البحث اليدوي — حالة محلية (جلسة)، الاستعلام بيروح لنفس الراوت.
   const [searchInput, setSearchInput] = useState("");
@@ -74,8 +80,6 @@ export default function VideoCenter({
       setSearching(false);
     }
   };
-
-  const isTabActive = activeTab === "video";
 
   return (
     <div className="space-y-5" dir="rtl">

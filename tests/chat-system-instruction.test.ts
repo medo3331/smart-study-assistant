@@ -17,7 +17,12 @@ describe("/api/chat honors the optional systemInstruction", () => {
 
   it("appends it to the system prompt as a dedicated task section", () => {
     expect(file).toContain("--- مهمة خاصة ---");
-    // بيُلحق بعد الشخصية/السياق وقبل محتوى المصدر (المصدر يفضل آخر حاجة).
-    expect(file).toContain("systemWithInstruction");
+    // ⚠️ Phase 2.4: التوجيه بيدخل Zone 1 عبر extraInstructions في
+    //    buildMagiclySystemPrompt بدل اللصق بعد البيانات — والمصدر
+    //    (sourceContext) يظل آخر ما يقرأه الموديل.
+    //    Phase 3.6.3: extraInstructions صارت مصفوفة تجمع التوجيه الخاص
+    //    مع توجيه الشكر/التأكيد — التوجيه الخاص ما زال أول عنصر فيها.
+    expect(file).toMatch(/extraInstructions: \[\s*\.\.\.\(systemInstruction \? \[`--- مهمة خاصة ---/);
+    expect(file).toContain("sourceContext");
   });
 });

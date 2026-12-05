@@ -4,7 +4,6 @@
 // ===========================================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 
 /**
  * GET /api/conversations/[id]/read-receipts
@@ -88,7 +87,7 @@ export async function GET(
           is_archived: participant.is_archived,
           unread_count: unreadCount || 0,
         },
-        participants: allParticipants?.map((p: any) => ({
+        participants: allParticipants?.map((p: { participant_id: string; last_read_msg_id: string | null; last_read_at: string | null; is_archived: boolean | null }) => ({
           participant_id: p.participant_id,
           last_read_msg_id: p.last_read_msg_id,
           last_read_at: p.last_read_at,

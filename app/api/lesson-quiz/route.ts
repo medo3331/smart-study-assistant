@@ -7,6 +7,7 @@ import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
+import { buildQuizSourceText, QUIZ_SOURCE_FENCE } from "@/lib/lesson/quiz-source";
 
 export type LessonQuizQuestion = {
   question: string;
@@ -21,11 +22,14 @@ const SYSTEM_PROMPT = `أنت مولّد اختبارات تعليمية. مهم
 - الشكل بالضبط: [{"question":"...","options":["...","...","...","..."],"correctIndex":0}]
 - كل سؤال يجب أن يحتوي 4 خيارات (options) بالضبط.
 - correctIndex رقم من 0 إلى 3.
-- لا تختلق معلومات غير موجودة في سياق الدرس.
+- ممنوع الرفض أو الاعتذار: لو المعطيات مجرد عنوان موضوع، ولّد أسئلة عامة معقولة عن الموضوع من معرفتك التعليمية. ممنوع إرجاع أي رسالة خطأ أو object — الناتج مصفوفة JSON فقط.
+- لو في «شرح الدرس» مرفق في طلب المستخدم: كل الأسئلة **من الشرح المرفق ده حصريًا** — غطّي أجزاء مختلفة منه، وممنوع منعًا باتًا أسئلة من خارج المحتوى المرفق. لو الشرح فيه أقسام بعلامات 【شريحة N】 فدي شرائح المحاضرة — ممكن تشيري لرقم الشريحة في نص السؤال.
+- التزام حرفي بالموضوع والمادة المكتوبين في طلب المستخدم: كل الأسئلة عنهما فقط — ممنوع منعًا باتًا أسئلة من مادة أو موضوع آخر.
 - لا تضف أي شرح أو تعليق خارج JSON.`;
 
-/** G7 — إصدار الـ prompt: أي تغيير في صياغة التوليد ⇒ مفتاح كاش جديد. */
-const PROMPT_VERSION = "v1";
+/** G7 — إصدار الـ prompt: أي تغيير في صياغة التوليد ⇒ مفتاح كاش جديد.
+ *  v3 — التوليد بقى من شرح الدرس الفعلي (unit_explanations) مش الاسم بس. */
+const PROMPT_VERSION = "v3";
 const QUIZ_LANGUAGE = "ar";
 
 /**
@@ -33,8 +37,8 @@ const QUIZ_LANGUAGE = "ar";
  * نفس المعاملات ⇒ نفس الأسئلة ⇒ الرد من `lesson_quiz_cache` من غير حجز
  * كريدت ولا صف جديد في `ai_operations`.
  */
-function buildContentHash(topic: string, subject: string, description: string, count: number): string {
-  return createHash("sha256").update(`${topic}|${subject}|${description}|${count}|${PROMPT_VERSION}`).digest("hex");
+function buildContentHash(topic: string, subject: string, description: string, count: number, contextHash = ""): string {
+  return createHash("sha256").update(`${topic}|${subject}|${description}|${count}|${PROMPT_VERSION}|${contextHash}`).digest("hex");
 }
 
 function extractJsonArray(raw: string): unknown {
@@ -57,9 +61,15 @@ function extractJsonArray(raw: string): unknown {
 }
 
 function validateQuestions(parsed: unknown): LessonQuizQuestion[] | null {
-  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  /* بعض الموديلات بترجع object مغلف {"questions":[...]} بدل مصفوفة مباشرة */
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { questions?: unknown }).questions)
+      ? (parsed as { questions: unknown[] }).questions
+      : null;
+  if (!Array.isArray(arr) || arr.length === 0) return null;
   const out: LessonQuizQuestion[] = [];
-  for (const item of parsed) {
+  for (const item of arr) {
     if (!item || typeof item !== "object") return null;
     const q = item as Record<string, unknown>;
     if (typeof q.question !== "string" || !q.question.trim()) return null;
@@ -138,6 +148,8 @@ async function generateAndRespond(
   const parsed = extractJsonArray(completion.content);
   const questions = validateQuestions(parsed);
   if (!questions) {
+    /* تشخيص: رفض الموديل/شكل غير متوقع كان مستحيل التتبع من غير اللوج ده */
+    console.error("lesson-quiz INVALID_OUTPUT:", (completion.content || "(فاضي)").slice(0, 300), "model:", completion.model);
     await refundAiCreditIfNeeded(supabase, userId, guard.refId);
     return NextResponse.json(
       { error: { message: "تعذّر تحليل أسئلة الاختبار. حاول تاني.", code: "INVALID_OUTPUT" } },
@@ -178,7 +190,28 @@ export async function POST(req: Request) {
 
     // ── G7: قراية الكاش الأول (لو فينا day_id — مفتاح الكاش الفريد بيحتاجه) ──
     if (dayId) {
-      const contentHash = buildContentHash(topic, subject, description, count);
+      // شرح الدرس الفعلي المخزَّن (شروح الشرائح + الشرح العام) — مصدر الأسئلة.
+      let quizSource = "";
+      let contextHash = "";
+      try {
+        const { data: contentRow } = await supabase
+          .from("lesson_content")
+          .select("explanation, cited_explanation, unit_explanations")
+          .eq("user_id", user.id)
+          .eq("day_id", dayId)
+          .maybeSingle();
+        quizSource = buildQuizSourceText({
+          explanation: (contentRow as { explanation?: unknown } | null)?.explanation,
+          citedExplanation: (contentRow as { cited_explanation?: unknown } | null)?.cited_explanation,
+          unitExplanations: (contentRow as { unit_explanations?: unknown } | null)?.unit_explanations,
+        });
+        if (quizSource) contextHash = createHash("sha256").update(quizSource).digest("hex").slice(0, 16);
+      } catch (e) {
+        // فشل قراية الشرح ⇒ تكملة بالموضوع فقط زي المسار القديم.
+        console.warn("lesson-quiz source read failed (متجاهَل):", e);
+      }
+
+      const contentHash = buildContentHash(topic, subject, description, count, contextHash);
       try {
         const { data: cached } = await supabase
           .from("lesson_quiz_cache")
@@ -203,14 +236,19 @@ export async function POST(req: Request) {
         console.warn("lesson-quiz cache read failed (متجاهَل):", e);
       }
 
-      const response = await generateAndRespond(supabase, user.id, userPrompt);
+      // الشرح متاح ⇒ الأسئلة منه حصريًا (نفس البرومبت + كتلة المحتوى محكومة بفواصل).
+      const promptWithContext = quizSource
+        ? `${userPrompt}\n\nشرح الدرس الفعلي — كل الأسئلة من المحتوى الآتي حصريًا، وغطّي أجزاء مختلفة منه:\n${QUIZ_SOURCE_FENCE}\n${quizSource}\n${QUIZ_SOURCE_FENCE}`
+        : userPrompt;
+
+      const response = await generateAndRespond(supabase, user.id, promptWithContext);
 
       // كتابة الكاش best-effort بعد توليد ناجح — فشلها ما يكسر الرد.
       if (response.status === 200) {
         const payload = (await response.clone().json().catch(() => null)) as { questions?: LessonQuizQuestion[] } | null;
         if (payload?.questions) {
           try {
-            await supabase.from("lesson_quiz_cache").upsert(
+            const { error: cacheWriteError } = await supabase.from("lesson_quiz_cache").upsert(
               {
                 user_id: user.id,
                 day_id: dayId,
@@ -220,8 +258,11 @@ export async function POST(req: Request) {
                 question_count: count,
                 questions: payload.questions,
               },
-              { onConflict: "user_id, day_id, content_hash, prompt_version, language, question_count" }
+              { onConflict: "user_id,day_id,content_hash,prompt_version,language,question_count" }
             );
+            if (cacheWriteError) {
+              console.warn("lesson-quiz cache write failed (متجاهَل):", cacheWriteError.message);
+            }
           } catch (e) {
             console.warn("lesson-quiz cache write failed (متجاهَل):", e);
           }

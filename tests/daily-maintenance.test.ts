@@ -19,6 +19,19 @@ vi.mock("@/lib/supabase/admin", () => ({
   createServiceClient: () => ({ rpc: rpcMock, from: fromMock }),
 }));
 
+// ⚠️ الراوت أُضيفت له خطوة ثالثة: تنظيف ملفات الرفع اليتيمة. نحاكي الوحدة
+//    كلها (وليس عميل Supabase) لأن التنظيف يستخدم `supabase.storage` الذي
+//    لا يوفره المحاكي أعلاه — وأي فشل فيها يجعل الراوت يعيد `partial` بتصميمه.
+const cleanupOrphanLectureUploadsMock = vi.fn(async () => ({
+  scanned: 0,
+  deleted: 0,
+  errors: [] as string[],
+}));
+
+vi.mock("@/lib/ai/upload-cleanup", () => ({
+  cleanupOrphanLectureUploads: (...args: unknown[]) => cleanupOrphanLectureUploadsMock(...(args as [])),
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.CRON_SECRET = "test-secret";
@@ -123,6 +136,9 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(body.monthly_grants.scanned).toBe(2);
     expect(rpcMock).toHaveBeenCalledWith("expire_old_grants");
     expect(rpcMock).toHaveBeenCalledWith("grant_monthly_credits", { p_user_id: "u1" });
+    // الخطوة الثالثة: تنظيف ملفات الرفع اليتيمة بنجاح (بلا أخطاء ⇒ success).
+    expect(cleanupOrphanLectureUploadsMock).toHaveBeenCalledTimes(1);
+    expect(body.orphan_uploads).toEqual({ scanned: 0, deleted: 0 });
     expect(insertMock).toHaveBeenCalledTimes(1);
     const payload = insertMock.mock.calls[0][0];
     expect(payload.job_name).toBe("daily-maintenance");

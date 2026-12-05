@@ -59,6 +59,7 @@ export default function ChessClubsPage() {
     setMine(((mineRes.data ?? []) as unknown) as MyClubRow[]);
   }, [supabase, ready]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- refresh is shared with join/leave/create handlers; setState is part of the async fetch lifecycle, not render sync
   useEffect(() => { void refresh(); }, [refresh]);
 
   const openMembers = useCallback(async (clubId: string) => {
@@ -141,7 +142,7 @@ export default function ChessClubsPage() {
             </div>
           ))}
           {openClub && members.length > 0 && (
-            <div className="space-y-1 rounded-xl bg-black/5 p-3">
+            <div className="space-y-1 rounded-xl bg-[var(--panel-tint)] p-3">
               {members.map((m, i) => (
                 <p key={m.user_id} className="text-sm">
                   <span className="mono text-xs text-ink-soft">#{i + 1}</span>{" "}
@@ -177,7 +178,7 @@ export default function ChessClubsPage() {
           {CLUB_EMOJIS.map((e) => (
             <button
               key={e}
-              className={`rounded-xl px-2.5 py-1 text-xl transition ${emoji === e ? "bg-marker/20 ring-1 ring-marker" : "hover:bg-black/5"}`}
+              className={`rounded-xl px-2.5 py-1 text-xl transition ${emoji === e ? "bg-marker/20 ring-1 ring-marker" : "hover:bg-[var(--panel-tint)]"}`}
               onClick={() => setEmoji(e)}
             >
               {e}
@@ -221,7 +222,7 @@ export default function ChessClubsPage() {
           ))
         )}
         {openClub && members.length > 0 && !mine.some((m) => m.id === openClub) && (
-          <div className="space-y-1 rounded-xl bg-black/5 p-3">
+          <div className="space-y-1 rounded-xl bg-[var(--panel-tint)] p-3">
             {members.map((m, i) => (
               <p key={m.user_id} className="text-sm">
                 <span className="mono text-xs text-ink-soft">#{i + 1}</span>{" "}

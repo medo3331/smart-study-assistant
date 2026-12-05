@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { recordRuntimeError, createTraceId, classifyError } from "@/lib/runtime-errors";
 
 import { createClient } from "@/lib/supabase/server";

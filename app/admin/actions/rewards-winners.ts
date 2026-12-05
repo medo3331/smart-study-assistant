@@ -7,6 +7,24 @@
 import { createServiceClient } from "@/lib/supabase/admin";
 import { requireAdminPermission } from "@/lib/admin/auth-check";
 
+/** صف من جدول rewards_issued كما يُقرأ هنا. */
+type RewardsIssuedRow = {
+  id: string;
+  recipient_user_id: string;
+  reward_type: string;
+  reward_value: number;
+  duration_days: number | null;
+  note: string | null;
+  created_at: string;
+};
+
+/** صف من جدول profiles كما يُقرأ هنا. */
+type ProfileRow = {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+};
+
 export interface RewardHistoryRow {
   id: string;
   recipient_user_id: string;
@@ -42,15 +60,17 @@ export async function getRewardsHistory(limitRaw = 20): Promise<RewardHistoryRow
       .order("created_at", { ascending: false })
       .limit(limit);
 
-    if (!data) return [];
+    const rows = (data ?? null) as RewardsIssuedRow[] | null;
+    if (!rows) return [];
 
     // Enrich recipient info from profiles
-    const userIds = [...new Set(data.map((r) => r.recipient_user_id).filter(Boolean))] as string[];
+    const userIds = [...new Set(rows.map((r) => r.recipient_user_id).filter(Boolean))] as string[];
     const { data: profilesData } = await supabase.from("profiles").select("id, email, display_name").in("id", userIds.slice(0, 50));
-    const profileMap = new Map((profilesData || []).map((p) => [p.id, p]));
+    const profiles = (profilesData ?? null) as ProfileRow[] | null;
+    const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
 
     // Enrich issuer email from site_admins / auth (simplified: just show user id if no profile match)
-    const result: RewardHistoryRow[] = data.map((r: any) => ({
+    const result: RewardHistoryRow[] = rows.map((r) => ({
       id: r.id,
       recipient_user_id: r.recipient_user_id,
       recipient_email: profileMap.get(r.recipient_user_id)?.email || null,
@@ -63,8 +83,11 @@ export async function getRewardsHistory(limitRaw = 20): Promise<RewardHistoryRow
       created_at: r.created_at,
     }));
     return result;
-  } catch (e: any) {
-    console.error("[rewards-winners] DB unavailable:", e?.message || e);
+  } catch (e) {
+    console.error(
+      "[rewards-winners] DB unavailable:",
+      (e instanceof Error ? e.message : (e as { message?: string } | null | undefined)?.message) || e
+    );
     return [];
   }
 }

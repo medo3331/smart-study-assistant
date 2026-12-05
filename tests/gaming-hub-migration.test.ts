@@ -114,8 +114,12 @@ describe("Gaming Hub", () => {
     expect(hubPage).toContain("Magicly Chess");
   });
 
-  it("لينك الشطرنج متاح في الـ Hub", () => {
-    expect(hubPage).toContain('href="/games/chess"');
+  it("لينك الشطرنج متاح في الـ Hub (مكتبة الألعاب)", () => {
+    // الشطرنج في مكتبة الألعاب (LIBRARY) — اللينك من الداتا
+    expect(hubPage).toContain('href: "/games/chess"');
+    // ومكتبة الألعاب نفسها فيها البلوكات والبلياردو كألعاب شغالة
+    expect(hubPage).toContain('href: "/games/blocks"');
+    expect(hubPage).toContain('href: "/games/pool"');
   });
 
   it("إنجازات الواجهة نفس معرفات السيرفر", () => {
@@ -126,9 +130,11 @@ describe("Gaming Hub", () => {
   });
 
   it("الألعاب المسجلة في السيرفر نفس قائمة الواجهة", () => {
-    // db/138 (Magic Penalty) وسّع قيد game_profiles — الاتنين جزء من العقد
+    // db/138 (Magic Penalty) + db/139 (Magic Pool) وسّعوا قيد game_profiles —
+    // التلاتة جزء من العقد
     const penaltySql = readFileSync(join(root, "db", "138-magic-penalty.sql"), "utf8").replace(/\r\n/g, "\n");
-    const combined = sql + penaltySql;
+    const poolSql = readFileSync(join(root, "db", "139-magic-pool.sql"), "utf8").replace(/\r\n/g, "\n");
+    const combined = sql + penaltySql + poolSql;
     for (const g of ARCADE_GAMES) expect(combined).toContain(`'${g}'`);
   });
 });
@@ -141,18 +147,30 @@ describe("الشطرنج UX — نمط chess.com", () => {
   it("باج الكش: الكمبيوتر بيلعب حتى وهو في كش (مش بيقف)", () => {
     // الإنهاء بيتحقق بـ checkmate/stalemate — الـ check مش بيمنع نقلة الـ AI
     expect(chess).toMatch(/nextStatus === "checkmate" \|\| nextStatus === "stalemate"/);
-    expect(chess).toMatch(/aiTurn\(\); \/\/ ← الباج القديم: الكش كان بيوقف الكمبيوتر — اتصلح/);
+    // الباج الأصلي (60d07974): نقلة الـ AI بتعتمد على شرط الإيقاف، وشرط الإيقاف
+    // في aiTurn هو checkmate/stalemate فقط — «check» وحدها مش شرط إيقاف.
+    // (التعليق النصي القديم «الباج القديم» أزاله الـ rewrite في f81d5922 —
+    // نفتش السلوك بدل نص ماركر قابل للمسح في أي إعادة كتابة.)
+    expect(chess).toMatch(
+      /status\(current\) === "checkmate" \|\|\s*\n\s*status\(current\) === "stalemate"/,
+    );
+    // لا شرط إيقاف على «check» المجردة داخل حارس نقلة الـ AI.
+    expect(chess).not.toMatch(/status\(current\) === "check"(?!mate)/);
+    // بعد كش اللاعب على ملك الكومبيوتر: الصوت والرسالة ثم نقلة الـ AI تكمل.
+    expect(chess).toMatch(
+      /nextStatus === "check"[^\n]*\n\s*aiTurn\(playerColor\);/,
+    );
   });
 
-  it("مربعات ثابتة (مش بتصغر وتكبر) ولوحة أكبر", () => {
-    expect(board).toContain("h-[57px] w-[57px]");
-    expect(board).toContain("sm:h-16 sm:w-16");
-    expect(chess).toContain("overflow-x-auto"); // التمرير على الصفحة الغلاف
+  it("لوحة متجاوبة بمربعات مربعة دايمًا (aspect-square) — بتحترم كل الشاشات", () => {
+    expect(board).toContain("aspect-square"); // المربعات دايمًا مربعة — بتتحرك مع الشاشة
+    expect(board).toContain("max-w-[512px]"); // سقف الحجم على الكبيرة
+    expect(chess).toContain("max-w-[512px]"); // الصفحة بتظبط اللوحة في نصها
   });
 
-  it("تلوين مربعات الحركة (أخضر) والأكل (أحمر) بنمط chess.com", () => {
-    expect(board).toContain('!bg-[#a3c98a]');
-    expect(board).toContain('!bg-[#d98d7c]');
+  it("مؤشرات الحركة والأكل بنمط chess.com (نقطة + حلقة) وآخر نقلة صفرا", () => {
+    expect(board).toContain("bg-[#3f6212]/45"); // نقطة النقلة الفاضية
+    expect(board).toContain("ring-[#a04b38]/70"); // حلقة الأكل
     expect(board).toContain("!bg-[#f2e394]"); // آخر نقلة
   });
 

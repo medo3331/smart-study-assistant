@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   ERROR_CATALOG,
-  getErrorByCode,
   isRetryable,
   getHttpStatus,
   generateIncidentId,

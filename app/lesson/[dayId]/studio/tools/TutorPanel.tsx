@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
-import { EXPLANATION_MODES, EXPLANATION_MODE_LABELS } from "@/lib/lesson/explanations";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
-import { useLessonStudio, useTutorContext } from "../LessonStudioProvider";
+import { retrievalContextLine } from "@/lib/lesson/retrieval";
+import { SOURCE_MODE_LABELS, SOURCE_MODES, type SourceMode } from "@/lib/lesson/source-mode";
+import { useLessonStudio, useSourceMode, useTutorContext } from "../LessonStudioProvider";
 import VoiceTutorBar from "./VoiceTutorBar";
 import DockPanel from "../DockPanel";
 
@@ -18,8 +19,9 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setExplanationMode, tutorAsk, clearTutorSelection, studioSourceMaterial, lastUnitNumber } =
+  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode, requestOpenSlide } =
     useLessonStudio();
+  const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inDock = dockId === "tutor";
@@ -28,20 +30,35 @@ export function TutorChatHost() {
   // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
   const augmentContext = useCallback(
     (prompt: string, ctx: Record<string, unknown>): Record<string, unknown> => {
+      const extras: string[] = [];
       const material = studioSourceMaterial;
-      if (!material) return ctx;
-      const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
-      if (!unitNumber) return ctx;
-      const unit = material.units.find((u) => u.number === unitNumber);
-      if (!unit) return ctx;
-      const unitLine = [
-        `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
-        `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
-        "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
-      ].join("\n");
+      if (material) {
+        // 🧩 «اشرح slide N» — توجيه مباشر للوحدة.
+        const unitNumber = parseExplainSlideIntent(prompt, material.units.length);
+        if (unitNumber) {
+          const unit = material.units.find((u) => u.number === unitNumber);
+          if (unit) {
+            extras.push(
+              [
+                `🎯 الطالب طلب شرح ${unit.label} (وحدة ${unit.number} من ${material.units.length}) من مادة الدرس "${material.fileName}" — توجّه للوحدة دي مباشرة واشرحها.`,
+                `نص الوحدة:\n«${unit.text.slice(0, 2500)}»`,
+                "التزم بمحتوى الوحدة دي — لو محتاج سياق أوسع اذكر إنها جزء من محاضرة أكبر.",
+              ].join("\n")
+            );
+          }
+        }
+        // 🔍 RAG بسيط فعّال (المرحلة 2): سؤال الطالب ⇒ مقتطفات أعلى 2-3 وحدات
+        // صلة برقمها — **بدون إرسال المادة كلها** (المطلب الاقتصادي).
+        const trimmed = prompt.trim();
+        if (trimmed.length >= 8) {
+          const retrieval = retrievalContextLine(trimmed, material.units, { topK: 3 });
+          if (retrieval) extras.push(retrieval);
+        }
+      }
+      if (extras.length === 0) return ctx;
       return {
         ...ctx,
-        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", unitLine]
+        studioContext: [typeof ctx.studioContext === "string" && ctx.studioContext ? ctx.studioContext : "", ...extras]
           .filter(Boolean)
           .join("\n\n"),
       };
@@ -49,43 +66,14 @@ export function TutorChatHost() {
     [studioSourceMaterial]
   );
 
-  // ⚡ أزرار سريعة (P2): ضغطة واحدة = تحديد طريقة الشرح + سؤال الشات بنفس الوضع.
+  // ⚡ 4 اقتراحات واضحة فوق الشات (Magic المبسّط) — «اختبر فهمي» بينقّل لخطوة الاختبار بس.
   const tcNow = tutorContext();
-  const unitCount = studioSourceMaterial?.units.length ?? 0;
-  // 📄 «اشرح Slide رقم…» — آخر وحدة فتحها الطالب (أو الأولى) + اللي بعدها.
-  const focusUnit = lastUnitNumber && lastUnitNumber >= 1 && lastUnitNumber <= unitCount ? lastUnitNumber : 1;
-  const unitQuickPrompts =
-    studioSourceMaterial && unitCount > 0
-      ? [
-          {
-            label: `📄 اشرح Slide ${focusUnit}`,
-            prompt: `اشرح slide ${focusUnit} من مادة الدرس`,
-            onClick: () => {},
-          },
-          ...(focusUnit < unitCount
-            ? [
-                {
-                  label: `📄 اشرح Slide ${focusUnit + 1}`,
-                  prompt: `اشرح slide ${focusUnit + 1} من مادة الدرس`,
-                  onClick: () => {},
-                },
-              ]
-            : []),
-        ]
-      : [];
-  const quickPrompts = [
-    ...unitQuickPrompts,
-    ...EXPLANATION_MODES.map((mode) => ({
-      label: EXPLANATION_MODE_LABELS[mode],
-      prompt: `اشرح لي درس «${tcNow.lesson.title}» بـ${EXPLANATION_MODE_LABELS[mode]}.`,
-      onClick: () => setExplanationMode(mode),
-    })),
-    // ⚖️ Compare Mode — زر سريع في الـ Tutor (المسار المخزّن جوه تاب Learn).
-    {
-      label: "⚖️ قارن مفهومين",
-      prompt: `اقترح أهم مفهومين في درس «${tcNow.lesson.title}» يستحقوا المقارنة، وقارن بينهم في جدول (أوجه تشابه / أوجه اختلاف / متى تستخدم كل واحد) — وبعد كده استخدم زر «⚖️ قارن بين مفهومين» في تاب الشرح عشان المقارنة تتخزّن.`,
-      onClick: () => {},
-    },
+  const lessonTitle = tcNow.lesson.title;
+  const quickPrompts: { label: string; prompt?: string; onClick?: () => void }[] = [
+    { label: "💡 اشرحلي ببساطة", prompt: `اشرحلي درس «${lessonTitle}» بطريقة بسيطة وسهلة.` },
+    { label: "🌰 اديني مثال", prompt: `اديني مثال عملي من الحياة يوضح درس «${lessonTitle}».` },
+    { label: "🔁 عيد الشرح بطريقة تانية", prompt: `عيد شرح درس «${lessonTitle}» بطريقة تانية مختلفة.` },
+    { label: "🎯 اختبر فهمي", onClick: () => setActiveTab("practice") },
   ];
 
   useEffect(() => {
@@ -103,10 +91,41 @@ export function TutorChatHost() {
     /* الغلاف الأصلي مخفي — الـ holder بيتنقل لسلوتة اللوحة في أول effect (قبل الرسم البصري عمليًا). */
     <div style={{ display: "none" }}>
       <div ref={holderRef} className="h-full">
+        {/* 📄🌐🔗 وضع مصدر الإجابة (المرحلة 2 — قرار المستخدم): الحالة في الـ provider + localStorage للدرس. */}
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-white/10 text-[11px]" dir="rtl">
+          <span className="text-white/50 shrink-0">مصدر الإجابة:</span>
+          {SOURCE_MODES.map((mode: SourceMode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setSourceMode(mode)}
+              aria-pressed={sourceMode === mode}
+              className={`px-2 py-1 rounded-full transition-colors ${
+                sourceMode === mode ? "bg-white/15 text-white" : "text-white/55 hover:bg-white/8"
+              }`}
+            >
+              {SOURCE_MODE_LABELS[mode]}
+            </button>
+          ))}
+          {/* 🎤 «اسألني أسئلة» (المرحلة 3): Magic يبقى مدرّس يسأل ويتابع. */}
+          <button
+            type="button"
+            onClick={() => setTutorQuizMode(!tutorQuizMode)}
+            aria-pressed={tutorQuizMode}
+            title="Magic يسألك أسئلة متدرجة ويتابع إجاباتك — زي المدرّس في المراجعة"
+            className={`px-2 py-1 rounded-full transition-colors ms-auto ${
+              tutorQuizMode ? "bg-white/15 text-white" : "text-white/55 hover:bg-white/8"
+            }`}
+          >
+            🎤 اسألني أسئلة
+          </button>
+        </div>
         <UnifiedChat
           compact={inDock && !dockFull}
           quickPrompts={quickPrompts}
+          inputPlaceholder="اسأل Magic عن أي حاجة مش فاهمها…"
           augmentContext={augmentContext}
+          onOpenSlide={requestOpenSlide}
           initialContext={{
             language: tc.language === "en" ? "en" : "ar",
             preferences: { language: tc.language === "en" ? "en" : "ar", field: tc.lesson.subject || "study" },
@@ -131,11 +150,11 @@ export default function TutorPanel() {
   return (
     <DockPanel
       id="tutor"
-      title="مساعد Magic — واعي بالدرس"
+      title="اسأل Magic — واعي بالدرس"
       icon="✨"
       open={dockId === "tutor"}
       onClose={closeDock}
-      ariaLabel="مساعد Magic AI — لوحة مقسومة"
+      ariaLabel="اسأل Magic — لوحة المساعد المقسومة"
     >
       <div dir="rtl" className="h-full flex flex-col overflow-hidden">
         {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}

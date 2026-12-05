@@ -6,7 +6,7 @@
  *
  * pure — بدون أي React.
  */
-import type { Castling, Color, GameState, Piece, PieceType } from "./engine";
+import type { Castling, Color, GameState, Piece } from "./engine";
 
 const CHAR_PIECE: Record<string, Piece> = {
   P: { t: "p", c: "w" }, N: { t: "n", c: "w" }, B: { t: "b", c: "w" },

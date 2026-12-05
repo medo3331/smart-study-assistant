@@ -5,7 +5,6 @@
 import { describe, it, expect } from "vitest";
 import {
   classifyByDictionary,
-  classifyIssue,
   validateClassification,
   suggestDiagnosticQuestions,
   SUPPORT_CATEGORIES,
@@ -33,7 +32,7 @@ describe("support-classification – dictionary classifier", () => {
 });
 
 describe("support-classification – validateClassification", () => {
-  const valid: any = {
+  const valid: Record<string, unknown> = {
     category: "credits",
     subcategory: "missingPurchased",
     shortProblemSummary: "رصيد لم يصل",
