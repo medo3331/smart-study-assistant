@@ -63,6 +63,59 @@ describe("explicitDomain — بيانات المادة/الدرس الصريحة
   });
 });
 
+// ═══════════════ F2 (Golden Phase 10) — مرادفات المواد العربية ═══════════════
+
+describe("F2 — مرادفات عربية للمواد (حالات فشلت في Golden Evaluation)", () => {
+  it("مادة «علم المناعة» ⇒ طب (explicit_subject)", () => {
+    const r = resolve("اشرحلي كيف بيشتغل الـ Vaccine", {
+      explicitSubjects: ["علم المناعة"],
+    });
+    expect(r.domain).toBe("medicine");
+    expect(r.source).toBe("explicit_subject");
+  });
+
+  it("درس «Vaccines and Immunity» ⇒ طب (lesson_context)", () => {
+    const r = resolve("اشرحلي الدرس", { lessonContext: "Vaccines and Immunity" });
+    expect(r.domain).toBe("medicine");
+    expect(r.source).toBe("lesson_context");
+  });
+
+  it("مادة «هياكل بيانات» ⇒ برمجة (explicit_subject)", () => {
+    const r = resolve("اشرحلي الـ Recursion", {
+      explicitSubjects: ["هياكل بيانات"],
+    });
+    expect(r.domain).toBe("programming");
+    expect(r.source).toBe("explicit_subject");
+  });
+
+  it("حماية من التخمين: «الـ Recursion» وحدها في الرسالة ⇒ null (إشارة واحدة لا تكفي)", () => {
+    const r = resolve("اشرحلي الـ Recursion");
+    expect(r.domain).toBeNull();
+    expect(r.source).toBe("none");
+  });
+
+  it("حماية من التخمين: «برمجة» وحدها في الرسالة ⇒ null", () => {
+    const r = resolve("عايز أفهم البرمجة");
+    expect(r.domain).toBeNull();
+  });
+
+  it("حماية من التخمين: «اللقاح» وحدها في الرسالة ⇒ null", () => {
+    const r = resolve("اشرحلي اللقاح");
+    expect(r.domain).toBeNull();
+  });
+
+  it("إشارتان طبيتان مستقلتان في الرسالة ⇒ طب (مناعة + لقاح)", () => {
+    const r = resolve("المناعة بتشتغل إزاي بعد أخذ اللقاح؟");
+    expect(r.domain).toBe("medicine");
+    expect(r.source).toBe("message_signals");
+  });
+
+  it("«خوارزميات» لا تُصنّف مجالًا آخر خطأً — وإشارتان برمجيتان ⇒ برمجة", () => {
+    const r = resolve("خوارزميات الترتيب مع كود تطبيقي");
+    expect(r.domain).toBe("programming");
+  });
+});
+
 describe("messageDomain — كشف الرسالة بحد الإشارتين", () => {
   it("إشارتان مستقلتان ⇒ كشف متوسط الثقة", () => {
     const r = resolve("اشرحلي الفرق بين TCP و UDP");

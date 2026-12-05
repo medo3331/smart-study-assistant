@@ -1121,7 +1121,10 @@ export async function POST(req: Request) {
         magiclySystemExtras.levelDirective = adaptive.levelDirective;
         // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
         //    (buildFeedbackDirective ترجع null عنده) — وإلا توجيه قصير في Zone 1.
-        const feedbackDirective = buildFeedbackDirective(intentResult, prompt);
+        //    F4 — «كمّل» المجردة: توجيه استكمال فقط مع شرح سابق فعلي في المحادثة.
+        const feedbackDirective = buildFeedbackDirective(intentResult, prompt, {
+          hasPriorAssistant: (input.history ?? []).some((t) => t.role === "assistant"),
+        });
         if (feedbackDirective) {
           magiclySystemExtras.extraInstructions = [
             ...(magiclySystemExtras.extraInstructions ?? []),
@@ -1166,7 +1169,11 @@ export async function POST(req: Request) {
         fallback: "teaching",
       });
       // 🙏 Phase 3.6.3 — الزائر: توجيه الشكر/التأكيد نفسه (الطلب أولوية عليه).
-      const guestFeedbackDirective = buildFeedbackDirective(intentResult, prompt);
+      //    F4 — الزائر بلا تاريخ محفوظ على السيرفر ⇒ لا دليل شرح سابق ⇒
+      //    «كمّل» المجردة بلا توجيه استكمال (الافتراض المحافظ).
+      const guestFeedbackDirective = buildFeedbackDirective(intentResult, prompt, {
+        hasPriorAssistant: false,
+      });
       // 🎓 Phase 3.6.2/3.6.4 — الزائر: كشف مجال من رسالته فقط (regex صفري) مع قياس.
       const guestDomainRes = detectDomain({ message: prompt });
       // 📚 Phase 5 — الزائر: نفس كتلة المعرفة المعتمدة — فقط مع مجال محسوم من

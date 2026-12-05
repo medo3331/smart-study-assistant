@@ -109,7 +109,7 @@ export function detectHistoryLanguage(history?: Array<{ role: string; content: s
  * ملاحظة: الـ regex مُرسّاة (^…$) — «كمّل شرح المحاضرة السابقة» متتأثرش.
  */
 const BARE_CONTINUATION_RE =
-  /^(كمّ?ل|أكم?ل|اكم?ل|كمّ?لني|أكم?لني|كمّ?ل من عند|أكم?ل من عند|اكم?ل من عند|من عند آخر نقطة|من آخر نقطة|كمّ?ل على نفس|نفس الموضوع|نفس المحاضرة|نفس الملف|أكتر|اكتر|مزيد|continue|go on|more please)[\s!؟?.]*$/i;
+  /^(كمّ?ل|أكم?ل|اكم?ل|كمّ?لني|أكم?لني|كمّ?ل من عند|أكم?ل من عند|اكم?ل من عند|كمّ?ل من هنا|أكم?ل من هنا|اكم?ل من هنا|من عند آخر نقطة|من آخر نقطة|كمّ?ل على نفس|نفس الموضوع|نفس المحاضرة|نفس الملف|أكتر|اكتر|مزيد|continue|go on|more please)[\s!؟?.]*$/i;
 
 /**
  * سؤال متابعة محادثة (مش طلب مصدر): «ليه؟» / «مش فاهم» / «مثال؟» —
@@ -214,6 +214,12 @@ export function isUnderstoodMessage(message: string): boolean {
   return UNDERSTOOD_RE.test(text);
 }
 
+/** F4 — هل الرسالة طلب استكمال مجرد («كمّل»/«continue») — إشارة استكمال لا فهم. */
+export function isBareContinuationMessage(message: string): boolean {
+  const text = (message ?? "").trim();
+  return Boolean(text) && BARE_CONTINUATION_RE.test(text);
+}
+
 export interface Understanding {
   intent: ChatIntent;
   /** متابعة على سياق المحادثة الحالي (مش طلب مصدر جديد). */
@@ -226,6 +232,12 @@ export interface Understanding {
   thanks: boolean;
   /** الطالب أكد فهمه («فهمت») — النفي مستثنى (Phase 3.6.3). */
   understood: boolean;
+  /**
+   * طلب استكمال مجرد («كمّل»/«continue» — رسالة الاستكمال الصرفة فقط،
+   * F4 بعد Golden Evaluation): إشارة استكمال لا تأكيد فهم — لا تُصنّف
+   * «كمّل» وحدها كفهم مثبت، وتُفعل فقط مع شرح سابق (يحدده المستدعي).
+   */
+  wantsContinue: boolean;
   /** هل الإجابة محتاجة استرجاع من ملفات الطالب؟ null = مش متأكد. */
   needsRetrieval: boolean | null;
   /** هل محتاجين توضيح من الطالب؟ null = مش متأكد. */
@@ -248,19 +260,22 @@ export function fastUnderstand(message: string, ctx: ChatIntentContext = {}): Un
   // التأكيد والشكر إشارات إضافية مستقلة — لا توقفان فهم بقية الرسالة.
   const thanks = isThanksMessage(text);
   const understood = isUnderstoodMessage(text);
+  // F4 — «كمّل» وحدها إشارة استكمال مجردة (رسالة الاستكمال الصرفة فقط) —
+  // لا تأكيد فهم ولا إعادة شرح؛ التفعيل النهائي بشرط شرح سابق في buildFeedbackDirective.
+  const wantsContinue = BARE_CONTINUATION_RE.test(text);
 
   if (BARE_CONTINUATION_RE.test(text)) {
     if (ctx.activeSourceId) {
-      return { intent: "WORKSPACE_SEARCH", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: true, needsClarification: false, topic: null, source: "regex" };
+      return { intent: "WORKSPACE_SEARCH", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, wantsContinue, needsRetrieval: true, needsClarification: false, topic: null, source: "regex" };
     }
     // «كمّل» بدون مصدر نشط = كمال الشرح السابق من سياق المحادثة.
-    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
+    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, wantsContinue, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
   }
 
   if (QUESTION_FOLLOWUP_RE.test(text)) {
     // سؤال متابعة — حتى مع مصدر نشط، مش محتاجين نرجّع الملف تاني.
     // «مش فاهم» هنا = إعادة شرح؛ «ليه؟»/«مثال؟» = متابعة عادية.
-    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
+    return { intent: "GENERAL_CHAT", isFollowUp: true, taskHint, isReExplain: reExplain, thanks, understood, wantsContinue, needsRetrieval: false, needsClarification: false, topic: null, source: "regex" };
   }
 
   const base = classifyChatIntent(message, ctx);
@@ -271,6 +286,7 @@ export function fastUnderstand(message: string, ctx: ChatIntentContext = {}): Un
     isReExplain: reExplain,
     thanks,
     understood,
+    wantsContinue,
     needsRetrieval: base.intent === "WORKSPACE_SEARCH" || base.intent === "RECORDED_LECTURES_SEARCH" ? true : base.intent === "CLARIFICATION" ? null : false,
     needsClarification: base.intent === "CLARIFICATION" ? true : false,
     topic: null,
@@ -285,15 +301,23 @@ export function fastUnderstand(message: string, ctx: ChatIntentContext = {}): Un
  * نقي وصفر تكلفة — لا يكتب أي شيء في الذاكرة الدائمة أبدًا.
  */
 export function buildFeedbackDirective(
-  u: Pick<Understanding, "taskHint" | "isReExplain" | "thanks" | "understood">,
+  u: Pick<Understanding, "taskHint" | "isReExplain" | "thanks" | "understood" | "wantsContinue">,
   message?: string,
+  opts?: { hasPriorAssistant?: boolean },
 ): string | null {
   // 1) طلب جديد أو إعادة شرح ⇒ الأولوية له — لا توجيه شكر/تأكيد إطلاقًا.
   if (u.taskHint !== null || u.isReExplain) return null;
+  // 1.5) F4 — استكمال مجرد («كمّل»): إشارة استكمال لا تأكيد فهم، وتُفعل فقط
+  //      مع شرح سابق فعلي (hasPriorAssistant من المستدعي — الافتراضي true
+  //      حفاظًا على الاتصالات القائمة). يمنع إعادة شرح المغطى ومنع البدء من الصفر.
+  if (u.wantsContinue) {
+    if (opts?.hasPriorAssistant === false) return null;
+    return "↪️ الطالب يطلب الاستكمال: انتقل مباشرة إلى الخطوة/الجزء التالي من حيث توقف الشرح — لا تُعِد شرح ما تمت تغطيته ولا تبدأ من البداية.";
+  }
   // 2) تأكيد فهم: كمّل ⇒ الانتقال للخطوة التالية؛ غير ده ⇒ تأكيد مختصر.
   if (u.understood) {
     if (message && CONTINUE_WORD_RE.test(message)) {
-      return "↪️ الطالب أكد فهمه وطلب الإكمال: انتقل للخطوة/المستوى التالي مباشرة — لا تكرر ما فُهم.";
+      return "↪️ الطالب أكد فهمه وطلب الإكمال: انتقل للخطوة/المستوى التالي مباشرة — لا تكرر ما فُهم ولا تُعِد شرح الجزء الذي تمت تغطيته.";
     }
     return "✅ الطالب أكد فهمه: اكتفِ بتأكيد مختصر (سطر واحد) مع الخطوة التالية المنطقية — لا تعِد الشرح.";
   }

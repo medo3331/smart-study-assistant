@@ -10,7 +10,7 @@ import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
-import { buildFeedbackDirective, isThanksMessage, isUnderstoodMessage, sanitizeActiveSourceHint, detectTaskHint, isReExplainRequest, recordAdaptiveOutcome } from "@/lib/ai/understanding";
+import { buildFeedbackDirective, isBareContinuationMessage, isThanksMessage, isUnderstoodMessage, sanitizeActiveSourceHint, detectTaskHint, isReExplainRequest, recordAdaptiveOutcome } from "@/lib/ai/understanding";
 import { buildStudentContextBlock } from "@/lib/ai/prompt-builder";
 import { selectStrategy, temperatureForStrategy, type TeachingStrategy } from "@/lib/ai/prompt-architecture";
 import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
@@ -253,14 +253,21 @@ export async function POST(req: Request) {
       console.warn("[chat] student profile data failed, falling back to base system prompt:", e);
     }
     // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم (regex صفري): null لو فيه طلب جديد.
+    //    F4 — «كمّل» المجردة: توجيه استكمال فقط مع شرح سابق فعلي في التاريخ.
     const feedbackDirective = buildFeedbackDirective(
       {
         taskHint,
         isReExplain,
         thanks: isThanksMessage(latestMessage),
         understood: isUnderstoodMessage(latestMessage),
+        wantsContinue: isBareContinuationMessage(latestMessage),
       },
       latestMessage,
+      {
+        hasPriorAssistant: (Array.isArray(messages) ? messages : []).some(
+          (m) => (m as { role?: unknown })?.role === "assistant",
+        ),
+      },
     );
     // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
     //    (StudentContext + user_weaknesses + كشف regex للرسالة) مع عدادات مجمعة.

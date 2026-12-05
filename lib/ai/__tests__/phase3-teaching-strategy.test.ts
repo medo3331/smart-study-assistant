@@ -292,6 +292,52 @@ describe("Phase 3.6.3 — جدول حالات Feedback", () => {
   });
 });
 
+// ═══════════════ F4 (Golden Phase 10) — «كمّل» المجردة: استكمال لا فهم ═══════════════
+
+describe("F4 — «كمّل» المجردة إشارة استكمال بشرط شرح سابق", () => {
+  it("«كمّل» وحدها لا تُصنَّف تأكيد فهم — wantsContinue=true وunderstood=false", () => {
+    const u = fastUnderstand("كمّل");
+    expect(u.wantsContinue).toBe(true);
+    expect(u.understood).toBe(false); // ليست فهمًا مثبتًا
+    expect(u.isReExplain).toBe(false); // وليست إعادة شرح
+    expect(u.taskHint).toBeNull(); // ولا طلب جديد
+  });
+
+  it("مع شرح سابق (hasPriorAssistant=true) ⇒ توجيه استكمال يمنع التكرار والبدء من الصفر", () => {
+    const u = fastUnderstand("كمّل");
+    const d = buildFeedbackDirective(u, "كمّل", { hasPriorAssistant: true });
+    expect(d).not.toBeNull();
+    expect(d).toContain("توقف"); // استكمال من حيث توقف الشرح
+    expect(d).toContain("لا تُعِد شرح"); // منع إعادة شرح المغطى (إصلاح تكرار Discover/Offer)
+    expect(d).toContain("لا تبدأ من البداية");
+  });
+
+  it("بدون شرح سابق (hasPriorAssistant=false) ⇒ لا توجيه استكمال (الافتراض المحافظ)", () => {
+    const u = fastUnderstand("كمّل");
+    expect(buildFeedbackDirective(u, "كمّل", { hasPriorAssistant: false })).toBeNull();
+  });
+
+  it("«كمّل من هنا» ⇒ استكمال مجرد أيضًا", () => {
+    const u = fastUnderstand("كمّل من هنا");
+    expect(u.wantsContinue).toBe(true);
+    expect(u.understood).toBe(false);
+  });
+
+  it("«كمّل شرح المحاضرة السابقة» ليست استكمالًا مجردًا (الـ regex مُرسّاة)", () => {
+    const u = fastUnderstand("كمّل شرح المحاضرة السابقة");
+    expect(u.wantsContinue).toBe(false);
+  });
+
+  it("«فهمت، كمّل» يبقى تأكيد فهم + إكمال (لا يرتد لفرع wantsContinue)", () => {
+    const u = fastUnderstand("فهمت، كمّل");
+    expect(u.understood).toBe(true);
+    expect(u.wantsContinue).toBe(false); // ليست رسالة استكمال صرفة
+    const d = buildFeedbackDirective(u, "فهمت، كمّل");
+    expect(d).toContain("التالي");
+    expect(d).toContain("تمت تغطيته"); // نص F4 المحدّث يمنع إعادة شرح المغطى
+  });
+});
+
 // ═══════════════ Phase 3.6.3 — Level Directive (بدليل موثوق فقط) ═══════════════
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -575,7 +621,8 @@ describe("حارس Phase 3 — المحرك والمسارات سلكت صح (ث
   it("عدادات التكييف (3.6.4) مسجلة في المسارين — أرقام مجمعة بلا محتوى", () => {
     expect(unifiedRoute).toMatch(/recordAdaptiveOutcome\(/);
     expect(chatRoute).toMatch(/recordAdaptiveOutcome\(/);
-    expect(unifiedRoute).toMatch(/buildFeedbackDirective\(intentResult, prompt\)/);
+    // F4 — الاستدعاء يمرر hasPriorAssistant (شرط الشرح السابق لـ«كمّل» المجردة).
+    expect(unifiedRoute).toMatch(/buildFeedbackDirective\(\s*intentResult,\s*prompt,\s*\{\s*hasPriorAssistant:/);
   });
 
   it("استنتاجات المحادثة لا تُكتب أبدًا في الذاكرة الدائمة — طبقات 3.6 نقية", () => {

@@ -74,7 +74,7 @@ export interface DomainVisualProfile {
 export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
   {
     id: "programming",
-    signals: ["كود", "برمج", "خوارزم", "debug", "compile", "compiler", "بايثون", "python", "javascript", "java", "typescript", "c++", "c#", "php", "sql", "react", "node.js", "html", "css", "loop", "حلقة تكرار", "exception", "syntax", "api", "framework", "git", "كلاس", "oop", "object oriented", "مترجم", "script", "stack", "queue", "linked list", "structured"],
+    signals: ["كود", "برمج", "برمجة", "خوارزم", "خوارزميات", "هياكل بيانات", "بنية بيانات", "recursion", "debug", "compile", "compiler", "بايثون", "python", "javascript", "java", "typescript", "c++", "c#", "php", "sql", "react", "node.js", "html", "css", "loop", "حلقة تكرار", "exception", "syntax", "api", "framework", "git", "كلاس", "oop", "object oriented", "مترجم", "script", "stack", "queue", "linked list", "structured"],
     directive: "💻 تدريس البرمجة: اشرح بالكود أولًا — مثال قصير قابل للتشغيل قبل النظرية. تتبّع التنفيذ سطرًا بسطر على مدخل حقيقي، وعلّم الطالب الـ debugging كمنهج (اقرأ رسالة الخطأ، حدد السطر، افترض السبب، اختبر الفرض). المصطلحات بالإنجليزي كما هي. اختم بمهمة صغيرة يطبّقها بنفسه.",
     // Phase 7 (V1): تتبع التنفيذ خطوة بخطوة ⇒ flowchart؛ التسلسل الزمني للاستدعاءات ⇒ sequence.
     visual: {
@@ -96,7 +96,7 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
   },
   {
     id: "medicine",
-    signals: ["طب", "طبية", "تشريح", "فسيولوجي", "باثولوجي", "أمراض", "مرضي", "أعراض", "تشخيص", "فرماكولوجي", "دوائي", "علاج", "مريض", "سريري", "anatomy", "physiology", "pathology", "pharmacology", "clinical", "symptom", "diagnosis", "مناعي", "histology", "بكتيريا", "فيروس"],
+    signals: ["طب", "طبية", "تشريح", "فسيولوجي", "باثولوجي", "أمراض", "مرضي", "أعراض", "تشخيص", "فرماكولوجي", "دوائي", "علاج", "مريض", "سريري", "anatomy", "physiology", "pathology", "pharmacology", "clinical", "symptom", "diagnosis", "مناعي", "مناعة", "علم المناعة", "لقاح", "vaccine", "immun", "histology", "بكتيريا", "فيروس"],
     directive: "🩺 تدريس الطب: الآلية قبل الحفظ — اربط التشريح بالوظيفة بالعرض السريري. اشرح التسلسل (سبب المرض ← لماذا هذه الأعراض ← لماذا هذا العلاج)، واستخدم حالة سريرية قصيرة للتثبيت، ورسمًا توضيحيًا عند الحاجة. المصطلحات اللاتينية بالإنجليزي مع شرح عربي فوري.",
     // Phase 7 (V1): آلية المرض تسلسل سببي ⇒ flowchart؛ المحتوى الطبي ⇒ الشعار الإلزامي (قاعدة الدقة).
     visual: {
@@ -193,9 +193,15 @@ function escapeRegExp(s: string): string {
  * يبني regex لإشارة واحدة بحسب نوع حروفها:
  * - عربية: حدود كلمات من الجهتين + السماح بسوابق الوص الشائعة
  *   (ال التعريف، و/ب/ف/ك، والتطويل «الـ»).
+ *   F2 (Golden Phase 10): الحدود حروف عربية فقط — علامات الترقيم العربية
+ *   (؟ U+061F، ، U+060C، ؛ U+061B) تقع داخل نطاق الكتلة العربية وتقع قبل
+ *   الكلمة مباشرة فتمنع مطابقتها زورًا («اللقاح؟» لم تُطابق).
  * - لاتينية: حد قبل الكلمة فقط (تقبل اللواحق: network → networks/networking).
  * الإشارة متعددة الكلمات وزنها 2 — هي بذاتها دليل أقوى.
  */
+/** حروف عربية فقط (بلا علامات ترقيم الكتلة العربية ولا التشكيل) لحدود الكلمة. */
+const ARABIC_LETTER_CLASS = "\\u0621-\\u064A\\u0640\\u0671-\\u06D3";
+
 function buildSignalRegex(signal: string): { regex: RegExp; weight: number } {
   const escaped = escapeRegExp(signal);
   const isArabic = /[\u0600-\u06FF]/.test(signal[0]);
@@ -203,7 +209,7 @@ function buildSignalRegex(signal: string): { regex: RegExp; weight: number } {
   let pattern: string;
   if (isArabic) {
     // ⚠️ الـ quantifier على مجموعة كاملة: «ال?» كان بيطبق على ل فقط فأفشل «طب» المجردة.
-    pattern = `(?<![\\u0600-\\u06FF])(?:[وفبك]ال|ال|[وفبك])?\\u0640?${escaped}(?![\\u0600-\\u06FF])`;
+    pattern = `(?<![${ARABIC_LETTER_CLASS}])(?:[وفبك]ال|ال|[وفبك])?\\u0640?${escaped}(?![${ARABIC_LETTER_CLASS}])`;
   } else if (isLatin) {
     pattern = `(?<![A-Za-z0-9])${escaped}`;
   } else {
