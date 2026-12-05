@@ -8,8 +8,10 @@ import {
   detectDomain,
   getDomainProfile,
   resolveDomainDirective,
+  topicLinkedToMessage,
   type WeaknessSignal,
 } from "@/lib/ai/teaching-domains";
+import { classifyMasteryBand } from "@/lib/ai/skill-mastery";
 import { EXAM_REQUEST_PROMPT_RULES } from "@/lib/exam-request";
 
 export const MAGICLY_MODES = ["explain", "quiz", "summarize", "review", "file", "flashcards"] as const;
@@ -191,6 +193,30 @@ export function buildAdaptiveDirectives(
     domain: resolution.domain,
     domainSource: resolution.source,
   };
+}
+
+/**
+ * 🎓📈 Phase 10 (S5) — نطاق الإتقان للرسالة من نقاط ضعف الطالب — لعداد
+ * recordAdaptiveOutcome.masteryBand في unified-ai route.
+ *
+ * المنطق محافظ وموحّد مع توجيه المستوى: أول ضعف (الأحدث أولًا كما تُجلب من
+ * user_weaknesses بـ getStudentWeaknesses) موضوعه مرتبط بسؤال الطالب نفسه
+ * عبر topicLinkedToMessage (نفس المنطق المثبت — لا نسخة منفصلة) وله إتقان
+ * رقمي ⇒ classifyMasteryBand. بلا ربط أو بلا إتقان ⇒ null (الحقل اختياري
+ * غائب — لا افتراض).
+ *
+ * الناتج معرف نطاق فقط (basics/weak/reinforce/challenge/unknown) — يمر حصرًا
+ * عبر regex العدادات المثبت في recordAdaptiveOutcome (/^[a-z_-]{1,20}$/).
+ * ⚠️ هذا عدّاد رسائل لا أحداث أدلة — لا يُمرَّر evidenceType معه أبدًا
+ * (تجميعان منفصلان، قرار Phase 10).
+ */
+export function masteryBandForMessage(message: string, weaknesses: WeaknessSignal[]): string | null {
+  for (const w of weaknesses) {
+    if (typeof w.mastery !== "number" || !Number.isFinite(w.mastery)) continue;
+    if (!topicLinkedToMessage(message, w.topic)) continue;
+    return classifyMasteryBand(w.mastery);
+  }
+  return null;
 }
 
 export function parseMode(value: unknown, latestMessage: string, intent?: ChatIntent): MagiclyMode {

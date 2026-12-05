@@ -465,8 +465,12 @@ function masteryPercent(m: number): number {
  * - أو ظهور كلمة واحدة تربط فقط لو هي الأطول **بوضوح** (أكثر تحديدًا من الباقي) —
  *   عند التعادل في الطول (مثل «معادلات»/«تفاضلية») الكلمة وحيدة ملتبسة ⇒ يشترط العبارة كاملة.
  * - بلا تصريفات أو مرادفات تخمينية: «subnets» لا تربط «Subnetting»، و«المشتقة» لا تربط «المشتقات».
+ *
+ * 🎓📈 Phase 10 — مُصدَّرة أيضًا لعدادات نطاق الإتقان (S5): نفس منطق الربط
+ * المحافظ بالضبط لعدّاد masteryBand في recordAdaptiveOutcome (unified-ai
+ * route) — مصدر منطق واحد، لا نسخة منفصلة.
  */
-function topicLinkedToMessage(message: string, topic: string): boolean {
+export function topicLinkedToMessage(message: string, topic: string): boolean {
   const words = topic
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)

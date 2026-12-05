@@ -106,6 +106,7 @@ import {
   getStudentContext,
   getStudentWeaknesses,
   getStudyToolFacts,
+  masteryBandForMessage,
   parseMode,
   MAGICLY_MODES,
   rememberSessionContext,
@@ -124,6 +125,7 @@ import {
   extractAgentActions,
 } from "@/lib/agent/actions";
 import { runAgentActions, type AgentArtifact, type AgentTasksPort } from "@/lib/agent/action-runner";
+import { openLabExercise } from "@/lib/lab/exercises";
 import { createStreamFenceFilter } from "@/lib/agent/fence-filter";
 import { fetchGoals, insertGoal } from "@/lib/pages-data";
 import { awardCoins } from "@/lib/shop/shop-data";
@@ -1131,6 +1133,12 @@ export async function POST(req: Request) {
           domainSource: adaptive.domainSource,
           levelDirective: Boolean(adaptive.levelDirective),
           feedbackDirective: Boolean(feedbackDirective),
+          // 🎓📈 Phase 10 (S5) — نطاق الإتقان من أول ضعف مرتبط بموضوع السؤال
+          //    (إن وُجد) وفقط مع مجال محسوم — معرف نطاق فقط، null/غياب ⇒
+          //    الحقل اختياري غائب.
+          //    ⚠️ لا evidenceType هنا: هذه عدادات رسائل لا أحداث أدلة
+          //    (تجميعان منفصلان — لا يُخلط بينهما).
+          masteryBand: adaptive.domain ? masteryBandForMessage(prompt, weaknesses) : null,
         });
         // 📚 Phase 5 — كتلة المعرفة المعتمدة: فقط عند وجود مجال محسوم من بيانات
         //    سيرفر موثوقة (المادة/الدرس/إشارات الرسالة) — لا مجال ⇒ لا استدعاء
@@ -1166,6 +1174,9 @@ export async function POST(req: Request) {
       const guestKbBlock = guestDomainRes.domain
         ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain })
         : null;
+      // 🎓📈 Phase 10 (S5) — الزائر بلا masteryBand عمدًا: مصدر النطاق نقاط
+      //    ضعف الطالب من user_weaknesses (بيانات سيرفر للمسجّل حصرًا) —
+      //    الزائر بلا مصدر ⇒ الحقل الاختياري غائب (لا افتراض، لا اختراع).
       recordAdaptiveOutcome({
         domain: guestDomainRes.domain,
         domainSource: guestDomainRes.source,
@@ -1521,6 +1532,18 @@ export async function POST(req: Request) {
                   return { ok: true as const };
                 },
               }))(userId, supabase)
+            : undefined,
+        // 🧪 Phase 10 — منفذ مختبر الكود: فتح تمرين حقيقي من lab_exercises.
+        //     القراءة عبر عميل الطالب نفسه (RLS) — قراءة التمارين مسموحة
+        //     للمسجّلين (نفس نمط /api/lab/exercises). الزائر بلا port ⇒ يبقى
+        //     خطأ runLabOpen اللطيف EXECUTION_NOT_CONFIGURED. التحرير والتشغيل
+        //     عبر /api/lab/run (mock) — لا تنفيذ كود هنا إطلاقًا.
+        lab:
+          userId && supabase && !isAnonymous
+            ? {
+                open: (input: { exerciseId?: string; topic?: string; language?: string }) =>
+                  openLabExercise(supabase, input),
+              }
             : undefined,
         aiComplete: async (messages: { role: string; content: string }[]) => {
           const diagramResult = await unifiedAI({

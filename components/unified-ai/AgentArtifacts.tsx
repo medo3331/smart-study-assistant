@@ -404,7 +404,10 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
               {a.error || !a.mermaidCode ? (
                 <p className="text-xs text-rose-600">⚠️ {a.error || "تعذّر توليد المخطط."}</p>
               ) : (
-                <MermaidViewer chart={a.mermaidCode} label={a.title} />
+                // 🎓 Phase 10 — الشعار التعليمي دائمًا على الرسومات المولّدة:
+                //    كل رسم مولّد هو «توضيحي تعليمي — ليس مرجعًا» بلا استثناء
+                //    (disclaimer={true} ⇒ نص visualDisclaimerFor في MermaidViewer).
+                <MermaidViewer chart={a.mermaidCode} label={a.title} disclaimer />
               )}
             </Card>
           );

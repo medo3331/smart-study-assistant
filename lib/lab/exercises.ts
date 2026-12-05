@@ -11,7 +11,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { LAB_LIMITS } from "./limits";
 import { TEACHING_DOMAIN_IDS } from "@/lib/ai/teaching-domains";
-import { LAB_LANGUAGES } from "@/lib/agent/actions";
+import { LAB_LANGUAGES, type LabOpenedArtifact } from "@/lib/agent/actions";
 
 /* -------------------------------------------------------------------------- */
 /* الأنواع                                                                     */
@@ -173,6 +173,77 @@ export function getHintAtLevel(row: LabExerciseRow, level: number): string | nul
   if (idx < 0 || idx >= row.hints.length || idx >= LAB_LIMITS.maxHints) return null;
   const hint = row.hints[idx];
   return typeof hint === "string" && hint.trim() ? hint.trim() : null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* فتح تمرين من منفذ المختبر (Phase 10 — unified-ai agentContext)              */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Phase 10 — فتح تمرين مختبر عبر منفذ `lab.open` في agentContext (unified-ai
+ * route). قراءة حصرًا عبر عميل الطالب نفسه (RLS) — نفس نمط /api/lab/exercises
+ * الذي يقرأ التمارين بعميل المسجّل. بلا تنفيذ ولا كتابة: التحرير والتشغيل
+ * يبقيان عبر /api/lab/run (mock) — لا شيء هنا ينفّذ كودًا.
+ *
+ * المنطق محافظ:
+ *   1) exerciseId صريح (UUID) ⇒ جلب مباشر بـ getLabExerciseForRun.
+ *   2) لا صف ⇒ بحث بالموضوع/اللغة عبر listLabExercises (أول تمرين مطابق).
+ *   3) لا شيء مطابق ⇒ artifact بخطأ لطيف (لا يكسر رد المساعد أبدًا).
+ *
+ * الـ artifact بنفس شكل runLabOpen (kind lab_open) — وtest cases/hints لا
+ * تدخل الأصل أصلًا: المصدر صف/ClientSafe فقط (نفس قاعدة عدم التسريب).
+ */
+export async function openLabExercise(
+  supabase: SupabaseClient,
+  input: { exerciseId?: string; topic?: string; language?: string },
+): Promise<LabOpenedArtifact> {
+  const base = {
+    kind: "lab_open" as const,
+    exerciseId: input.exerciseId,
+    topic: input.topic,
+    language: input.language,
+  };
+  // 1) معرّف صريح (UUID) — جلب مباشر.
+  if (input.exerciseId && isValidExerciseId(input.exerciseId)) {
+    const row = await getLabExerciseForRun(supabase, input.exerciseId);
+    if (row) {
+      return {
+        ...base,
+        title: row.title,
+        exerciseId: row.id,
+        topic: row.topic_name ?? input.topic,
+        language: row.language ?? input.language,
+        brief: row.brief ?? undefined,
+        starterCode: row.starter_code ?? undefined,
+      };
+    }
+  }
+  // 2) بحث بالموضوع/اللغة — أول تمرين مطابق (الترتيب: الأصعب الأخير بعد
+  //    order ascending على difficulty — أي الأسهل أولًا، الأنسب لبدء تمرين).
+  const matches = await listLabExercises(supabase, {
+    topic: input.topic ?? null,
+    language: input.language ?? null,
+  });
+  const match = matches[0];
+  if (match) {
+    return {
+      ...base,
+      title: match.title,
+      exerciseId: match.id,
+      topic: match.topic ?? input.topic,
+      language: match.language ?? input.language,
+      brief: match.brief ?? undefined,
+      starterCode: match.starterCode ?? undefined,
+    };
+  }
+  // 3) لا شيء مطابق — خطأ لطيف (نفس نمط runLabOpen: فشل لا يكسر الرد).
+  return {
+    ...base,
+    title: input.exerciseId ? `تمرين ${input.exerciseId}` : `تمرين: ${input.topic || "برمجة"}`,
+    error: input.exerciseId
+      ? "التمرين مش موجود حاليًا — جرّب تمرينًا آخر أو اطلب فتح تمرين بالموضوع."
+      : "مافيش تمرين مطابق في المختبر حاليًا — جرّب موضوعًا آخر أو لغة مختلفة.",
+  };
 }
 
 /* -------------------------------------------------------------------------- */
