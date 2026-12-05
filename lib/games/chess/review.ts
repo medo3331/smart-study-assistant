@@ -14,6 +14,7 @@ import {
   legalMoves, makeMove, status, sqName, isAttacked, PIECE_VALUES,
   type GameState, type Move, type PieceType,
 } from "./engine";
+import { toSan } from "./san";
 import { bestMove } from "./ai";
 
 export type MoveClass = "brilliant" | "best" | "good" | "inaccuracy" | "mistake" | "blunder";
@@ -189,7 +190,7 @@ export function analyzeOne(
     if (deepSame) cls = "brilliant";
   }
 
-  const san = `${moved ? AR_PIECE[moved.t] : ""} ${sqName(move.from)}${victim ? "×" : "–"}${sqName(move.to)}`;
+  const san = toSan(state, move, next);
   return {
     review: {
       ply, side, from: move.from, to: move.to, san, cls, loss,

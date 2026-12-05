@@ -10,7 +10,7 @@
  * pure — بدون أي React أو شبكة، وبيقرأ نفس أنواع engine.ts.
  */
 import {
-  type GameState, type Move, type Piece,
+  type Color, type GameState, type Move, type Piece,
   PIECE_VALUES, legalMoves, makeMove, inCheck, isAttacked,
 } from "./engine";
 
@@ -36,10 +36,10 @@ export function evaluate(state: GameState): number {
 }
 
 function orderMoves(state: GameState, moves: Move[]): Move[] {
-  // الأكل الأول — بيقصّ عناوين alpha-beta بسرعة
+  // الأكل والترقية الأول — بيقصّ فروع alpha-beta بسرعة
   return moves.slice().sort((a, b) => {
-    const capA = state.board[a.to] ? PIECE_VALUES[state.board[a.to]!.t] : 0;
-    const capB = state.board[b.to] ? PIECE_VALUES[state.board[b.to]!.t] : 0;
+    const capA = (state.board[a.to] ? PIECE_VALUES[state.board[a.to]!.t] : 0) + (a.promo ? PIECE_VALUES[a.promo] : 0);
+    const capB = (state.board[b.to] ? PIECE_VALUES[state.board[b.to]!.t] : 0) + (b.promo ? PIECE_VALUES[b.promo] : 0);
     return capB - capA;
   });
 }
@@ -104,8 +104,7 @@ export const AI_PERSONALITIES: readonly { id: Personality; label: string; emoji:
 ] as const;
 
 /**
- * تعديل شخصية اللاعب على قيمة نقلة من منظور الـ AI (الأسود — الأقل أفضل):
- *   تشجيع نقلة = تقليل القيمة · عقاب نقلة = زيادة القيمة
+ * تعديل شخصية اللاعب على قيمة نقلة في اتجاه تقييم `evaluate` (موجب للأبيض، سالب للأسود).
  */
 function personalityAdjust(
   state: GameState,
@@ -115,26 +114,35 @@ function personalityAdjust(
   movedPiece: Piece,
 ): number {
   const victim = state.board[move.to];
-  const givesCheck = inCheck(next, "w"); // الـ AI بيلعب ضد الأبيض
+  const enemy: Color = movedPiece.c === "w" ? "b" : "w";
+  const givesCheck = inCheck(next, enemy);
+  const sign = movedPiece.c === "w" ? 1 : -1;
+  let bonus = 0;
   switch (personality) {
     case "aggressive":
-      return (victim ? -20 : 0) + (givesCheck ? -20 : 0);
+      bonus = (victim ? 20 : 0) + (givesCheck ? 20 : 0);
+      break;
     case "defensive":
       // القطعة اللي هتفضل معلّقة بعد النقلة = عقاب
-      return !victim && !isAttacked(state.board, move.to, "w") && isAttacked(next.board, move.to, "w")
-        ? 45 : 0;
+      bonus = !victim && !isAttacked(state.board, move.to, enemy) && isAttacked(next.board, move.to, enemy)
+        ? -45 : 0;
+      break;
     case "strategic":
-      return -centerBonus(movedPiece, move.to) * 2; // السحب للوسط
+      bonus = centerBonus(movedPiece, move.to) * 2; // السحب للوسط
+      break;
     case "tactical":
-      return (givesCheck ? -30 : 0) + (victim ? -10 : 0);
+      bonus = (givesCheck ? 30 : 0) + (victim ? 10 : 0);
+      break;
     case "random":
-      return (Math.random() * 2 - 1) * 120;
+      bonus = (Math.random() * 2 - 1) * 120;
+      break;
     default:
-      return 0;
+      bonus = 0;
   }
+  return bonus * sign;
 }
 
-/** أحسن نقلة للأسود (الـ AI دايمًا بيلعب الأسود ضد اللاعب الأبيض) */
+/** أحسن نقلة للطرف اللي عليه الدور (أبيض أو أسود) */
 export function chooseAiMove(
   state: GameState,
   difficulty: Difficulty,
@@ -143,6 +151,7 @@ export function chooseAiMove(
   const moves = legalMoves(state);
   if (moves.length === 0) return null;
 
+  const maximizing = state.turn === "w";
   const { depth, jitter, budget } = AI_LEVELS[difficulty];
   const ordered = orderMoves(state, moves);
 
@@ -152,7 +161,7 @@ export function chooseAiMove(
 
   let best: Move | null = ordered[0];
   for (let d = 1; d <= depth; d++) {
-    let bestValue = Infinity; // الأسود بيقلّل قيمة الأبيض
+    let bestValue = maximizing ? -Infinity : Infinity;
     let bestThis: Move | null = null;
     let completed = true;
     for (let i = 0; i < ordered.length; i++) {
@@ -163,7 +172,7 @@ export function chooseAiMove(
         search(next, d - 1, -Infinity, Infinity)
         + noise[i]
         + personalityAdjust(state, m, next, personality, movedPiece);
-      if (value < bestValue) {
+      if (maximizing ? value > bestValue : value < bestValue) {
         bestValue = value;
         bestThis = m;
       }

@@ -1,5 +1,11 @@
+import {
+  initialGame, legalMoves, makeMove, PIECE_VALUES,
+  type Piece, type PieceType,
+} from "./engine";
+import { toSan } from "./san";
+
 /**
- * Magic Chess Online — Phase 2 (Master Spec).
+ * Magic Chess Online — Phase 2 + 3 (Master Spec).
  *
  * فئات الوقت (نفس روح Bullet/Blitz/Rapid/Classical من المواصفة) + أنواع
  * صفوف المباراة والـ Rating — مشتركة بين الواجهة وroute النقلات.
@@ -116,4 +122,98 @@ export const CHESS_RANKS: readonly ChessRank[] = [
 /** لقب الـ Rating — أقل من 100 بيرجع برونز */
 export function rankFor(rating: number): ChessRank {
   return CHESS_RANKS.find((r) => rating >= r.min && rating <= r.max) ?? CHESS_RANKS[0];
+}
+
+/** مربعات التمهيد للـ Premove أثناء دور الخصم (بتسمح بنقلات القطعة بغض النظر عن العوائق) */
+export function premoveTargets(board: readonly (Piece | null)[], from: number): Set<number> {
+  const out = new Set<number>();
+  const piece = board[from];
+  if (!piece) return out;
+  const r = Math.floor(from / 8), f = from % 8;
+  const add = (nr: number, nf: number) => {
+    if (nr >= 0 && nr < 8 && nf >= 0 && nf < 8) out.add(nr * 8 + nf);
+  };
+  const rays = (dirs: [number, number][]) => {
+    for (const [dr, df] of dirs) {
+      let nr = r + dr, nf = f + df;
+      while (nr >= 0 && nr < 8 && nf >= 0 && nf < 8) {
+        out.add(nr * 8 + nf);
+        nr += dr; nf += df;
+      }
+    }
+  };
+
+  switch (piece.t) {
+    case "p": {
+      const dir = piece.c === "w" ? -1 : 1;
+      const startRank = piece.c === "w" ? 6 : 1;
+      add(r + dir, f);
+      if (r === startRank) add(r + 2 * dir, f);
+      add(r + dir, f - 1);
+      add(r + dir, f + 1);
+      break;
+    }
+    case "n":
+      for (const [dr, df] of [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]]) {
+        add(r + dr, f + df);
+      }
+      break;
+    case "b": rays([[-1, -1], [-1, 1], [1, -1], [1, 1]]); break;
+    case "r": rays([[-1, 0], [1, 0], [0, -1], [0, 1]]); break;
+    case "q": rays([[-1, -1], [-1, 1], [1, -1], [1, 1], [-1, 0], [1, 0], [0, -1], [0, 1]]); break;
+    case "k": {
+      for (let dr = -1; dr <= 1; dr++) for (let df = -1; df <= 1; df++) {
+        if (dr || df) add(r + dr, f + df);
+      }
+      const homeR = piece.c === "w" ? 7 : 0;
+      if (r === homeR && f === 4) { add(homeR, 6); add(homeR, 2); }
+      break;
+    }
+  }
+  return out;
+}
+
+export type OnlineTimeline = {
+  sanList: string[];
+  capturedByWhite: PieceType[];
+  capturedByBlack: PieceType[];
+  materialDiffWhite: number;
+};
+
+/** استخراج سجل SAN والأسرى وميزان المادة من نقلات المباراة الأونلاين */
+export function deriveGameTimeline(
+  moves: readonly { from: number; to: number; promo?: string | null }[],
+): OnlineTimeline {
+  let state = initialGame();
+  const sanList: string[] = [];
+  const capturedByWhite: PieceType[] = [];
+  const capturedByBlack: PieceType[] = [];
+
+  for (const raw of moves) {
+    const candidates = legalMoves(state).filter((m) => m.from === raw.from && m.to === raw.to);
+    if (candidates.length === 0) break;
+    const wanted = (raw.promo ?? "q") as PieceType;
+    const move = candidates.find((m) => m.promo === wanted) ?? candidates[0];
+    const victimType: PieceType | null = move.flag === "ep" ? "p" : (state.board[move.to]?.t ?? null);
+    const next = makeMove(state, move);
+    sanList.push(toSan(state, move, next));
+    if (victimType) {
+      if (state.turn === "w") capturedByWhite.push(victimType);
+      else capturedByBlack.push(victimType);
+    }
+    state = next;
+  }
+
+  let d = 0;
+  for (const p of state.board) {
+    if (!p || p.t === "k") continue;
+    d += p.c === "w" ? PIECE_VALUES[p.t] : -PIECE_VALUES[p.t];
+  }
+
+  return {
+    sanList,
+    capturedByWhite,
+    capturedByBlack,
+    materialDiffWhite: Math.round(d / 100),
+  };
 }

@@ -40,6 +40,8 @@ export type BoardViewProps = {
   myColor?: "w" | "b" | null;
   /** سهم «أفضل نقلة» — في مراجعة المباراة */
   bestArrow?: { from: number; to: number } | null;
+  /** نقلة محضّرة مسبقًا (Premove) أثناء دور الخصم */
+  premove?: { from: number; to: number } | null;
 };
 
 /** إحداثيات العرض (بعد قلب الرقعة) — col/row من 0..7 */
@@ -110,16 +112,23 @@ export default function BoardView({
   state, theme, pieceSet,
   showLegal = true, coords = true, flipped = false,
   selected = null, targetSet, lastMove, checkedKing = -1,
-  onSquare, myColor = null, bestArrow = null,
+  onSquare, myColor = null, bestArrow = null, premove = null,
 }: BoardViewProps) {
   const targets = targetSet ?? new Set<number>();
 
-  // السحب — شد القطعة وإفلتها (بنمط chess.com)
+  // السحب — شد القطعة وإفلتها (بنمط chess.com) من غير وميض في الضغطة العادية ومن غير زحلقة مكررة بعد الإفلات
   const [dragSq, setDragSq] = useState<number | null>(null);
+  const [dragHoverSq, setDragHoverSq] = useState<number | null>(null);
   const [dragSize, setDragSize] = useState(57);
-  const dragRef = useRef<number | null>(null);
+  const dragRef = useRef<{ from: number; x: number; y: number; moved: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
+  const skipSlideRef = useRef<{ from: number; to: number } | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    skipSlideRef.current = null;
+  }, [lastMove]);
 
   const moveGhost = (x: number, y: number) => {
     ghostRef.current?.style.setProperty("transform", `translate(${x}px, ${y}px) translate(-50%, -50%)`);
@@ -138,32 +147,53 @@ export default function BoardView({
   };
 
   const onPiecePointerDown = (e: React.PointerEvent<HTMLButtonElement>, sq: number) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
     const piece = state.board[sq];
-    // من غير onSquare أو قطعة مش بتاعتي → الضغطة العادية بس (مراجعة/مشاهدة)
+    // لو قطعة مش بتاعتي أو عرض بس → الضغطة العادية (onClick) تتعامل مع الأكل أو الاختيار
     if (!onSquare || !piece || (myColor && piece.c !== myColor)) return;
-    dragRef.current = sq;
-    setDragSq(sq);
-    // حجم المربع الفعلي دلوقتي (اللوحة متجاوبة) — عشان الشبح يطابق المربعات
+    dragRef.current = { from: sq, x: e.clientX, y: e.clientY, moved: false };
     const rect = boardRef.current?.getBoundingClientRect();
     if (rect?.width) setDragSize(rect.width / 8);
-    onSquare(sq); // نفس سلوك الضغطة — بختار القطعة
-    moveGhost(e.clientX, e.clientY);
+    // تحديد القطعة فوراً عند الضغط (chess.com feel) ومنع إعادة التحديد في onClick
+    suppressClickRef.current = true;
+    onSquare(sq);
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* مش مدعوم */ }
   };
 
   const onDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (dragRef.current === null) return;
+    const active = dragRef.current;
+    if (!active) return;
+    if (!active.moved) {
+      if (Math.hypot(e.clientX - active.x, e.clientY - active.y) < 5) return;
+      active.moved = true;
+      setDragSq(active.from);
+    }
     moveGhost(e.clientX, e.clientY);
+    const hover = squareFromPoint(e.clientX, e.clientY);
+    setDragHoverSq(hover);
   };
 
   const onDragEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const from = dragRef.current;
+    const active = dragRef.current;
     dragRef.current = null;
     setDragSq(null);
-    if (from === null) return;
+    setDragHoverSq(null);
+    if (!active) return;
+    if (!active.moved) return;
     const to = squareFromPoint(e.clientX, e.clientY);
-    // إفلات على نقلتي قانوية = تنفيذها · غير كده القطعة بترجع مكانها محددة
-    if (to !== null && to !== from && targets.has(to)) onSquare?.(to);
+    // إفلات على نقلة قانونية = تنفيذها بدون زحلقة مكررة · غير كده القطعة بترجع مكانها محددة
+    if (to !== null && to !== active.from && targets.has(to)) {
+      skipSlideRef.current = { from: active.from, to };
+      onSquare?.(to);
+    }
+  };
+
+  const handleSquareClick = (sq: number) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    onSquare?.(sq);
   };
 
   // الأسهم — بالعرض (display) مش بإحداثيات اللوحة الخام
@@ -199,23 +229,30 @@ export default function BoardView({
               const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq);
               const isCheck = checkedKing === sq;
               const isDest = lastMove?.to === sq;
-              // اتجاه الزحلقة — من مربع البداية لمربع الوصول (بإحداثيات العرض)
+              // اتجاه الزحلقة — من مربع البداية لمربع الوصول (بإحداثيات العرض)، وتتوقف إذا كانت النقلة بالإفلات المباشر
               let slide: { dx: number; dy: number } | null = null;
-              if (isDest && lastMove) {
+              const draggedHere =
+                skipSlideRef.current !== null &&
+                lastMove != null &&
+                skipSlideRef.current.from === lastMove.from &&
+                skipSlideRef.current.to === lastMove.to;
+              if (isDest && lastMove && !draggedHere) {
                 const fd = displayPos(lastMove.from, flipped);
                 const td = displayPos(lastMove.to, flipped);
                 slide = { dx: fd.col - td.col, dy: fd.row - td.row };
               }
+              const isDragHover = dragSq !== null && dragHoverSq === sq && targets.has(sq);
+              const isPremove = premove !== null && (premove.from === sq || premove.to === sq);
               const mine = Boolean(piece && onSquare && myColor === piece.c);
               return (
                 <button
                   key={i}
-                  onClick={() => onSquare?.(sq)}
+                  onClick={() => handleSquareClick(sq)}
                   onPointerDown={(e) => onPiecePointerDown(e, sq)}
                   onPointerMove={onDragMove}
                   onPointerUp={onDragEnd}
                   onPointerCancel={onDragEnd}
-                  className={`relative flex aspect-square w-full touch-none items-center justify-center transition-[background-color,box-shadow] duration-100 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${
+                  className={`relative flex aspect-square w-full touch-none items-center justify-center transition-[background-color,box-shadow] duration-100 ${isLast ? "!bg-[#f2e394]" : ""} ${isSel ? "shadow-[inset_0_0_0_3px_var(--color-marker,#eab308)]" : ""} ${isDragHover ? "ring-4 ring-inset ring-white/80 brightness-110" : ""} ${
                     mine ? "cursor-pointer hover:brightness-110" : "cursor-default"
                   }`}
                   style={{ backgroundColor: dark ? theme.dark : theme.light }}
@@ -240,6 +277,9 @@ export default function BoardView({
                   )}
                   {isCheck && (
                     <span className="pointer-events-none absolute inset-0 rounded-full bg-red-600/40 ring-2 ring-inset ring-red-600/80" />
+                  )}
+                  {isPremove && (
+                    <span className="pointer-events-none absolute inset-0 bg-red-500/30 ring-2 ring-inset ring-red-500/75" />
                   )}
                   {coords && dCol === 0 && <span className="pointer-events-none absolute left-0.5 top-0 z-10 text-[10px] font-bold text-ink/45">{8 - r}</span>}
                   {coords && dRow === lastRow && <span className="pointer-events-none absolute bottom-0 right-1 z-10 text-[10px] font-bold text-ink/45">{"abcdefgh"[f]}</span>}
