@@ -26,6 +26,15 @@ export const CREDIT_COSTS = {
   "unified-ai": 1,
   /** أساس تسعير Curriculum Builder — التكلفة النهائية حسب عدد الدروس. */
   "curriculum-generate": 1,
+  /**
+   * Phase 6 — البحث العميق (deep research: حتى 3 استعلامات Tavily).
+   * ثابت توثيقي فقط هذه الجولة: الخصم الفعلي يتبع الأنماط الموجودة
+   * (ai-credit-guard: reserve/refund + unified-ai-billing idempotency)
+   * ويُوصَل عند دمج S5 في unified-ai route — لا خصم إلا عند استخدام
+   * فعلي في تطبيق محلي. البحث basic ضمن "unified-ai" بلا خصم إضافي،
+   * وcache-hit (web_search_cache) صفر تكلفة إطلاقًا.
+   */
+  "web-research": 2,
 } as const;
 
 export type CreditAction = keyof typeof CREDIT_COSTS;
