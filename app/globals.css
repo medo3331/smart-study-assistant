@@ -196,8 +196,8 @@
    alias على التوكنز دي في بلوك الـ bridge تحت — الكود الموجود بيشتغل من
    غير تعديل، والهجرة بتحصل ملف ملف. الجديد يكتب بالتوكنز الدلالية بس.
 
-   PACKS ([data-pack] تحت في الملف) بتتركّب فوق كل ده: بتغيّر الأكسنت
-   و tint الخلفية — والمود (فاتح/غامق) مستقل عنها.
+   PACKS ([data-pack] تحت في الملف) بتتركّب فوق كل ده: بتغيّر لون
+   الهوية (accent) والتظليلات (hl-*) بس — الخلفيات والأسطح من المود.
 
    Mapping الرجعي (localStorage/profiles.theme القديمة → المحورين) في
    theme/ThemeProvider.tsx — لازم يفضل متطابق مع الأسماء هنا.
@@ -619,33 +619,19 @@
 
 /* ⇩⇩ PACKS:BEGIN — مولّد آلياً، متعدّلوش بالإيد ⇩⇩ */
 /* ══════════════════════════════════════════════════════════════
-   باليتات المتجر — مولّدة من scripts/palettes.py
-   ⚠️ متتكتبش بالإيد. عدّل السكربت وشغّل:
-      python scripts/palettes.py --check   (لازم يعدّي)
-      python scripts/palettes.py --css
-   كل باليت بتعيد تعريف الطقم كامل — التوكنز الدلالية
-   والفسفوري مش بيتورّثوا من :root عشان مايبقاش فيه نص
-   غامق على خلفية غامقة.
-   ══════════════════════════════════════════════════════════ */
+   باليتات المتجر — مولّدة من scripts/palettes.py (نسخة «أكسنت بس»)
+   بعد توحيد الثيمات: الباليتة مبقتش تعيد تعريف الطقم كامل — بتغيّر
+   لون الهوية (accent) والتظليلات (hl-*) بس. الخلفيات والأسطح والنصوص
+   بترجع لـ data-mode (فاتح/غامق) عشان زرار المود يشتغل مع الباليتة.
+   ══════════════════════════════════════════════════════════════ */
+
 
 /* المكتبة الغامقة — أغلفة جلدية وكحلي هادي — مكتب بالليل */
 :root[data-pack="dark-library"] {
-  color-scheme: dark;
-  --bg: #212B3D;
-  --surface-1: #29344B;
-  --surface-2: #2E3B56;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #95A1BB;
   --accent: #E4C158;
   --accent-deep: #DDB12C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E4C158;
   --hl-yellow-deep: #DDB12C;
@@ -665,22 +651,10 @@
 
 /* منتصف الليل — كحلي غامق بارد — سهرة خفيفة */
 :root[data-pack="midnight"] {
-  color-scheme: dark;
-  --bg: #252844;
-  --surface-1: #2E3156;
-  --surface-2: #353962;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #9C9FBF;
   --accent: #618DE5;
   --accent-deep: #356DDE;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #618DE5;
   --hl-yellow-deep: #356DDE;
@@ -700,22 +674,10 @@
 
 /* ريترو — وردي رجعي — CRT وشريط كاسيت */
 :root[data-pack="retro"] {
-  color-scheme: dark;
-  --bg: #3E212B;
-  --surface-1: #4D2935;
-  --surface-2: #582F3D;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #BC96A3;
   --accent: #E4AA58;
   --accent-deep: #DD932C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E4AA58;
   --hl-yellow-deep: #DD932C;
@@ -735,22 +697,10 @@
 
 /* سايبربانك — نيون وردي على ليل — سايبر */
 :root[data-pack="cyberpunk"] {
-  color-scheme: dark;
-  --bg: #3E212F;
-  --surface-1: #4C293A;
-  --surface-2: #572F43;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #BC96A9;
   --accent: #58E4D8;
   --accent-deep: #2CDDCE;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #58E4D8;
   --hl-yellow-deep: #2CDDCE;
@@ -770,22 +720,10 @@
 
 /* ماتريكس — شاشة خضرا — وضع التركيز */
 :root[data-pack="matrix"] {
-  color-scheme: dark;
-  --bg: #192F19;
-  --surface-1: #1F3A1F;
-  --surface-2: #244224;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #7DAC7D;
   --accent: #64E458;
   --accent-deep: #3BDD2C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #64E458;
   --hl-yellow-deep: #3BDD2C;
@@ -805,22 +743,10 @@
 
 /* المجرّة — سديم بنفسجي — الفضاء */
 :root[data-pack="galaxy"] {
-  color-scheme: dark;
-  --bg: #322444;
-  --surface-1: #3C2D53;
-  --surface-2: #45335F;
-  --border: color-mix(in srgb, var(--bg) 85%, var(--text) 15%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #EDF1FA;
-  --text-muted: #AA9BBF;
   --accent: #C665E6;
   --accent-deep: #B539DF;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #DD5F74;
-  --danger-soft: color-mix(in srgb, #DD5F74 34%, transparent);
-  --shade: rgba(0, 0, 0, 0.28);
-  --shade-lift: rgba(0, 0, 0, 0.42);
-  --on-danger: #0E1322;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #C665E6;
   --hl-yellow-deep: #B539DF;
@@ -840,22 +766,10 @@
 
 /* أزرق المحيط — مياه صافية — شطّ هادي */
 :root[data-pack="ocean-blue"] {
-  color-scheme: light;
-  --bg: #E6EBEF;
-  --surface-1: #F7F8F9;
-  --surface-2: #EAEEF2;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #203B4E;
-  --text-muted: #4A738F;
   --accent: #58C1E4;
   --accent-deep: #2CB1DD;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #58C1E4;
   --hl-yellow-deep: #2CB1DD;
@@ -875,22 +789,10 @@
 
 /* الغابة — أوراق صباح — نسمة هواء */
 :root[data-pack="forest"] {
-  color-scheme: light;
-  --bg: #E4EDE9;
-  --surface-1: #F7F9F8;
-  --surface-2: #E8F0EC;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #1A402D;
-  --text-muted: #3F795C;
   --accent: #92E458;
   --accent-deep: #76DD2C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #92E458;
   --hl-yellow-deep: #76DD2C;
@@ -910,22 +812,10 @@
 
 /* القهوة — بنّي دافئ — مقهى الصباح */
 :root[data-pack="coffee-shop"] {
-  color-scheme: light;
-  --bg: #EFEAE6;
-  --surface-1: #F9F8F7;
-  --surface-2: #F1EEEA;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #49341E;
-  --text-muted: #896746;
   --accent: #E4B558;
   --accent-deep: #DDA22C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E4B558;
   --hl-yellow-deep: #DDA22C;
@@ -945,22 +835,10 @@
 
 /* الغروب — أشعة الشفق — دفا آخر اليوم */
 :root[data-pack="sunset"] {
-  color-scheme: light;
-  --bg: #EFEAE7;
-  --surface-1: #F9F8F7;
-  --surface-2: #F2EEEA;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #4D321F;
-  --text-muted: #8E6649;
   --accent: #E47B58;
   --accent-deep: #DD582C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E47B58;
   --hl-yellow-deep: #DD582C;
@@ -980,22 +858,10 @@
 
 /* الذهبي — ذهبي — ندرة عالية */
 :root[data-pack="golden"] {
-  color-scheme: light;
-  --bg: #EDEBE4;
-  --surface-1: #F9F8F7;
-  --surface-2: #F1EFE8;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #41371B;
-  --text-muted: #7C6D40;
   --accent: #E4C858;
   --accent-deep: #DDB92C;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E4C858;
   --hl-yellow-deep: #DDB92C;
@@ -1015,22 +881,10 @@
 
 /* الحد الأدنى — ورق أبيض نضيف — مفيش تشويش */
 :root[data-pack="minimal"] {
-  color-scheme: light;
-  --bg: #E7EBF0;
-  --surface-1: #F7F8F9;
-  --surface-2: #EBEEF2;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #223A52;
-  --text-muted: #4D7196;
   --accent: #589EE4;
   --accent-deep: #2C84DD;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #589EE4;
   --hl-yellow-deep: #2C84DD;
@@ -1050,22 +904,10 @@
 
 /* النيون البنفسجي — قلم بنفسجي — مذاكرة تركيز */
 :root[data-pack="purple-neon"] {
-  color-scheme: light;
-  --bg: #EFE8F1;
-  --surface-1: #F8F7F9;
-  --surface-2: #F2ECF3;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #50275E;
-  --text-muted: #9255A6;
   --accent: #E458E4;
   --accent-deep: #DD2CDD;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #E458E4;
   --hl-yellow-deep: #DD2CDD;
@@ -1085,22 +927,10 @@
 
 /* العالم الجليدي — جليد صباح — نضارة */
 :root[data-pack="ice-world"] {
-  color-scheme: light;
-  --bg: #E5ECEE;
-  --surface-1: #F7F8F9;
-  --surface-2: #EAEFF1;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #1D3C47;
-  --text-muted: #447485;
   --accent: #58D8E4;
   --accent-deep: #2CCEDD;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #58D8E4;
   --hl-yellow-deep: #2CCEDD;
@@ -1120,22 +950,10 @@
 
 /* الأورورا — تركواز — شفق قطبي */
 :root[data-pack="aurora"] {
-  color-scheme: light;
-  --bg: #E5EDEE;
-  --surface-1: #F7F9F9;
-  --surface-2: #E9F1F1;
-  --border: color-mix(in srgb, var(--surface-1) 75%, var(--text) 25%);
-  --border-strong: color-mix(in srgb, var(--surface-1) 60%, var(--text) 40%);
-  --text: #1A3E41;
-  --text-muted: #40767B;
   --accent: #58E4AA;
   --accent-deep: #2CDD93;
+  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);
   --on-marker: #1B2233;
-  --danger: #BE2841;
-  --danger-soft: color-mix(in srgb, #BE2841 34%, transparent);
-  --shade: rgba(35, 45, 73, 0.08);
-  --shade-lift: rgba(35, 45, 73, 0.12);
-  --on-danger: #FFFFFF;
   /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */
   --hl-yellow-fill: #58E4AA;
   --hl-yellow-deep: #2CDD93;
