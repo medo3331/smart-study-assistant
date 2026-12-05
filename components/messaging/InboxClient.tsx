@@ -12,7 +12,7 @@
 // - تحديث تلقائي كل 10 ثواني للمحادثات و5 ثواني للرسايل المفتوحة
 // ===========================================================================
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import * as ui from "@/components/ui";
@@ -21,9 +21,10 @@ import {
   Search, MessageCircle, Send, X, Plus, Inbox, LifeBuoy,
   UserPlus, Loader2, Check, ShieldAlert, Paperclip, Mic, Square,
   Pencil, Trash2, File as FileIcon, Users, Palette, CheckCheck, CornerUpLeft, Flag,
+  Clock, Images, Download, Languages, BellRing, LogOut, Crown, Play, Pause, Shield,
 } from "lucide-react";
 
-type Member = { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null };
+type Member = { user_id: string; display_name: string | null; avatar_url: string | null; last_active_at: string | null; role?: string };
 
 type Conversation = {
   id: string;
@@ -55,7 +56,12 @@ type Msg = {
   edited_at?: string | null;
   reply_to_id?: string | null;
   reactions?: Record<string, string[]> | null;
+  mentions?: string[] | null;
+  scheduled_at?: string | null;
 };
+
+// رسالة مجدولة (بتاعتي — لسه موعدها مجاش)
+type ScheduledMsg = { id: string; body: string; message_type?: string | null; media_url?: string | null; scheduled_at: string };
 
 // مرفق جاهز للإرسال (اترفع على التخزين)
 type PendingMedia = { url: string; kind: "image" | "audio" | "file"; type: string; name?: string };
@@ -109,6 +115,94 @@ const wallpaperStyle = (wp: string): React.CSSProperties | undefined => {
   return preset ? { backgroundImage: preset.css } : undefined;
 };
 
+// ---------------------------------------------------------------------------
+// C22 — مشغل الرسائل الصوتية: موجة تشغيل + تشغيل/إيقاف + سرعة ×1/×1.5/×2
+// ---------------------------------------------------------------------------
+
+const VOICE_SPEEDS = [1, 1.5, 2];
+
+/** أعمدة الموجة — مشتقة بشكل حتمي من معرف الرسالة (نفس الرسالة = نفس الموجة) */
+const voiceBars = (seed: string): number[] => {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return Array.from({ length: 26 }, (_, i) => {
+    h = (Math.imul(h, 1103515245) + 12345) >>> 0;
+    return 18 + ((h >>> (i % 9)) % 82);
+  });
+};
+
+function VoicePlayer({ url, mine, seed }: { url: string; mine: boolean; seed: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0); // 0..1
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const bars = useMemo(() => voiceBars(seed), [seed]);
+
+  const toggle = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (playing) { a.pause(); setPlaying(false); }
+    else { void a.play().then(() => setPlaying(true)).catch(() => setPlaying(false)); }
+  };
+
+  const cycleSpeed = () => {
+    const next = (speedIdx + 1) % VOICE_SPEEDS.length;
+    setSpeedIdx(next);
+    if (audioRef.current) audioRef.current.playbackRate = VOICE_SPEEDS[next];
+  };
+
+  return (
+    <div className="flex items-center gap-2 py-0.5">
+      <audio
+        ref={audioRef}
+        src={url}
+        preload="metadata"
+        onTimeUpdate={(e) => {
+          const a = e.currentTarget;
+          if (a.duration && Number.isFinite(a.duration)) setProgress(Math.min(a.currentTime / a.duration, 1));
+        }}
+        onEnded={() => { setPlaying(false); setProgress(0); }}
+      />
+      <button
+        onClick={toggle}
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${mine ? "bg-white/25 text-white" : "bg-marker/15 text-marker"}`}
+        aria-label={playing ? "إيقاف" : "تشغيل"}
+      >
+        {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+      </button>
+      <div className="flex h-8 items-center gap-[2px]" dir="ltr">
+        {bars.map((b, i) => (
+          <span
+            key={i}
+            className={`w-[3px] rounded-full transition-colors ${i / bars.length <= progress ? (mine ? "bg-white" : "bg-marker") : (mine ? "bg-white/35" : "bg-slate-300")}`}
+            style={{ height: `${b}%`, minHeight: 5, maxHeight: 30 }}
+          />
+        ))}
+      </div>
+      <button
+        onClick={cycleSpeed}
+        className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${mine ? "bg-white/25 text-white" : "bg-marker/10 text-marker"}`}
+        title="سرعة التشغيل"
+      >
+        ×{VOICE_SPEEDS[speedIdx]}
+      </button>
+    </div>
+  );
+}
+
+/** C22 — تحويل مفتاح VAPID من base64url لـ Uint8Array (للاشتراك في Web Push) */
+const urlBase64ToUint8Array = (base64: string): Uint8Array => {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+};
+
 export default function InboxClient() {
   const [me, setMe] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("chats");
@@ -156,6 +250,22 @@ export default function InboxClient() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ id: string; conversation_id: string; conversation_title: string; sender_name: string; mine?: boolean; body: string; created_at: string }[]>([]);
   const [showArchived, setShowArchived] = useState(false);
+
+  // C22 — منشن + جدولة + معرض ميديا + أعضاء + ترجمة + Push
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState("");
+  const [mentionsPicked, setMentionsPicked] = useState<Member[]>([]);
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [schedAt, setSchedAt] = useState("");
+  const [scheduledMsgs, setScheduledMsgs] = useState<ScheduledMsg[]>([]);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryItems, setGalleryItems] = useState<Msg[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [membersList, setMembersList] = useState<(Member & { role: string })[]>([]);
+  const [membersBusy, setMembersBusy] = useState(false);
+  const [translations, setTranslations] = useState<Record<string, { text: string; loading: boolean }>>({});
+  const [pushReady, setPushReady] = useState(false);
 
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -225,6 +335,41 @@ export default function InboxClient() {
     } catch { setWallpaper(prev); }
   };
 
+  // C22 — حالة إشعارات المتصفح (Push) عند الفتح
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setPushReady(Notification.permission === "granted");
+    }
+  }, []);
+
+  // C22 — تفعيل Web Push: إشعارات الرسايل توصل حتى لو التاب مقفول
+  const enablePush = async () => {
+    try {
+      if (!("Notification" in window) || !("serviceWorker" in navigator)) {
+        setError("المتصفح بتاعك مش بيدعم الإشعارات.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setError("مسموحتش بالإشعارات — اسمح ليها من إعدادات المتصفح.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
+      if (!key) { setError("الإشعارات مش متاحة حاليًا."); return; }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
+      });
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: sub.toJSON() }),
+      });
+      if (res.ok) { setPushReady(true); setError("✅ إشعارات الرسايل اتفتحت — هتوصلك حتى لو التاب مقفول."); }
+    } catch { setError("تعذّر تفعيل الإشعارات."); }
+  };
+
   // C21 — فتح المحادثة مباشرة من إشعار رسالة (/?conv=ID أو /inbox?conv=ID)
   useEffect(() => {
     const conv = new URLSearchParams(window.location.search).get("conv");
@@ -283,8 +428,15 @@ export default function InboxClient() {
         (payload: { new: Msg }) => {
           const row = payload.new;
           if (!row?.id) return;
-          // تعديل أو حذف ناعم — نطبّق نسخة السيرفر (الحذف بيخفي الوسائط)
-          setMessages((prev) => prev.map((m) => (m.id === row.id ? { ...m, ...row } : m)));
+          // C22 — الرسائل المجدولة بتوصل كـUPDATE (scheduled_at → NULL) لما وقتها يجه:
+          // لو مش موجودة في القايمة بنضيفها، ولو رسالة مجدولة بتاعتي بنشيلها من الشيبس
+          setMessages((prev) => {
+            const i = prev.findIndex((m) => m.id === row.id);
+            if (i >= 0) return prev.map((m) => (m.id === row.id ? { ...m, ...row } : m));
+            if (row.is_deleted || row.scheduled_at) return prev;
+            return [...prev, row];
+          });
+          setScheduledMsgs((prev) => prev.filter((s) => s.id !== row.id));
           void loadConversations();
         }
       )
@@ -311,6 +463,15 @@ export default function InboxClient() {
       setSelectedConv(convId);
       setMsgLoading(true);
       setMessages([]);
+      // C22 — تصفير حالات المحادثة القديمة
+      setGalleryOpen(false);
+      setGalleryItems([]);
+      setMentionOpen(false);
+      setMentionsPicked([]);
+      setSchedOpen(false);
+      setSchedAt("");
+      setTranslations({});
+      setMembersOpen(false);
     }
     try {
       const res = await fetch(`/api/conversations/${convId}`, { cache: "no-store" });
@@ -321,6 +482,13 @@ export default function InboxClient() {
         setPeerLastReadAt(data.peer_last_read_at ?? null);
         // C20 — البادج في الهيدر يتحدث فورًا
         window.dispatchEvent(new Event("magicly:messages-read"));
+        // C22 — رسايلي المجدولة + تصفير حالات الرسالة
+        setScheduledMsgs([]);
+        try {
+          const sRes = await fetch(`/api/conversations/${convId}/scheduled`, { cache: "no-store" });
+          const sData = await sRes.json();
+          if (sData.success) setScheduledMsgs(sData.scheduled ?? []);
+        } catch { /* تجاهل */ }
       }
       else if (!silent) setError(data.error || "تعذّر فتح المحادثة.");
     } catch { if (!silent) setError("مشكلة شبكة."); }
@@ -336,27 +504,55 @@ export default function InboxClient() {
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
+    await submitMessage();
+  };
+
+  // C22 — الإرسال الفعلي (فوري أو مجدول)
+  const submitMessage = async (scheduleIso?: string) => {
     if (!selectedConv || sending) return;
     const body = draft.trim();
     // رسالة وسائط من غير نص ولا مرفق = مفيش حاجة تتبعت
     if (!body && !pendingMedia) return;
     setSending(true);
     try {
+      const base: Record<string, unknown> = { reply_to_id: replyTo?.id };
+      if (pendingMedia) {
+        base.body = body || " ";
+        base.message_type = pendingMedia.kind;
+        base.media_url = pendingMedia.url;
+      } else {
+        base.body = body;
+      }
+      // C22 — منشن أعضاء الجروب
+      if (selectedConvMeta?.is_group && mentionsPicked.length > 0) {
+        base.mentions = mentionsPicked.map((mm) => mm.user_id);
+      }
+      if (scheduleIso) base.schedule_at = scheduleIso;
       const res = await fetch(`/api/conversations/${selectedConv}/message`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          pendingMedia
-            ? { body: body || " ", message_type: pendingMedia.kind, media_url: pendingMedia.url, reply_to_id: replyTo?.id }
-            : { body, reply_to_id: replyTo?.id },
-        ),
+        body: JSON.stringify(base),
       });
       const data = await res.json();
       if (data.success) {
         setDraft("");
         setPendingMedia(null);
         setReplyTo(null);
-        await openConversation(selectedConv, true);
+        setMentionsPicked([]);
+        setSchedOpen(false);
+        setSchedAt("");
+        if (data.scheduled && data.message?.scheduled_at) {
+          // رسالة مجدولة — تظهر كشيب فوق حقل الكتابة لحد ما تتبعت
+          setScheduledMsgs((prev) => [...prev, {
+            id: data.message.id,
+            body: data.message.body ?? "",
+            message_type: data.message.message_type ?? null,
+            media_url: data.message.media_url ?? null,
+            scheduled_at: data.message.scheduled_at,
+          } as ScheduledMsg]);
+        } else {
+          await openConversation(selectedConv, true);
+        }
         void loadConversations();
         requestAnimationFrame(() => {
           listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -369,6 +565,108 @@ export default function InboxClient() {
     } finally {
       setSending(false);
     }
+  };
+
+  // C22 — إلغاء رسالة مجدولة
+  const cancelScheduled = async (messageId: string) => {
+    if (!selectedConv) return;
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/scheduled`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId }),
+      });
+      const data = await res.json();
+      if (data.success) setScheduledMsgs((prev) => prev.filter((s) => s.id !== messageId));
+      else setError(data.error || "تعذّر الإلغاء.");
+    } catch { setError("مشكلة شبكة."); }
+  };
+
+  // C22 — الترجمة الفورية لرسالة
+  const translateMessage = async (m: Msg) => {
+    if (!selectedConv) return;
+    setTranslations((prev) => ({ ...prev, [m.id]: { text: "", loading: true } }));
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/translate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: m.id }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setTranslations((prev) => ({ ...prev, [m.id]: { text: data.translated, loading: false } }));
+      } else {
+        setTranslations((prev) => ({ ...prev, [m.id]: { text: data.error || "فشلت الترجمة.", loading: false } }));
+      }
+    } catch {
+      setTranslations((prev) => ({ ...prev, [m.id]: { text: "مشكلة شبكة.", loading: false } }));
+    }
+  };
+
+  // C22 — معرض ميديا المحادثة
+  const openGallery = async () => {
+    if (!selectedConv) return;
+    setGalleryOpen((v) => !v);
+    setSearchOpen(false);
+    if (galleryOpen) return;
+    setGalleryLoading(true);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/media`, { cache: "no-store" });
+      const data = await res.json();
+      setGalleryItems(data.success ? (data.media ?? []) : []);
+    } catch { setGalleryItems([]); }
+    finally { setGalleryLoading(false); }
+  };
+
+  // C22 — لوحة أعضاء الجروب وأدوارهم
+  const openMembers = async () => {
+    if (!selectedConv) return;
+    setConvMenuOpen(false);
+    setMembersOpen(true);
+    setMembersBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/members`, { cache: "no-store" });
+      const data = await res.json();
+      setMembersList(data.success ? (data.members ?? []) : []);
+    } catch { setMembersList([]); }
+    finally { setMembersBusy(false); }
+  };
+
+  const changeMemberRole = async (userId: string, role: "admin" | "member") => {
+    if (!selectedConv) return;
+    setMembersBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/members`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: userId, role }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setMembersList((prev) => prev.map((mm) => (mm.user_id === userId ? { ...mm, role } : mm)));
+        void loadConversations();
+      } else setError(data.error || "تعذّر تحديث الدور.");
+    } catch { setError("مشكلة شبكة."); }
+    finally { setMembersBusy(false); }
+  };
+
+  const removeMember = async (userId: string) => {
+    if (!selectedConv) return;
+    setMembersBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/members`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_id: userId }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setMembersList((prev) => prev.filter((mm) => mm.user_id !== userId));
+        if (data.left) { setMembersOpen(false); setSelectedConv(null); }
+        void loadConversations();
+      } else setError(data.error || "تعذّر إزالة العضو.");
+    } catch { setError("مشكلة شبكة."); }
+    finally { setMembersBusy(false); }
   };
 
   // ------------------------------------------------- رفع وسائط (C17)
@@ -756,6 +1054,46 @@ export default function InboxClient() {
     return { text: `آخر ظهور ${t.toLocaleDateString("ar-EG", { day: "numeric", month: "long" })} الساعة ${time}`, online: false };
   };
 
+  // C22 — اختيار عضو من قايمة المنشن: بيستبدل @الكلمة الجزئية باسمه كامل
+  const pickMention = (mm: Member) => {
+    const name = mm.display_name ?? "طالب";
+    setDraft((d) => d.replace(/@([^\s@]*)$/, `@${name} `));
+    setMentionsPicked((prev) => (prev.some((x) => x.user_id === mm.user_id) ? prev : [...prev, mm]));
+    setMentionOpen(false);
+    setMentionQuery("");
+  };
+
+  // C22 — عرض نص الرسالة مع تظليل المنشنات (@الاسم) في الجروبات
+  const renderBody = (m: Msg): React.ReactNode => {
+    const body = m.body ?? "";
+    if (selectedConvMeta?.is_group && (m.mentions ?? []).length > 0 && body) {
+      const names = (m.mentions ?? [])
+        .map((uid) => selectedConvMeta?.members?.find((mm) => mm.user_id === uid)?.display_name ?? null)
+        .filter((n): n is string => !!n && n.length > 0)
+        .sort((a, b) => b.length - a.length);
+      if (names.length > 0) {
+        const esc = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        const re = new RegExp(`@?(?:${esc.join("|")})`, "g");
+        const nodes: React.ReactNode[] = [];
+        let last = 0;
+        let match: RegExpExecArray | null;
+        let k = 0;
+        while ((match = re.exec(body)) !== null) {
+          if (match.index > last) nodes.push(body.slice(last, match.index));
+          nodes.push(
+            <span key={`mn-${k++}`} className="rounded bg-sky-500/25 px-0.5 font-bold text-sky-700">
+              {match[0]}
+            </span>,
+          );
+          last = match.index + match[0].length;
+        }
+        if (last < body.length) nodes.push(body.slice(last));
+        return nodes;
+      }
+    }
+    return body;
+  };
+
   // ------------------------------------------------------------- الطلبات
   const respondRequest = async (req: MsgRequest, accept: boolean) => {
     const url = `/api/messages/requests/${req.id}/${accept ? "accept" : "reject"}`;
@@ -781,6 +1119,11 @@ export default function InboxClient() {
   const pendingRequests = requests.filter((r) => r.status === "pending" && r.direction === "incoming");
   const selectedConvMeta = conversations.find((c) => c.id === selectedConv) ?? null;
 
+  // C22 — أعضاء مطابقين لكلمة المنشن الجزئية
+  const mentionCandidates = (selectedConvMeta?.members ?? []).filter((mm) =>
+    mm.user_id !== me && (mm.display_name ?? "طالب").toLowerCase().includes(mentionQuery.toLowerCase()),
+  ).slice(0, 6);
+
   const avatar = (url: string | null, name: string | null, cls: string) =>
     url ? (
       // eslint-disable-next-line @next/next/no-img-element
@@ -802,6 +1145,16 @@ export default function InboxClient() {
               الرسايل
             </h1>
             <div className="flex items-center gap-2">
+              {!pushReady && (
+                <button
+                  onClick={() => void enablePush()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                  title="إشعارات توصلك حتى لو التاب مقفول"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  إشعارات
+                </button>
+              )}
               <button
                 onClick={() => { setJoinOpen(true); setError(null); }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rule/60 bg-paper px-3 py-1.5 text-xs font-bold text-ink-soft transition hover:text-marker"
@@ -1098,6 +1451,13 @@ export default function InboxClient() {
                 })()}
               </div>
               <button
+                onClick={() => void openGallery()}
+                className={`rounded-lg p-1.5 transition hover:bg-paper-3 hover:text-marker ${galleryOpen ? "bg-marker/10 text-marker" : "text-ink-soft"}`}
+                aria-label="معرض الوسائط" title="معرض الوسائط"
+              >
+                <Images className="h-5 w-5" />
+              </button>
+              <button
                 onClick={() => setWpOpen((v) => !v)}
                 className="rounded-lg p-1.5 text-ink-soft transition hover:bg-paper-3 hover:text-marker"
                 aria-label="تغيير خلفية الشات" title="خلفية الشات"
@@ -1114,6 +1474,12 @@ export default function InboxClient() {
                 </button>
                 {convMenuOpen && (
                   <div className="absolute left-0 top-10 z-40 w-48 rounded-2xl border border-rule bg-paper p-1.5 shadow-xl">
+                    <button onClick={() => void openMembers()} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      👥 الأعضاء والأدوار
+                    </button>
+                    <button onClick={() => { setConvMenuOpen(false); window.open(`/api/conversations/${selectedConv}/export`, "_blank"); }} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
+                      📤 تصدير المحادثة
+                    </button>
                     <button onClick={() => void convState(selectedConvMeta?.is_muted ? "unmute" : "mute")} className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2">
                       {selectedConvMeta?.is_muted ? "🔔 إلغاء الكتم" : "🔇 كتم المحادثة"}
                     </button>
@@ -1193,6 +1559,63 @@ export default function InboxClient() {
               </div>
             )}
 
+            {/* C22 — معرض الوسائط */}
+            {galleryOpen ? (
+              <div className="flex-1 overflow-y-auto p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-ink"><Images className="h-4 w-4 text-marker" /> معرض الوسائط</h3>
+                  <button onClick={() => setGalleryOpen(false)} className="rounded-lg p-1 hover:bg-paper-2" aria-label="إغلاق المعرض">
+                    <X className="h-4 w-4 text-ink-soft" />
+                  </button>
+                </div>
+                {galleryLoading ? (
+                  <div className="grid grid-cols-3 gap-2">{[1, 2, 3, 4, 5, 6].map((i) => <ui.Skeleton key={i} className="h-24 w-full" />)}</div>
+                ) : galleryItems.length === 0 ? (
+                  <div className="pt-10 text-center text-sm text-slate-400">مفيش وسائط في المحادثة دي لسه.</div>
+                ) : (
+                  <div className="space-y-4">
+                    {galleryItems.some((g) => g.message_type === "image") && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-bold text-slate-400">الصور</p>
+                        <div className="grid grid-cols-3 gap-2">
+                          {galleryItems.filter((g) => g.message_type === "image").map((g) => (
+                            <a key={g.id} href={g.media_url ?? "#"} target="_blank" rel="noopener noreferrer" className="block aspect-square overflow-hidden rounded-xl border border-rule/40">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={g.media_url ?? ""} alt="صورة" className="h-full w-full object-cover transition hover:scale-105" />
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {galleryItems.some((g) => g.message_type === "audio") && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-bold text-slate-400">الرسايل الصوتية</p>
+                        <div className="space-y-2">
+                          {galleryItems.filter((g) => g.message_type === "audio").map((g) => (
+                            <div key={g.id} className="rounded-xl border border-rule/40 bg-paper-2/60 p-2">
+                              <VoicePlayer url={g.media_url ?? ""} mine={g.sender_id === me} seed={g.id} />
+                              <p className="mt-1 text-[10px] text-slate-400">{new Date(g.created_at).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {galleryItems.some((g) => g.message_type === "file") && (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-bold text-slate-400">الملفات</p>
+                        <div className="space-y-1.5">
+                          {galleryItems.filter((g) => g.message_type === "file").map((g) => (
+                            <a key={g.id} href={g.media_url ?? "#"} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-xl border border-rule/40 p-2 text-xs font-semibold text-ink transition hover:border-marker/50">
+                              <FileIcon className="h-4 w-4 text-marker" /> مرفق · {new Date(g.created_at).toLocaleDateString("ar-EG")}
+                            </a>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
             <div
               ref={listRef}
               className="relative flex-1 space-y-2.5 overflow-y-auto p-4"
@@ -1267,6 +1690,16 @@ export default function InboxClient() {
                           >
                             <CornerUpLeft className="h-3.5 w-3.5" />
                           </button>
+                          {/* C22 — ترجمة الرسائل النصية */}
+                          {(m.message_type === "text" || !m.message_type) && m.body && m.body !== " " ? (
+                            <button
+                              onClick={() => void translateMessage(m)}
+                              className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
+                              aria-label="ترجمة" title="ترجمة الرسالة"
+                            >
+                              <Languages className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
                           <button
                             onClick={() => void reportMessage(m)}
                             className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
@@ -1350,7 +1783,7 @@ export default function InboxClient() {
                               <img src={m.media_url} alt="مرفق" className="mb-1.5 max-h-64 rounded-xl border border-white/20 object-cover" />
                             ) : null}
                             {m.message_type === "audio" && m.media_url ? (
-                              <audio controls src={m.media_url} className="mb-1.5 max-w-56" />
+                              <VoicePlayer url={m.media_url} mine={mine} seed={m.id} />
                             ) : null}
                             {m.message_type === "file" && m.media_url ? (
                               <a href={m.media_url} target="_blank" rel="noopener noreferrer"
@@ -1358,7 +1791,20 @@ export default function InboxClient() {
                                 <FileIcon className="h-3.5 w-3.5" /> فتح المرفق
                               </a>
                             ) : null}
-                            {m.body && m.body !== " " ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
+                            {m.body && m.body !== " " ? <p className="whitespace-pre-wrap break-words">{renderBody(m)}</p> : null}
+                            {/* C22 — الترجمة الفورية */}
+                            {translations[m.id] && (
+                              translations[m.id].loading ? (
+                                <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+                                  <Loader2 className="h-3 w-3 animate-spin" /> بترجم…
+                                </p>
+                              ) : (
+                                <div className="mt-1 rounded-lg border border-rule/40 bg-[var(--panel-tint)] px-2 py-1">
+                                  <p className="flex items-center gap-1 text-[10px] font-bold text-marker"><Languages className="h-3 w-3" /> الترجمة</p>
+                                  <p className="whitespace-pre-wrap break-words text-[12px] text-ink-soft">{translations[m.id].text}</p>
+                                </div>
+                              )
+                            )}
                             <p
                               className={`mt-1 text-[10px] ${mine ? "text-[var(--on-accent)]/70" : "text-slate-400"}`}
                               title={new Date(m.created_at).toLocaleString("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}
@@ -1401,6 +1847,7 @@ export default function InboxClient() {
               )}
               </div>
             </div>
+            )}
 
             {/* C20 — معاينة الرد قبل الإرسال */}
             {replyTo && !recording && (
@@ -1442,6 +1889,69 @@ export default function InboxClient() {
                 </button>
               </div>
             ) : null}
+
+            {/* C22 — رسايلي المجدولة (شيبس فوق حقل الكتابة) */}
+            {scheduledMsgs.length > 0 && (
+              <div className="mx-4 mb-1 space-y-1">
+                {scheduledMsgs.map((s) => (
+                  <div key={s.id} className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span className="min-w-0 flex-1 truncate text-amber-800">
+                      مجدولة {new Date(s.scheduled_at).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} — {s.body || (s.message_type === "audio" ? "رسالة صوتية" : s.message_type === "image" ? "صورة" : "مرفق")}
+                    </span>
+                    <button onClick={() => void cancelScheduled(s.id)} className="shrink-0 rounded p-0.5 text-amber-700 hover:text-rose-600" aria-label="إلغاء الرسالة المجدولة" title="إلغاء">
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* C22 — منتقي المنشن + موعّد الجدولة */}
+            {(mentionOpen || schedOpen) && (
+              <div className="relative mx-4 mb-1">
+                {mentionOpen && mentionCandidates.length > 0 && (
+                  <div className="absolute bottom-0 right-0 z-40 w-64 rounded-2xl border border-rule bg-paper p-1.5 shadow-xl">
+                    <p className="px-2 pb-1 text-[10px] font-bold text-slate-400">منشن عضو:</p>
+                    {mentionCandidates.map((mm) => (
+                      <button key={mm.user_id} onClick={() => pickMention(mm)} className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-right transition hover:bg-paper-2">
+                        {avatar(mm.avatar_url, mm.display_name, "h-7 w-7 text-[10px]")}
+                        <span className="truncate text-xs font-bold text-ink">{mm.display_name ?? "طالب"}</span>
+                        {mm.role && mm.role !== "member" && <span className="text-[10px] text-marker">{mm.role === "owner" ? "👑" : "🛡️"}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {schedOpen && (
+                  <div className="absolute bottom-0 right-0 z-40 w-72 rounded-2xl border border-rule bg-paper p-3 shadow-xl">
+                    <div className="mb-2 flex items-center justify-between">
+                      <p className="flex items-center gap-1 text-xs font-bold text-ink"><Clock className="h-3.5 w-3.5 text-marker" /> جدولة الإرسال</p>
+                      <button onClick={() => { setSchedOpen(false); setSchedAt(""); }} className="rounded p-0.5 hover:bg-paper-2" aria-label="إغلاق">
+                        <X className="h-3.5 w-3.5 text-ink-soft" />
+                      </button>
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={schedAt}
+                      onChange={(e) => setSchedAt(e.target.value)}
+                      className="mb-2 w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-2 text-sm text-ink outline-none focus:border-marker"
+                    />
+                    <button
+                      onClick={() => {
+                        if (!schedAt) { setError("اختار موعد الرسالة الأول."); return; }
+                        const iso = new Date(schedAt).toISOString();
+                        void submitMessage(iso);
+                      }}
+                      disabled={sending}
+                      className="w-full rounded-xl bg-marker py-2 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
+                    >
+                      {sending ? <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> : null}
+                      جدولة الرسالة ⏰
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {recording ? (
               <div className="flex items-center gap-2 border-t border-rule/40 bg-paper-2/40 p-3">
@@ -1485,6 +1995,16 @@ export default function InboxClient() {
                 >
                   <Mic className="h-4 w-4" />
                 </button>
+                {/* C22 — جدولة الإرسال */}
+                <button
+                  type="button"
+                  onClick={() => { setSchedOpen((v) => !v); setMentionOpen(false); }}
+                  disabled={uploadingMedia || sending}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 transition disabled:opacity-40 ${schedOpen ? "bg-marker/10 text-marker" : "bg-paper text-ink-soft hover:text-marker"}`}
+                  aria-label="جدولة الإرسال" title="جدولة الرسالة"
+                >
+                  <Clock className="h-4 w-4" />
+                </button>
                 <textarea
                   value={draft}
                   onChange={(e) => {
@@ -1494,6 +2014,13 @@ export default function InboxClient() {
                     if (channelRef.current && me && now - typingSentAtRef.current > 2000) {
                       typingSentAtRef.current = now;
                       void channelRef.current.send({ type: "broadcast", event: "typing", payload: { uid: me } });
+                    }
+                    // C22 — منشن: @ في الجروبات بتفتح قايمة الأعضاء
+                    if (selectedConvMeta?.is_group) {
+                      const caret = e.target.selectionStart ?? e.target.value.length;
+                      const mm = e.target.value.slice(0, caret).match(/@([^\s@]*)$/);
+                      if (mm) { setMentionQuery(mm[1]); setMentionOpen(true); }
+                      else setMentionOpen(false);
                     }
                   }}
                   onKeyDown={(e) => {
@@ -1516,6 +2043,81 @@ export default function InboxClient() {
           </>
         )}
       </main>
+
+      {/* ------------------------------------------------ أعضاء الجروب والأدوار (C22) */}
+      {membersOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-paper shadow-2xl">
+            <div className="flex items-center justify-between border-b border-rule/40 p-4">
+              <h2 className="flex items-center gap-2 text-lg font-extrabold text-ink">
+                <Users className="h-5 w-5 text-marker" />
+                أعضاء الجروب
+              </h2>
+              <button onClick={() => setMembersOpen(false)} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <div className="space-y-2 p-4">
+              {membersBusy && <div className="py-2 text-center text-xs text-slate-400"><Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> جاري التنفيذ…</div>}
+              {membersList.length === 0 ? (
+                <p className="py-4 text-center text-sm text-slate-400">مفيش أعضاء.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {membersList.map((mm) => {
+                    const isOwner = mm.role === "owner";
+                    const isAdmin = mm.role === "admin";
+                    const isMe = mm.user_id === me;
+                    const myRole = membersList.find((x) => x.user_id === me)?.role ?? "member";
+                    // الصلاحيات: المالك يدير الكل، الأدمن يدير الأعضاء العاديين
+                    const canChangeRole = myRole === "owner" && !isOwner && !isMe;
+                    const canRemove = !isOwner && !isMe && (myRole === "owner" || (myRole === "admin" && mm.role === "member"));
+                    return (
+                      <li key={mm.user_id} className="flex items-center gap-3 rounded-xl border border-rule/40 p-2.5">
+                        {avatar(mm.avatar_url, mm.display_name, "h-9 w-9 text-xs")}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-ink">
+                            {mm.display_name ?? "طالب"}{isMe ? " (أنت)" : ""}
+                          </p>
+                          <p className={`text-[11px] font-semibold ${isOwner ? "text-amber-600" : isAdmin ? "text-marker" : "text-slate-400"}`}>
+                            {isOwner ? "👑 المالك" : isAdmin ? "🛡️ مسؤول" : "عضو"}
+                          </p>
+                        </div>
+                        {canChangeRole && (
+                          <button
+                            onClick={() => void changeMemberRole(mm.user_id, isAdmin ? "member" : "admin")}
+                            className="shrink-0 rounded-lg bg-paper px-2.5 py-1.5 text-[11px] font-bold text-ink-soft transition hover:text-marker"
+                            title={isAdmin ? "تنزيل من الأدمنية" : "تعيين مسؤول"}
+                          >
+                            {isAdmin ? <><Shield className="ml-0.5 inline h-3 w-3" /> تنزيل</> : <><Crown className="ml-0.5 inline h-3 w-3" /> أدمن</>}
+                          </button>
+                        )}
+                        {canRemove && (
+                          <button
+                            onClick={() => void removeMember(mm.user_id)}
+                            className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100"
+                            title="إزالة من الجروب"
+                          >
+                            إزالة
+                          </button>
+                        )}
+                        {isMe && !isOwner && (
+                          <button
+                            onClick={() => void removeMember(me ?? "")}
+                            className="shrink-0 rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-100"
+                            title="الخروج من الجروب"
+                          >
+                            <LogOut className="ml-0.5 inline h-3 w-3" /> خروج
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ------------------------------------------------ انضمام بکود (C21) */}
       {joinOpen && (

@@ -70,6 +70,12 @@ export async function GET() {
     const convRows = (conversations ?? []) as ConversationRow[];
     const convIds = convRows.map((c) => c.id);
 
+    // C22 — تفريغ الرسائل المجدولة اللي جه موعدها في محادثاتي (قبل العدّ)
+    if (convIds.length > 0) {
+      const { flushScheduledForConversations } = await import("@/lib/messaging/scheduled");
+      void flushScheduledForConversations(convIds);
+    }
+
     // أسماء المشاركين الآخرين (RLS: قراءة عضويات محادثاتي فقط)
     type MemberInfo = { display_name: string | null; avatar_url: string | null; last_active_at: string | null };
     const otherByConv = new Map<string, MemberInfo>();
@@ -82,16 +88,16 @@ export async function GET() {
       const [partsRes, msgsRes] = await Promise.all([
         serverClient
           .from("conversation_participants")
-          .select("conversation_id, participant_id, last_read_at, is_archived, is_muted")
+          .select("conversation_id, participant_id, role, last_read_at, is_archived, is_muted")
           .in("conversation_id", convIds),
         serverClient
           .from("messages")
-          .select("conversation_id, body, created_at, sender_id, message_type")
+          .select("conversation_id, body, created_at, sender_id, message_type, scheduled_at")
           .in("conversation_id", convIds)
           .order("created_at", { ascending: false })
           .limit(convIds.length * 20),
       ]);
-      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; last_read_at: string | null; is_archived: boolean; is_muted: boolean }[];
+      const parts = (partsRes.data ?? []) as { conversation_id: string; participant_id: string; role: string | null; last_read_at: string | null; is_archived: boolean; is_muted: boolean }[];
       const myReadByConv = new Map<string, string>();
       for (const p of parts) {
         if (p.participant_id === user.id) {
@@ -118,6 +124,7 @@ export async function GET() {
               display_name: prof?.display_name ?? null,
               avatar_url: prof?.avatar_url ?? null,
               last_active_at: prof?.last_active_at ?? null,
+              role: p.role ?? "member",
             };
           });
       for (const p of parts) {
@@ -132,7 +139,10 @@ export async function GET() {
       for (const c of convRows) {
         if (c.is_group) memberListByConv.set(c.id, membersOf(c.id));
       }
-      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null }[]) {
+      const nowIso = new Date().toISOString();
+      for (const m of (msgsRes.data ?? []) as { conversation_id: string; body: string; sender_id: string; created_at: string; message_type: string | null; scheduled_at: string | null }[]) {
+        // C22 — الرسايل المجدولة (موعدها لسه مجاش) مش بتتحسب في آخر رسالة ولا غير المقروء
+        if (m.scheduled_at && m.scheduled_at > nowIso) continue;
         if (!lastMsgByConv.has(m.conversation_id)) {
           lastMsgByConv.set(m.conversation_id, m.body);
           lastTypeByConv.set(m.conversation_id, m.message_type ?? "text");

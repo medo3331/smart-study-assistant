@@ -40,10 +40,15 @@ export async function GET(
     }
 
     // 3. Get messages (excluding soft-deleted by sender for other users)
+    // C22 — تفريغ الرسائل المجدولة اللي جه موعدها + إخفاء اللي لسه موعدها مجاش
+    const { flushScheduledMessages } = await import("@/lib/messaging/scheduled");
+    void flushScheduledMessages(params.id);
+    const visibleFrom = new Date().toISOString();
     const { data: messages, error: msgError } = await serverClient
       .from("messages")
       .select("*")
       .eq("conversation_id", params.id)
+      .or(`scheduled_at.is.null,scheduled_at.lte.${visibleFrom}`)
       .order("created_at", { ascending: true })
       .range(0, 100);
 

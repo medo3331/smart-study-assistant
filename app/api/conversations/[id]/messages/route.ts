@@ -68,6 +68,11 @@ export async function GET(
       query.gt("created_at", new Date(parseInt(cursor)).toISOString());
     }
 
+    // C22 — تفريغ الرسائل المجدولة المستحقة + إخفاء اللي موعدها لسه مجاش
+    const { flushScheduledMessages } = await import("@/lib/messaging/scheduled");
+    void flushScheduledMessages(params.id);
+    query.or(`scheduled_at.is.null,scheduled_at.lte.${new Date().toISOString()}`);
+
     const { data: messages, error: msgError } = await query.limit(limit + 1); // Fetch 1 extra to detect more pages
 
     if (msgError) {

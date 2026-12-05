@@ -23,12 +23,14 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Invalid request body." }, { status: 400 });
     }
 
-    const { body: messageBody, message_type, media_url, reply_to_id, typing_users } = body as {
+    const { body: messageBody, message_type, media_url, reply_to_id, typing_users, mentions, schedule_at } = body as {
       body: string;
       message_type?: "text" | "image" | "audio" | "file";
       media_url?: string;
       reply_to_id?: string;
       typing_users?: { id: string; username: string }[];
+      mentions?: string[];
+      schedule_at?: string;
     };
 
     // C17: رسالة وسائط — المرفق مطلوب والنص اختياري (كابشن)
@@ -57,6 +59,29 @@ export async function POST(
       .eq("conversation_id", params.id)
       .neq("participant_id", user.id);
     const otherIds = (otherRows ?? []).map((r: { participant_id: string }) => r.participant_id);
+
+    // C22 — @منشن: لازم يكونوا أعضاء فعلين في المحادثة (باعدي، بحد 10)
+    const mentionIds = [...new Set((Array.isArray(mentions) ? mentions : []).filter(
+      (id) => typeof id === "string" && id !== user.id && otherIds.includes(id),
+    ))].slice(0, 10);
+
+    // C22 — جدولة الإرسال: تاريخ مستقبلي بحد أقصى 7 أيام
+    let scheduledAt: string | null = null;
+    if (typeof schedule_at === "string" && schedule_at) {
+      const t = new Date(schedule_at);
+      if (Number.isNaN(t.getTime())) {
+        return NextResponse.json({ success: false, error: "موعد الجدولة غير صالح." }, { status: 400 });
+      }
+      const nowMs = Date.now();
+      if (t.getTime() <= nowMs + 30_000) {
+        return NextResponse.json({ success: false, error: "اختار موعد في المستقبل." }, { status: 400 });
+      }
+      if (t.getTime() > nowMs + 7 * 86_400_000) {
+        return NextResponse.json({ success: false, error: "أقصى مدة للجدولة 7 أيام." }, { status: 400 });
+      }
+      scheduledAt = t.toISOString();
+    }
+
     if (otherIds.length > 0) {
       const { data: blocks } = await serverClient
         .from("user_blocks")
@@ -123,6 +148,8 @@ export async function POST(
         message_type: finalType,
         media_url: finalUrl,
         reply_to_id: finalReplyToId,
+        mentions: mentionIds.length > 0 ? mentionIds : null,
+        scheduled_at: scheduledAt,
       })
       .select("*")
       .single();
@@ -130,6 +157,11 @@ export async function POST(
     if (msgError) {
       console.error("[messages] POST", msgError);
       return NextResponse.json({ success: false, error: "Failed to send message." }, { status: 500 });
+    }
+
+    // C22 — رسالة مجدولة: اتخزنت وظهر موعدها لصاحبها بس — مفيش إرسال/إشعارات دلوقتي
+    if (scheduledAt) {
+      return NextResponse.json({ success: true, message, scheduled: true }, { status: 201 });
     }
 
     // 3. Publish the new message via Realtime
@@ -147,7 +179,7 @@ export async function POST(
     // فإشعارات "رسالة جديدة" عمرها ما كانت بتتبعت
     const { data: others } = await serverClient
       .from("conversation_participants")
-      .select("participant_id")
+      .select("participant_id, is_muted")
       .eq("conversation_id", params.id)
       .neq("participant_id", user.id);
 
@@ -183,6 +215,35 @@ export async function POST(
           preview,
           linkUrl,
         );
+      }
+
+      // C22 — Web Push: توصل حتى لو التاب مقفول (بعدي عن المكتومين)
+      const mutedSet = new Set(
+        (others ?? []).filter((p: { is_muted: boolean | null }) => p.is_muted).map((p: { participant_id: string }) => p.participant_id),
+      );
+      const { sendWebPushToUsers } = await import("@/lib/messaging/push");
+      void sendWebPushToUsers(
+        notifyTargets.filter((rid: string) => !mutedSet.has(rid)),
+        { title: `💬 رسالة من ${senderName}`, body: preview, url: linkUrl, tag: `msg-${params.id}` },
+      );
+
+      // C22 — @منشن: إشعار خاص فوري لكل منشَن عليه (يتجاوز خفض الإزعاج)
+      if (mentionIds.length > 0) {
+        for (const rid of mentionIds) {
+          void socialNotify(
+            serverClient,
+            rid,
+            `🔔 منشنك ${senderName}`,
+            finalBody.slice(0, 120) || "(مرفق)",
+            linkUrl,
+          );
+          void sendWebPushToUsers([rid], {
+            title: `🔔 منشنك ${senderName}`,
+            body: finalBody.slice(0, 120) || "افتح المحادثة",
+            url: linkUrl,
+            tag: `mention-${params.id}`,
+          });
+        }
       }
     }
 
