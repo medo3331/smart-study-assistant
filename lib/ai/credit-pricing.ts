@@ -17,6 +17,15 @@ export const CREDIT_COSTS = {
   "image-gen": 1,
   "image-gen-sd": 3,
   "image-gen-premium": 5,
+  /**
+   * Phase 7 (V6) — توليد صورة عبر أداة الـ magic-action داخل الشات
+   * (lib/agent/action-runner.ts runImage). الثابت مسعّر هنا وموثق؛
+   * الخصم الفعلي يعمل عبر guardAiAccessAndReserve (نمط /api/ai/image-gen)
+   * فقط عند وجود منفذ الكريدت في سياق الـ agent (تسجيل محلي — لا دفع/نشر).
+   * 2 كريدت: أعلى من "image-gen" (1) لأن الصورة داخل محادثة مدفوعة أصلًا
+   * بأقل من المسار المستقل، وأقل من "image-gen-sd" (3).
+   */
+  "image-gen-chat": 2,
   "file-generate": 2,
   "file-analysis": 2,
   "image-analysis": 2,
