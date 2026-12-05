@@ -151,16 +151,39 @@ export async function POST(
       .eq("conversation_id", params.id)
       .neq("participant_id", user.id);
 
-    // إشعار المستلمين برسالة جديدة (service client داخليًا)
+    // إشعار المستلمين برسالة جديدة — باسم الراسل + رابط المحادثة (C21)
+    // مع خفض الإزعاج: مفيش إشعار جديد لنفس المحادثة لو فيه واحد غير مقروء أحدث من 10 دقايق
     const { socialNotify } = await import("@/lib/community/handlers");
-    for (const p of others ?? []) {
-      void socialNotify(
-        serverClient,
-        p.participant_id,
-        "رسالة جديدة",
-        finalType === "text" ? finalBody.slice(0, 120) : finalType === "audio" ? "🎙️ رسالة صوتية" : finalType === "image" ? "🖼️ صورة" : "📎 مرفق",
-        `/inbox`,
-      );
+    const notifyTargets = (others ?? []).map((p: { participant_id: string }) => p.participant_id);
+    if (notifyTargets.length > 0) {
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const service = createServiceClient();
+      const { data: meProfile } = await service
+        .from("social_profiles")
+        .select("display_name")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      const senderName = (meProfile?.display_name as string | null) ?? "طالب";
+      const preview = finalType === "audio" ? "🎙️ رسالة صوتية" : finalType === "image" ? "🖼️ صورة" : finalType === "file" ? "📎 مرفق" : finalBody.slice(0, 120);
+      const linkUrl = `/inbox?conv=${params.id}`;
+      const { data: recent } = await service
+        .from("notifications")
+        .select("recipient_id")
+        .in("recipient_id", notifyTargets)
+        .eq("link_url", linkUrl)
+        .is("read_at", null)
+        .gt("created_at", new Date(Date.now() - 10 * 60_000).toISOString());
+      const recentlyNotified = new Set((recent ?? []).map((r: { recipient_id: string }) => r.recipient_id));
+      for (const rid of notifyTargets) {
+        if (recentlyNotified.has(rid)) continue;
+        void socialNotify(
+          serverClient,
+          rid,
+          `💬 رسالة من ${senderName}`,
+          preview,
+          linkUrl,
+        );
+      }
     }
 
     // 5. Update last_read on current participant (self)

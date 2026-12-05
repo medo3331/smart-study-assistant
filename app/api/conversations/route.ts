@@ -41,6 +41,7 @@ export async function GET() {
         updated_at,
         is_group,
         group_name,
+        group_code,
         messages (
           id
         )
@@ -63,6 +64,7 @@ export async function GET() {
       updated_at: string;
       is_group: boolean | null;
       group_name: string | null;
+      group_code: string | null;
       messages?: { id: string }[];
     };
     const convRows = (conversations ?? []) as ConversationRow[];
@@ -154,6 +156,7 @@ export async function GET() {
         status: c.status,
         is_group: c.is_group ?? false,
         group_name: c.group_name ?? null,
+        group_code: c.group_code ?? null,
         members,
         participant_count: members.length,
         other_last_active_at: other?.last_active_at ?? null,

@@ -34,6 +34,7 @@ type Conversation = {
   message_count: number;
   is_group?: boolean;
   group_name?: string | null;
+  group_code?: string | null;
   members?: Member[];
   participant_count?: number;
   other_last_active_at?: string | null;
@@ -85,6 +86,7 @@ type MsgRequest = {
 type Tab = "chats" | "requests" | "support";
 
 const MAG_RE = /^MAG-[A-Z0-9]{3}-[A-Z0-9]{4}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // C19 — خلفيات الشات الجاهزة (ستايل واتساب)
 const WALLPAPERS: { key: string; label: string; css: string }[] = [
@@ -222,6 +224,17 @@ export default function InboxClient() {
       });
     } catch { setWallpaper(prev); }
   };
+
+  // C21 — فتح المحادثة مباشرة من إشعار رسالة (/?conv=ID أو /inbox?conv=ID)
+  useEffect(() => {
+    const conv = new URLSearchParams(window.location.search).get("conv");
+    if (conv && UUID_RE.test(conv)) {
+      void openConversation(conv);
+      // تنظيف الرابط من غير reload
+      window.history.replaceState(null, "", "/inbox");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- shared loaders (also called after send/read actions); setState is part of the async fetch lifecycle, not render sync
     void loadConversations();
@@ -687,6 +700,47 @@ export default function InboxClient() {
     return () => clearTimeout(t);
   }, [searchQuery, searchOpen]);
 
+  // C21 — توقيت ذكي للقايمة: اليوم → الساعة، أمس → «أمس»، أقدم → تاريخ
+  const listTime = (ts: string | null | undefined): string => {
+    if (!ts) return "";
+    const t = new Date(ts);
+    const now = new Date();
+    if (t.toDateString() === now.toDateString()) {
+      return t.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
+    }
+    if (new Date(now.getTime() - 86_400_000).toDateString() === t.toDateString()) return "أمس";
+    return t.toLocaleDateString("ar-EG", { day: "numeric", month: "short" });
+  };
+
+  // C21 — انضمام لجروب بكود دعوة
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
+  const [joinBusy, setJoinBusy] = useState(false);
+
+  const joinGroup = async () => {
+    if (!/^[A-Z0-9]{4,8}$/i.test(joinCode.trim())) { setError("اكتب كود صحيح (4–8 حروف/أرقام)."); return; }
+    setJoinBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/conversations/group/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: joinCode.trim() }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        setError(data.error || "تعذّر الانضمام.");
+        return;
+      }
+      setJoinOpen(false);
+      setJoinCode("");
+      setTab("chats");
+      void loadConversations();
+      if (data.conversation_id) void openConversation(data.conversation_id);
+    } catch { setError("مشكلة شبكة."); }
+    finally { setJoinBusy(false); }
+  };
+
   // حالة النشاط — ستايل واتساب: «متصل الآن» / «آخر ظهور اليوم الساعة…» / «أمس»
   const activityLabel = (lastActive: string | null | undefined): { text: string; online: boolean } | null => {
     if (!lastActive) return null;
@@ -748,6 +802,13 @@ export default function InboxClient() {
               الرسايل
             </h1>
             <div className="flex items-center gap-2">
+              <button
+                onClick={() => { setJoinOpen(true); setError(null); }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rule/60 bg-paper px-3 py-1.5 text-xs font-bold text-ink-soft transition hover:text-marker"
+                title="انضم لجروب بكود الدعوة"
+              >
+                🔗 انضمام بکود
+              </button>
               <button
                 onClick={() => void openGroupModal()}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-marker/50 bg-marker/5 px-3 py-1.5 text-xs font-bold text-marker transition hover:bg-marker/10"
@@ -873,9 +934,7 @@ export default function InboxClient() {
                             {c.title}
                           </span>
                           {c.last_message_at && (
-                            <span className="shrink-0 text-[10px] text-slate-400">
-                              {new Date(c.last_message_at).toLocaleDateString("ar-EG", { day: "numeric", month: "short" })}
-                            </span>
+                            <span className="shrink-0 text-[10px] text-slate-400">{listTime(c.last_message_at)}</span>
                           )}
                         </div>
                         <div className="flex items-center justify-between gap-2">
@@ -1020,6 +1079,15 @@ export default function InboxClient() {
                     {(selectedConvMeta.members ?? []).map((mm) => mm.display_name || "طالب").join("، ") || "جروب مذاكرة"}
                   </p>
                 ) : (() => {
+                  // C21 — تأكيد القراءة في الهيدر: آخر رسالة ليا اتقرت؟
+                  const myLast = [...messages].reverse().find((x) => x.sender_id === me && !x.is_deleted);
+                  if (peerLastReadAt && myLast && myLast.created_at <= peerLastReadAt) {
+                    return (
+                      <p className="flex items-center gap-1 text-[11px] font-semibold text-sky-600">
+                        <CheckCheck className="h-3 w-3" /> شاف رسايلك
+                      </p>
+                    );
+                  }
                   const act = activityLabel(selectedConvMeta?.other_last_active_at);
                   return act ? (
                     <p className={`flex items-center gap-1 text-[11px] ${act.online ? "text-emerald-600" : "text-slate-400"}`}>
@@ -1055,6 +1123,18 @@ export default function InboxClient() {
                     {!selectedConvMeta?.is_group && (
                       <button onClick={() => void convBlock()} className="w-full rounded-xl px-3 py-2 text-right text-sm text-rose-600 transition hover:bg-rose-50">
                         🚫 حظر الطرف التاني
+                      </button>
+                    )}
+                    {selectedConvMeta?.is_group && selectedConvMeta.group_code && (
+                      <button
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(selectedConvMeta.group_code ?? "");
+                          setConvMenuOpen(false);
+                          setError(`كود الدعوة اتنسخ: ${selectedConvMeta.group_code} — ابعته لأصحابك يدخلوا به من «انضمام بکود».`);
+                        }}
+                        className="w-full rounded-xl px-3 py-2 text-right text-sm text-ink transition hover:bg-paper-2"
+                      >
+                        🔗 كود الدعوة: <b className="font-mono tracking-widest">{selectedConvMeta.group_code}</b> 📋
                       </button>
                     )}
                   </div>
@@ -1279,7 +1359,10 @@ export default function InboxClient() {
                               </a>
                             ) : null}
                             {m.body && m.body !== " " ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : null}
-                            <p className={`mt-1 text-[10px] ${mine ? "text-[var(--on-accent)]/70" : "text-slate-400"}`}>
+                            <p
+                              className={`mt-1 text-[10px] ${mine ? "text-[var(--on-accent)]/70" : "text-slate-400"}`}
+                              title={new Date(m.created_at).toLocaleString("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                            >
                               {new Date(m.created_at).toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
                               {m.edited_at ? " · عدّلت" : ""}
                               {mine && (
@@ -1433,6 +1516,39 @@ export default function InboxClient() {
           </>
         )}
       </main>
+
+      {/* ------------------------------------------------ انضمام بکود (C21) */}
+      {joinOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-2xl bg-paper p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-ink">انضمام لجروب</h2>
+              <button onClick={() => setJoinOpen(false)} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <p className="mb-3 text-sm text-ink-soft">اكتب كود الدعوة اللي صاحب الجروب بعتهولك (6 حروف/أرقام):</p>
+            <input
+              autoFocus
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              onKeyDown={(e) => { if (e.key === "Enter") void joinGroup(); }}
+              placeholder="مثال: X7K2P9"
+              maxLength={8}
+              dir="ltr"
+              className="mb-3 w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-3 text-center font-mono text-xl tracking-[0.3em] text-ink outline-none focus:border-marker"
+            />
+            <button
+              onClick={() => void joinGroup()}
+              disabled={joinBusy || joinCode.trim().length < 4}
+              className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:opacity-40"
+            >
+              {joinBusy ? <Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> : null}
+              انضم للجروب
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ------------------------------------------------ بوابة الجروبات (C20) */}
       {groupGate && (
