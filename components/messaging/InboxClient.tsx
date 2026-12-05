@@ -357,17 +357,47 @@ export default function InboxClient() {
       const reg = await navigator.serviceWorker.ready;
       const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
       if (!key) { setError("الإشعارات مش متاحة حاليًا."); return; }
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
-      });
-      const res = await fetch("/api/push/subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscription: sub.toJSON() }),
-      });
-      if (res.ok) { setPushReady(true); setError("✅ إشعارات الرسايل اتفتحت — هتوصلك حتى لو التاب مقفول."); }
-    } catch { setError("تعذّر تفعيل الإشعارات."); }
+
+      // اشتراك موجود من قبل؟ نستخدمه بدل ما نعمل جديد (وتفادي InvalidStateError)
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(key) as BufferSource,
+        });
+      }
+
+      // حفظ الاشتراك — مع محاولة تانية لو السيرفر زعلان مؤقتًا (503/502)
+      let saved = false;
+      let lastError: string | null = null;
+      for (let attempt = 0; attempt < 2 && !saved; attempt++) {
+        try {
+          const res = await fetch("/api/push/subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscription: sub.toJSON() }),
+          });
+          if (res.ok) { saved = true; break; }
+          lastError = `السيرفر رد بكود ${res.status}`;
+        } catch (e) {
+          lastError = e instanceof Error ? e.message : "مشكلة شبكة";
+        }
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+      }
+      if (saved) {
+        setPushReady(true);
+        setError("✅ إشعارات الرسايل اتفتحت — هتوصلك حتى لو التاب مقفول.");
+      } else {
+        setError(`تعذّر حفظ الاشتراك — ${lastError ?? "حاول تاني"}. لو تكررت جرّب حدّث الصفحة.`);
+      }
+    } catch (e) {
+      const name = e instanceof Error ? e.name : "";
+      if (name === "InvalidStateError") {
+        setError("الاشتراك موجود بالفعل — جرّب حدّث الصفحة واضغط تاني.");
+      } else {
+        setError("تعذّر تفعيل الإشعارات — جرّب حدّث الصفحة وجرّب تاني.");
+      }
+    }
   };
 
   // C21 — فتح المحادثة مباشرة من إشعار رسالة (/?conv=ID أو /inbox?conv=ID)
