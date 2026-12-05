@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { awardCoins } from "@/lib/shop/shop-data";
+import { createServiceClient } from "@/lib/supabase/admin";
 
 /**
  * POST /api/lesson-quiz/submit — تصحيح سيرفري لكويز الدرس (D-M-04)
@@ -101,7 +102,12 @@ export async function POST(req: Request) {
           ? ((day as { topic: string }).topic).trim()
           : "";
         if (topic) {
-          await supabase.rpc("record_skill_evidence", {
+          // 🔒 M1 — الاستدعاء عبر service client (EXECUTE مسحوب من authenticated
+          // في db/166 ضد تزوير الأدلة من العميل). الملكية مثبتة قبلها: المحاولة
+          // قُرئت بعميل المستخدم بـ .eq("user_id", user.id)، وday/الدرجة محسوبة
+          // سيرفر-سايد من المحاولة المحفوظة.
+          const admin = createServiceClient();
+          await admin.rpc("record_skill_evidence", {
             p_user: user.id,
             p_evidence_type: "lesson_quiz",
             p_source_id: attemptId,
@@ -109,7 +115,7 @@ export async function POST(req: Request) {
             p_attempts: total,
             p_correct: score,
           });
-          await supabase.rpc("refresh_user_skill_mastery", { p_user: user.id });
+          await admin.rpc("refresh_user_skill_mastery", { p_user: user.id });
         }
       } catch (e) {
         console.warn("[lesson-quiz] skill evidence skipped (متجاهَل):", e);

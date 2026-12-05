@@ -56,6 +56,12 @@ create policy visual_assets_delete_own on public.visual_assets
 -- لا update policy: الأصل ثابت بعد إنشائه (نفس الـ hash ⇒ نفس المحتوى بالتعريف).
 
 -- الجدول الجديد يحتاج GRANTs للـ authenticated (نمط db/160 — RLS لوحدها لا تكفي).
+-- 🔒 M2 (مراجعة ما قبل Staging): REVOKE صريح أولًا — الصلاحيات الافتراضية في
+-- Supabase تمنح authenticated كل شيء شامل TRUNCATE الذي لا تقيّمه سياسات RLS
+-- (نفس درس phase4-write-lockdown). المنح بعدها محدد بالقدر الضروري فقط:
+-- select/insert/delete عبر سياسات الملكية — بلا update (الأصل ثابت بعد إنشائه).
+revoke all on public.visual_assets from anon;
+revoke all on public.visual_assets from authenticated;
 grant select, insert, delete on public.visual_assets to authenticated;
 
 comment on table public.visual_assets is

@@ -146,7 +146,15 @@ comment on function public.record_skill_evidence(uuid, text, uuid, text, integer
   'Phase 9 — the ONLY app-code writer for skill_evidence. Ownership-checked, validates counts (0 <= correct <= attempts), normalizes the topic, idempotent via ON CONFLICT. Mastery itself is NOT written here.';
 
 revoke all on function public.record_skill_evidence(uuid, text, uuid, text, integer, integer, uuid, text, integer) from public;
-grant execute on function public.record_skill_evidence(uuid, text, uuid, text, integer, integer, uuid, text, integer) to authenticated;
+-- M1 (مراجعة ما قبل Staging): لا EXECUTE للمصادَقين أبدًا — منح authenticated
+-- كان يسمح لأي طالب باستدعاء الـ RPC مباشرة بـ correct=attempts وsource_id
+-- عشوائي (تزوير أدلة الإتقان يتجاوز "server-scored only"). الكتابة الآن من
+-- مسارات السيرفر عبر service_role حصرًا؛ كل مسار يثبت ملكية الجلسة/المحاولة
+-- بعميل المستخدم قبل الاستدعاء (بلا عميل مستخدم للكتابة إطلاقًا).
+revoke execute on function public.record_skill_evidence(uuid, text, uuid, text, integer, integer, uuid, text, integer) from authenticated;
+-- anon صريحًا أيضًا (يتطلب المستخدم): PUBLIC يغطيها ضمنيًا، والسحب الثلاثي
+-- الصريح (public/anon/authenticated) يجعل القصد غير قابل للسوء تأويلًا.
+revoke execute on function public.record_skill_evidence(uuid, text, uuid, text, integer, integer, uuid, text, integer) from anon;
 grant execute on function public.record_skill_evidence(uuid, text, uuid, text, integer, integer, uuid, text, integer) to service_role;
 
 -- ---------------------------------------------------------------------------

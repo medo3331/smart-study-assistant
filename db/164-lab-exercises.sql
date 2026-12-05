@@ -52,6 +52,14 @@ CREATE POLICY "lab_exercises_read_authenticated" ON lab_exercises
   TO authenticated
   USING (true);
 
+-- 🔒 M2 (مراجعة ما قبل Staging): REVOKE صريح — الصلاحيات الافتراضية في Supabase
+-- تمنح authenticated كل شيء شامل TRUNCATE الذي لا تقيّمه سياسات RLS
+-- (نفس درس phase4-write-lockdown). الكتابة service_role فقط (grant ضمني
+-- عبر service_role الافتراضي + تجاوز RLS)، والمسجّل يقرأ فقط.
+REVOKE ALL ON lab_exercises FROM anon;
+REVOKE ALL ON lab_exercises FROM authenticated;
+GRANT SELECT ON lab_exercises TO authenticated;
+
 -- لا سياسات INSERT/UPDATE/DELETE ⇒ الرفض الافتراضي؛ الكتابة عبر service role فقط.
 
 -- ---------------------------------------------------------------------------
@@ -91,3 +99,10 @@ CREATE POLICY "lab_attempts_select_owner" ON lab_attempts
 -- منع تزوير أدلة الإتقان مباشرة عبر REST (مراجعة تكامل الجولة الثانية).
 DROP POLICY IF EXISTS "lab_attempts_insert_owner" ON lab_attempts;
 DROP POLICY IF EXISTS "lab_attempts_update_owner" ON lab_attempts;
+
+-- 🔒 M2 (مراجعة ما قبل Staging): نفس حزام الأمان — REVOKE صريح شامل TRUNCATE
+-- (الصلاحيات الافتراضية تمنحه للـ authenticated ولا تقيّده RLS)، والمسجّل
+-- يقرأ محاولاته فقط عبر سياسة الملكية أعلاه.
+REVOKE ALL ON lab_attempts FROM anon;
+REVOKE ALL ON lab_attempts FROM authenticated;
+GRANT SELECT ON lab_attempts TO authenticated;
