@@ -14,6 +14,10 @@ import { generateDiagram } from "@/lib/ai/diagram-generator";
 import { generateEducationalImage } from "@/lib/ai/image-generator";
 import { generateFile } from "@/lib/ai/file-generator";
 import { webSearch } from "@/lib/ai/web-search";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
+import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAGIC_ACTION_LIMITS,
   type AddTaskAction,
@@ -69,6 +73,17 @@ export interface AgentActionRunnerContext {
   paths?: {
     create(input: { pathTitle: string; steps: Array<{ title: string; kind: string }> }): Promise<{ ok: boolean; error?: string }>;
   };
+  /**
+   * Phase 7 (V6) — منفذ الكريدت لتوليد الصور داخل الشات (اختياري):
+   * موجود ⇒ أداة image تمر ببوابة guardAiAccessAndReserve قبل التوليد
+   * (نمط /api/ai/image-gen — الخصم عبر الأنماط الموجودة فقط، محليًا).
+   * غائب ⇒ السلوك القائم كما هو حرفيًا (بلا بوابة) — الربط في المسار
+   * (unified-ai route) يتبع مالكه ويُفعَّل لاحقًا.
+   */
+  credits?: {
+    supabase: SupabaseClient;
+    userId: string | null;
+  };
 }
 
 async function runWebSearch(action: WebSearchAction): Promise<AgentArtifact> {
@@ -113,12 +128,57 @@ async function runDiagram(action: DiagramAction, ctx: AgentActionRunnerContext):
   }
 }
 
-async function runImage(action: ImageAction): Promise<AgentArtifact> {
+/**
+ * Phase 7 (V6) — توليد صورة داخل الشات خلف بوابة كريدت.
+ * - يوجد ctx.credits ⇒ guardAiAccessAndReserve (نمط /api/ai/image-gen) بسعر
+ *   CREDIT_COSTS["image-gen-chat"] قبل أي توليد، وrefund عند فشل التوليد.
+ * - لا يوجد ctx.credits ⇒ السلوك القائم كما هو حرفيًا.
+ * بوابة الحجز/الاسترجاع فقط — لا منطق آخر يتغير في هذه الأداة.
+ */
+async function runImage(action: ImageAction, ctx?: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const title = action.prompt.slice(0, 80);
+  const credits = ctx?.credits;
+
+  if (credits) {
+    let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>>;
+    try {
+      guard = await guardAiAccessAndReserve(
+        credits.supabase,
+        credits.userId,
+        OPENROUTER_IMAGE_MODELS["flux-2-pro"],
+        { cost: CREDIT_COSTS["image-gen-chat"] },
+      );
+    } catch (e) {
+      return { kind: "image", title, url: "", error: `فشل بوابة الكريدت: ${(e as Error).message}` };
+    }
+    if (!guard.ok) {
+      // رسالة الـ guard جاهزة للاستجابة HTTP — نستخرج نصها لعرضه داخل artifact.
+      const body = (await guard.response
+        .json()
+        .catch(() => null)) as { error?: { message?: string } } | null;
+      const reason =
+        body?.error?.message ??
+        (guard.response.status === 402
+          ? "وصلت لحد الكريدت المطلوب لتوليد الصورة."
+          : "تعذر توليد الصورة — رجّع المحاولة بعد شوية.");
+      return { kind: "image", title, url: "", error: reason };
+    }
+    try {
+      const result = await generateEducationalImage({ prompt: action.prompt });
+      return { kind: "image", title, url: result.url };
+    } catch (e) {
+      // التوليد فشل بعد الحجز ⇒ استرجاع الكريدت (نفس نمط المسار المستقل).
+      await refundAiCreditIfNeeded(credits.supabase, credits.userId, guard.refId);
+      return { kind: "image", title, url: "", error: (e as Error).message };
+    }
+  }
+
+  // بلا منفذ كريدت — السلوك القائم (بلا بوابة) كما هو.
   try {
     const result = await generateEducationalImage({ prompt: action.prompt });
-    return { kind: "image", title: action.prompt.slice(0, 80), url: result.url };
+    return { kind: "image", title, url: result.url };
   } catch (e) {
-    return { kind: "image", title: action.prompt.slice(0, 80), url: "", error: (e as Error).message };
+    return { kind: "image", title, url: "", error: (e as Error).message };
   }
 }
 
@@ -256,7 +316,7 @@ export async function runAgentActions(
     try {
       if (action.tool === "web_search") artifacts.push(await runWebSearch(action));
       else if (action.tool === "diagram") artifacts.push(await runDiagram(action, ctx));
-      else if (action.tool === "image") artifacts.push(await runImage(action));
+      else if (action.tool === "image") artifacts.push(await runImage(action, ctx));
       else if (action.tool === "file") artifacts.push(await runFile(action));
       else if (action.tool === "quiz") artifacts.push(runQuiz(action));
       else if (action.tool === "add_task") artifacts.push(await runAddTask(action, ctx));

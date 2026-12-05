@@ -29,6 +29,42 @@ export interface DomainTeachingProfile {
   signals: string[];
   /** طريقة تدريس المجال — ≤ DOMAIN_DIRECTIVE_MAX_CHARS حرفًا (تُحقن لاحقًا في Zone 1). */
   directive: string;
+  /**
+   * Phase 7 (V1) — الملف المرئي الاختياري للمجال: نوع الرسم الافتراضي وما يليقه.
+   * اختياري كليًا: غيابه ⇒ لا يوجد توجيه مرئي (السلوك القائم كما هو حرفيًا).
+   */
+  visual?: DomainVisualProfile;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Phase 7 (V1) — الملف المرئي لكل مجال                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * أنواع الرسوم المدعومة — نفس حروف lib/ai/diagram-generator.ts (DiagramType)
+ * معرفة محليًا نصًا ليبقى هذا الملف نقيًا 100% (لا استيراد من وحدات أعمال).
+ */
+export type VisualDiagramType =
+  | "mindmap"
+  | "flowchart"
+  | "timeline"
+  | "classDiagram"
+  | "sequence"
+  | "pie"
+  | "gantt"
+  | "graph";
+
+/**
+ * الملف المرئي للمجال التدريسي (Phase 7 — Visual Learning Engine):
+ * - defaultType: نوع الرسم الافتراضي عند طلب مرئي دون تحديد نوع.
+ * - alternates: أنواع بديلة ملائمة للمجال (للاختيار حسب طلب الطالب).
+ * - requireDisclaimer: المحتوى الطبي/العلمي الوصفي ⇒ الشعار الإلزامي
+ *   «توضيحي تعليمي — ليس مرجعًا» (قاعدة الدقة، وثيقة Phase 7).
+ */
+export interface DomainVisualProfile {
+  defaultType: VisualDiagramType;
+  alternates?: VisualDiagramType[];
+  requireDisclaimer?: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -40,36 +76,78 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
     id: "programming",
     signals: ["كود", "برمج", "خوارزم", "debug", "compile", "compiler", "بايثون", "python", "javascript", "java", "typescript", "c++", "c#", "php", "sql", "react", "node.js", "html", "css", "loop", "حلقة تكرار", "exception", "syntax", "api", "framework", "git", "كلاس", "oop", "object oriented", "مترجم", "script", "stack", "queue", "linked list", "structured"],
     directive: "💻 تدريس البرمجة: اشرح بالكود أولًا — مثال قصير قابل للتشغيل قبل النظرية. تتبّع التنفيذ سطرًا بسطر على مدخل حقيقي، وعلّم الطالب الـ debugging كمنهج (اقرأ رسالة الخطأ، حدد السطر، افترض السبب، اختبر الفرض). المصطلحات بالإنجليزي كما هي. اختم بمهمة صغيرة يطبّقها بنفسه.",
+    // Phase 7 (V1): تتبع التنفيذ خطوة بخطوة ⇒ flowchart؛ التسلسل الزمني للاستدعاءات ⇒ sequence.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["sequence", "mindmap"],
+      requireDisclaimer: false,
+    },
   },
   {
     id: "math",
     signals: ["رياضيات", "معادلة", "معادلات", "تكامل", "مشتقة", "متفاضل", "جبر", "هندسة تحليلية", "مصفوفة", "مصفوفات", "احتمال", "احتمالات", "إحصاء", "احصاء", "نهايات", "متتالية", "مثلثات", "trigonometry", "calculus", "algebra", "matrix", "derivative", "integral", "theorem", "نظرية", "إثبات", "برهان", "قانون", "المعادلة"],
     directive: "🧮 تدريس الرياضيات: قانون ← اشتقاق ← خطوات مرقمة ← تحقق بالتعويض. لا تقفز خطوة: وضّح سبب كل خطوة ولماذا يجيزها. استخدم الصياغة الرمزية نظيفة ومتسقة، واختم بمسألة شبيهة يحلها الطالب بنفسه للتأكد من الفهم.",
+    // Phase 7 (V1): خطوات الحل مرقمة ⇒ flowchart؛ الرسوم الكمية (xychart) ⇒ graph.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["graph", "mindmap"],
+      requireDisclaimer: false,
+    },
   },
   {
     id: "medicine",
     signals: ["طب", "طبية", "تشريح", "فسيولوجي", "باثولوجي", "أمراض", "مرضي", "أعراض", "تشخيص", "فرماكولوجي", "دوائي", "علاج", "مريض", "سريري", "anatomy", "physiology", "pathology", "pharmacology", "clinical", "symptom", "diagnosis", "مناعي", "histology", "بكتيريا", "فيروس"],
     directive: "🩺 تدريس الطب: الآلية قبل الحفظ — اربط التشريح بالوظيفة بالعرض السريري. اشرح التسلسل (سبب المرض ← لماذا هذه الأعراض ← لماذا هذا العلاج)، واستخدم حالة سريرية قصيرة للتثبيت، ورسمًا توضيحيًا عند الحاجة. المصطلحات اللاتينية بالإنجليزي مع شرح عربي فوري.",
+    // Phase 7 (V1): آلية المرض تسلسل سببي ⇒ flowchart؛ المحتوى الطبي ⇒ الشعار الإلزامي (قاعدة الدقة).
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["mindmap", "timeline"],
+      requireDisclaimer: true,
+    },
   },
   {
     id: "networking",
     signals: ["شبكات", "network", "روتر", "راوتر", "router", "سويتش", "switch", "tcp", "udp", "ip address", "subnet", "subnetting", "dns", "dhcp", "osi", "packet tracer", "cisco", "lan", "wan", "vlan", "routing", "switching", "topology", "بروتوكول", "nat", "ipv4", "ipv6", "port forwarding"],
     directive: "🌐 تدريس الشبكات: اشرح بسيناريو رحلة الحزمة (packet journey) — من أين إلى أين تمر ومن يعالجها عند كل قفزة. اعرض الأوامر الفعلية (ping / ipconfig / show)، واستخدم مخطط topology بـ mermaid عند الملاءمة، واربط كل بروتوكول بطبقته في الـ OSI.",
+    // Phase 7 (V1): رحلة الحزمة/topology ⇒ flowchart؛ التفاعل بين الأجهزة (بروتوكولات) ⇒ sequence.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["sequence", "mindmap"],
+      requireDisclaimer: false,
+    },
   },
   {
     id: "cybersecurity",
     signals: ["أمن سيبراني", "امن سيبراني", "سيبراني", "اختراق", "hacker", "hacking", "pentest", "malware", "phishing", "تشفير", "encryption", "cryptography", "ثغرة", "vulnerability", "exploit", "sql injection", "xss", "forensics", "hashing", "جدران حماية", "firewall rules"],
     directive: "🛡️ تدريس الأمن السيبراني: سيناريو هجوم ← أثره ← الدفاع منه خطوة بخطوة. الشرح داخل بيئة آمنة معزولة (Labs افتراضية) فقط، وبدون أي خطوات تنفيذ حقيقية على أنظمة لا تملكها. مصطلحات التهديدات بالإنجليزي، مع أمثلة توضيحية مبسطة للـ payloads.",
+    // Phase 7 (V1): سيناريو هجوم/دفاع كخطوات شرطية ⇒ flowchart؛ تبادل الطلبات بين المهاجم والنظام ⇒ sequence.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["sequence", "mindmap"],
+      requireDisclaimer: false,
+    },
   },
   {
     id: "physics",
     signals: ["فيزياء", "قوانين نيوتن", "تسارع", "زخم", "كهرومغناطيسي", "كهرباء ساكنة", "موجات", "بصريات", "ديناميكا", "فيزيائية", "physics", "velocity", "acceleration", "كمية التحرك", "طاقة حركية", "موجة"],
     directive: "⚛️ تدريس الفيزياء: ابدأ بالظاهرة كما تُلاحظ في الواقع، ثم القانون، ثم وحداته، ثم المسألة. تحقق من الوحدات في كل خطوة، وارسم الوضع (مخطط نصي أو mermaid) عند الحاجة، واربط القانون بتطبيق حياتي واحد على الأقل.",
+    // Phase 7 (V1): الوضع والمسار (ظاهرة ← قانون ← حل) ⇒ flowchart؛ القيم الكمية ⇒ graph. محتوى علمي وصففي ⇒ الشعار.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["graph", "mindmap"],
+      requireDisclaimer: true,
+    },
   },
   {
     id: "chemistry",
     signals: ["كيمياء", "تفاعلات", "تفاعل", "جدول دوري", "أكسدة", "اختزال", "حمض", "أحماض", "حموض", "molecule", "ذرة", "ذري", "رابطة", "كيميائية", "عضوية", "chemistry", "alkane", "ester", "كيميائي"],
     directive: "⚗️ تدريس الكيمياء: اشرح بالمعادلة المتوازنة + الآلية خطوة بخطوة، ووضّح حالات الأكسدة والروابط المتكونة. اربط التفاعل بتطبيق صناعي أو حياتي، وانتبه لسلامة التجارب — صِفها دون توجيه لخطوات خطرة.",
+    // Phase 7 (V1): آلية التفاعل خطوة بخطوة (معيار الخروج: كيمياء ⇒ تفاعل) ⇒ flowchart؛ تصنيف الروابط/المجموعات ⇒ classDiagram. محتوى علمي ⇒ الشعار.
+    visual: {
+      defaultType: "flowchart",
+      alternates: ["mindmap", "classDiagram"],
+      requireDisclaimer: true,
+    },
   },
   {
     id: "languages",
@@ -93,6 +171,14 @@ export const TEACHING_DOMAIN_IDS = DOMAIN_TEACHING_PROFILES.map((p) => p.id);
 
 export function getDomainProfile(id: string): DomainTeachingProfile | null {
   return DOMAIN_TEACHING_PROFILES.find((p) => p.id === id) ?? null;
+}
+
+/**
+ * Phase 7 (V1) — الملف المرئي لمجال محدد. نقي وصفر تكلفة.
+ * مجال بلا visual أو معرف مجهول ⇒ null (لا توجيه مرئي — سلوك آمن).
+ */
+export function getVisualProfile(id: string): DomainVisualProfile | null {
+  return getDomainProfile(id)?.visual ?? null;
 }
 
 /* -------------------------------------------------------------------------- */
