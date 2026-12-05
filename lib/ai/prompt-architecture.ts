@@ -16,6 +16,12 @@ import {
 import { DIAGRAM_GUIDELINES } from "@/lib/ai/prompt-engine";
 import { AGENT_ACTION_INSTRUCTIONS } from "@/lib/agent/actions";
 import { DOMAIN_DIRECTIVE_MAX_CHARS, LEVEL_DIRECTIVE_MAX_CHARS } from "@/lib/ai/teaching-domains";
+// Phase 4.2 — تعقيم المحتوى غير الموثوق قبل الغلاف (رؤوس مزيفة/override/أدوات).
+import {
+  recordSanitizationOutcome,
+  sanitizeBlockLabel,
+  sanitizeUntrustedContent,
+} from "@/lib/ai/content-sanitization";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
 import type { MagiclyMode } from "@/lib/magicly-ai";
 
@@ -231,6 +237,21 @@ export const WEB_CITATION_DIRECTIVE =
 /* التجميع النهائي                                                            */
 /* -------------------------------------------------------------------------- */
 
+/**
+ * Phase 4.2 — تعقيم محتوى كتلة بيانات قبل غلافها: رؤوس Zone/أغلفة مزيفة،
+ * override عربي/إنجليزي، وأوامر أدوات مدسوسة تُزال سطريًا بلا تدمير المعنى.
+ * العدادات مجمعة (أرقام فقط — بلا نصوص). الحماية مركزية هنا: أي كتلة تمر من
+ * هذه النقطة مهما كان مستدعيها تخرج معقّمة — لا مسار يالتفاف على الطبقة.
+ */
+function sanitizeDataBlock(raw: { label: string; content: string }): {
+  label: string;
+  content: string;
+} {
+  const { content, findings } = sanitizeUntrustedContent(raw.content);
+  if (findings.length > 0) recordSanitizationOutcome(findings);
+  return { label: sanitizeBlockLabel(raw.label), content: content.trim() };
+}
+
 export interface PromptDataBlock {
   /** اسم وصفي قصير، مثل «ملخص المحادثة السابقة» أو «مقتطفات من محاضرة الطالب». */
   label: string;
@@ -351,22 +372,23 @@ export function assemblePromptV2(
   }
 
   /* ---- Zone 2: بيانات غير موثوقة — لا شيء من التعليمات بعدها ---- */
-  const blocks = (input.dataBlocks ?? []).filter(
-    (block) => block && block.label?.trim() && block.content?.trim(),
-  );
+  // Phase 4.2 — كل كتلة تُعقَّم قبل الغلاف (حماية مركزية افتراضية).
+  const blocks = (input.dataBlocks ?? [])
+    .filter((block) => block && block.label?.trim() && block.content?.trim())
+    .map(sanitizeDataBlock);
   if (blocks.length > 0) {
     parts.push(DATA_ZONE_HEADER);
     for (const block of blocks) {
-      parts.push(`${untrustedEnvelope(block.label)}\n${block.content.trim()}`);
+      parts.push(`${untrustedEnvelope(block.label)}\n${block.content}`);
     }
   }
 
   /* ---- Phase 4.1 (F5): كتل متأخرة — آخر ما يُقرأ، وبنفس عزل Zone 2 ---- */
-  const lateBlocks = (input.lateDataBlocks ?? []).filter(
-    (block) => block && block.label?.trim() && block.content?.trim(),
-  );
+  const lateBlocks = (input.lateDataBlocks ?? [])
+    .filter((block) => block && block.label?.trim() && block.content?.trim())
+    .map(sanitizeDataBlock);
   for (const block of lateBlocks) {
-    parts.push(`${untrustedEnvelope(block.label)}\n${block.content.trim()}`);
+    parts.push(`${untrustedEnvelope(block.label)}\n${block.content}`);
   }
 
   return parts.join("\n\n");

@@ -233,7 +233,11 @@ describe("حارس ثابت — مسار unified-ai بعد المراجعة ال
     expect(route).toContain("WEB_CITATION_DIRECTIVE");
     expect(route).not.toContain("🌐 نتائج بحث الويب (مصدر خارجي");
     // نتائج تنفيذ الأدوات داخل حلقة الـ agent — بتتحقق بعد كل جولة (ديناميكية بطبيعتها).
-    expect(route).toContain("🛠️ نتائج تنفيذ أدواتك (حقيقية)");
+    // Phase 4.2: النتائج تُعقَّم (sanitizeUntrustedContent) وتدخل untrustedEnvelope،
+    //    والتوجيه الموثوق يُقدَّم قبل الغلاف — لا تعليمات بعد البيانات.
+    expect(route).toContain('untrustedEnvelope("نتائج تنفيذ أدواتك — بيانات غير موثوقة")');
+    expect(route).toContain("sanitizeUntrustedContent(toolFacts");
+    expect(route).not.toContain("🛠️ نتائج تنفيذ أدواتك (حقيقية)");
   });
 });
 
