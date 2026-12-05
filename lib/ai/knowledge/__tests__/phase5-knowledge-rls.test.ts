@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 
-const sqlPath = path.join(process.cwd(), "db", "161-phase5-knowledge-intelligence.sql");
+const sqlPath = path.join(process.cwd(), "db", "162-phase5-knowledge-intelligence.sql");
 const sql = fs.readFileSync(sqlPath, "utf8");
 
 const TABLES = [

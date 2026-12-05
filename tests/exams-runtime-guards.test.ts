@@ -586,12 +586,16 @@ describe("استرجاع الكريدت عند فشل الجلسة", () => {
     expect(read("lib/ai/exam-sessions.ts")).toContain("export function isSessionExhausted");
   });
 
-  it("الراوت بيسجل نقاط الضعف في user_weaknesses", () => {
+  it("الراوت بيسجل أدلة الإتقان ويستدعي الكاتب الموحد — بلا كتابة مباشرة في user_weaknesses (Phase 9)", () => {
     const route = read(ANSWERS_ROUTE);
     expect(route).toContain("summarizeByTopic");
-    expect(route).toContain('from("user_weaknesses")');
     // «عام» مش جزء حقيقي ⇒ ممنوع يتسجل كضعف.
     expect(route).toContain("FALLBACK_TOPIC");
+    // Phase 9 — الأدلة عبر RPC security definer والكاتب الموحد الوحيد.
+    expect(route).toContain('rpc("record_skill_evidence"');
+    expect(route).toContain('rpc("refresh_user_skill_mastery"');
+    // الكتابة المباشرة القديمة (read-then-upsert) أُزيلت عمدًا.
+    expect(route).not.toContain('from("user_weaknesses")');
   });
 });
 
