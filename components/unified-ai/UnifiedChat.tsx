@@ -14,6 +14,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExplanationView } from "@/components/unified-ai/ExplanationView";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
+import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
 import { FeatureGuide } from "@/components/FeatureGuide";
 import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
@@ -100,6 +101,7 @@ export function UnifiedChat({
   externalPrompt,
   onExternalPromptConsumed,
   augmentContext,
+  onOpenSlide,
 }: {
   initialContext?: any;
   lesson?: LessonContext;
@@ -122,6 +124,8 @@ export function UnifiedChat({
   /** 🔍 إثراء سياق الطلب من رسالة الطالب قبل الإرسال (Lesson Studio: كشف
       «اشرح slide N» client-side وإضافة نص الوحدة للسياق) — نقية: بترجّع ctx. */
   augmentContext?: (prompt: string, ctx: Record<string, unknown>) => Record<string, unknown>;
+  /** 📄 شيبس «شريحة N» القابلة للضغط في ردود المساعد (Lesson Studio) — الضغطة بتفتح الشريحة في المستكشف. */
+  onOpenSlide?: (number: number) => void;
 }) {
   const router = useRouter();
   const { locale } = useLanguage();
@@ -881,6 +885,26 @@ export function UnifiedChat({
               ) : (
                 <>
                   <ExplanationView content={displayContent} />
+                  {/* 📄 شيبس «شريحة N» — مراجع المساعد قابلة للضغط: بتفتح الشريحة في المستكشف. */}
+                  {onOpenSlide && (() => {
+                    const slideNums = collectSlideNumbers(displayContent).slice(0, 6);
+                    if (slideNums.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-[var(--rule)]">
+                        {slideNums.map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => onOpenSlide(n)}
+                            className="inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-full bg-[var(--tag-bg)] text-ink hover:opacity-80 transition ltr-num"
+                            aria-label={`فتح الشريحة ${n} في مستكشف المحاضرة`}
+                          >
+                            📄 شريحة {n}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
                 </>

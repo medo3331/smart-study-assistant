@@ -19,7 +19,7 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode } =
+  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode, requestOpenSlide } =
     useLessonStudio();
   const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
@@ -125,6 +125,7 @@ export function TutorChatHost() {
           quickPrompts={quickPrompts}
           inputPlaceholder="اسأل Magic عن أي حاجة مش فاهمها…"
           augmentContext={augmentContext}
+          onOpenSlide={requestOpenSlide}
           initialContext={{
             language: tc.language === "en" ? "en" : "ar",
             preferences: { language: tc.language === "en" ? "en" : "ar", field: tc.lesson.subject || "study" },

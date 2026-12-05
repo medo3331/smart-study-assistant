@@ -177,6 +177,12 @@ type LessonStudioContextValue = {
   /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح خطوة اختبر فهمك. */
   examModeNonce: number;
   requestExamMode: () => void;
+  // ── 📄 فتح شريحة من ردود المساعد (شيب «شريحة N») — نفس نمط examModeNonce ──
+  /** آخر طلب فتح شريحة — UnitSlideExplorer بيرصده وينتقل لها (consume يفضّيه). */
+  openSlideUnit: { number: number; nonce: number } | null;
+  requestOpenSlide: (number: number) => void;
+  /** بعد ما المستكشف يعالج الطلب — منع إعادة التفعيل عند إعادة تركيب التاب. */
+  consumeOpenSlide: () => void;
   // ── سياق الـ Tutor (يُقرأ لحظة الإرسال) ──
   tutorContext: () => TutorContextPayload;
   // ── اللوحات المقسومة (Dock — بديل النوافذ العائمة) ──
@@ -568,6 +574,14 @@ export function LessonStudioProvider({
     setActiveTabState("practice");
   }, []);
 
+  // 📄 فتح شريحة من شيب «شريحة N» في ردود المساعد — nonce + فتح خطوة «افهم».
+  const [openSlideUnit, setOpenSlideUnit] = useState<{ number: number; nonce: number } | null>(null);
+  const requestOpenSlide = useCallback((number: number) => {
+    setOpenSlideUnit((prev) => ({ number, nonce: (prev?.nonce ?? 0) + 1 }));
+    setActiveTabState("learn");
+  }, []);
+  const consumeOpenSlide = useCallback(() => setOpenSlideUnit(null), []);
+
   // ── لغة الشرح (مطلب «الشرح واعي بلغة المادة») ──
   const [explanationLangChoice, setExplanationLangChoiceState] = useState<ExplanationLanguageChoice>("auto");
   const [detectedLanguage, setDetectedLanguage] = useState<ContentLanguage | null>(null);
@@ -823,6 +837,9 @@ export function LessonStudioProvider({
       clearTutorSelection,
       examModeNonce,
       requestExamMode,
+      openSlideUnit,
+      requestOpenSlide,
+      consumeOpenSlide,
       tutorContext,
       dockId,
       dockFull,
@@ -864,6 +881,7 @@ export function LessonStudioProvider({
       sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,
       progress, saveResume,
       tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
+      openSlideUnit, requestOpenSlide, consumeOpenSlide,
       dockId, dockFull, openDock, toggleDock, closeDock, videoSectionOpen,
       unitsTotal, unitsDoneCount, checkpointStats, progressSavedAt, notifySaved, studySessionNonce,
       requestStudySession, setVideoSectionOpen,
