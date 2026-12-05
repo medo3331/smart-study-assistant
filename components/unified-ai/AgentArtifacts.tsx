@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { MermaidViewer } from "@/components/ui/MermaidViewer";
 import { importArtifactToNotes } from "@/lib/notes/agent-import";
+import { LabPanel } from "@/components/lab/LabPanel";
 import type { AgentArtifact, FileArtifact, QuizArtifact, TaskCompletedArtifact, TaskListArtifact, TaskSavedArtifact } from "@/lib/agent/actions";
 
 const FORMAT_LABELS: Record<string, string> = {
@@ -490,6 +491,30 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
                     ))}
                   </ol>
                 </>
+              )}
+            </Card>
+          );
+        }
+        if (a.kind === "lab_open") {
+          // 🧪 Phase 8 — مختبر الكود: خطأ لطيف للزائر/قبل التموير، وإلا اللوحة كاملة.
+          return (
+            <Card
+              key={i}
+              title={a.error ? "مختبر الكود 🧪" : `مختبر كود 🧪 ${a.language ? `— ${a.language}` : ""}`}
+              accent="linear-gradient(90deg, #0EA5E9, #7C3AED)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">⚠️ {a.error}</p>
+              ) : (
+                <LabPanel
+                  exerciseId={a.exerciseId}
+                  topic={a.topic}
+                  language={a.language}
+                  title={a.title}
+                  starterCode={a.starterCode}
+                  brief={a.brief}
+                  compact
+                />
               )}
             </Card>
           );

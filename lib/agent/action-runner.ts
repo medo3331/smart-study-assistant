@@ -22,6 +22,8 @@ import {
   type DiagramAction,
   type FileAction,
   type ImageAction,
+  type LabOpenedArtifact,
+  type LabOpenAction,
   type ListTasksAction,
   type MagicAction,
   type CreatePathAction,
@@ -68,6 +70,14 @@ export interface AgentActionRunnerContext {
   /** 🛤️ منفذ المسارات — تسجيل خطوات المسار كمهام في مخطط الطالب (موجود للمسجّل بس). */
   paths?: {
     create(input: { pathTitle: string; steps: Array<{ title: string; kind: string }> }): Promise<{ ok: boolean; error?: string }>;
+  };
+  /**
+   * 🧪 منفذ مختبر الكود (Phase 8) — فتح تمرين. يُموَّر من app/api/lab/*
+   * عبر ExecutionProvider (mock فقط في هذه الجولة — لا تنفيذ حقيقي).
+   * غيابه = خطأ لطيف EXECUTION_NOT_CONFIGURED (نمط TAVILY_NOT_CONFIGURED).
+   */
+  lab?: {
+    open(input: { exerciseId?: string; topic?: string; language?: string }): Promise<LabOpenedArtifact>;
   };
 }
 
@@ -244,6 +254,29 @@ async function runCreatePath(action: CreatePathAction, ctx: AgentActionRunnerCon
   }
 }
 
+/** 🧪 فتح مختبر كود — غياب المنفذ = خطأ لطيف (الزائر/قبل التموير) بدون كسر الرد. */
+async function runLabOpen(action: LabOpenAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = {
+    kind: "lab_open" as const,
+    title: action.exerciseId ? `تمرين ${action.exerciseId}` : `تمرين: ${action.topic || "برمجة"}`,
+    exerciseId: action.exerciseId,
+    topic: action.topic,
+    language: action.language,
+  };
+  if (!ctx.lab) {
+    return { ...base, error: "مختبر الكود غير مفعّل بعد — EXECUTION_NOT_CONFIGURED." };
+  }
+  try {
+    return await ctx.lab.open({
+      exerciseId: action.exerciseId,
+      topic: action.topic,
+      language: action.language,
+    });
+  } catch (e) {
+    return { ...base, error: `فشل فتح مختبر الكود: ${(e as Error).message || "خطأ غير معروف"}` };
+  }
+}
+
 /**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
@@ -264,6 +297,7 @@ export async function runAgentActions(
       else if (action.tool === "complete_task") artifacts.push(await runCompleteTask(action, ctx));
       else if (action.tool === "save_memory") artifacts.push(await runSaveMemory(action, ctx));
       else if (action.tool === "create_path") artifacts.push(await runCreatePath(action, ctx));
+      else if (action.tool === "lab_open") artifacts.push(await runLabOpen(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }
