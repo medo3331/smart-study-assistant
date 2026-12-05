@@ -93,6 +93,83 @@ export async function GET(
   }
 }
 
+/** POST — إضافة أعضاء للجروب (المالك/الأدمن فقط) — { user_ids: string[] } */
+export async function POST(req: Request, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
+  const params = await paramsPromise;
+  try {
+    const serverClient = await (await import("@/lib/supabase/server")).createClient();
+    const { data: { user }, error: authError } = await serverClient.auth.getUser();
+    if (authError || !user) {
+      return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
+    }
+    if (!UUID_RE.test(params.id)) {
+      return NextResponse.json({ success: false, error: "Invalid id." }, { status: 400 });
+    }
+
+    const body = await req.json().catch(() => null);
+    const userIds: string[] = [...new Set((Array.isArray(body?.user_ids) ? body.user_ids : []).filter(
+      (id: unknown) => typeof id === "string" && UUID_RE.test(id as string),
+    ) as string[])].slice(0, 30);
+    if (userIds.length === 0) {
+      return NextResponse.json({ success: false, error: "اختار عضو واحد على الأقل." }, { status: 400 });
+    }
+
+    const resolved = await resolveConvRole(serverClient, params.id, user.id);
+    if ("error" in resolved) return resolved.error;
+    if (resolved.myRole !== "owner" && resolved.myRole !== "admin") {
+      return NextResponse.json({ success: false, error: "المالك والمسؤولين بس اللي بيضيفوا أعضاء." }, { status: 403 });
+    }
+
+    const { createServiceClient } = await import("@/lib/supabase/admin");
+    const service = createServiceClient();
+
+    // المستخدمون المطلوبون موجودين فعلًا؟
+    const { data: profiles } = await service.from("profiles").select("id").in("id", userIds);
+    const found = new Set((profiles ?? []).map((p: { id: string }) => p.id));
+    if (found.size !== userIds.length) {
+      return NextResponse.json({ success: false, error: "بعض المستخدمين المختارين مش موجودين." }, { status: 400 });
+    }
+
+    // مين منهم عضو بالفعل؟
+    const { data: existing } = await service
+      .from("conversation_participants")
+      .select("participant_id")
+      .eq("conversation_id", params.id)
+      .in("participant_id", userIds);
+    const existingSet = new Set((existing ?? []).map((e: { participant_id: string }) => e.participant_id));
+    const toAdd = userIds.filter((id) => !existingSet.has(id));
+    if (toAdd.length === 0) {
+      return NextResponse.json({ success: false, error: "الأعضاء دول جوه الجروب بالفعل." }, { status: 409 });
+    }
+
+    const { error: insError } = await service
+      .from("conversation_participants")
+      .insert(toAdd.map((pid) => ({ conversation_id: params.id, participant_id: pid, role: "member" })));
+    if (insError) {
+      console.error("[members] POST insert", insError);
+      return NextResponse.json({ success: false, error: "تعذّر إضافة الأعضاء." }, { status: 500 });
+    }
+
+    // إشعار المع-added بوجودهم في الجروب
+    const { data: conv } = await service.from("conversations").select("group_name").eq("id", params.id).maybeSingle();
+    const { socialNotify } = await import("@/lib/community/handlers");
+    for (const pid of toAdd) {
+      void socialNotify(
+        service,
+        pid,
+        "👥 أضيفوك لجروب",
+        `اتضفت لجروب «${conv?.group_name ?? "مذاكرة"}» — افتح الرسايل.`,
+        "/inbox",
+      );
+    }
+
+    return NextResponse.json({ success: true, added: toAdd.length });
+  } catch (e) {
+    console.error("[members] POST unexpected", e);
+    return NextResponse.json({ success: false, error: "Unexpected error." }, { status: 500 });
+  }
+}
+
 /** PATCH — تعيين/تنزيل أدمن (المالك فقط) */
 export async function PATCH(req: Request, { params: paramsPromise }: { params: Promise<{ id: string }> }) {
   const params = await paramsPromise;

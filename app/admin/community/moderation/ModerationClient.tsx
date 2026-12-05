@@ -6,7 +6,7 @@
 // ===========================================================================
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, ShieldAlert, Gavel, MessageSquareWarning, ScrollText, Ban, Plus, X, Users, UserPlus, Trash2, Sparkles, Inbox } from "lucide-react";
+import { Loader2, ShieldAlert, Gavel, MessageSquareWarning, ScrollText, Ban, Plus, X, Users, UserPlus, Trash2, Sparkles, Inbox, Eye, Siren } from "lucide-react";
 import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/components/admin/ui";
 
 type Report = {
@@ -66,7 +66,7 @@ function dt(iso: string | null): string {
 }
 
 export default function AdminModerationClient() {
-  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "groups" | "team" | "bans">("queue");
+  const [tab, setTab] = useState<"queue" | "reports" | "actions" | "appeals" | "audit" | "words" | "groups" | "team" | "bans" | "chats" | "risk">("queue");
   const [reports, setReports] = useState<Report[]>([]);
   const [pendingPosts, setPendingPosts] = useState<PendingPost[]>([]);
   const [actions, setActions] = useState<Action[]>([]);
@@ -93,6 +93,67 @@ export default function AdminModerationClient() {
 
   // ملاحظات الاعتراض
   const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
+
+  // C23 — مراقبة المحادثات
+  type ChatConv = {
+    id: string; title: string; is_group: boolean; status: string; updated_at: string;
+    members: { user_id: string; role: string; display_name: string }[];
+    message_count: number;
+    last_message: { preview: string; sender_name: string; created_at: string } | null;
+  };
+  type ChatMsg = { id: string; sender_id: string; sender_name: string; body: string; message_type: string | null; media_url: string | null; is_deleted: boolean; created_at: string };
+  const [chats, setChats] = useState<ChatConv[]>([]);
+  const [chatQuery, setChatQuery] = useState("");
+  const [chatsLoading, setChatsLoading] = useState(false);
+  const [openConv, setOpenConv] = useState<null | { title: string; is_group: boolean; members: ChatConv["members"]; messages: ChatMsg[] }>(null);
+  const [openConvLoading, setOpenConvLoading] = useState(false);
+
+  // C23 — مساعد المخاطر
+  type RiskUser = {
+    user_id: string; display_name: string | null; handle: string | null; avatar_url: string | null;
+    violations: number; reports: number; active_actions: number; warning_count: number;
+    is_banned: boolean; restriction_until: string | null; snippets: string[];
+    risk_score: number; ai_verdict: string | null;
+  };
+  const [riskUsers, setRiskUsers] = useState<RiskUser[]>([]);
+  const [riskLoading, setRiskLoading] = useState(false);
+  const [riskAiBusy, setRiskAiBusy] = useState(false);
+  const [riskGeneratedAt, setRiskGeneratedAt] = useState<string | null>(null);
+
+  const loadChats = useCallback(async () => {
+    setChatsLoading(true);
+    try {
+      const res = await fetch(`/api/admin/community/chat-monitor${chatQuery.trim() ? `?q=${encodeURIComponent(chatQuery.trim())}` : ""}`, { cache: "no-store" });
+      const d = await res.json();
+      if (d.success) setChats(d.conversations ?? []);
+    } catch { /* تجاهل */ }
+    finally { setChatsLoading(false); }
+  }, [chatQuery]);
+
+  const openChat = useCallback(async (convId: string) => {
+    setOpenConvLoading(true);
+    try {
+      const res = await fetch(`/api/admin/community/chat-monitor?conv_id=${convId}`, { cache: "no-store" });
+      const d = await res.json();
+      if (d.success) {
+        setOpenConv({ title: d.conversation.is_group ? d.conversation.group_name : d.conversation.title, is_group: d.conversation.is_group, members: d.members ?? [], messages: d.messages ?? [] });
+      }
+    } catch { /* تجاهل */ }
+    finally { setOpenConvLoading(false); }
+  }, []);
+
+  const loadRisk = useCallback(async (withAi: boolean) => {
+    if (withAi) setRiskAiBusy(true); else setRiskLoading(true);
+    try {
+      const res = await fetch(`/api/admin/community/risk-report${withAi ? "" : "?ai=0"}`, { cache: "no-store" });
+      const d = await res.json();
+      if (d.success) {
+        setRiskUsers(d.users ?? []);
+        setRiskGeneratedAt(d.generated_at ?? null);
+      } else setError(d.error || "فشل تقرير المخاطر.");
+    } catch { setError("مشكلة شبكة."); }
+    finally { setRiskAiBusy(false); setRiskLoading(false); }
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -182,6 +243,8 @@ export default function AdminModerationClient() {
     { id: "bans" as const, label: `سجلات الحظر (${bannedProfiles.length})`, icon: Ban },
     { id: "words" as const, label: `الكلمات الممنوعة (${blockedWords.length})`, icon: Ban },
     { id: "groups" as const, label: `طلبات الجروبات (${groupRequests.filter((r) => r.status === "pending").length})`, icon: Users },
+    { id: "chats" as const, label: "مراقبة المحادثات", icon: Eye },
+    { id: "risk" as const, label: "🚨 مساعد المخاطر", icon: Siren },
     { id: "team" as const, label: `فريق الإشراف (${moderators.length})`, icon: Users },
     { id: "audit" as const, label: "سجل التدقيق", icon: ScrollText },
   ];
@@ -674,6 +737,118 @@ export default function AdminModerationClient() {
             </table>
           </AdminTableWrap>
           {audit.length === 0 && !loading ? <p className="mt-2 text-sm text-slate-500">السجل فاضي.</p> : null}
+        </AdminCard>
+      )}
+
+      {/* --------------------------------------------- مراقبة المحادثات (C23) */}
+      {tab === "chats" && (
+        <AdminCard title="مراقبة المحادثات" tone="default">
+          <p className="mb-3 text-xs text-slate-500">
+            وصول الإشراف للمحادثات لمنع الشغب والمحتوى الضار — كل فتح محادثة بيتسجل في سجل التدقيق باسمك.
+          </p>
+          <div className="mb-3 flex gap-2">
+            <input
+              value={chatQuery}
+              onChange={(e) => setChatQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void loadChats(); }}
+              placeholder="ابحث باسم طالب…"
+              className="w-64 rounded border border-slate-200 px-3 py-1.5 text-sm"
+            />
+            <button onClick={() => void loadChats()} className="rounded bg-violet-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-violet-700">
+              بحث / تحديث
+            </button>
+          </div>
+          {chatsLoading && chats.length === 0 ? (
+            <p className="py-4 text-sm text-slate-500"><Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> جاري التحميل…</p>
+          ) : chats.length === 0 ? (
+            <p className="text-sm text-slate-500">اضغط «بحث / تحديث» لعرض المحادثات.</p>
+          ) : (
+            <AdminTableWrap>
+              <table className="w-full text-sm">
+                <thead><tr><th>المحادثة</th><th>الأعضاء</th><th>الرسايل</th><th>آخر رسالة</th><th>النشاط</th><th></th></tr></thead>
+                <tbody>
+                  {chats.map((c) => (
+                    <tr key={c.id}>
+                      <td className="font-medium">{c.is_group ? `👥 ${c.title}` : c.title}</td>
+                      <td className="max-w-48 truncate text-xs text-slate-600">{c.members.map((m) => m.display_name).join("، ")}</td>
+                      <td>{c.message_count}</td>
+                      <td className="max-w-56 truncate text-xs text-slate-500">
+                        {c.last_message ? <span><b className="text-slate-700">{c.last_message.sender_name}:</b> {c.last_message.preview}</span> : "-"}
+                      </td>
+                      <td className="text-xs text-slate-500">{dt(c.updated_at)}</td>
+                      <td>
+                        <button
+                          onClick={() => void openChat(c.id)}
+                          className="rounded bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-violet-50 hover:text-violet-700"
+                        >
+                          فتح
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </AdminTableWrap>
+          )}
+        </AdminCard>
+      )}
+
+      {/* --------------------------------------------- مساعد المخاطر (C23) */}
+      {tab === "risk" && (
+        <AdminCard title="🚨 مساعد المخاطر — Magic AI" tone="default">
+          <p className="mb-3 text-xs text-slate-500">
+            بيجمع مؤشرات الشغب لكل طالب (مخالفات الفحص الآلي، البلاغات، العقوبات، التحذيرات — آخر 30 يوم)،
+            وMagic AI يحلل مقتطفات رسايله ويرتّبلك الأخطر بتقييم وتوصية. المؤشرات وحدها مفيش منها قرار — راجع بنفسك قبل أي إجراء.
+          </p>
+          <div className="mb-4 flex flex-wrap gap-2">
+            <button onClick={() => void loadRisk(false)} className="rounded bg-slate-800 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-slate-900">
+              {riskLoading ? <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> : null} تحديث المؤشرات
+            </button>
+            <button
+              onClick={() => void loadRisk(true)}
+              disabled={riskAiBusy}
+              className="rounded bg-gradient-to-l from-violet-600 to-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {riskAiBusy ? <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> : <Sparkles className="ml-1 inline h-3.5 w-3.5" />} تحليل AI للأخطر
+            </button>
+          </div>
+          {riskUsers.length === 0 && !riskLoading ? (
+            <p className="text-sm text-slate-500">مفيش مؤشرات شغب مسجلة — اضغط «تحديث المؤشرات».</p>
+          ) : (
+            <ul className="space-y-3">
+              {riskUsers.map((u, i) => (
+                <li key={u.user_id} className={`rounded-xl border p-3.5 ${i === 0 && u.risk_score >= 9 ? "border-red-300 bg-red-50" : "border-slate-200 bg-slate-50"}`}>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-white">{i + 1}</span>
+                    <span className="font-bold text-slate-800">{u.display_name}</span>
+                    {u.handle ? <span className="font-mono text-[10px] text-slate-400" dir="ltr">@{u.handle}</span> : null}
+                    <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-700">خطورة: {u.risk_score}</span>
+                    {u.violations > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700">{u.violations} مخالفة فحص</span>}
+                    {u.reports > 0 && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">{u.reports} بلاغ</span>}
+                    {u.active_actions > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">{u.active_actions} عقوبة نشطة</span>}
+                    {u.is_banned && <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs text-white">محظور</span>}
+                    {!u.is_banned && u.restriction_until && <span className="rounded-full bg-amber-600 px-2 py-0.5 text-xs text-white">مقيّد</span>}
+                    <a href={`/admin/users/${u.user_id}`} className="mr-auto rounded bg-white px-2.5 py-1 text-xs font-bold text-violet-700 ring-1 ring-violet-200 hover:bg-violet-50">
+                      ملف الطالب ←
+                    </a>
+                  </div>
+                  {u.snippets.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {u.snippets.map((s, k) => (
+                        <p key={k} className="rounded bg-white px-2.5 py-1 text-xs text-slate-600 ring-1 ring-slate-100">«{s}»</p>
+                      ))}
+                    </div>
+                  )}
+                  {u.ai_verdict ? (
+                    <p className="mt-2 rounded-lg bg-gradient-to-l from-violet-50 to-indigo-50 px-3 py-2 text-xs text-slate-700 ring-1 ring-violet-100">
+                      <Sparkles className="ml-1 inline h-3.5 w-3.5 text-violet-600" /> {u.ai_verdict}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {riskGeneratedAt ? <p className="mt-3 text-[10px] text-slate-400">آخر تحليل: {dt(riskGeneratedAt)}</p> : null}
         </AdminCard>
       )}
 

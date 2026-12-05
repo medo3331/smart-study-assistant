@@ -267,6 +267,17 @@ export default function InboxClient() {
   const [translations, setTranslations] = useState<Record<string, { text: string; loading: boolean }>>({});
   const [pushReady, setPushReady] = useState(false);
 
+  // C23 — الحالات (ستوري واتساب) في المراسلة — على نظام حالات المجتمع
+  type StoryItem = { id: string; media_url: string; media_type: string; caption: string | null; created_at: string };
+  type StoryGroup = { user_id: string; display_name: string | null; handle?: string | null; avatar_url: string | null; stories: StoryItem[] };
+  const [stories, setStories] = useState<{ mine: StoryGroup | null; others: StoryGroup[] }>({ mine: null, others: [] });
+  const [storiesLoading, setStoriesLoading] = useState(false);
+  const [storyViewer, setStoryViewer] = useState<null | { groups: StoryGroup[]; gi: number; si: number }>(null);
+  const [storyUploadOpen, setStoryUploadOpen] = useState(false);
+  const [storyUploading, setStoryUploading] = useState(false);
+  const [storyCaption, setStoryCaption] = useState("");
+  const [storyFile, setStoryFile] = useState<File | null>(null);
+
   const listRef = useRef<HTMLDivElement>(null);
 
   // ------------------------------------------------- وسائط + صوت + تعديل (C17)
@@ -341,6 +352,86 @@ export default function InboxClient() {
       setPushReady(Notification.permission === "granted");
     }
   }, []);
+
+  // C23 — تحميل أصحاب الجروب لإضافتهم (المالك/الأدمن)
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
+  const [groupFriends, setGroupFriends] = useState<{ friend_id: string; display_name: string | null; avatar_url: string | null }[]>([]);
+  const [groupFriendsLoading, setGroupFriendsLoading] = useState(false);
+  const [addPicked, setAddPicked] = useState<Set<string>>(new Set());
+  const [addingBusy, setAddingBusy] = useState(false);
+
+  const loadGroupFriends = useCallback(async () => {
+    setGroupFriendsLoading(true);
+    try {
+      const res = await fetch("/api/community/friends");
+      const data = await res.json();
+      setGroupFriends(data.success ? (data.friends ?? []) : []);
+    } catch { setGroupFriends([]); }
+    finally { setGroupFriendsLoading(false); }
+  }, []);
+
+  const addMembersToGroup = async () => {
+    if (!selectedConv || addPicked.size === 0) return;
+    setAddingBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${selectedConv}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_ids: [...addPicked] }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setAddPicked(new Set());
+        setAddMembersOpen(false);
+        void openMembers();
+        void loadConversations();
+        setError(`تمت إضافة ${data.added ?? 0} عضو للجروب ✅`);
+      } else {
+        setError(data.error || "تعذّر الإضافة.");
+      }
+    } catch { setError("مشكلة شبكة."); }
+    finally { setAddingBusy(false); }
+  };
+
+  // C23 — تحميل الحالات (ستوري) — نفس نظام حالات المجتمع (تنتهي بعد 24 ساعة)
+  const loadStories = useCallback(async () => {
+    setStoriesLoading(true);
+    try {
+      const res = await fetch("/api/community/stories", { cache: "no-store" });
+      const data = await res.json();
+      if (data.success) setStories({ mine: data.mine ?? null, others: data.others ?? [] });
+    } catch { /* تجاهل */ }
+    finally { setStoriesLoading(false); }
+  }, []);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch lifecycle
+  useEffect(() => { void loadStories(); }, [loadStories]);
+
+  // C23 — نشر حالة جديدة (صورة/فيديو + كابشن)
+  const publishStory = async () => {
+    if (!storyFile) { setError("اختار صورة أو فيديو للحالة."); return; }
+    setStoryUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", storyFile);
+      const upRes = await fetch("/api/community/upload", { method: "POST", body: fd });
+      const upData = await upRes.json();
+      if (!upData.success) { setError(upData.error || "تعذّر رفع الحالة."); return; }
+      const res = await fetch("/api/community/stories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ media_url: upData.url, media_type: "image", caption: storyCaption.trim() || null }),
+      });
+      const data = await res.json();
+      if (!data.success) { setError(data.error || "تعذّر نشر الحالة."); return; }
+      setStoryUploadOpen(false);
+      setStoryFile(null);
+      setStoryCaption("");
+      void loadStories();
+      setError(null);
+    } catch { setError("مشكلة شبكة أثناء نشر الحالة."); }
+    finally { setStoryUploading(false); }
+  };
 
   // C22 — تفعيل Web Push: إشعارات الرسايل توصل حتى لو التاب مقفول
   const enablePush = async () => {
@@ -654,10 +745,13 @@ export default function InboxClient() {
     setConvMenuOpen(false);
     setMembersOpen(true);
     setMembersBusy(true);
+    setAddMembersOpen(false);
+    setAddPicked(new Set());
     try {
       const res = await fetch(`/api/conversations/${selectedConv}/members`, { cache: "no-store" });
       const data = await res.json();
       setMembersList(data.success ? (data.members ?? []) : []);
+      if (data.my_role === "owner" || data.my_role === "admin") void loadGroupFriends();
     } catch { setMembersList([]); }
     finally { setMembersBusy(false); }
   };
@@ -1234,6 +1328,38 @@ export default function InboxClient() {
         <div className="flex-1 overflow-y-auto">
           {tab === "chats" && (
             <div className="p-2">
+              {/* C23 — شريط الحالات (ستايل واتساب) */}
+              <div className="mb-1 flex items-center gap-3 overflow-x-auto px-1 py-2">
+                <button
+                  onClick={() => (stories.mine && stories.mine.stories.length > 0
+                    ? setStoryViewer({ groups: [stories.mine, ...stories.others], gi: 0, si: 0 })
+                    : setStoryUploadOpen(true))}
+                  className="relative shrink-0"
+                  title={stories.mine?.stories.length ? "شوف حالتك" : "ضيف حالة"}
+                >
+                  {avatar(stories.mine?.avatar_url ?? null, stories.mine?.display_name ?? "حالتي", "h-14 w-14 text-sm")}
+                  <span className={`absolute bottom-0 left-0 flex h-5 w-5 items-center justify-center rounded-full border-2 border-paper text-[11px] font-bold leading-none ${stories.mine?.stories.length ? "bg-marker text-[var(--on-accent)]" : "bg-emerald-500 text-white"}`}>
+                    {stories.mine?.stories.length ? "👁" : "+"}
+                  </span>
+                </button>
+                {storiesLoading && <span className="shrink-0 text-[11px] text-slate-400">بتحمّل الحالات…</span>}
+                {!storiesLoading && stories.others.length === 0 && (
+                  <span className="shrink-0 text-[11px] text-slate-400">مفيش حالات — اضغط + وانشر صورتك 📸</span>
+                )}
+                {stories.others.map((g, gi) => (
+                  <button
+                    key={g.user_id}
+                    onClick={() => setStoryViewer({ groups: [stories.mine, ...stories.others].filter((x): x is StoryGroup => !!x), gi: stories.mine ? gi + 1 : gi, si: 0 })}
+                    className="shrink-0 rounded-full p-[2.5px] transition hover:scale-105"
+                    style={{ backgroundImage: "linear-gradient(135deg,#f59e0b,#ec4899,#8b5cf6)" }}
+                    title={`حالة ${g.display_name ?? "طالب"}`}
+                  >
+                    <span className="block rounded-full border-2 border-paper">
+                      {avatar(g.avatar_url, g.display_name, "h-12 w-12 text-xs")}
+                    </span>
+                  </button>
+                ))}
+              </div>
               <div className="mb-2 flex items-center gap-2 px-1">
                 <button
                   onClick={() => { setSearchOpen((v) => !v); setSearchQuery(""); setSearchResults([]); }}
@@ -1684,7 +1810,7 @@ export default function InboxClient() {
                     <div className={`group flex items-end gap-1.5 ${mine ? "justify-start" : "justify-end"}`}>
                       {/* أدوات رسايلي: تعديل/حذف */}
                       {mine && !deleted && !isEditing ? (
-                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                        <div className="flex shrink-0 gap-1 opacity-40 transition group-hover:opacity-100">
                           {m.message_type === "text" || !m.message_type ? (
                             <button
                               onClick={() => startEdit(m)}
@@ -1705,7 +1831,7 @@ export default function InboxClient() {
                       ) : null}
                       {/* أدوات رسايل التانيين: تفاعل + رد + بلاغ */}
                       {!mine && !deleted && !isEditing ? (
-                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                        <div className="flex shrink-0 gap-1 opacity-40 transition group-hover:opacity-100">
                           <button
                             onClick={() => setReactPickerFor(reactPickerFor === m.id ? null : m.id)}
                             className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
@@ -1741,7 +1867,7 @@ export default function InboxClient() {
                       ) : null}
                       {/* زر رد على رسايلي كمان */}
                       {mine && !deleted && !isEditing ? (
-                        <div className="flex shrink-0 gap-0.5 opacity-0 transition group-hover:opacity-100">
+                        <div className="flex shrink-0 gap-1 opacity-40 transition group-hover:opacity-100">
                           <button
                             onClick={() => setReplyTo(m)}
                             className="rounded-md p-1 text-slate-400 hover:bg-paper-3 hover:text-marker"
@@ -1762,10 +1888,10 @@ export default function InboxClient() {
                         </div>
                       )}
                       <div
-                        className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-sm ${
+                        className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed shadow-md ${
                           deleted
                             ? "border border-dashed border-rule/60 bg-paper-2/50 italic text-slate-400"
-                            : mine ? "bg-marker text-[var(--on-accent)]" : "border border-rule/50 bg-paper-2 text-ink"
+                            : mine ? "bg-marker text-[var(--on-accent)] ring-1 ring-black/10" : "border border-rule/50 bg-paper-2 text-ink ring-1 ring-black/5"
                         }`}
                       >
                         {deleted ? (
@@ -2011,7 +2137,7 @@ export default function InboxClient() {
                   type="button"
                   onClick={() => document.getElementById("chat-media-input")?.click()}
                   disabled={uploadingMedia || sending}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
                   aria-label="إرفاق صورة أو ملف" title="إرفاق"
                 >
                   {uploadingMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
@@ -2020,7 +2146,7 @@ export default function InboxClient() {
                   type="button"
                   onClick={() => void startRecording()}
                   disabled={uploadingMedia || sending}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-rule/50 bg-paper text-ink-soft transition hover:text-marker disabled:opacity-40"
                   aria-label="تسجيل صوتي" title="رسالة صوتية"
                 >
                   <Mic className="h-4 w-4" />
@@ -2030,7 +2156,7 @@ export default function InboxClient() {
                   type="button"
                   onClick={() => { setSchedOpen((v) => !v); setMentionOpen(false); }}
                   disabled={uploadingMedia || sending}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-rule/50 transition disabled:opacity-40 ${schedOpen ? "bg-marker/10 text-marker" : "bg-paper text-ink-soft hover:text-marker"}`}
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-rule/50 transition disabled:opacity-40 ${schedOpen ? "bg-marker/10 text-marker" : "bg-paper text-ink-soft hover:text-marker"}`}
                   aria-label="جدولة الإرسال" title="جدولة الرسالة"
                 >
                   <Clock className="h-4 w-4" />
@@ -2058,12 +2184,12 @@ export default function InboxClient() {
                   }}
                   rows={1}
                   placeholder={pendingMedia ? "اكتب تعليق على المرفق (اختياري)…" : "اكتب رسالتك… (Enter للإرسال)"}
-                  className="max-h-32 min-h-11 w-full flex-1 resize-none rounded-xl border border-rule/50 bg-paper px-3 py-2.5 text-sm text-ink outline-none placeholder:text-slate-400 focus:border-marker"
+                  className="max-h-32 min-h-12 w-full flex-1 resize-none rounded-xl border border-rule/50 bg-paper px-3 py-2.5 text-[15px] text-ink outline-none placeholder:text-slate-400 focus:border-marker"
                 />
                 <button
                   type="submit"
                   disabled={(!draft.trim() && !pendingMedia) || sending || uploadingMedia}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-marker text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-marker text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
                   aria-label="إرسال"
                 >
                   {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -2144,7 +2270,164 @@ export default function InboxClient() {
                   })}
                 </ul>
               )}
+
+              {/* C23 — إضافة أعضاء (المالك/الأدمن) */}
+              {membersList.some((x) => x.user_id === me && (x.role === "owner" || x.role === "admin")) && (
+                <div className="mt-3 rounded-xl border border-rule/40 p-3">
+                  <button
+                    onClick={() => setAddMembersOpen((v) => !v)}
+                    className="flex w-full items-center justify-between text-sm font-bold text-marker"
+                  >
+                    <span className="flex items-center gap-1.5"><UserPlus className="h-4 w-4" /> إضافة أعضاء للجروب</span>
+                    <span className="text-xs">{addMembersOpen ? "▲" : "▼"}</span>
+                  </button>
+                  {addMembersOpen && (
+                    <div className="mt-2">
+                      {groupFriendsLoading ? (
+                        <p className="py-2 text-center text-xs text-slate-400"><Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> جاري تحميل أصحابك…</p>
+                      ) : groupFriends.length === 0 ? (
+                        <p className="py-2 text-center text-xs text-slate-400">مفيش أصحاب تقدر تضيفهم — ضيف أصحاب من المجتمع الأول.</p>
+                      ) : (
+                        <>
+                          <ul className="max-h-52 space-y-1 overflow-y-auto">
+                            {groupFriends
+                              .filter((f) => !membersList.some((mm) => mm.user_id === f.friend_id))
+                              .map((f) => (
+                                <li key={f.friend_id}>
+                                  <button
+                                    onClick={() => setAddPicked((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(f.friend_id)) next.delete(f.friend_id); else next.add(f.friend_id);
+                                      return next;
+                                    })}
+                                    className={`flex w-full items-center gap-2.5 rounded-lg border p-2 text-right transition ${addPicked.has(f.friend_id) ? "border-marker bg-marker/5" : "border-rule/30 hover:bg-paper-2/70"}`}
+                                  >
+                                    {avatar(f.avatar_url, f.display_name, "h-8 w-8 text-[10px]")}
+                                    <span className="min-w-0 flex-1 truncate text-xs font-bold text-ink">{f.display_name ?? "طالب"}</span>
+                                    {addPicked.has(f.friend_id) && <Check className="h-3.5 w-3.5 shrink-0 text-marker" />}
+                                  </button>
+                                </li>
+                              ))}
+                          </ul>
+                          <button
+                            onClick={() => void addMembersToGroup()}
+                            disabled={addPicked.size === 0 || addingBusy}
+                            className="mt-2 w-full rounded-xl bg-marker py-2 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
+                          >
+                            {addingBusy ? <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" /> : null}
+                            إضافة ({addPicked.size})
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ------------------------------------------------ عارض الحالات (C23) */}
+      {storyViewer && (() => {
+        const g = storyViewer.groups[storyViewer.gi];
+        const s = g?.stories[storyViewer.si];
+        if (!g || !s) return null;
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4" role="dialog" aria-modal="true">
+            <div className="relative flex h-[85vh] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-black shadow-2xl">
+              <div className="flex gap-1 p-2">
+                {g.stories.map((st, k) => (
+                  <span key={st.id} className={`h-0.5 flex-1 rounded-full ${k <= storyViewer.si ? "bg-white" : "bg-white/30"}`} />
+                ))}
+              </div>
+              <div className="flex items-center gap-2 px-3 pb-2">
+                {avatar(g.avatar_url, g.display_name, "h-8 w-8 text-[10px]")}
+                <span className="text-sm font-bold text-white">{g.display_name ?? "طالب"}</span>
+                <span className="text-[10px] text-white/60">{listTime(s.created_at)}</span>
+                <button onClick={() => setStoryViewer(null)} className="mr-auto rounded-full p-1 text-white/80 transition hover:text-white" aria-label="إغلاق">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="relative flex-1 overflow-hidden">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={s.media_url} alt="حالة" className="h-full w-full object-contain" />
+                {/* تنقّل RTL: اليمين رجوع، الشمال تقدّم */}
+                <button
+                  onClick={() => setStoryViewer((v) => {
+                    if (!v) return v;
+                    if (v.si > 0) return { ...v, si: v.si - 1 };
+                    if (v.gi > 0) return { groups: v.groups, gi: v.gi - 1, si: Math.max((v.groups[v.gi - 1]?.stories.length ?? 1) - 1, 0) };
+                    return v;
+                  })}
+                  className="absolute inset-y-0 right-0 w-1/3"
+                  aria-label="الحالة السابقة"
+                />
+                <button
+                  onClick={() => setStoryViewer((v) => {
+                    if (!v) return v;
+                    const cg = v.groups[v.gi];
+                    if (v.si < cg.stories.length - 1) return { ...v, si: v.si + 1 };
+                    if (v.gi < v.groups.length - 1) return { groups: v.groups, gi: v.gi + 1, si: 0 };
+                    return null;
+                  })}
+                  className="absolute inset-y-0 left-0 w-1/3"
+                  aria-label="الحالة التالية"
+                />
+              </div>
+              {s.caption ? <p className="bg-black/60 px-3 py-2.5 text-center text-sm text-white">{s.caption}</p> : null}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ------------------------------------------------ نشر حالة (C23) */}
+      {storyUploadOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-2xl bg-paper p-6 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-ink">حالة جديدة</h2>
+              <button onClick={() => { setStoryUploadOpen(false); setStoryFile(null); setStoryCaption(""); }} className="rounded-lg p-1.5 hover:bg-paper-2" aria-label="إغلاق">
+                <X className="h-5 w-5 text-ink-soft" />
+              </button>
+            </div>
+            <p className="mb-3 text-sm text-ink-soft">حالتك بتظهر لأصدقائك 24 ساعة فوق قايمة الدردشات.</p>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              className="hidden"
+              id="story-file-input"
+              onChange={(e) => { setStoryFile(e.target.files?.[0] ?? null); e.target.value = ""; }}
+            />
+            <button
+              onClick={() => document.getElementById("story-file-input")?.click()}
+              className="mb-3 flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-rule/60 py-6 transition hover:border-marker"
+            >
+              {storyFile ? (
+                <span className="flex h-20 w-20 overflow-hidden rounded-xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={URL.createObjectURL(storyFile)} alt="معاينة" className="h-full w-full object-cover" />
+                </span>
+              ) : (
+                <span className="text-3xl">📸</span>
+              )}
+              <span className="text-xs font-bold text-ink-soft">{storyFile ? storyFile.name : "اختار صورة (حتى 5 ميجا)"}</span>
+            </button>
+            <input
+              value={storyCaption}
+              onChange={(e) => setStoryCaption(e.target.value)}
+              placeholder="كابشن (اختياري)…"
+              maxLength={120}
+              className="mb-3 w-full rounded-xl border border-rule/50 bg-paper-2/50 px-3 py-2.5 text-sm text-ink outline-none focus:border-marker"
+            />
+            <button
+              onClick={() => void publishStory()}
+              disabled={!storyFile || storyUploading}
+              className="w-full rounded-xl bg-marker py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
+            >
+              {storyUploading ? <Loader2 className="ml-1 inline h-4 w-4 animate-spin" /> : null}
+              نشر الحالة
+            </button>
           </div>
         </div>
       )}
