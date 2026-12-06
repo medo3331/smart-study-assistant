@@ -317,6 +317,55 @@ export default function AdminModerationClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, secSeeded]);
 
+  // C26 — أوامر المساعد الأمني: تحليل بلوك MAGICLY_ACTION + تنفيذ بتأكيد الأدمن
+  type SecAction = { actionType: "warning" | "restrict" | "suspend" | "lift"; userRef?: string; actionId?: string; reason?: string; days?: number | null; banIp?: boolean };
+  const [secExec, setSecExec] = useState<Record<number, string>>({});
+
+  const parseSecAction = (content: string): { text: string; action: SecAction | null } => {
+    const m = content.match(/<<MAGICLY_ACTION>>([\s\S]*?)<<\/MAGICLY_ACTION>>/);
+    if (!m) return { text: content, action: null };
+    const text = content.replace(m[0], "").trim();
+    try {
+      const raw = JSON.parse(m[1]) as Partial<SecAction>;
+      if (raw.actionType === "warning" || raw.actionType === "restrict" || raw.actionType === "suspend" || raw.actionType === "lift") {
+        return { text, action: raw as SecAction };
+      }
+    } catch { /* بلوك تالف — نعرضه كنص */ }
+    return { text: content, action: null };
+  };
+
+  const ACTION_AR: Record<SecAction["actionType"], string> = {
+    warning: "تحذير", restrict: "تقييد مؤقت", suspend: "إيقاف الحساب", lift: "رفع العقوبة",
+  };
+
+  const executeSecAction = async (idx: number, action: SecAction) => {
+    setSecExec((prev) => ({ ...prev, [idx]: "…" }));
+    try {
+      const res = await fetch("/api/admin/community/security-action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actionType: action.actionType,
+          userRef: action.userRef,
+          actionId: action.actionId,
+          reason: action.reason,
+          days: action.days ?? null,
+          banIp: action.banIp === true,
+        }),
+      });
+      const d = await res.json().catch(() => null);
+      if (res.ok && d?.success) {
+        const ips = typeof d.bannedIps === "number" && d.bannedIps > 0 ? ` — واتحظر ${d.bannedIps} جهاز (IP)` : "";
+        setSecExec((prev) => ({ ...prev, [idx]: `✅ اتنفذ: ${ACTION_AR[action.actionType]}${ips}` }));
+        void load();
+      } else {
+        setSecExec((prev) => ({ ...prev, [idx]: `⚠️ ${d?.error ?? "فشل التنفيذ"}` }));
+      }
+    } catch {
+      setSecExec((prev) => ({ ...prev, [idx]: "⚠️ مشكلة شبكة — حاول تاني." }));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <AdminPageHeader
@@ -911,19 +960,43 @@ export default function AdminModerationClient() {
             {secMessages.length === 0 && !secBusy ? (
               <p className="py-8 text-center text-sm text-slate-400">ابدأ بسؤال — مثال: «مين أخطر مستخدم النهاردة؟»</p>
             ) : (
-              secMessages.map((m, i) => (
+              secMessages.map((m, i) => {
+                const { text, action } = m.role === "assistant" ? parseSecAction(m.content) : { text: m.content, action: null as SecAction | null };
+                return (
                 <div key={i} className={`flex ${m.role === "user" ? "justify-start" : "justify-end"}`}>
                   <div
-                    className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
+                    className={`max-w-[85%] space-y-2 rounded-2xl px-3.5 py-2 text-sm leading-relaxed ${
                       m.role === "user"
                         ? "bg-gradient-to-l from-violet-600 to-indigo-600 text-white"
                         : "bg-white text-slate-700 ring-1 ring-slate-200"
                     }`}
                   >
-                    {m.content}
+                    <div className="whitespace-pre-wrap">{text}</div>
+                    {action ? (
+                      <div className="rounded-xl border border-rose-200 bg-rose-50 p-2.5">
+                        <p className="text-xs font-bold text-rose-800">
+                          أمر مقترح للتنفيذ: {ACTION_AR[action.actionType]}
+                          {action.userRef ? ` — ${action.userRef}` : ""}
+                          {action.days ? ` (${action.days} أيام)` : ""}
+                          {action.banIp ? " + حظر الأجهزة (IP)" : ""}
+                        </p>
+                        {action.reason ? <p className="mt-1 text-[11px] text-rose-600">السبب: {action.reason}</p> : null}
+                        {secExec[i] ? (
+                          <p className="mt-2 text-xs font-bold text-slate-700">{secExec[i]}</p>
+                        ) : (
+                          <button
+                            onClick={() => void executeSecAction(i, action)}
+                            className="mt-2 rounded bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                          >
+                            تأكيد التنفيذ
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
             {secBusy ? (
               <div className="flex justify-end">
