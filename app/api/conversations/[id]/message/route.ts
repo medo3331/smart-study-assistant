@@ -226,6 +226,7 @@ export async function POST(
           `💬 رسالة من ${senderName}`,
           preview,
           linkUrl,
+          { push: false }, // C29 — الـ push هنا بقواعد خاصة (كتم + خفض إزعاج) تحت
         );
       }
 
@@ -242,12 +243,14 @@ export async function POST(
       // C22 — @منشن: إشعار خاص فوري لكل منشَن عليه (يتجاوز خفض الإزعاج)
       if (mentionIds.length > 0) {
         for (const rid of mentionIds) {
+          // C29 — socialNotify بيبعت الـ push بنفسه الآن (بلا بلوك منفصل)
           void socialNotify(
             serverClient,
             rid,
             `🔔 منشنك ${senderName}`,
             finalBody.slice(0, 120) || "(مرفق)",
             linkUrl,
+            { push: false },
           );
           void sendWebPushToUsers([rid], {
             title: `🔔 منشنك ${senderName}`,

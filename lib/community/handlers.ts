@@ -219,12 +219,18 @@ export async function profilePatchHandler(req: Request) {
 
 export type SupabaseClient = Awaited<ReturnType<typeof import("@/lib/supabase/server").createClient>>;
 
+/**
+ * C29 — الإشعار الاجتماعي = صف في notifications + Web Push (يوصل والتاب مقفول).
+ * push=false للنداءات اللي بتدير الـ push بنفسها بقواعد خاصة (مثلاً رسايل
+ * المحادثات: كتم + خفض إزعاج) — الباقي push افتراضيًا.
+ */
 export async function socialNotify(
   _client: SupabaseClient,
   recipientId: string,
   title: string,
   body: string,
   linkUrl: string,
+  opts?: { push?: boolean },
 ): Promise<void> {
   try {
     // جدول notifications مفعّل عليه RLS بلا سياسة INSERT —
@@ -239,6 +245,15 @@ export async function socialNotify(
       link_url: linkUrl,
     });
     if (error) console.error("[community/notify] insert error:", error.message);
+
+    if (opts?.push === false) return;
+    const { sendWebPushToUser } = await import("@/lib/messaging/push");
+    await sendWebPushToUser(recipientId, {
+      title,
+      body,
+      url: linkUrl,
+      tag: `social-${linkUrl}`,
+    });
   } catch (e) {
     console.error("[community/notify] unexpected:", e);
   }
