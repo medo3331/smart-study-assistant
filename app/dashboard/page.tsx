@@ -73,6 +73,7 @@ import { DashboardSection } from "./components/DashboardSection";
 import { PlanQuotaCard } from "@/components/PlanQuotaCard";
 import { EconomyStrip } from "./components/EconomyVisibility";
 import { DailyMicroChallenge } from "@/components/DailyMicroChallenge";
+import { DailyAIChallenge } from "@/components/DailyAIChallenge";
 import { ContextualNotification } from "@/components/ContextualNotification";
 import SmartNotesDiscoveryCard from "@/components/engagement/SmartNotesDiscoveryCard";
 import { LightSocialComparison } from "@/components/LightSocialComparison";
@@ -1666,6 +1667,7 @@ export default function DashboardPage() {
             <TodayMissionsCard streak={streak} />
             <MagicLeague />
             <MagicWeeklyReport />
+            <DailyAIChallenge />
             <DailyMicroChallenge />
             <ContextualNotification />
             <MotivationNudge streak={streak} />
