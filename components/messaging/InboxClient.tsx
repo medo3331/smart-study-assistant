@@ -445,6 +445,8 @@ export default function InboxClient() {
         setError("مسموحتش بالإشعارات — اسمح ليها من إعدادات المتصفح.");
         return;
       }
+      // سجّل الـ SW لو لسه — `serviceWorker.ready` بيفضل معلق للأبد لو مفيش تسجيل
+      await navigator.serviceWorker.register("/sw.js").catch(() => null);
       const reg = await navigator.serviceWorker.ready;
       const key = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
       if (!key) { setError("الإشعارات مش متاحة حاليًا."); return; }

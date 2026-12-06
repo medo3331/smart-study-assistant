@@ -95,6 +95,9 @@ export default function CommunityHubPage() {
   // leaderboard + trending
   const [leaderboard, setLeaderboard] = useState<LeaderRow[]>([]);
   const [myRank, setMyRank] = useState<number | null>(null);
+  const [weeklyBoard, setWeeklyBoard] = useState<LeaderRow[]>([]);
+  const [myWeeklyRank, setMyWeeklyRank] = useState<number | null>(null);
+  const [lbScope, setLbScope] = useState<"week" | "all">("week");
   const [trending, setTrending] = useState<{ tag: string; post_count: number }[]>([]);
 
   // saved
@@ -212,6 +215,8 @@ export default function CommunityHubPage() {
       if (data.success) {
         setLeaderboard(data.leaderboard || []);
         setMyRank(data.myRank ?? null);
+        setWeeklyBoard(data.weekly || []);
+        setMyWeeklyRank(data.myWeeklyRank ?? null);
       }
     } catch {
       // تجاهل
@@ -461,22 +466,43 @@ export default function CommunityHubPage() {
       {/* -------------------------------------------------------- الفيد --- */}
       {tab === "feed" && (
         <section className="space-y-4">
-          {/* الصدارة — ترتيب الطلاب حسب XP */}
-          {leaderboard.length > 0 && (
+          {/* الصدارة — ترتيب الطلاب حسب XP (أسبوعي / الكل) */}
+          {(lbScope === "week" ? weeklyBoard : leaderboard).length > 0 && (
             <div className="rounded-2xl border border-rule bg-paper-2 p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-ink">
                   <Crown className="h-4 w-4 text-amber-500" />
-                  صدارة الطلاب (XP)
+                  صدارة الطلاب {lbScope === "week" ? "(آخر 7 أيام)" : "(XP)"}
                 </h2>
-                {myRank !== null && (
-                  <span className="rounded-full bg-marker/10 px-3 py-1 text-xs font-bold text-marker">
-                    ترتيبك: #{myRank}
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  <div className="flex rounded-full border border-rule bg-paper p-0.5 text-xs">
+                    <button
+                      onClick={() => setLbScope("week")}
+                      className={`rounded-full px-3 py-1 transition ${lbScope === "week" ? "bg-marker/10 font-bold text-marker" : "text-ink-soft hover:text-ink"}`}
+                    >
+                      الأسبوع
+                    </button>
+                    <button
+                      onClick={() => setLbScope("all")}
+                      className={`rounded-full px-3 py-1 transition ${lbScope === "all" ? "bg-marker/10 font-bold text-marker" : "text-ink-soft hover:text-ink"}`}
+                    >
+                      الكل
+                    </button>
+                  </div>
+                  {lbScope === "all" && myRank !== null && (
+                    <span className="rounded-full bg-marker/10 px-3 py-1 text-xs font-bold text-marker">
+                      ترتيبك: #{myRank}
+                    </span>
+                  )}
+                  {lbScope === "week" && myWeeklyRank !== null && (
+                    <span className="rounded-full bg-marker/10 px-3 py-1 text-xs font-bold text-marker">
+                      ترتيبك: #{myWeeklyRank}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex gap-3 overflow-x-auto pb-1">
-                {leaderboard.map((l) => (
+                {(lbScope === "week" ? weeklyBoard : leaderboard).map((l) => (
                   <Link
                     key={l.user_id}
                     href={`/u/${l.public_user_code ?? l.user_id}`}
