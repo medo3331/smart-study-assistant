@@ -175,7 +175,8 @@ export default function ExplorationTour() {
   const [activeStop, setActiveStop] = useState<StopId | null>(null);
   const openedOnceRef = useRef(false);
 
-  /* بدء تلقائي: زائر مجهول أول مرة بس، وبره صفحات المصادقة.
+  /* بدء تلقائي: أول زيارة على اللاندينج (مفيش جلسة خالص) أو زائر مجهول
+     (جلسة الداشبورد) — مرة واحدة بس، وبره صفحات المصادقة.
      (المكوّن بيتحمّل dynamic بـ ssr:false — مفيش hydration mismatch.) */
   useEffect(() => {
     if (readTourState().done) return;
@@ -185,8 +186,15 @@ export default function ExplorationTour() {
         const { createClient } = await import("@/lib/supabase/client");
         const supabase = createClient();
         const { data } = await supabase.auth.getUser();
-        if (!alive || !data.user?.is_anonymous) return;
-        if (BLOCKED_PREFIXES.some((p) => window.location.pathname.startsWith(p))) return;
+        const user = data.user;
+        /* زائر محتمل: يا إما مفيش جلسة خالص (أول زيارة — على اللاندينج بس
+           عشان ناخد فكرته وأنت هو في المود الحلو) يا إما جلسة زائر مجهولة. */
+        const isFreshVisitor = !user;
+        const isGuestSession = !!user?.is_anonymous;
+        if (!alive || (!isFreshVisitor && !isGuestSession)) return;
+        const path = window.location.pathname;
+        if (isFreshVisitor && path !== "/") return;
+        if (BLOCKED_PREFIXES.some((p) => path.startsWith(p))) return;
         if (openedOnceRef.current) return;
         openedOnceRef.current = true;
         writeTourState(false);
