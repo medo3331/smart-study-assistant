@@ -1,0 +1,55 @@
+/**
+ * 📏 حدود الملفات — وحدة خفيفة تصلح للـ client والـ server.
+ *
+ * كانت الحدود موزّعة: `lib/files/storage.ts` (سيرفر، 100MB PDF) و
+ * `app/dashboard/workspace/page.tsx` (8MB ثابت في الواجهة) — فالطالب كان
+ * بيلاقي «٨ ميجا بس» في مساحة العمل رغم إن التخزين بيدعم 100MB، ومسار
+ * الرفع عبر API route كان بيقع في حد Vercel (~4.5MB) قبل الاثنين.
+ * الحل: الرفع المباشر بتذكرة موقّعة + الحدود دي مصدر واحد للحقيقة.
+ */
+
+/** فئات الملفات — مطابقة لقيد files.file_type في db/epic2. */
+export type FileCategory = "pdf" | "word" | "text" | "image" | "video" | "audio";
+
+/** أقصى حجم ملف لكل فئة (بايت) — نفس حدود `study-files` في storage.ts. */
+export const MAX_FILE_BYTES: Record<FileCategory, number> = {
+  pdf: 100 * 1024 * 1024,
+  word: 50 * 1024 * 1024,
+  text: 5 * 1024 * 1024,
+  image: 25 * 1024 * 1024,
+  video: 1024 * 1024 * 1024,
+  audio: 300 * 1024 * 1024,
+};
+
+const EXTENSION_TO_CATEGORY: Record<string, FileCategory> = {
+  pdf: "pdf",
+  doc: "word",
+  docx: "word",
+  rtf: "word",
+  // ⚠️ PPTX بيتصنف 'word' (فئة «مستندات») — قيد files.file_type في القاعدة
+  //    مبيسمحش بفئة pptx مستقلة، و`detectFileKind` بيحدد النوع الفعلي من
+  //    الامتداد وقت المعالجة فبيستخرج الشرائح صح.
+  ppt: "word",
+  pptx: "word",
+  txt: "text",
+  md: "text",
+  csv: "text",
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  gif: "image",
+  webp: "image",
+  mp4: "video",
+  mov: "video",
+  webm: "video",
+  mp3: "audio",
+  m4a: "audio",
+  wav: "audio",
+  ogg: "audio",
+};
+
+/** فئة الملف من الامتداد — null يعني نوع مش مدعوم. */
+export function fileCategory(filename: string): FileCategory | null {
+  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+  return EXTENSION_TO_CATEGORY[ext] ?? null;
+}
