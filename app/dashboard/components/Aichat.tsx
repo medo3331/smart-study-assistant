@@ -206,13 +206,14 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
     const isImage = isImageFile(file);
 
     // الصور ليها سقف أعلى هنا لأنها بتتصغّر تحت في المتصفح قبل الرفع؛
-    // باقي الملفات بتترفع زي ما هي فبتفضل على سقف السيرفر
-    const clientMax = isImage ? 20 * 1024 * 1024 : 8 * 1024 * 1024;
+    // باقي الملفات بتترفع زي ما هي فبتفضل على سقف السيرفر (10MB في
+    // /api/files/message-attachments).
+    const clientMax = isImage ? 20 * 1024 * 1024 : 10 * 1024 * 1024;
     if (file.size > clientMax) {
       alert(
         isImage
           ? "الصورة كبيرة جداً. خد سكرين شوت للجزء المهم بس أو صغّرها الأول."
-          : "حجم الملف كبير أوي، أقصى حجم مسموح ٨ ميجا."
+          : "حجم الملف كبير أوي، أقصى حجم مسموح ١٠ ميجا للمرفقات."
       );
       e.target.value = "";
       return;

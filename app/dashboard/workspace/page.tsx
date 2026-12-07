@@ -28,6 +28,7 @@ import {
   deleteMaterial,
   type Material,
 } from "@/lib/pages-data";
+import { MAX_FILE_BYTES, fileCategory } from "@/lib/files/limits";
 import { prepareFileForUpload, isImageFile } from "@/lib/image-compress";
 import { DeckPanel } from "@/components/workspace/DeckPanel";
 import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkeletons";
@@ -74,7 +75,24 @@ interface ChatItem {
 }
 
 const TEXT_FILE_TYPES = ["text/plain", "text/markdown", "text/csv", "application/json"];
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+// ⚠️ الحدود مصدرها lib/files/limits.ts (نفس حدود السيرفر) — مش 8MB ثابتة:
+//    الرفع بيمر بتذكرة موقّعة مباشرة للتخزين، فمفيش حد Vercel (~4.5MB) ولا
+//    سقف 8MB — PDF لحد 100MB وWord 50MB وصور 25MB.
+const AR_CATEGORY: Record<string, string> = {
+  pdf: "PDF",
+  word: "Word",
+  text: "النصوص",
+  image: "الصور",
+  video: "الفيديو",
+  audio: "الصوت",
+};
+function sizeLimitFor(file: File): { max: number; category: string } | { error: string } {
+  const category = fileCategory(file.name);
+  if (!category) {
+    return { error: "نوع الملف غير مدعوم. المسموح: PDF, Word, نص, صور, فيديو, صوت." };
+  }
+  return { max: MAX_FILE_BYTES[category], category };
+}
 
 const TAB_META: {
   id: WorkspaceTab;
@@ -506,12 +524,14 @@ export default function WorkspacePage() {
     if (!file || session.status !== "ready") return;
 
     const isImage = isImageFile(file);
-    if (file.size > (isImage ? 20 * 1024 * 1024 : MAX_UPLOAD_BYTES)) {
-      setNotice(
-        isImage
-          ? "الصورة كبيرة جداً. خد سكرين شوت للجزء اللي فيه الكلام بس."
-          : "الملف كبير جداً. أقصى حجم ٨ ميجا."
-      );
+    const limit = sizeLimitFor(file);
+    if ("error" in limit) {
+      setNotice(limit.error);
+      return;
+    }
+    if (file.size > limit.max) {
+      const mb = Math.round(limit.max / (1024 * 1024));
+      setNotice(`حجم الملف كبير أوي. أقصى مسموح ${mb} ميجا لملفات ${AR_CATEGORY[limit.category] ?? limit.category}.`);
       return;
     }
     if (file.size === 0) {
@@ -538,36 +558,62 @@ export default function WorkspacePage() {
           return;
         }
 
-        // ⚠️ **الرفع بيتمّ عن طريق `/api/documents`** (مش `/api/analyze-file`):
-        //    السيرفر بيستخرج الملف **و** بيحفظه مرتين — مادة (نص مدمج)
-        //    + مستند (صفحات) — فـ«العرض التقديمي» يقدر يبني عليه.
-        //   -pages الـ PPTX مافيش له ingestion في المتصفح أصلاً.
-        setUploadStep("بيستخرج النص…");
-        const formData = new FormData();
-        formData.append("file", prepared.file);
-        const res = await fetch("/api/documents", { method: "POST", body: formData });
-        const data = await res.json().catch(() => null);
-
-        if (!res.ok || !data?.ok) {
-          setNotice(data?.error?.message || "ما قدرناش نستخرج نص الملف ده. جرّب ملف تاني.");
+        // 🚀 **الرفع مباشر للتخزين بتذكرة موقّعة** (تذكرة → PUT مباشر → إقرار):
+        //    الملف عمره ما بيلمس الفانكشن — بيتجاوز حد Vercel (~4.5MB) اللي كان
+        //    بيقطّع الرفع عبر /api/documents، و`complete` بي تحقّق الحجم
+        //    الفعلي من التخزين قبل الاعتماد + فهرسة الصفحات بنفس الـ pipeline.
+        setUploadStep("بيجهّز الرفع…");
+        const ticketRes = await fetch("/api/files/upload-ticket", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: prepared.file.name, size: prepared.file.size }),
+        });
+        const ticket = await ticketRes.json().catch(() => null);
+        if (!ticketRes.ok || !ticket?.ok) {
+          setNotice(ticket?.error?.message || "فشل تجهيز الرفع. حاول تاني.");
           return;
         }
-        text = data?.material?.content || "";
-        const created = data?.material;
+
+        setUploadStep("بيرفع الملف…");
+        const put = await fetch(ticket.signedUrl as string, {
+          method: "PUT",
+          body: prepared.file,
+          headers: { "content-type": prepared.file.type || "application/octet-stream" },
+        });
+        if (!put.ok) {
+          setNotice("فشل رفع الملف للتخزين. جرّب تاني.");
+          return;
+        }
+
+        setUploadStep("بيقرا الملف…");
+        const completeRes = await fetch("/api/files/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileId: ticket.fileId }),
+        });
+        const complete = await completeRes.json().catch(() => null);
+        if (!completeRes.ok || !complete?.ok) {
+          setNotice(complete?.error?.message || "الملف اترفع بس التأكيد فشل — جرّب تاني.");
+          return;
+        }
+
+        const created = complete?.material as Material | undefined;
         if (created) {
-          setMaterials((prev) => [created as Material, ...prev]);
+          setMaterials((prev) => [created, ...prev]);
           openFile(created.id);
-          // ⚠️ **✦ الـ action sheet بتتفتح فوراً** — الرفع بيخلّي
-          //    الطالب ياخد كارت في شبكة وخلاص (من غير ما يعرف إن الملف
-          //    ده بينفع معاه ٣ حاجات). الـ sheet بتخلي الرفع **تحويل**.
           setActionSheetId(created.id);
-          // ⚠️ لو في صفحات متقراش (PDF مصوّر) ⇒ نصرّح للطالب.
-          const unread = (data?.unread ?? []) as number[];
+          const unread = ((complete?.document?.unread_pages ?? []) as number[]) ?? [];
+          const indexError = complete?.pageIndexing?.error as string | null | undefined;
           if (unread.length > 0) {
             setNotice(
               `${unread.length} صفحة في الملف ده مش متقراية (PDF مصوّر). العرض هيغطي الصفحات المقروءة بس.`,
             );
+          } else if (indexError) {
+            setNotice("الملف اترفع وحُفظ، بس فهرسة الصفحات فشلت — جرّب تعيد المعالجة بعدين.");
           }
+        } else {
+          // المادة متدمجة مع مادة موجودة أو الـ sync فشل best-effort — نحدّش القايمة.
+          setNotice(complete?.materialSynced ? null : "الملف اترفع للمكتبة. حدّث الصفحة لتظهر مادته.");
         }
         return;
       }

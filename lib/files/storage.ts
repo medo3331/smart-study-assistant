@@ -18,6 +18,16 @@
 
 import { randomUUID } from "node:crypto";
 import { createServiceClient, isServiceKeyConfigured } from "@/lib/supabase/admin";
+import {
+  MAX_FILE_BYTES,
+  fileCategory,
+  type FileCategory,
+} from "./limits";
+
+// الحدود والفئات مصدرها lib/files/limits.ts (client-safe) — إعادة تصدير
+// للحفاظ على الواجهة القديمة لهذه الوحدة.
+export { MAX_FILE_BYTES, fileCategory };
+export type { FileCategory };
 
 /** اسم الباكيت — بيئة قابلة للتبديل بين staging/production. */
 export const FILE_BUCKET = process.env.STUDY_FILES_BUCKET?.trim() || "study-files";
@@ -27,47 +37,6 @@ export const UPLOAD_URL_TTL_SECONDS = 60 * 60;
 
 /** عمر رابط القراءة/التحميل الموقّع: ساعة. */
 export const READ_URL_TTL_SECONDS = 60 * 60;
-
-/** فئات الملفات — مطابقة لقيد files.file_type في db/epic2. */
-export type FileCategory = "pdf" | "word" | "text" | "image" | "video" | "audio";
-
-/** أقصى حجم ملف لكل فئة (بايت) — محاضرات فيديو ممكن تكون كبيرة. */
-export const MAX_FILE_BYTES: Record<FileCategory, number> = {
-  pdf: 100 * 1024 * 1024,
-  word: 50 * 1024 * 1024,
-  text: 5 * 1024 * 1024,
-  image: 25 * 1024 * 1024,
-  video: 1024 * 1024 * 1024,
-  audio: 300 * 1024 * 1024,
-};
-
-const EXTENSION_TO_CATEGORY: Record<string, FileCategory> = {
-  pdf: "pdf",
-  doc: "word",
-  docx: "word",
-  rtf: "word",
-  txt: "text",
-  md: "text",
-  csv: "text",
-  png: "image",
-  jpg: "image",
-  jpeg: "image",
-  gif: "image",
-  webp: "image",
-  mp4: "video",
-  mov: "video",
-  webm: "video",
-  mp3: "audio",
-  m4a: "audio",
-  wav: "audio",
-  ogg: "audio",
-};
-
-/** فئة الملف من الامتداد — null يعني نوع مش مدعوم. */
-export function fileCategory(filename: string): FileCategory | null {
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  return EXTENSION_TO_CATEGORY[ext] ?? null;
-}
 
 export class FileStorageError extends Error {
   constructor(

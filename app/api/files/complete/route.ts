@@ -2,10 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { createServiceClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import { FILE_BUCKET, verifyUploadedObject } from "@/lib/files/storage";
+import { FILE_BUCKET, MAX_FILE_BYTES, verifyUploadedObject } from "@/lib/files/storage";
+import { toMaterial } from "@/lib/pages-data";
 import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { ingestExtractedDocument } from "@/lib/ai/ingest/document-pipeline";
+
+/** الاستخراج والفهرسة ممكن ياخدوا دقايق على PDF كبير — ما نقطعناش العملية. */
+export const maxDuration = 300;
 
 /* ==========================================================================
    📁 /api/files/complete — إقرار الرفع بعد ما الملف وصل التخزين
@@ -90,6 +94,15 @@ export async function POST(request: NextRequest) {
     //    بنفس خط المعالجة بتاع مساحة العمل — بدل ما مكتبة الملفات كانت
     //    بتضيّع الصفحات خالص. best-effort: فشله ما يفشّلش الرفع.
     let materialSynced = false;
+    let syncedMaterial: ReturnType<typeof toMaterial> | null = null;
+    let documentInfo: {
+      id: string;
+      title: string;
+      file_type: string | null;
+      status: string;
+      page_count: number;
+      unread_pages: number[];
+    } | null = null;
     let pageIndexing: { documentId: string; pagesIndexed: number; error: string | null } | null = null;
     try {
       const { data: meta } = await privileged
@@ -108,7 +121,8 @@ export async function POST(request: NextRequest) {
           let extracted: Awaited<ReturnType<typeof extractDocument>> | null = null;
           if (kind) {
             extracted = await extractDocument(uploadFile, {
-              maxFileBytes: 50 * 1024 * 1024,
+              // نفس سقف سياسة الرفع (MAX_FILE_BYTES.pdf) — مش 50MB قديمة.
+              maxFileBytes: MAX_FILE_BYTES.pdf,
               maxImageBytes: 1024 * 1024,
               maxTextChars: 200_000,
             });
@@ -141,8 +155,26 @@ export async function POST(request: NextRequest) {
                 pagesIndexed: ingest.pagesIndexed,
                 error: ingest.indexingError,
               };
+              documentInfo = {
+                id: ingest.documentId,
+                title: metaRow.original_name,
+                file_type: metaRow.file_type ?? null,
+                status: ingest.status,
+                page_count: ingest.pageCount,
+                unread_pages: ingest.unreadPages,
+              };
             } catch (ingestErr) {
               console.warn("files/complete: page indexing failed (non-blocking):", ingestErr);
+            }
+
+            // مادة مساحة العمل بالشكل اللي الـ UI يفهمه (camelCase).
+            if (sync.ok) {
+              const { data: materialRow } = await privileged
+                .from("materials")
+                .select("id, title, file_type, file_size, content, summary, note, created_at")
+                .eq("id", sync.id)
+                .maybeSingle();
+              if (materialRow) syncedMaterial = toMaterial(materialRow as Parameters<typeof toMaterial>[0]);
             }
           }
         }
@@ -151,7 +183,14 @@ export async function POST(request: NextRequest) {
       console.warn("files/complete: material sync failed (non-blocking):", e);
     }
 
-    return NextResponse.json({ ok: true, size: verified.size, materialSynced, pageIndexing });
+    return NextResponse.json({
+      ok: true,
+      size: verified.size,
+      materialSynced,
+      material: syncedMaterial,
+      document: documentInfo,
+      pageIndexing,
+    });
   } catch (error) {
     console.error("files/complete:", error);
     return NextResponse.json(
