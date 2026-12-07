@@ -114,20 +114,9 @@ const CHAPTER_SIZE = 5;
 export default function DashboardPage() {
   const [supabase] = useState(() => createClient());
   const router = useRouter();
-  // Redirect unauthenticated users to login — prevents empty dashboard
-  const [, setCheckedAuth] = useState(false);
-  useEffect(() => {
-    const check = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
-          router.replace("/login?next=/dashboard");
-        }
-      } catch {}
-      setCheckedAuth(true);
-    };
-    check();
-  }, [supabase, router]);
+  /* الزائر بيدخل يستكشف من غير تسجيل: مفيش تحويل إجباري على /login.
+     loadData تحت بيعملله جلسة زائر مجهولة (signInAnonymously) وبيجهزه
+     تراك استكشاف افتراضي — والتسجيل بيبقى دعوة في بانر مش حاجز. */
   const [eduSubjects, setEduSubjects] = useState<any[]>([]);
   const [eduLoading, setEduLoading] = useState(false);
   const [eduError, setEduError] = useState<string|null>(null);
@@ -205,6 +194,9 @@ export default function DashboardPage() {
   const [days, setDays] = useState<StudyDay[]>([]);
   const [currentDayNumber, setCurrentDayNumber] = useState(1);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  /** جلسة زائر مجهولة (signInAnonymously) — بتحدد بانر «بتستكشف كزائر». */
+  const [isGuestUser, setIsGuestUser] = useState(false);
+  const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** مستخدم onboarded من غير خطة مذاكرة — بنعرضه بطاقة بدل ما نطّرده على /assessment. */
@@ -436,6 +428,7 @@ export default function DashboardPage() {
           }
         }
         setAuthUser(currentUser);
+        setIsGuestUser(!!currentUser.is_anonymous);
 
         const { data: profileData } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
 
@@ -553,8 +546,42 @@ export default function DashboardPage() {
             setDays(savedDays);
           }
         } else {
-          setNeedsPlan(true);
-          return;
+          /* الزائر (جلسة مجهولة) بياخد تراك استكشاف افتراضي عشان يشوف
+             الداشبورد كامل ويجرب بحرية — بدل ما نقفله على كارت «اعمل خطة».
+             الحساب الحقيقي من غير خطة بيفضل يشوف الكارت الاختياري. */
+          if (currentUser.is_anonymous) {
+            const { data: guestCfg, error: guestCfgErr } = await supabase
+              .from("study_configs")
+              .insert({
+                user_id: currentUser.id,
+                subject: "استكشاف المنصة",
+                category: "تعلم مهارة",
+                days_count: 7,
+                focus_topics: [],
+                curriculum_version: 1,
+              })
+              .select()
+              .single();
+            if (guestCfgErr || !guestCfg) {
+              console.error("guest exploration config failed:", guestCfgErr);
+              setNeedsPlan(true);
+              return;
+            }
+            existingConfig = guestCfg;
+            activeConfig = {
+              subject: guestCfg.subject,
+              category: guestCfg.category as CategoryType,
+              subCategory: guestCfg.sub_category || undefined,
+              daysCount: guestCfg.days_count,
+            };
+            activeConfigId = guestCfg.id;
+            const generated = generateDays(activeConfig, loadedPersona);
+            const savedDays = await insertDaysToDb({ userId: currentUser.id, cfgId: activeConfigId, generatedDays: generated });
+            setDays(savedDays);
+          } else {
+            setNeedsPlan(true);
+            return;
+          }
         }
 
         setConfig(activeConfig);
@@ -1489,6 +1516,32 @@ export default function DashboardPage() {
     >
       {/* 🌗 زرار تبديل المود (فاتح/غامق) — مثبت أعلى الصفحة ويفضل ظاهر مع السكرول */}
       <DashboardModeToggle />
+
+      {/* 🎁 الزائر بيتصدّق بدعوة مش بحاجز: بيدخل الداشبورد كامل بتراك استكشاف،
+          والبانر ده الدعوة الوحيدة للتسجيل — بيتقفل لو مش محتاجه. */}
+      {isGuestUser && !guestBannerDismissed && (
+        <div
+          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          role="status"
+        >
+          <span className="flex-1">
+            🎁 أنت بتستكشف كزائر — جرّب كل حاجة براحتك.{" "}
+            <span className="text-ink-soft">اعمل حساب عشان خطتك وتقدمك يتحفظوا.</span>
+          </span>
+          <Link href="/register" className="btn btn-marker" style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}>
+            اعمل حسابك
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuestBannerDismissed(true)}
+            aria-label="إخفاء"
+            className="text-ink-soft hover:text-ink"
+            style={{ background: "none", border: 0, cursor: "pointer", font: "inherit", fontSize: "1.1rem", lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* ًںژ§ عنصر الـ <audio> والمشغّل العائم بقوا في `AudioProvider` جوه
           app/layout.tsx — عشان الصوت يفضل شغّال لما تنتقل لأي صفحة. */}
