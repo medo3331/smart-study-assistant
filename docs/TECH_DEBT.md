@@ -264,6 +264,14 @@ escape hatch الرسمي بتاع الحزمة) ونسخ `worker.js` كـ class
 مشروع «الشرح المكثف»، والمطلوب إن الـ build يبقى أخضر للـ PR.
 
 ### N-011 — Schema drift في `knowledge_base` (٧ أعمدة مش في أي migration)
+
+> **تحديث 2026-11 (Academic Intelligence):** هجرة
+> `db/168-academic-intelligence-foundation.sql` بتوثّق جزئيًا الأعمدة دي
+> (سياسات مالك + فهارس على `user_id`/`source_id` + إغلاق القراءة العامة).
+> **التسوية الكاملة** (ADD COLUMN IF NOT EXISTS للأعمدة السبعة عشان بناء
+> قاعدة من الصفر يطلع سليم) لسه تيكيت مستقبلي — هجرة 168 **مش** بتلمس
+> الأعمدة الموجودة عمدًا.
+
 **أين:** الجدول `public.knowledge_base` في القاعدة — Compared بـ
 `db/knowledge-base.sql`.
 

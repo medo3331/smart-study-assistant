@@ -52,5 +52,8 @@ export interface ImageUnderstandingInput {
     preprocess?: boolean;      // ضغط/تصحيح قبل OCR
     maxChars?: number;         // قص النص لو طويل
     detectLanguage?: boolean;  // ar/en/mixed
+    // 🧾 Shadow metering (Phase A) — اختياري: يُمرَّر لكل نداء ocr.space
+    //    (قياس فقط — لا حجز ولا خصم ولا تعديل رصيد).
+    metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string };
   };
 }

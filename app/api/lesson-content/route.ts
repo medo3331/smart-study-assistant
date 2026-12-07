@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
@@ -1359,6 +1361,14 @@ export async function POST(req: Request) {
           bilingual: unitBilingual,
         };
         let result: Awaited<ReturnType<typeof generateUnitEntry>>;
+        // 💳 حجز قبل نداء المزود — نفس مرجع الطلب لفرعي summary/detail
+        // (حصريان) ⇒ محاولة واحدة = كريدت واحد، والفشل يسترجع.
+        const explainGuard = await guardAiAccessAndReserve(supabase, user.id, "chat", {
+          isAnonymous: Boolean(user.is_anonymous),
+          cost: getCreditCost("chat"),
+          refId: `lc-explain:${user.id}:${dayId}:${unitNumber}:${unitMode}:${Date.now().toString(36)}`,
+        });
+        if (!explainGuard.ok) return explainGuard.response;
         try {
           result = await generateUnitEntry({
             messages: buildUnitMessages(summaryInput),
@@ -1367,6 +1377,7 @@ export async function POST(req: Request) {
             usage,
           });
         } catch (error) {
+          await refundAiCreditIfNeeded(supabase, user.id, explainGuard.refId);
           if (!(error instanceof AiProviderError)) throw error;
           return providerErrorResponse(error);
         }
@@ -1437,6 +1448,13 @@ export async function POST(req: Request) {
         bilingual: unitBilingual,
       };
       let result: Awaited<ReturnType<typeof generateUnitEntry>>;
+      // 💳 نفس مرجع فرع explain_unit — الفرعان حصريان ⇒ كريدت واحد للطلب
+      const explainGuard = await guardAiAccessAndReserve(supabase, user.id, "chat", {
+        isAnonymous: Boolean(user.is_anonymous),
+        cost: getCreditCost("chat"),
+        refId: `lc-explain:${user.id}:${dayId}:${unitNumber}:${unitMode}:${Date.now().toString(36)}`,
+      });
+      if (!explainGuard.ok) return explainGuard.response;
       try {
         result = await generateUnitEntry({
           messages: buildUnitMessages(unitInput),
@@ -1445,6 +1463,7 @@ export async function POST(req: Request) {
           usage,
         });
       } catch (error) {
+        await refundAiCreditIfNeeded(supabase, user.id, explainGuard.refId);
         if (!(error instanceof AiProviderError)) throw error;
         return providerErrorResponse(error);
       }
@@ -1519,6 +1538,13 @@ export async function POST(req: Request) {
       });
 
       let completion;
+      // 💳 حجز قبل نداء المزود — الفشل يسترجع (كاتالوج ai_chat = 1)
+      const cpGuard = await guardAiAccessAndReserve(supabase, user.id, "chat", {
+        isAnonymous: Boolean(user.is_anonymous),
+        cost: getCreditCost("chat"),
+        refId: `lc-checkpoints:${user.id}:${dayId}:${Date.now().toString(36)}`,
+      });
+      if (!cpGuard.ok) return cpGuard.response;
       try {
         completion = await aiRouter.completeChat("chat", {
           messages: [
@@ -1540,6 +1566,7 @@ export async function POST(req: Request) {
           usage,
         });
       } catch (error) {
+        await refundAiCreditIfNeeded(supabase, user.id, cpGuard.refId);
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
         return NextResponse.json(
@@ -1550,6 +1577,7 @@ export async function POST(req: Request) {
 
       const items = parseCheckpoints(completion.content ?? "", outlineSections.map((s) => ({ id: s.id, heading: s.heading })));
       if (!items) {
+        await refundAiCreditIfNeeded(supabase, user.id, cpGuard.refId);
         return NextResponse.json(
           { error: { message: "الرد جه بدون أسئلة صالحة. جرّب تاني.", code: "CHECKPOINTS_INVALID" } },
           { status: 502 }

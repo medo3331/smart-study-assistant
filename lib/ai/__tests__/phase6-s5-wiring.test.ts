@@ -80,9 +80,11 @@ describe("Phase 5 — كتلة المعرفة المعتمدة: مع المجا�
 });
 
 describe("Phase 7 — منفذ الكريدت لأداة الصورة", () => {
-  it("ctx.credits موصول (المسجّل غير المجهول فقط) ويعيد undefined للزوار", () => {
+  it("ctx.credits موصول لكل من له userId (بما فيهم anonymous) ويعيد undefined لغيرهم", () => {
+    // P0-2: الزوار المجهولون أصبحوا يدخلون البوابة (checkGuestRateLimit ثم
+    // reserve ⇒ 429) بدلًا من استثناء كامل يسمح بتوليد مدفوع بلا حماية.
     expect(route).toContain(
-      "credits: userId && supabase && !isAnonymous ? { supabase, userId } : undefined",
+      "credits: userId && supabase ? { supabase, userId, isAnonymous } : undefined",
     );
   });
 });

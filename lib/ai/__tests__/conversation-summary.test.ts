@@ -156,6 +156,10 @@ const h = vi.hoisted(() => {
       auth: { getUser: async () => ({ data: { user: state.user } }) },
       rpc: async (name: string) => {
         log.rpcs.push(name);
+        // الشكل الحي لدالة reserve_ai_credit (RETURNS TABLE) — data=null يعني فشلًا لدى المفسّر
+        if (name === "reserve_ai_credit") {
+          return { data: [{ success: true, already_existed: false, balance: 100 }], error: null };
+        }
         return { data: null, error: null };
       },
       from: (table: string) => makeBuilder(table),

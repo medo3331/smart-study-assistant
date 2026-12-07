@@ -23,6 +23,7 @@ import {
   openRouterCreditsExhausted,
   type OpenRouterImageModelKey,
 } from "./openrouter-image";
+import { recordShadowUsage, type ShadowMeterContext } from "./shadow-meter";
 
 export type ImageModel =
   | "openrouter-flux"
@@ -89,6 +90,12 @@ export interface GenerateImageOptions {
   size?: ImageSize;
   style?: ImageStyle;
   language?: "ar" | "en";
+  /**
+   * 🧾 Shadow metering (Phase A) — اختياري. عند تمريره تُسجَّل كل محاولة
+   *   مزوّد (أساسية وfallback) في `ai_usage_events` قياسًا فقط: لا حجز،
+   *   لا خصم، لا تعديل رصيد. فشل القياس لا يعطّل التوليد.
+   */
+  metering?: ShadowMeterContext;
 }
 
 export interface ImageResult {
@@ -430,7 +437,7 @@ export async function generateEducationalImage(
   options: GenerateImageOptions
 ): Promise<ImageResult> {
   // ⚠️ **الافتراضي بقى OpenRouter** (flux.2-pro) — مش Pollinations.
-  const { model = DEFAULT_IMAGE_MODEL, size = "1024x1024" } = options;
+  const { model = DEFAULT_IMAGE_MODEL, size = "1024x1024", metering } = options;
 
   const enhancedPrompt = buildEducationalImagePrompt(options);
 
@@ -495,10 +502,49 @@ export async function generateEducationalImage(
     }
 
     try {
+      const attemptStartedAt = Date.now();
       const result = await gen.fn();
       console.log(`[Image Gen] Success with ${gen.name} (~$${result.cost})`);
+      // 🧾 Shadow metering: محاولة ناجحة — صورة واحدة، الموديل = اسم
+      //   المولّد (مطابق لمفاتيح سجل الأسعار). قياس فقط — لا محاسبة.
+      //   Phase A.1: تكلفة المزوّد الفعلية (usage.cost من OpenRouter)
+      //   تُحفظ منفصلة عن تقدير السجل — لا يُخلط actual بـestimated.
+      if (metering) {
+        void recordShadowUsage({
+          ctx: metering,
+          feature: "image_gen",
+          unit: "images",
+          units: 1,
+          attemptNo: ordered.indexOf(gen),
+          provider: imageProviderFor(gen.name),
+          model: gen.name,
+          status: "completed",
+          latencyMs: Date.now() - attemptStartedAt,
+          extraMetadata: {
+            size,
+            requested_model: model,
+            ...(Number.isFinite(result.cost) && result.cost > 0
+              ? { cost_usd_actual: result.cost }
+              : {}),
+          },
+        });
+      }
       return result;
     } catch (err) {
+      // 🧾 Shadow metering: محاولة فاشلة — fallback الفعلي بيتقاس من الكود.
+      if (metering) {
+        void recordShadowUsage({
+          ctx: metering,
+          feature: "image_gen",
+          unit: "images",
+          units: 0,
+          attemptNo: ordered.indexOf(gen),
+          provider: imageProviderFor(gen.name),
+          model: gen.name,
+          status: "error",
+          extraMetadata: { size, requested_model: model },
+        });
+      }
       // ⚠️ **رصيد OpenRouter خلص** (402) — مش فشل تقني. بنسجّله ونكمّل
       //    للسلسلة (Pollinations المجاني). الـ openrouter-image module
       //    كاش الرصيد نفسه ⇒ الطلب الجاي مش هيحاول تاني لحد ١٠ دقايق.

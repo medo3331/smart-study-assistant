@@ -11,6 +11,9 @@
  * الفرق: هذه نسخة مستقلة في lib/ai/media/ يمكن Agents استيرادها مباشرة.
  */
 
+// 🧾 Shadow metering (Phase A) — قياس فقط: لا حجز، لا خصم، لا تعديل رصيد.
+import { recordShadowUsage } from "../shadow-meter";
+
 const OCR_TIMEOUT_MS = 25_000;
 const MIN_USEFUL_CHARS = 12;
 
@@ -84,15 +87,34 @@ export async function extractOcrText(
   buffer: Uint8Array,
   fileName: string,
   mimeType: string,
-  attempts: OcrAttempt[] = [{ engine: 1, language: "ara" }, { engine: 3 }]
+  attempts: OcrAttempt[] = [{ engine: 1, language: "ara" }, { engine: 3 }],
+  // 🧾 Shadow metering (Phase A) — اختياري: كل نداء ocr.space فعلي (engine)
+  //   يُسجَّل صفحة واحدة في `ai_usage_events` قياسًا فقط. السعر الفعلي
+  //   للصفحة مجهول (plan-only) ⇒ cost_usd_est = null — لا يُفترض صفرًا.
+  metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string }
 ): Promise<{ text: string; bestText: string; engineUsed: 1 | 3; error?: Error }> {
   let bestText = "";
   let lastError: Error | null = null;
   let engineUsed: 1 | 3 = 1;
 
-  for (const attempt of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    const startedAt = Date.now();
     try {
       const text = await callOcrSpace(apiKey, buffer, fileName, mimeType, attempt);
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+          feature: "ocr",
+          unit: "pages",
+          units: 1,
+          attemptNo: i,
+          provider: "ocr.space",
+          model: `engine-${attempt.engine}`,
+          status: "completed",
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       if (text.replace(/\s/g, "").length >= MIN_USEFUL_CHARS) {
         return { text, bestText: text, engineUsed: attempt.engine };
       }
@@ -100,6 +122,19 @@ export async function extractOcrText(
       engineUsed = attempt.engine;
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+          feature: "ocr",
+          unit: "pages",
+          units: 0,
+          attemptNo: i,
+          provider: "ocr.space",
+          model: `engine-${attempt.engine}`,
+          status: "error",
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       // مفتاح/كوتة: لا نكرر
       if (/invalid api key|quota exceeded|403|429/i.test(lastError.message)) {
         if (bestText) return { text: bestText, bestText, engineUsed };

@@ -58,7 +58,7 @@ describe("V6 — runImage خلف بوابة الكريدت", () => {
       expect.anything(),
       "user-1",
       expect.any(String),
-      { cost: CREDIT_COSTS["image-gen-chat"] },
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: false },
     );
     expect(CREDIT_COSTS["image-gen-chat"]).toBe(2);
     expect(imageGenMock).toHaveBeenCalledTimes(1);
@@ -85,13 +85,33 @@ describe("V6 — runImage خلف بوابة الكريدت", () => {
     expect((artifacts[0] as { error?: string }).error).toContain("provider down");
   });
 
-  it("بلا منفذ كريدت ⇒ السلوك القائم كما هو (توليد مباشر بلا بوابة)", async () => {
-    imageGenMock.mockResolvedValue({ url: "data:image/png;base64,yyy", model: "pollinations" });
+  it("🚫 P0-2 — بلا منفذ كريدت (زائر بلا جلسة) ⇒ لا توليد إطلاقًا ومزود الصور لا يُستدعى", async () => {
     const artifacts = await runAgentActions([imageAction], { aiComplete: dummyAiComplete });
     expect(guardMock).not.toHaveBeenCalled();
-    expect(imageGenMock).toHaveBeenCalledTimes(1);
-    expect(artifacts[0]).toMatchObject({ kind: "image", url: "data:image/png;base64,yyy" });
+    // الحماية الحقيقية: المزود المدفوع لم يُستدعَ — ليس مجرد رسالة خطأ
+    expect(imageGenMock).not.toHaveBeenCalled();
+    expect(artifacts[0].kind).toBe("image");
+    expect((artifacts[0] as { error?: string }).error).toContain("تسجيل الدخول");
     expect(refundMock).not.toHaveBeenCalled();
+  });
+
+  it("🚪 P0-2 — زائر بحساب anonymous ⇒ البوابة تُستدعى بـ isAnonymous (Guest 5/24h)", async () => {
+    guardOk();
+    imageGenMock.mockResolvedValue({ url: "data:image/png;base64,zzz", model: "flux" });
+    const ctx: AgentActionRunnerContext = {
+      aiComplete: dummyAiComplete,
+      credits: { supabase: {} as never, userId: "guest-1", isAnonymous: true },
+    };
+    const artifacts = await runAgentActions([imageAction], ctx);
+    expect(guardMock).toHaveBeenCalledTimes(1);
+    expect(guardMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "guest-1",
+      expect.any(String),
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: true },
+    );
+    expect(imageGenMock).toHaveBeenCalledTimes(1);
+    expect(artifacts[0]).toMatchObject({ kind: "image", url: "data:image/png;base64,zzz" });
   });
 
   it("أداة أخرى (quiz) لا تمر بالبوابة إطلاقًا", async () => {

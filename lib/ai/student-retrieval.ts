@@ -9,6 +9,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { searchAcademicContent } from "./ingest/retrieval";
+
 export interface StudentSnippet {
   title: string;
   family: "material" | "lecture";
@@ -177,6 +179,28 @@ export async function retrieveStudentSnippets(
         family: "lecture",
         snippet: excerptAroundTerms(text, terms, snippetChars),
       });
+    }
+
+    // 🔎 المحرك المركزي (knowledge_base — صفحات/شرائح/فقرات المستندات
+    //    المفهرسة) — نفس الخدمة اللي بتخدم امتحانات وبحث المحتوى كله.
+    //    fail-open: فشله لا يمس المقتطفات أعلاه، ونجاحه يضيف نتائج
+    //    باستشهادات الوحدة (صفحة/شريحة) في العنوان.
+    try {
+      const central = await searchAcademicContent(supabase, userId, message, {
+        limit: 3,
+        snippetChars,
+      });
+      for (const hit of central) {
+        if (hits.length >= 6) break;
+        const unit = hit.sourcePage ? ` · وحدة ${hit.sourcePage}` : "";
+        hits.push({
+          title: `${hit.sourceName}${unit}`,
+          family: "material",
+          snippet: hit.snippet,
+        });
+      }
+    } catch {
+      // fail-open — الاسترجاع المركزي تحسين وليس شرطًا
     }
 
     return hits;

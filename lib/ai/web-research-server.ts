@@ -154,6 +154,14 @@ export async function runWebResearchGated(
   if (isDeep && deps.userId && deps.supabase) {
     const deepRate = await checkAgentRateLimit(deps.supabase, deps.userId, WEB_RESEARCH_DEEP_AGENT_ID);
     if (!deepRate.allowed) {
+      // فشل بنية تحتية ⇒ 503 — لا بحث عميق مدفوع
+      if ("degraded" in deepRate) {
+        return {
+          kind: "refused",
+          status: 503,
+          body: { ok: false, code: "RATE_LIMIT_UNAVAILABLE", error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." },
+        };
+      }
       return { kind: "refused", status: 429, body: buildAgentRateLimitBody(deepRate) as Record<string, unknown> };
     }
   } else if (!isDeep && isLoggedIn && deps.userId && deps.supabase) {

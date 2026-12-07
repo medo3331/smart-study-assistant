@@ -5,6 +5,8 @@
    ========================================================================== */
 
 import { sanitizeUntrustedContent } from "./content-sanitization";
+// 🧾 Shadow metering (Phase A) — قياس فقط: لا حجز، لا خصم، لا تعديل رصيد.
+import { recordShadowUsage } from "./shadow-meter";
 
 const TAVILY_ENDPOINT = "https://api.tavily.com/search";
 const TIMEOUT_MS = 12_000;
@@ -31,11 +33,19 @@ export function isWebSearchConfigured(): boolean {
   return Boolean(process.env.TAVILY_API_KEY?.trim());
 }
 
-export async function webSearch(query: string, opts?: { deep?: boolean }): Promise<WebSearchOutcome> {
+export async function webSearch(
+  query: string,
+  opts?: { deep?: boolean },
+  // 🧾 Shadow metering — اختياري: كل نداء Tavily فعلي يُسجَّل بكريدتاته
+  //   (basic=1، advanced=2). السعر موثّق ($0.008/credit). السياق يأتي من
+  //   المستدعي؛ غيابه = مافيش تسجيل (لا توليد هوية من الداخل).
+  metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string },
+): Promise<WebSearchOutcome> {
   const apiKey = process.env.TAVILY_API_KEY?.trim();
   if (!apiKey) return { ok: false, results: [], error: "TAVILY_NOT_CONFIGURED" };
   const q = query.trim().slice(0, 400);
   if (!q) return { ok: false, results: [], error: "TAVILY_FAILED" };
+  const startedAt = Date.now();
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -56,6 +66,19 @@ export async function webSearch(query: string, opts?: { deep?: boolean }): Promi
       console.warn(
         `[web-search] Tavily HTTP ${res.status}${res.status === 401 || res.status === 403 ? " — راجع TAVILY_API_KEY" : ""}`,
       );
+      // 🧾 محاولة فاشلة تُسجَّل (قياس فقط) — مفيش كريدتات محسوبة.
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+          feature: "web_research",
+          unit: "tavily_credits",
+          units: 0,
+          provider: "tavily",
+          model: opts?.deep ? "advanced" : "basic",
+          status: "error",
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       return { ok: false, results: [], error: "TAVILY_FAILED" };
     }
     const data = (await res.json().catch(() => null)) as {
@@ -70,9 +93,34 @@ export async function webSearch(query: string, opts?: { deep?: boolean }): Promi
         url: r.url as string,
         snippet: (r.content ?? "").slice(0, 500),
       }));
+    // 🧾 Shadow metering: نجاح — Tavily بتحاسب بالكريدت: basic=1، advanced=2.
+    if (metering) {
+      void recordShadowUsage({
+        ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+        feature: "web_research",
+        unit: "tavily_credits",
+        units: opts?.deep ? 2 : 1,
+        provider: "tavily",
+        model: opts?.deep ? "advanced" : "basic",
+        status: "completed",
+        latencyMs: Date.now() - startedAt,
+      });
+    }
     return { ok: true, answer: (data?.answer || "").slice(0, MAX_ANSWER_CHARS) || undefined, results };
   } catch (e) {
     console.warn("[web-search] Tavily request failed:", e);
+    if (metering) {
+      void recordShadowUsage({
+        ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+        feature: "web_research",
+        unit: "tavily_credits",
+        units: 0,
+        provider: "tavily",
+        model: opts?.deep ? "advanced" : "basic",
+        status: "error",
+        latencyMs: Date.now() - startedAt,
+      });
+    }
     return { ok: false, results: [], error: "TAVILY_FAILED" };
   }
 }

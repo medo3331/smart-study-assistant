@@ -39,7 +39,9 @@ function makeUserClient(opts: {
     rpc(fn: string, args?: Record<string, unknown>) {
       rpcCalls.push({ fn, args });
       if (fn === "reserve_ai_credit") {
-        return Promise.resolve({ data: null, error: opts.reserveError ?? null });
+        // الشكل الحي للدالة (RETURNS TABLE) — success=false عند الرفض بلا استثناء
+        if (opts.reserveError) return Promise.resolve({ data: null, error: opts.reserveError });
+        return Promise.resolve({ data: [{ success: true, already_existed: false, balance: 100 }], error: null });
       }
       return Promise.resolve({ data: false, error: null });
     },

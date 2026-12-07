@@ -72,6 +72,20 @@ function createMockRequest(body: object = {}, headers: Record<string, string> = 
 describe("Phase 3.2d — Route Billing Lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // سلسلة from سليمة لفحوصات الـrate-limit — بعد الإصلاح fail-closed،
+    // عدّاد لا يعمل ⇒ 503 (degraded) بدل allowed=true القديم.
+    const chain = () => {
+      const builder: Record<string, unknown> = {};
+      const link = () => builder;
+      builder.select = link;
+      builder.eq = link;
+      builder.gte = link;
+      builder.order = link;
+      builder.limit = async () => ({ data: [], error: null });
+      builder.maybeSingle = async () => ({ data: null, error: null });
+      return builder;
+    };
+    testFrom.mockImplementation(() => chain());
     // ⚠️ clearAllMocks يمسح الاستدعاءات فقط ولا يمسح الـ implementations —
     // فبدون السطر ده mockResolvedValue({ok:false}) من اختبار فاشل بيفضل
     // عالقًا في كل الاختبارات اللي بعده (سبب فشل 11/17 في الـ baseline).
@@ -96,7 +110,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "refund_ai_credit") {
         return { refunded: true, already_refunded: false, new_balance: 100 };
@@ -128,7 +142,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -158,7 +172,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -183,7 +197,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "refund_ai_credit") {
         return { refunded: true, already_refunded: false, new_balance: 100 };
@@ -220,7 +234,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -247,7 +261,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -272,7 +286,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: true, new_balance: 99 };
+        return { data: [{ success: true, already_existed: true, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -300,7 +314,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: true, new_balance: 99 };
+        return { data: [{ success: true, already_existed: true, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -328,7 +342,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -359,7 +373,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -384,7 +398,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -411,7 +425,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "refund_ai_credit") {
         return { refunded: true, already_refunded: false, new_balance: 100 };
@@ -448,7 +462,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "refund_ai_credit") {
         return { refunded: true, already_refunded: false, new_balance: 100 };
@@ -481,7 +495,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "refund_ai_credit") {
         return { refunded: true, already_refunded: false, new_balance: 100 };
@@ -516,7 +530,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: false, new_balance: 99 };
+        return { data: [{ success: true, already_existed: false, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -546,7 +560,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
         return true;
       }
       if (fn === "reserve_ai_credit") {
-        return { reserved: true, already_existed: true, new_balance: 99 };
+        return { data: [{ success: true, already_existed: true, balance: 99 }], error: null };
       }
       if (fn === "ai_credit_balance") {
         return 99;
@@ -564,5 +578,67 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
     );
     // Reservation is idempotent: only 1 reservation created
     expect(reserveCalls.length).toBe(1);
+  });
+
+  // Q. P0-1 — live RPC shape: success=false (insufficient) → 402, provider NOT called
+  it("P0-1: success=false (balance 0) → 402 INSUFFICIENT_CREDITS, unifiedAI never called", async () => {
+    testRpc.mockImplementation((fn) => {
+      if (fn === "has_entitlement") return true;
+      if (fn === "reserve_ai_credit") {
+        // الشكل الحي: الدالة ترجع success=false بصمت (لا استثناء)
+        return { data: [{ success: false, already_existed: false, balance: 0 }], error: null };
+      }
+      return { data: null };
+    });
+
+    const { POST } = await import("../route");
+    const req = createMockRequest({ prompt: "Explain gravity" });
+    const response = await POST(req);
+    const result = await response.json();
+
+    expect(response.status).toBe(402);
+    expect(result.code).toBe("INSUFFICIENT_CREDITS");
+    // الحماية الحقيقية: مزود AI لم يُستدعَ إطلاقًا
+    expect(testUnifiedAI).not.toHaveBeenCalled();
+  });
+
+  // R. P0-1 — live RPC shape: success=false with sufficient balance (reserve window cap) → 429
+  it("P0-1: success=false with sufficient balance → 429 AI_RESERVE_RATE_LIMIT, unifiedAI never called", async () => {
+    testRpc.mockImplementation((fn) => {
+      if (fn === "has_entitlement") return true;
+      if (fn === "reserve_ai_credit") {
+        return { data: [{ success: false, already_existed: false, balance: 50 }], error: null };
+      }
+      return { data: null };
+    });
+
+    const { POST } = await import("../route");
+    const req = createMockRequest({ prompt: "Explain gravity" });
+    const response = await POST(req);
+    const result = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(result.code).toBe("AI_RESERVE_RATE_LIMIT");
+    expect(testUnifiedAI).not.toHaveBeenCalled();
+  });
+
+  // S. P0-1 — malformed legacy shape (no success field) → 500, provider NOT called
+  it("P0-1: malformed reserve response (legacy {reserved:true}) → 500 RESERVE_FAILED, unifiedAI never called", async () => {
+    testRpc.mockImplementation((fn) => {
+      if (fn === "has_entitlement") return true;
+      if (fn === "reserve_ai_credit") {
+        return { reserved: true, already_existed: false, new_balance: 99 };
+      }
+      return { data: null };
+    });
+
+    const { POST } = await import("../route");
+    const req = createMockRequest({ prompt: "Explain gravity" });
+    const response = await POST(req);
+    const result = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(result.code).toBe("RESERVE_FAILED");
+    expect(testUnifiedAI).not.toHaveBeenCalled();
   });
 });

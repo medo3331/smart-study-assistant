@@ -3,8 +3,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { FILE_BUCKET, verifyUploadedObject } from "@/lib/files/storage";
-import { detectFileKind, extractTextFromFile } from "@/lib/extract-text";
+import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
+import { ingestExtractedDocument } from "@/lib/ai/ingest/document-pipeline";
 
 /* ==========================================================================
    📁 /api/files/complete — إقرار الرفع بعد ما الملف وصل التخزين
@@ -84,28 +85,34 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 📚 دمج المكتبات — الملف بيتسجّل كمان كـ material في مساحة العمل
-    //    (نفس مصدر الحقيقة اللي بيشوفه الـ AI) — best-effort: فشله ما يفشّلش الرفع.
+    // 📚 دمج المكتبات + الفهرسة الموحّدة — الملف بيتسجّل كمان كـ material
+    //    في مساحة العمل، **وصفحاته بتتفهرس** (documents + knowledge_base)
+    //    بنفس خط المعالجة بتاع مساحة العمل — بدل ما مكتبة الملفات كانت
+    //    بتضيّع الصفحات خالص. best-effort: فشله ما يفشّلش الرفع.
     let materialSynced = false;
+    let pageIndexing: { documentId: string; pagesIndexed: number; error: string | null } | null = null;
     try {
       const { data: meta } = await privileged
         .from("files")
-        .select("profile_id, original_name, file_type")
+        .select("profile_id, original_name, file_type, file_size")
         .eq("id", fileId)
         .maybeSingle();
-      const metaRow = meta as { profile_id?: string; original_name?: string; file_type?: string } | null;
+      const metaRow = meta as { profile_id?: string; original_name?: string; file_type?: string; file_size?: number } | null;
       if (metaRow?.profile_id && metaRow.original_name) {
         const { data: blobData } = await privileged.storage.from(FILE_BUCKET).download(record.storage_path);
         if (blobData) {
+          const bytes = new Uint8Array(await blobData.arrayBuffer());
+          const uploadFile = new File([bytes], metaRow.original_name);
           const kind = detectFileKind(metaRow.file_type ?? "", metaRow.original_name);
           let content: string | null = null;
-          if (kind === "pdf" || kind === "docx" || kind === "pptx" || kind === "text") {
-            const f = new File([blobData], metaRow.original_name);
-            content = await extractTextFromFile(f, {
+          let extracted: Awaited<ReturnType<typeof extractDocument>> | null = null;
+          if (kind) {
+            extracted = await extractDocument(uploadFile, {
               maxFileBytes: 50 * 1024 * 1024,
               maxImageBytes: 1024 * 1024,
               maxTextChars: 200_000,
             });
+            content = extracted.text;
           }
           const sync = await syncMaterialToWorkspace(privileged, {
             userId: metaRow.profile_id,
@@ -115,13 +122,36 @@ export async function POST(request: NextRequest) {
             content,
           });
           materialSynced = sync.ok;
+
+          // 🔗 الفهرسة الموحّدة (نفس pipeline مساحة العمل) — نصوص/مستندات فقط.
+          if (extracted && sync.ok) {
+            try {
+              const ingest = await ingestExtractedDocument(privileged, {
+                userId: metaRow.profile_id,
+                title: metaRow.original_name,
+                fileType: metaRow.file_type ?? null,
+                fileSize: verified.size,
+                fileKind: extracted.kind,
+                bytes,
+                extracted,
+                materialId: sync.id,
+              });
+              pageIndexing = {
+                documentId: ingest.documentId,
+                pagesIndexed: ingest.pagesIndexed,
+                error: ingest.indexingError,
+              };
+            } catch (ingestErr) {
+              console.warn("files/complete: page indexing failed (non-blocking):", ingestErr);
+            }
+          }
         }
       }
     } catch (e) {
       console.warn("files/complete: material sync failed (non-blocking):", e);
     }
 
-    return NextResponse.json({ ok: true, size: verified.size, materialSynced });
+    return NextResponse.json({ ok: true, size: verified.size, materialSynced, pageIndexing });
   } catch (error) {
     console.error("files/complete:", error);
     return NextResponse.json(

@@ -79,12 +79,14 @@ export interface AgentActionRunnerContext {
    * Phase 7 (V6) — منفذ الكريدت لتوليد الصور داخل الشات (اختياري):
    * موجود ⇒ أداة image تمر ببوابة guardAiAccessAndReserve قبل التوليد
    * (نمط /api/ai/image-gen — الخصم عبر الأنماط الموجودة فقط، محليًا).
-   * غائب ⇒ السلوك القائم كما هو حرفيًا (بلا بوابة) — الربط في المسار
-   * (unified-ai route) يتبع مالكه ويُفعَّل لاحقًا.
+   * غائب (زائر بلا جلسة) ⇒ **ممنوع** الوصول لمزود الصور المدفوع (P0-2) —
+   * artifact خطأ لطيف بدل التوليد.
    */
   credits?: {
     supabase: SupabaseClient;
     userId: string | null;
+    /** زائر بحساب anonymous ⇒ Guest Limit Guard (5/24h) داخل البوابة. */
+    isAnonymous?: boolean;
   };
   /**
    * 🧪 منفذ مختبر الكود (Phase 8) — فتح تمرين. يُموَّر من app/api/lab/*
@@ -96,8 +98,17 @@ export interface AgentActionRunnerContext {
   };
 }
 
-async function runWebSearch(action: WebSearchAction): Promise<AgentArtifact> {
-  const outcome = await webSearch(action.query, { deep: true });
+async function runWebSearch(action: WebSearchAction, ctx?: AgentActionRunnerContext): Promise<AgentArtifact> {
+  // 🧾 Shadow metering (Phase A): كل نداء Tavily فعلي = حدث مستقل، فالمفتاح
+  //   UUID لكل نداء (dedup يحمي من إعادة الإدراج لنفس النداء فقط).
+  const metering = ctx?.credits
+    ? {
+        userId: ctx.credits.userId,
+        operationId: null,
+        idempotencyKey: `web-search:${ctx.credits.userId ?? "guest"}:${crypto.randomUUID()}`,
+      }
+    : undefined;
+  const outcome = await webSearch(action.query, { deep: true }, metering);
   if (!outcome.ok) {
     return {
       kind: "web_results",
@@ -142,52 +153,53 @@ async function runDiagram(action: DiagramAction, ctx: AgentActionRunnerContext):
  * Phase 7 (V6) — توليد صورة داخل الشات خلف بوابة كريدت.
  * - يوجد ctx.credits ⇒ guardAiAccessAndReserve (نمط /api/ai/image-gen) بسعر
  *   CREDIT_COSTS["image-gen-chat"] قبل أي توليد، وrefund عند فشل التوليد.
- * - لا يوجد ctx.credits ⇒ السلوك القائم كما هو حرفيًا.
- * بوابة الحجز/الاسترجاع فقط — لا منطق آخر يتغير في هذه الأداة.
+ *   الزائر بحساب anonymous ⇒ isAnonymous تُمرَّر للبوابة (Guest 5/24h + حجز).
+ * - لا يوجد ctx.credits (زائر بلا جلسة) ⇒ P0-2: **لا توليد إطلاقًا** —
+ *   مزود الصور المدفوع لا يُستدعى بلا بوابة حقيقية.
  */
 async function runImage(action: ImageAction, ctx?: AgentActionRunnerContext): Promise<AgentArtifact> {
   const title = action.prompt.slice(0, 80);
   const credits = ctx?.credits;
 
-  if (credits) {
-    let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>>;
-    try {
-      guard = await guardAiAccessAndReserve(
-        credits.supabase,
-        credits.userId,
-        OPENROUTER_IMAGE_MODELS["flux-2-pro"],
-        { cost: CREDIT_COSTS["image-gen-chat"] },
-      );
-    } catch (e) {
-      return { kind: "image", title, url: "", error: `فشل بوابة الكريدت: ${(e as Error).message}` };
-    }
-    if (!guard.ok) {
-      // رسالة الـ guard جاهزة للاستجابة HTTP — نستخرج نصها لعرضه داخل artifact.
-      const body = (await guard.response
-        .json()
-        .catch(() => null)) as { error?: { message?: string } } | null;
-      const reason =
-        body?.error?.message ??
-        (guard.response.status === 402
-          ? "وصلت لحد الكريدت المطلوب لتوليد الصورة."
-          : "تعذر توليد الصورة — رجّع المحاولة بعد شوية.");
-      return { kind: "image", title, url: "", error: reason };
-    }
-    try {
-      const result = await generateEducationalImage({ prompt: action.prompt });
-      return { kind: "image", title, url: result.url };
-    } catch (e) {
-      // التوليد فشل بعد الحجز ⇒ استرجاع الكريدت (نفس نمط المسار المستقل).
-      await refundAiCreditIfNeeded(credits.supabase, credits.userId, guard.refId);
-      return { kind: "image", title, url: "", error: (e as Error).message };
-    }
+  if (!credits) {
+    // P0-2 — زائر بلا جلسة: بلا بوابة كريدت ⇒ لا وصول لمزود مدفوع.
+    return {
+      kind: "image",
+      title,
+      url: "",
+      error: "توليد الصور متاح بعد تسجيل الدخول. سجّل حسابًا مجانيًا لتجربته.",
+    };
   }
 
-  // بلا منفذ كريدت — السلوك القائم (بلا بوابة) كما هو.
+  let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>>;
+  try {
+    guard = await guardAiAccessAndReserve(
+      credits.supabase,
+      credits.userId,
+      OPENROUTER_IMAGE_MODELS["flux-2-pro"],
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: Boolean(credits.isAnonymous) },
+    );
+  } catch (e) {
+    return { kind: "image", title, url: "", error: `فشل بوابة الكريدت: ${(e as Error).message}` };
+  }
+  if (!guard.ok) {
+    // رسالة الـ guard جاهزة للاستجابة HTTP — نستخرج نصها لعرضه داخل artifact.
+    const body = (await guard.response
+      .json()
+      .catch(() => null)) as { error?: { message?: string } } | null;
+    const reason =
+      body?.error?.message ??
+      (guard.response.status === 402
+        ? "وصلت لحد الكريدت المطلوب لتوليد الصورة."
+        : "تعذر توليد الصورة — رجّع المحاولة بعد شوية.");
+    return { kind: "image", title, url: "", error: reason };
+  }
   try {
     const result = await generateEducationalImage({ prompt: action.prompt });
     return { kind: "image", title, url: result.url };
   } catch (e) {
+    // التوليد فشل بعد الحجز ⇒ استرجاع الكريدت (نفس نمط المسار المستقل).
+    await refundAiCreditIfNeeded(credits.supabase, credits.userId, guard.refId);
     return { kind: "image", title, url: "", error: (e as Error).message };
   }
 }
@@ -347,7 +359,7 @@ export async function runAgentActions(
   const artifacts: AgentArtifact[] = [];
   for (const action of actions) {
     try {
-      if (action.tool === "web_search") artifacts.push(await runWebSearch(action));
+      if (action.tool === "web_search") artifacts.push(await runWebSearch(action, ctx));
       else if (action.tool === "diagram") artifacts.push(await runDiagram(action, ctx));
       else if (action.tool === "image") artifacts.push(await runImage(action, ctx));
       else if (action.tool === "file") artifacts.push(await runFile(action));

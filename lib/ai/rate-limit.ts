@@ -73,18 +73,25 @@ export type RateLimitOpts = {
 
 export type RateLimitResult =
   | { allowed: true; limit: number; used: number; remaining: number; windowHours: number; isVision: boolean }
+  // فشل بنية تحتية — fail-closed: البوابة ترجع 503 ولا مزود AI (ليس 429)
+  | { allowed: false; degraded: true; limit: number; used: 0; remaining: 0; windowHours: number; isVision: boolean }
   | { allowed: false; limit: number; used: number; remaining: 0; retryAfter: number; retryAfterHours: number; windowHours: number; isVision: boolean; oldestAt?: string };
 
 export type ModelRateLimitResult =
   | { allowed: true; limit: number; used: number; remaining: number; windowHours: number; modelId: string }
+  | { allowed: false; degraded: true; limit: number; used: 0; remaining: 0; windowHours: number; modelId: string }
   | { allowed: false; limit: number; used: number; remaining: 0; retryAfter: number; retryAfterHours: number; windowHours: number; modelId: string; oldestAt?: string };
 
 export type AgentRateLimitResult =
   | { allowed: true; limit: number; used: number; remaining: number; windowHours: number; agentId: string }
+  | { allowed: false; degraded: true; limit: number; used: 0; remaining: 0; windowHours: number; agentId: string }
   | { allowed: false; limit: number; used: number; remaining: 0; retryAfter: number; retryAfterHours: number; windowHours: number; agentId: string; oldestAt?: string };
 
 export type GuestRateLimitResult =
   | { allowed: true; limit: number; used: number; remaining: number; windowHours: number }
+  // فشل بنية تحتية (خطأ/انقطاع DB) — fail-closed: لا يُعد تجاوزًا للحد ولا
+  // استهلاكًا ناجحًا، والمزود المدفوع لا يُستدعى (البوابة ترجع 503).
+  | { allowed: false; degraded: true; limit: number; used: 0; remaining: 0; windowHours: number }
   | { allowed: false; limit: number; used: number; remaining: 0; retryAfter: number; retryAfterHours: number; windowHours: number; oldestAt?: string };
 
 export async function isPremiumUser(supabase: SupabaseClient, userId: string | null): Promise<boolean> {
@@ -179,7 +186,8 @@ export async function checkAiRateLimit(
 
     if (error) {
       console.error("[rate-limit] count failed:", error.message);
-      return { allowed: true, limit, used: 0, remaining: limit, windowHours, isVision };
+      // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة، لا مزود AI
+      return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours, isVision };
     }
 
     const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
@@ -216,7 +224,8 @@ export async function checkAiRateLimit(
     return { allowed: true, limit, used, remaining: limit - used, windowHours, isVision };
   } catch (e) {
     console.error("[rate-limit] exception:", e instanceof Error ? e.message : String(e));
-    return { allowed: true, limit, used: 0, remaining: limit, windowHours, isVision };
+    // fail-closed: timeout/انقطاع ⇒ 503 عبر البوابة
+    return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours, isVision };
   }
 }
 
@@ -257,7 +266,8 @@ export async function checkModelRateLimit(
 
     if (error) {
       console.error("[model-rate-limit] count failed:", error.message);
-      return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, modelId };
+      // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة
+      return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, modelId };
     }
 
     const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
@@ -291,7 +301,8 @@ export async function checkModelRateLimit(
     return { allowed: true, limit: cfg.limit, used, remaining: cfg.limit - used, windowHours: cfg.windowHours, modelId };
   } catch (e) {
     console.error("[model-rate-limit] exception:", e instanceof Error ? e.message : String(e));
-    return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, modelId };
+    // fail-closed: timeout/انقطاع ⇒ 503 عبر البوابة
+    return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, modelId };
   }
 }
 
@@ -332,7 +343,8 @@ export async function checkAgentRateLimit(
 
     if (error) {
       console.error("[agent-rate-limit] count failed:", error.message);
-      return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, agentId };
+      // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة
+      return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, agentId };
     }
 
     const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
@@ -365,7 +377,8 @@ export async function checkAgentRateLimit(
     return { allowed: true, limit: cfg.limit, used, remaining: cfg.limit - used, windowHours: cfg.windowHours, agentId };
   } catch (e) {
     console.error("[agent-rate-limit] exception:", e instanceof Error ? e.message : String(e));
-    return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, agentId };
+    // fail-closed: timeout/انقطاع ⇒ 503 عبر البوابة
+    return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, agentId };
   }
 }
 
@@ -390,8 +403,10 @@ export async function checkGuestRateLimit(
       .limit(200);
 
     if (error) {
+      // fail-closed: تعذر التحقق ⇒ لا مزود AI (البوابة ترجع 503) — و
+      // used=0 هنا إشارة "غير معروف"، ليست استهلاكًا ناجحًا.
       console.error("[guest-rate-limit] count failed:", error.message);
-      return { allowed: true, limit, used: 0, remaining: limit, windowHours };
+      return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours };
     }
 
     const rows = (data ?? []) as Array<{ created_at: string }>;
@@ -417,15 +432,16 @@ export async function checkGuestRateLimit(
     }
     return { allowed: true, limit, used, remaining: limit - used, windowHours };
   } catch (e) {
+    // fail-closed: استثناء (timeout/انقطاع) ⇒ 503 عبر البوابة، لا تجاوز للحد
     console.error("[guest-rate-limit] exception:", e instanceof Error ? e.message : String(e));
-    return { allowed: true, limit, used: 0, remaining: limit, windowHours };
+    return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours };
   }
 }
 
 /**
  * بناء رسالة 429 الموحدة (توجيهية + actions) — Phase A
  */
-export function buildRateLimitBody(rate: Extract<RateLimitResult, { allowed: false }>) {
+export function buildRateLimitBody(rate: Extract<RateLimitResult, { allowed: false; degraded?: false }>) {
   const isVision = rate.isVision;
   return {
     ok: false,
@@ -446,7 +462,7 @@ export function buildRateLimitBody(rate: Extract<RateLimitResult, { allowed: fal
   };
 }
 
-export function buildModelRateLimitBody(rate: Extract<ModelRateLimitResult, { allowed: false }>) {
+export function buildModelRateLimitBody(rate: Extract<ModelRateLimitResult, { allowed: false; degraded?: false }>) {
   return {
     ok: false,
     code: "MODEL_RATE_LIMIT" as const,
@@ -465,7 +481,7 @@ export function buildModelRateLimitBody(rate: Extract<ModelRateLimitResult, { al
   };
 }
 
-export function buildAgentRateLimitBody(rate: Extract<AgentRateLimitResult, { allowed: false }>) {
+export function buildAgentRateLimitBody(rate: Extract<AgentRateLimitResult, { allowed: false; degraded?: false }>) {
   return {
     ok: false,
     code: "AGENT_RATE_LIMIT" as const,
@@ -484,7 +500,9 @@ export function buildAgentRateLimitBody(rate: Extract<AgentRateLimitResult, { al
   };
 }
 
-export function buildGuestRateLimitBody(rate: Extract<GuestRateLimitResult, { allowed: false }>) {
+export function buildGuestRateLimitBody(
+  rate: Extract<GuestRateLimitResult, { allowed: false; degraded?: false }>,
+) {
   return {
     ok: false,
     code: "GUEST_RATE_LIMIT" as const,

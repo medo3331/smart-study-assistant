@@ -50,6 +50,7 @@ import {
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { interpretReserveResult } from "@/lib/ai/ai-credit-guard";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
 // 🌐 Phase 6 S5 — بوابة البحث وصيغها من المحرك (نسخ الراوث المكررة حُذفت لصالح
@@ -634,6 +635,13 @@ export async function POST(req: Request) {
     if (isAnonymous && userId && supabase) {
       const guestRate = await checkGuestRateLimit(supabase, userId);
       if (!guestRate.allowed) {
+        // فشل بنية تحتية ⇒ 503 (ليس 429) — لا استدعاء لمزود AI
+        if ("degraded" in guestRate) {
+          return NextResponse.json(
+            { ok: false, code: "RATE_LIMIT_UNAVAILABLE", error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." },
+            { status: 503, headers: { "Retry-After": "30" } },
+          );
+        }
         const body = buildGuestRateLimitBody(guestRate);
         return NextResponse.json(body, { status: 429, headers: { "Retry-After": String(guestRate.retryAfter) } });
       }
@@ -643,6 +651,13 @@ export async function POST(req: Request) {
     if (userId && supabase && !isAnonymous) {
       const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile });
       if (!rate.allowed) {
+        // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
+        if ("degraded" in rate) {
+          return NextResponse.json(
+            { ok: false, code: "RATE_LIMIT_UNAVAILABLE", error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." },
+            { status: 503, headers: { "Retry-After": "30" } },
+          );
+        }
         const body = buildRateLimitBody(rate);
         return NextResponse.json(body, { status: 429, headers: { "Retry-After": String(rate.retryAfter) } });
       }
@@ -652,6 +667,13 @@ export async function POST(req: Request) {
     if (userId && supabase && !isAnonymous) {
       const modelRate = await checkModelRateLimit(supabase, userId, modelToUse);
       if (!modelRate.allowed) {
+        // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
+        if ("degraded" in modelRate) {
+          return NextResponse.json(
+            { ok: false, code: "RATE_LIMIT_UNAVAILABLE", error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." },
+            { status: 503, headers: { "Retry-After": "30" } },
+          );
+        }
         const body = buildModelRateLimitBody(modelRate);
         return NextResponse.json(body, { status: 429, headers: { "Retry-After": String(modelRate.retryAfter) } });
       }
@@ -669,6 +691,13 @@ export async function POST(req: Request) {
     if (requestedAgentId && userId && supabase && !isAnonymous) {
       const agentRate = await checkAgentRateLimit(supabase, userId, requestedAgentId);
       if (!agentRate.allowed) {
+        // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
+        if ("degraded" in agentRate) {
+          return NextResponse.json(
+            { ok: false, code: "RATE_LIMIT_UNAVAILABLE", error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." },
+            { status: 503, headers: { "Retry-After": "30" } },
+          );
+        }
         const body = buildAgentRateLimitBody(agentRate);
         return NextResponse.json(body, { status: 429, headers: { "Retry-After": String(agentRate.retryAfter) } });
       }
@@ -686,42 +715,41 @@ export async function POST(req: Request) {
       const refId = `ai_req:${serverRequestId()}`;
       reserveRef = refId;
       const reserveKind = isVisionOrFile ? "vision" : "text";
-      let reserveErr: { message?: string } | null = null;
+      // ⚠️ P0-1: الدالة الحية `reserve_ai_credit` ترجع success=false بصمت عند
+      //    نقص الرصيد وسقف الحجوزات — error=null ليس دليل نجاح؛ المفسّر هو الحكم.
       const agentForMeta = (() => {
         const raw = (context as Record<string, unknown>)?.agentId;
         if (typeof raw === "string" && raw.trim().length > 0) return raw.trim().slice(0, 80);
         return null;
       })();
+      let res: { error?: unknown; data?: unknown } | null = null;
       try {
         if (!isTrackingGuest) {
           // Logged-in: Attempt Phase B extended RPC (p_model, p_agent) — requires migration db/economy-phase-bc-rate-limits.sql
-          const resExt = await supabase.rpc("reserve_ai_credit", {
+          res = await supabase.rpc("reserve_ai_credit", {
             p_user_id: userId,
             p_ref_id: refId,
             p_kind: reserveKind,
             p_model: modelToUse,
             p_agent: agentForMeta,
           } as unknown as { p_user_id: string; p_ref_id: string });
-          reserveErr = (resExt as { error?: { message?: string } }).error ?? null;
-          const msgExt = reserveErr?.message || "";
+          const msgExt = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
           const needsFallback = msgExt.includes("p_model") || msgExt.includes("p_agent") || (msgExt.includes("function") && msgExt.includes("reserve_ai_credit"));
           if (needsFallback) {
-            const res = await supabase.rpc("reserve_ai_credit", {
+            res = await supabase.rpc("reserve_ai_credit", {
               p_user_id: userId,
               p_ref_id: refId,
               p_kind: reserveKind,
             } as unknown as { p_user_id: string; p_ref_id: string });
-            reserveErr = (res as { error?: { message?: string } }).error ?? null;
-            const msg0 = reserveErr?.message || "";
+            const msg0 = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
             if (msg0.includes("p_kind") || (msg0.includes("function") && msg0.includes("reserve_ai_credit"))) {
-              const retry = await supabase.rpc("reserve_ai_credit", {
+              res = await supabase.rpc("reserve_ai_credit", {
                 p_user_id: userId,
                 p_ref_id: refId,
               });
-              reserveErr = (retry as { error?: { message?: string } }).error ?? null;
             }
           }
-          if (!reserveErr) {
+          if (interpretReserveResult(res, 1).ok) {
             try {
               if (agentForMeta || modelToUse) {
                 await supabase.rpc("update_ai_ledger_metadata" as unknown as string, {
@@ -739,28 +767,27 @@ export async function POST(req: Request) {
           // Anonymous guest: simple reserve for tracking (no model/agent needed, just kind)
           // Reuse same reserve — it will overdraft within Guest window (5/24h already checked above)
           // and also within text/vision window (10/3h or 6/5h). If it fails, map to GUEST limit.
-          const res = await supabase.rpc("reserve_ai_credit", {
+          res = await supabase.rpc("reserve_ai_credit", {
             p_user_id: userId,
             p_ref_id: refId,
             p_kind: reserveKind,
           } as unknown as { p_user_id: string; p_ref_id: string });
-          reserveErr = (res as { error?: { message?: string } }).error ?? null;
-          const msg0 = reserveErr?.message || "";
+          const msg0 = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
           if (msg0.includes("p_kind") || (msg0.includes("function") && msg0.includes("reserve_ai_credit"))) {
-            const retry = await supabase.rpc("reserve_ai_credit", {
+            res = await supabase.rpc("reserve_ai_credit", {
               p_user_id: userId,
               p_ref_id: refId,
             });
-            reserveErr = (retry as { error?: { message?: string } }).error ?? null;
           }
         }
       } catch (e) {
-        reserveErr = e as { message?: string };
+        res = { error: e };
       }
-      if (reserveErr) {
-        const msg = reserveErr.message || "";
-        if (msg.includes("insufficient credits") || msg.includes("Insufficient")) {
-          // For guest: map to GUEST_RATE_LIMIT (429), for logged-in: check if it's window limit vs true insufficient
+      const reserveOutcome = interpretReserveResult(res, 1);
+      if (!reserveOutcome.ok) {
+        const msg = reserveOutcome.message;
+        if (reserveOutcome.kind === "insufficient" || reserveOutcome.kind === "reserve_rate_limited") {
+          // For guest: map to GUEST_RATE_LIMIT (429), for logged-in: true insufficient (402) vs window limit (429)
           if (isTrackingGuest) {
             // Guest already checked via checkGuestRateLimit, but reserve window check may also trigger
             // Return GUEST_RATE_LIMIT to keep UX consistent
@@ -774,6 +801,17 @@ export async function POST(req: Request) {
                 limit: 5,
               },
               { status: 429, headers: { "Retry-After": String(24 * 3600) } }
+            );
+          }
+          if (reserveOutcome.kind === "reserve_rate_limited") {
+            return NextResponse.json(
+              {
+                ok: false,
+                error: "وصلت الحد الأقصى لعدد العمليات في الفترة الأخيرة. حاول مرة أخرى بعد قليل.",
+                code: "AI_RESERVE_RATE_LIMIT",
+                retryAfter: 3 * 3600,
+              },
+              { status: 429, headers: { "Retry-After": String(3 * 3600) } }
             );
           }
           return NextResponse.json(
@@ -1508,9 +1546,10 @@ export async function POST(req: Request) {
         tasks: userId && supabase && !isAnonymous ? makeAgentTasksPort(supabase, userId) : undefined,
         // 💳 Phase 7 (V6) — منفذ الكريدت لأداة الصورة (runImage في action-runner):
         //     موجود ⇒ توليد الصورة يمر ببوابة guardAiAccessAndReserve (نمط
-        //     /api/ai/image-gen — خصم محلي عبر الأنماط الموجودة). الزوار بلا
-        //     credits (null ⇒ السلوك القائم بلا بوابة — كما هو حرفيًا).
-        credits: userId && supabase && !isAnonymous ? { supabase, userId } : undefined,
+        //     /api/ai/image-gen — خصم محلي عبر الأنماط الموجودة). الزائر بحساب
+        //     anonymous يدخل البوابة بـ isAnonymous (Guest 5/24h + حجز). الزائر
+        //     بلا جلسة (userId=null) ⇒ بلا منفذ ⇒ P0-2: لا وصول لمزود مدفوع.
+        credits: userId && supabase ? { supabase, userId, isAnonymous } : undefined,
         // 🧠 منفذ الذاكرة الدائمة — أداة save_memory بتحفظ عن الطالب فعلًا
         memory:
           userId && supabase && !isAnonymous

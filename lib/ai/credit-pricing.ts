@@ -63,6 +63,27 @@ export const CREDIT_COSTS = {
    * test cases الناتجة تُخزَّن سيرفر-فقط لحظة التوليد، نمط lesson_quiz_attempts).
    */
   "lab-exercise-generate": 2,
+  /**
+   * TTS — ElevenLabs (المزود المدفوع الوحيد في /api/voice/speak).
+   * ⚠️ تسعير مقترح (PROPOSED): لا يوجد سعر ElevenLabs موثق داخل المشروع،
+   * لذلك الوحدة = 1 كريدت لكل 500 حرف (انظر ttsCreditCost أدناه).
+   * Groq Orpheus (الاحتياطي) مجاني ⇒ لا يُحاسب — الاسترجاع يحدث تلقائيًا
+   * عند fallback أو فشل المزود. Cache hit ⇒ بلا حجز أصلًا.
+   */
+  "tts-elevenlabs": 1,
+  /**
+   * STT — تفريغ المحاضرات عبر ElevenLabs (/api/lecture-transcription/transcribe).
+   * المصدر: OPERATION_CATALOG.audio_transcription (pricing-config.ts) =
+   * perUnit دقائق × 0.5 كريدت، سقف 50. الوحدة هنا = 1 كريدت لكل دقيقتين.
+   * /api/voice/transcribe (Whisper عبر Groq) مجاني ولا يُحاسب.
+   */
+  "stt-transcribe": 1,
+  /**
+   * OCR — ocr.space عبر /api/analyze-file (حتى 6 نداءات OCR لكل ملف —
+   * MAX_OCR_PDF_PAGES في lib/extract-text.ts). تسعير مقترح (PROPOSED):
+   * كريدت واحد لكل طلب تحليل — استخراج النص نفسه هو الاستهلاك.
+   */
+  "ocr-analyze": 1,
 } as const;
 
 export type CreditAction = keyof typeof CREDIT_COSTS;
@@ -70,6 +91,54 @@ export type CreditAction = keyof typeof CREDIT_COSTS;
 export function getCreditCost(action: string): number {
   const cost = (CREDIT_COSTS as Record<string, number>)[action];
   return typeof cost === "number" && cost > 0 ? cost : 1;
+}
+
+/* --------------------------------------------------------------------------
+   Image Studio — سعر الحجز حسب الموديل المختار (خادم-side فقط).
+   الموديلات المجانية (pollinations) تحاسب الحد الأدنى؛ المدفوعة عبر
+   OpenRouter/DALL-E تسعّر أعلى — نفس الثوابت الموثقة أعلاه بلا تكرار.
+   -------------------------------------------------------------------------- */
+
+export const IMAGE_STUDIO_COST_BY_MODEL: Record<string, CreditAction> = {
+  pollinations: "image-gen",            // 1 — مزود مجاني، الحد الأدنى للمحاسبة
+  "stable-diffusion-xl": "image-gen-sd", // 3
+  "dall-e-3": "image-gen-premium",       // 5
+  "flux-pro": "image-gen-premium",       // 5
+  "openrouter-flux": "image-gen-premium",        // 5 (flux.2-pro)
+  "openrouter-seedream": "image-gen-premium",    // 5 (seedream-4.5)
+};
+
+export function imageStudioCreditCost(model: string): number {
+  return getCreditCost(IMAGE_STUDIO_COST_BY_MODEL[model] ?? "image-gen-premium");
+}
+
+/* --------------------------------------------------------------------------
+   TTS — ElevenLabs يتحاسب بالحرف. الوحدة: 1 كريدت لكل 500 حرف (PROPOSED).
+   -------------------------------------------------------------------------- */
+
+export const TTS_CHARS_PER_CREDIT = 500;
+
+export function ttsCreditCost(charCount: number): number {
+  const chars = Number.isFinite(charCount) ? Math.max(0, Math.floor(charCount)) : 0;
+  return Math.max(1, Math.ceil(chars / TTS_CHARS_PER_CREDIT));
+}
+
+/* --------------------------------------------------------------------------
+   STT — تفريغ المحاضرات. المصدر: OPERATION_CATALOG.audio_transcription
+   (perUnit دقائق × 0.5، سقف 50). المدخلات الوحيدة المتاحة قبل التفريغ =
+   حجم الملف ⇒ تقدير ~1MB لكل دقيقة صوت (mp3/m4a معدل بتقريبي موثق).
+   -------------------------------------------------------------------------- */
+
+export const STT_CREDITS_PER_MINUTE = 0.5;
+export const STT_MAX_CREDITS = 50;
+/** تقدير تقريبي: ميجابايت واحد ≈ دقيقة صوت مضغوط. */
+export const STT_BYTES_PER_MINUTE = 1024 * 1024;
+
+export function sttCreditCost(audioBytes: number): number {
+  const bytes = Number.isFinite(audioBytes) ? Math.max(0, Math.floor(audioBytes)) : 0;
+  const minutes = bytes / STT_BYTES_PER_MINUTE;
+  const credits = Math.ceil(minutes * STT_CREDITS_PER_MINUTE);
+  return Math.min(STT_MAX_CREDITS, Math.max(1, credits));
 }
 
 /* --------------------------------------------------------------------------

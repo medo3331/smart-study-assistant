@@ -39,6 +39,60 @@ function serverRequestId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/* ---------------------------------------------------------------------------
+ * P0-1 — عقد استجابة `reserve_ai_credit` الحقيقي
+ *
+ * الدالة الحية (SECURITY DEFINER — RETURNS TABLE(success, already_existed, balance))
+ * **لا ترمي استثناءً** عند نقص الرصيد أو بلوغ سقف الحجوزات — ترجع صفًا
+ * `success=false` بصمت. لذلك `error = null` **ليس** دليلًا على نجاح الحجز،
+ * وأي استجابة لا تثبت `success=true` يجب أن تمنع تنفيذ مزود AI.
+ * ------------------------------------------------------------------------ */
+
+export type ReserveInterpretation =
+  | { ok: true; duplicate: boolean }
+  | { ok: false; kind: "insufficient" | "reserve_rate_limited" | "failed"; message: string };
+
+type ReserveRpcResult = { error?: unknown; data?: unknown } | null | undefined;
+
+/** يفسر استجابة `reserve_ai_credit` (شكل الحي + الأشكال القديمة) — أي استجابة غير مثبتة النجاح = فشل. */
+export function interpretReserveResult(res: ReserveRpcResult, cost: number): ReserveInterpretation {
+  const err = (res as { error?: { message?: string } | null } | null)?.error ?? null;
+  const msg = (err as { message?: string } | null)?.message || "";
+  if (err) {
+    // شكل قديم (migration لم تُطبَّق): الدالة ترمي استثناء نصيًا
+    if (/insufficient/i.test(msg)) {
+      return { ok: false, kind: "insufficient", message: msg };
+    }
+    // الحجز المكرر بنفس المرجع = محجوز بالفعل (idempotency على مستوى القاعدة)
+    const isDuplicateRef =
+      msg.includes("duplicate key") ||
+      msg.includes("ai_credit_ledger_user_reason_ref_unique") ||
+      msg.includes("unique constraint");
+    if (isDuplicateRef) return { ok: true, duplicate: true };
+    return { ok: false, kind: "failed", message: msg };
+  }
+  const raw = (res as { data?: unknown } | null)?.data;
+  const row = (
+    Array.isArray(raw)
+      ? (raw[0] as { success?: unknown; balance?: unknown } | undefined)
+      : (raw as { success?: unknown; balance?: unknown } | null | undefined)
+  );
+  if (!row || typeof row !== "object" || typeof row.success !== "boolean") {
+    // استجابة ناقصة/غير متوقعة — لا يمكن إثبات نجاح الحجز
+    return { ok: false, kind: "failed", message: "reserve_ai_credit: unexpected response shape" };
+  }
+  if (row.success) return { ok: true, duplicate: false };
+  const balance = typeof row.balance === "number" ? row.balance : null;
+  if (balance !== null && balance < cost) {
+    return { ok: false, kind: "insufficient", message: `insufficient credits (balance ${balance}, required ${cost})` };
+  }
+  if (balance !== null) {
+    // رصيد كافٍ لكن success=false ⇒ سقف الحجوزات (10/3h) داخل الدالة
+    return { ok: false, kind: "reserve_rate_limited", message: "reserve window limit reached" };
+  }
+  return { ok: false, kind: "failed", message: "reserve_ai_credit: rejected without balance info" };
+}
+
 
 /**
  * Guard: entitlement (403 before reserve) + all rate limits (429 before reserve) + reserve 1 credit (402 if insufficient)
@@ -81,6 +135,20 @@ export async function guardAiAccessAndReserve(
   if (isAnonymous && userId) {
     const guestRate = await checkGuestRateLimit(supabase, userId);
     if (!guestRate.allowed) {
+      // فشل بنية تحتية ⇒ 503 (ليس 429) — المزود المدفوع لا يُستدعى إطلاقًا
+      if ("degraded" in guestRate) {
+        return {
+          ok: false,
+          response: new Response(
+            JSON.stringify({
+              ok: false,
+              code: "RATE_LIMIT_UNAVAILABLE" as const,
+              error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل.",
+            }),
+            { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "30" } },
+          ),
+        };
+      }
       const body = buildGuestRateLimitBody(guestRate);
       return {
         ok: false,
@@ -96,6 +164,16 @@ export async function guardAiAccessAndReserve(
   if (userId && !isAnonymous) {
     const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile: opts?.isVisionOrFile ?? false });
     if (!rate.allowed) {
+      // فشل بنية تحتية ⇒ 503 (ليس 429) — المزود المدفوع لا يُستدعى
+      if ("degraded" in rate) {
+        return {
+          ok: false,
+          response: new Response(
+            JSON.stringify({ ok: false, code: "RATE_LIMIT_UNAVAILABLE" as const, error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." }),
+            { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "30" } },
+          ),
+        };
+      }
       const body = buildRateLimitBody(rate);
       return {
         ok: false,
@@ -114,6 +192,16 @@ export async function guardAiAccessAndReserve(
   if (userId && !isAnonymous) {
     const modelRate = await checkModelRateLimit(supabase, userId, modelId);
     if (!modelRate.allowed) {
+      // فشل بنية تحتية ⇒ 503 — لا مزود AI
+      if ("degraded" in modelRate) {
+        return {
+          ok: false,
+          response: new Response(
+            JSON.stringify({ ok: false, code: "RATE_LIMIT_UNAVAILABLE" as const, error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." }),
+            { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "30" } },
+          ),
+        };
+      }
       const body = buildModelRateLimitBody(modelRate);
       return {
         ok: false,
@@ -130,6 +218,16 @@ export async function guardAiAccessAndReserve(
   if (agentId && isKnownAgentLimit(agentId) && userId && !isAnonymous) {
     const agentRate = await checkAgentRateLimit(supabase, userId, agentId);
     if (!agentRate.allowed) {
+      // فشل بنية تحتية ⇒ 503 — لا مزود AI
+      if ("degraded" in agentRate) {
+        return {
+          ok: false,
+          response: new Response(
+            JSON.stringify({ ok: false, code: "RATE_LIMIT_UNAVAILABLE" as const, error: "تعذّر التحقق من حدود الاستخدام حاليًا. حاول بعد قليل." }),
+            { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "30" } },
+          ),
+        };
+      }
       const body = buildAgentRateLimitBody(agentRate);
       return {
         ok: false,
@@ -214,32 +312,32 @@ export async function guardAiAccessAndReserve(
     // Guest: track via ledger for Guest limit counting (best-effort)
     // Use same reserve but Guest limit already checked; failure here maps to GUEST_RATE_LIMIT
     // ⚠️ `opts?.refId` — لو العملية بتعمل أكتر من طلب، نفس المرجع ⇒ حجز واحد.
+    // ⚠️ P0-1: الدالة الحية ترجع success=false بصمت — interpretReserveResult هو الحكم.
     const refId = opts?.refId ?? `ai_req:${serverRequestId()}`;
     const reserveKind = opts?.isVisionOrFile ? "vision" : "text";
-    let reserveErr: unknown = null;
+    let res: ReserveRpcResult = null;
     try {
-      const res = await supabase.rpc("reserve_ai_credit", {
+      res = await supabase.rpc("reserve_ai_credit", {
         p_user_id: userId,
         p_ref_id: refId,
         p_amount: cost,
         p_kind: reserveKind,
       } as unknown as { p_user_id: string; p_ref_id: string });
-      reserveErr = (res as { error?: unknown }).error ?? null;
-      const msg0 = (reserveErr as { message?: string })?.message || "";
+      const msg0 = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
       if (msg0.includes("p_kind") || (msg0.includes("function") && msg0.includes("reserve_ai_credit"))) {
-        const retry = await supabase.rpc("reserve_ai_credit", {
+        res = await supabase.rpc("reserve_ai_credit", {
           p_user_id: userId,
           p_ref_id: refId,
           p_amount: cost,
         });
-        reserveErr = (retry as { error?: unknown }).error ?? null;
       }
     } catch (e) {
-      reserveErr = e;
+      res = { error: e };
     }
-    if (reserveErr) {
-      const msg = (reserveErr as { message?: string })?.message || "";
-      if (msg.includes("insufficient credits") || msg.includes("Insufficient")) {
+    const outcome = interpretReserveResult(res, cost);
+    if (!outcome.ok) {
+      // الزائر: نقص الرصيد وسقف الحجوزات كلاهما يظهر كحد التجربة المجانية (429) — بلا تفاصيل داخلية
+      if (outcome.kind === "insufficient" || outcome.kind === "reserve_rate_limited") {
         return {
           ok: false,
           response: new Response(
@@ -255,19 +353,7 @@ export async function guardAiAccessAndReserve(
           ),
         };
       }
-      // ⚠️ نفسecase الـ owner: الحجز المكرر = الحجز موجود (شوف الشرح
-      //    في الفرع المسجّل تحت).
-      const isDuplicateRef =
-        msg.includes("duplicate key") ||
-        msg.includes("ai_credit_ledger_user_reason_ref_unique") ||
-        msg.includes("unique constraint");
-      if (isDuplicateRef) {
-        console.error(
-          "[credit-guard] الحجز المكرر اتعامل كـ already_existed — العملية بتستخدم نفس المرجع",
-        );
-        return { ok: true, refId };
-      }
-
+      console.error("[credit-guard] guest reserve failed:", outcome.message);
       return {
         ok: false,
         response: new Response(JSON.stringify({ ok: false, error: "تعذر حجز الطلب. حاول مرة أخرى.", code: "RESERVE_FAILED" }), {
@@ -276,6 +362,11 @@ export async function guardAiAccessAndReserve(
         }),
       };
     }
+    if (outcome.duplicate) {
+      console.error(
+        "[credit-guard] الحجز المكرر اتعامل كـ already_existed — العملية بتستخدم نفس المرجع",
+      );
+    }
     return { ok: true, refId };
   }
 
@@ -283,13 +374,15 @@ export async function guardAiAccessAndReserve(
   // ⚠️ `opts?.refId` — نفس المرجع عبر طلبات العملية الواحدة ⇒ **حجز واحد**.
   //    `reserve_ai_credit` idempotent على `p_ref_id` (بيرجّع
   //    `already_existed` من غير خصم تاني).
+  // ⚠️ P0-1: الدالة الحية ترجع success=false بصمت عند نقص الرصيد وسقف الحجوزات —
+  //    interpretReserveResult هو الحكم؛ error=null ليس دليل نجاح.
   const refId = opts?.refId ?? `ai_req:${serverRequestId()}`;
   const reserveKind = opts?.isVisionOrFile ? "vision" : "text";
-  let reserveErr: unknown = null;
+  let res: ReserveRpcResult = null;
   const agentForMeta = agentId ?? null;
   try {
     // Attempt Phase B extended RPC (p_model, p_agent) — requires migration
-    const resExt = await supabase.rpc("reserve_ai_credit", {
+    res = await supabase.rpc("reserve_ai_credit", {
       p_user_id: userId,
       p_ref_id: refId,
       p_amount: cost,
@@ -297,28 +390,25 @@ export async function guardAiAccessAndReserve(
       p_model: modelId,
       p_agent: agentForMeta,
     } as unknown as { p_user_id: string; p_ref_id: string });
-    reserveErr = (resExt as { error?: unknown }).error ?? null;
-    const msgExt = (reserveErr as { message?: string })?.message || "";
+    const msgExt = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
     const needsFallback = msgExt.includes("p_model") || msgExt.includes("p_agent") || (msgExt.includes("function") && msgExt.includes("reserve_ai_credit"));
     if (needsFallback) {
-      const res = await supabase.rpc("reserve_ai_credit", {
+      res = await supabase.rpc("reserve_ai_credit", {
         p_user_id: userId,
         p_ref_id: refId,
         p_amount: cost,
         p_kind: reserveKind,
       } as unknown as { p_user_id: string; p_ref_id: string });
-      reserveErr = (res as { error?: unknown }).error ?? null;
-      const msg0 = (reserveErr as { message?: string })?.message || "";
+      const msg0 = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
       if (msg0.includes("p_kind") || (msg0.includes("function") && msg0.includes("reserve_ai_credit"))) {
-        const retry = await supabase.rpc("reserve_ai_credit", {
+        res = await supabase.rpc("reserve_ai_credit", {
           p_user_id: userId,
           p_ref_id: refId,
           p_amount: cost,
         });
-        reserveErr = (retry as { error?: unknown }).error ?? null;
       }
     }
-    if (!reserveErr) {
+    if (interpretReserveResult(res, cost).ok) {
       try {
         if (agentForMeta || modelId) {
           await supabase.rpc("update_ai_ledger_metadata" as unknown as string, {
@@ -333,11 +423,11 @@ export async function guardAiAccessAndReserve(
       }
     }
   } catch (e) {
-    reserveErr = e;
+    res = { error: e };
   }
-  if (reserveErr) {
-    const msg = (reserveErr as { message?: string })?.message || "";
-    if (msg.includes("insufficient credits") || msg.includes("Insufficient")) {
+  const outcome = interpretReserveResult(res, cost);
+  if (!outcome.ok) {
+    if (outcome.kind === "insufficient") {
       return {
         ok: false,
         response: new Response(
@@ -346,6 +436,31 @@ export async function guardAiAccessAndReserve(
         ),
       };
     }
+    if (outcome.kind === "reserve_rate_limited") {
+      // سقف الحجوزات (10/3h) داخل الدالة — 429 بلا تفاصيل داخلية
+      return {
+        ok: false,
+        response: new Response(
+          JSON.stringify({
+            ok: false,
+            error: "وصلت الحد الأقصى لعدد العمليات في الفترة الأخيرة. حاول مرة أخرى بعد قليل.",
+            code: "AI_RESERVE_RATE_LIMIT",
+            retryAfter: 3 * 3600,
+          }),
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": String(3 * 3600) } }
+        ),
+      };
+    }
+    console.error("[credit-guard] reserve failed:", outcome.message);
+    return {
+      ok: false,
+      response: new Response(JSON.stringify({ ok: false, error: "تعذر حجز AI Credit. حاول مرة أخرى.", code: "RESERVE_FAILED" }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      }),
+    };
+  }
+  if (outcome.duplicate) {
     // ⚠️ **الحجز المكرر = الحجز موجود أصلاً** — مش خطأ.
     //
     // `reserve_ai_credit` عند الـ owner بيعمل INSERT مباشر (reason =
@@ -360,24 +475,9 @@ export async function guardAiAccessAndReserve(
     //
     // ⇒ نعامله كـ «محجوز قبل كده» ونترك الطلب يعدّي. Credit واحد
     //    للعملية الواحدة — زي ما اتفقنا.
-    const isDuplicateRef =
-      msg.includes("duplicate key") ||
-      msg.includes("ai_credit_ledger_user_reason_ref_unique") ||
-      msg.includes("unique constraint");
-    if (isDuplicateRef) {
-      console.error(
-        "[credit-guard] الحجز المكرر اتعامل كـ already_existed — العملية بتستخدم نفس المرجع",
-      );
-      return { ok: true, refId };
-    }
-
-    return {
-      ok: false,
-      response: new Response(JSON.stringify({ ok: false, error: "تعذر حجز AI Credit. حاول مرة أخرى.", code: "RESERVE_FAILED" }), {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      }),
-    };
+    console.error(
+      "[credit-guard] الحجز المكرر اتعامل كـ already_existed — العملية بتستخدم نفس المرجع",
+    );
   }
   return { ok: true, refId };
 }

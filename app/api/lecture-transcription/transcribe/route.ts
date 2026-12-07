@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { checkDailyBudget, checkRateLimit, clampText } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { sttCreditCost } from "@/lib/ai/credit-pricing";
 import { saveLectureForCurrentUser } from "@/lib/ai/lecture-store";
 import { transcribeLectureFromUrl } from "@/lib/ai/transcription";
 import {
@@ -178,14 +180,44 @@ export async function POST(request: NextRequest) {
     // ١) الحقيقة من Supabase: الحجم الحقيقي + وجود الملف.
     const realSize = await verifyUploadedObject(path, Number(body.size) || 0);
 
+    /* ١.٥) 💳 محاسبة مركزية — حجز Credits قبل النداء المدفوع (ElevenLabs).
+     * التكلفة حسب مدة التسجيل المقدرة من الحجم الحقيقي (sttCreditCost،
+     * سقف 50). الزائر بلا جلسة لا يُحاسب Ledger (لا يملك حسابًا) — حدّه
+     * التذكرة + IP + الميزانية اليومية العالمية. فشل التفريغ ⇒ استرجاع.
+     */
+    let guardRefId: string | null = null;
+    if (claimant.userId) {
+      const userSupabase = await createClient();
+      const guard = await guardAiAccessAndReserve(userSupabase, claimant.userId, "eleven_multilingual_v2", {
+        isAnonymous: false,
+        cost: sttCreditCost(realSize),
+        refId: `stt:${claimant.userId}:${claimId}`,
+      });
+      if (!guard.ok) {
+        await releaseTicket(createServiceClient(), { claimId }).catch(() => {});
+        return guard.response;
+      }
+      guardRefId = guard.refId;
+    }
+
     // ٢) رابط موقّع مؤقت — ElevenLabs هو بيسحب الملف، مش إحنا.
     const signedUrl = await createSignedReadUrl(path);
 
     // ٣) التفريغ. أي فشل هنا = فك الاستحواذ (بشرط claim_id بتاعنا).
+    // 🧾 Shadow metering (Phase A): هوية الطلب المنطقي = التذكرة نفسها —
+    //   مفتاح ثابت لكل محاولات المزوّدين، و attemptNo بيميّز fallback.
+    //   قياس فقط: لا حجز ولا خصم ولا تغيير رصيد.
     let transcript;
     try {
-      transcript = await transcribeLectureFromUrl(signedUrl);
+      transcript = await transcribeLectureFromUrl(signedUrl, {
+        userId: claimant.userId,
+        operationId: claimId,
+        idempotencyKey: `stt:${claimId}`,
+      });
     } catch (error) {
+      if (guardRefId && claimant.userId) {
+        await refundAiCreditIfNeeded(await createClient(), claimant.userId, guardRefId);
+      }
       await releaseTicket(createServiceClient(), { claimId }).catch(() => {});
       throw error;
     }

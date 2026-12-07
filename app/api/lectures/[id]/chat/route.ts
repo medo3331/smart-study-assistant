@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
@@ -212,8 +214,16 @@ export async function POST(
 
     const system = `${baseSystem}\n\n${lectureBlock}`;
 
-    // ── ٧) النداء — نفس راوتر /api/ai/generate (مافيش خصم كوتة الشات bot) ──
+    // ── ٧) النداء — نفس راوتر /api/ai/generate ──
     const usage = resolveUsageRequestContext(request, user.id, { feature: "lecture_chat" });
+
+    // 💳 محاسبة مركزية: حجز كريدت قبل نداء المزود (كاتالوج ai_chat = 1)،
+    // والفشل يسترجع — المزود لا يُستدعى إطلاقًا عند فشل الحجز.
+    const guard = await guardAiAccessAndReserve(supabase, user.id, "chat", {
+      isAnonymous: Boolean(user.is_anonymous),
+      cost: getCreditCost("chat"),
+    });
+    if (!guard.ok) return guard.response;
 
     let completion;
     try {
@@ -226,6 +236,7 @@ export async function POST(
         usage,
       );
     } catch (error) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       if (!(error instanceof AiProviderError)) throw error;
       const isRate = error.status === 429;
       return NextResponse.json(

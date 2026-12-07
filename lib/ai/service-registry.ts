@@ -24,7 +24,8 @@ export type AiServiceId =
   | "file_docx"
   | "file_xlsx"
   | "file_pptx"
-  | "documents_slides";
+  | "documents_slides"
+  | "magic_assistant";
 
 export interface ServiceDefinition {
   id: AiServiceId;
@@ -86,6 +87,15 @@ export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
     dailyLimits: { free: 0, pro: 10, ultra: UNLIMITED },
     upgradeHintAr:
       "توليد العروض التقديمية من ملفاتك متاح في باقة Pro وباقة Ultra.",
+  },
+  // Magic Assistant — مشمول في الاشتراك (OPERATION_CATALOG.magic_assistant =
+  // SUBSCRIPTION_INCLUDED، بلا خصم Credits) بحد يومي 50 من الكاتالوج.
+  // free: 0 لأن الكاتالوج يعلن requiresPlan: true.
+  magic_assistant: {
+    id: "magic_assistant",
+    labelAr: "مساعد المنصة Magic Assistant",
+    dailyLimits: { free: 0, pro: 50, ultra: 50 },
+    upgradeHintAr: "مساعد المنصة متاح لمشتركي Pro وUltra.",
   },
 };
 

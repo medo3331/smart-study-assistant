@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
-import { extractDocument, type ExtractedPage } from "@/lib/extract-text";
+import { extractDocument } from "@/lib/extract-text";
 import { toMaterial, type MaterialRow } from "@/lib/pages-data";
+import {
+  ingestExtractedDocument,
+  findDocumentByChecksum,
+  IngestError,
+} from "@/lib/ai/ingest/document-pipeline";
 
 /* ==========================================================================
    📄 /api/documents — رفع مستند + استخراجه صفحة بصفحة
@@ -56,11 +61,35 @@ export async function POST(request: Request) {
     }
 
     // ── الاستخراج (على السيرفر) ──
-    const extracted = await extractDocument(file, {
+    // البايتات تُقرأ مرة واحدة: checksum (dedupe) + الاستخراج من نفس الذاكرة.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const uploadFile = new File([bytes], file.name, { type: file.type });
+    const extracted = await extractDocument(uploadFile, {
       maxFileBytes: MAX_FILE_BYTES,
       maxImageBytes: MAX_IMAGE_BYTES,
       maxTextChars: MAX_TEXT_CHARS,
     });
+
+    // ── Dedupe مبكر: نفس المحتوى (checksum) لنفس المالك ⇒ لا material
+    //     ولا مستند مكرر — نرجّع الموجود. (اسم متكرر بمحتوى مختلف ⇒ جديد.) ──
+    const existingDoc = await findDocumentByChecksum(supabase, user.id, bytes);
+    if (existingDoc && !request.headers.has("x-magicly-reprocess")) {
+      return NextResponse.json({
+        ok: true,
+        deduplicated: true,
+        document: {
+          id: existingDoc.id,
+          title: file.name,
+          file_type: file.type || null,
+          status: existingDoc.status,
+          page_count: existingDoc.page_count,
+          unread_pages: existingDoc.unread_pages ?? [],
+        },
+        material: null,
+        page_count: existingDoc.page_count,
+        unread: existingDoc.unread_pages ?? [],
+      });
+    }
 
     // ── ① المادة (النص المدمج) — زي ما كانت ──
     const { data: materialRow, error: materialError } = await supabase
@@ -91,87 +120,50 @@ export async function POST(request: Request) {
     //    و`createdAt === undefined` ⇒ التاريخ «Invalid Date».
     const material = toMaterial(materialRow as MaterialRow);
 
-    // ── ② المستند + الصفحات ──
-    // ⚠️ **ليه بنخزّن `material_id`**: عشان نربط المستند بالمادة (و vice
-    //    versa) من غير ما نعمل استعلام في كل مرة.
-    const { data: document, error: documentError } = await supabase
-      .from("documents")
-      .insert({
-        user_id: user.id,
-        material_id: material.id,
+    // ── ② المستند + الصفحات — عبر خط المعالجة الموحّد ──
+    //    (idempotent · checksum dedupe · تصنيف · فهرسة صفحة-بصفحة بمرجع أصلي
+    //     · تقرير حالة صريح بدل «جاهز» بصمت عند فشل الفهرسة)
+    let ingest;
+    try {
+      ingest = await ingestExtractedDocument(supabase, {
+        userId: user.id,
         title: file.name,
-        file_type: file.type || null,
-        file_size: file.size,
-        page_count: extracted.pageCount,
-        status: extracted.unread.length > 0 ? "partial" : "ready",
-        unread_pages: extracted.unread,
-        // 📄 معاينة مصغّرة لأول صفحة (PDF بس) — بتظهر في شبكة الملفات.
-        ...(extracted.thumbnail ? { thumbnail: extracted.thumbnail } : {}),
-      })
-      .select("id, title, file_type, page_count, status, unread_pages, thumbnail")
-      .single();
-
-    if (documentError) {
-      console.error(
-        `documents: فشل حفظ المستند [${documentError.code ?? "no-code"}]`,
-      );
-      return NextResponse.json(
-        { error: { message: "مقدرناش نحفظ المستند. جرّب تاني." } },
-        { status: 500 },
-      );
-    }
-
-    // ── ③ الصفحات في `knowledge_base` ──
-    // ⚠️ **من غير embedding**: ميزة العروض محتاجة النص بس. الـ RAG
-    //    (match_knowledge) محتاج embeddings — دي شغل منفصل (مسجّل في
-    //    TECH_DEBT N-011 مع الـ schema drift).
-    //
-    // ⚠️ **`source_type`/`source_kind` لازم يكونوا من القيم المسموحة**:
-    //    CHECK constraint `kb_source_type_kind_check` في القاعدة بيقبل
-    //    بس زوجين:
-    //      (source_type='sample', source_kind='sample', بلا user/source)
-    //      (source_type='user', source_kind IN ('material','lecture'),
-    //       مع user_id و source_id)
-    //    ⇒ صفحات المستند = **user / material** (المستند ده «مادة» في
-    //    مساحة العمل) ✓ — والقيد موجود أصلاً في القاعدة (بره الـ migrations).
-    const pageRows = extracted.pages
-      .filter((page: ExtractedPage) => !page.empty)
-      .map((page: ExtractedPage) => ({
-        user_id: user.id,
-        source_id: document.id,
-        source_type: "user",
-        source_kind: "material",
-        source_name: file.name,
-        source_page: String(page.number),
-        chunk_index: page.index,
-        content: page.text,
-        // ⚠️ `subject` NOT NULL في الجدول — بنحط "عام" لأن الـ
-        //    الربط بالمادة جاي من `source_id` مش من هنا.
-        subject: "عام",
-      }));
-
-    if (pageRows.length > 0) {
-      const { error: pagesError } = await supabase
-        .from("knowledge_base")
-        .insert(pageRows);
-      if (pagesError) {
-        // ⚠️ **مش fatal**: المادة والمستند اتحفظوا. السلايدات هتشتغل
-        //    بـ error واضح، والصفحات مش هتتخزّن.
-        console.error(
-          `documents: فشل حفظ الصفحات [${pagesError.code ?? "no-code"}] ${pagesError.message ?? ""}`,
+        fileType: file.type || null,
+        fileSize: file.size,
+        fileKind: extracted.kind,
+        bytes,
+        extracted,
+        materialId: material.id,
+      });
+    } catch (ingestErr) {
+      // المادة اتحفظت — فشل الفهرسة مش لازم يمسحها، بس نبلّغ بوضوح.
+      if (ingestErr instanceof IngestError) {
+        console.error(`documents: ingest failed [${ingestErr.code}]`, ingestErr.message);
+        return NextResponse.json(
+          { error: { code: ingestErr.code, message: "اتسجّل الملف بس الفهرسة فشلت. جرّب تاني." } },
+          { status: ingestErr.status },
         );
       }
+      throw ingestErr;
     }
 
     return NextResponse.json({
       ok: true,
+      deduplicated: ingest.deduplicated,
       material,
       document: {
-        ...document,
-        unread: extracted.unread,
+        id: ingest.documentId,
+        title: file.name,
+        file_type: file.type || null,
+        status: ingest.status,
+        page_count: ingest.pageCount,
+        unread_pages: ingest.unreadPages,
+        ...(ingest.indexingError ? { indexing_error: ingest.indexingError } : {}),
       },
-      page_count: extracted.pageCount,
-      unread: extracted.unread,
+      page_count: ingest.pageCount,
+      unread: ingest.unreadPages,
+      pages_indexed: ingest.pagesIndexed,
+      classification: ingest.classification,
     });
   } catch (error) {
     console.error("documents: خطأ", error);

@@ -17,6 +17,8 @@ import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { streamWithFallback } from "@/lib/ai/streaming-fallback";
 import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
+import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
+import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
 
 /**
  * /api/ai — المدخل المركزي لكل مهام الذكاء الاصطناعي.
@@ -162,6 +164,14 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      // P0-2 — بوابة الكريدت قبل أي مزود وسائط مدفوع (كان الفرع يرجع قبل
+      // الـ guard ⇒ توليد صور/فيديو مدفوع بلا حجز حتى للمسجّلين).
+      // سعر image-gen الموثق (CREDIT_COSTS["image-gen"]) — نفس المسار المستقل.
+      const mediaGuard = await guardAiAccessAndReserve(supabase, user.id, OPENROUTER_IMAGE_MODELS["flux-2-pro"], {
+        isAnonymous: Boolean(user.is_anonymous),
+        cost: CREDIT_COSTS["image-gen"],
+      });
+      if (!mediaGuard.ok) return mediaGuard.response;
       const startedAt = Date.now();
       try {
         const outcome =
@@ -186,6 +196,8 @@ export async function POST(req: Request) {
           data: { task: mediaTask, ...outcome.result, fallbackAttempts: outcome.attempts.filter((a) => !a.ok).length || undefined },
         });
       } catch (error) {
+        // فشل المزود بعد حجز ناجح ⇒ استرجاع الكريدت (نفس نمط image-gen).
+        await refundAiCreditIfNeeded(supabase, user.id, mediaGuard.refId);
         const publicError = toAiPublicError(error);
         void recordAiOperation(supabase, {
           userId: user.id,

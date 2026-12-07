@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { requireUser, checkRateLimit } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { recordShadowUsage } from "@/lib/ai/shadow-meter";
+import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic-styles";
 
@@ -13,9 +16,10 @@ import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic
 //    - voice_settings.speed مدعوم على eleven_multilingual_v2
 // لو المفتاح فشل أو خلص رصيده → Groq Orpheus تلقائيًا (ومقاطعه بتتدمج WAV واحد).
 //
-// Credits: NOT deducted yet — ai_credit_ledger policy for TTS is pending review
-// (see economy.ts: AI_CREDITS status = FUTURE). When policy is approved,
-// wire guardAiAccessAndReserve/refundAiCreditIfNeeded here.
+// 💳 Credits (محاسبة مركزية): الحجز **فقط** قبل نداء ElevenLabs المدفوع —
+//    1 كريدت لكل 500 حرف (ttsCreditCost، PROPOSED). Cache hit بلا حجز أصلًا،
+//    وGroq Orpheus المجاني بلا حجز، والـfallback لـGroq أو فشل الشبكة ⇒
+//    استرجاع الحجز (refundAiCreditIfNeeded).
 
 // صوت Adam — رجالي دافئ، أفضل نطاق مجاني متاح للعامية المصرية.
 const ELEVEN_DEFAULT_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
@@ -76,7 +80,7 @@ export async function POST(req: Request) {
 
   // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) ----
   const elevenApiKey = process.env.ELEVENLABS_API_KEY;
-  if (!elevenApiKey) return speakWithGroq(text);
+  if (!elevenApiKey) return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: `tts-groq:${user.id}:${crypto.randomUUID()}` });
 
   // 🎭 صوت الطالب هو اللي بيتكلم — الأولوية: صوت من الطلب (allowlist) ←
   //    صوت الطالب المحفوظ في profiles ← صوت طباعه المحفوظة ← الافتراضي.
@@ -107,6 +111,17 @@ export async function POST(req: Request) {
     });
   }
 
+  // 💳 حجز قبل المزود المدفوع فقط — الكاش وGroq مجانيان بلا محاسبة
+  // 🧾 نفس المفتاح يخدم المحاسبة (refId) والقياس المظلي (idempotency) —
+  //   هوية الطلب المنطقي واحدة، و attemptNo بيميّز المحاولات.
+  const meterBase = `tts:${user.id}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const guard = await guardAiAccessAndReserve(supabase, user.id, "eleven_multilingual_v2", {
+    isAnonymous: Boolean(user.is_anonymous),
+    cost: ttsCreditCost(text.length),
+    refId: meterBase,
+  });
+  if (!guard.ok) return guard.response;
+
   try {
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`, {
       method: "POST",
@@ -126,11 +141,38 @@ export async function POST(req: Request) {
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       console.warn("[tts] elevenlabs error", res.status, errText.slice(0, 200));
+      // 🧾 Shadow metering: المحاولة الفاشلة تُسجّل (قياس فقط — لا خصم).
+      // ⚠️ Phase A.1: الفشل = no-evidence — units=0 (لا دليل على فوترة)،
+      //   والحروف المُحاولة تُحفظ كدليل تشخيصي فقط لا كتكلفة.
+      void recordShadowUsage({
+        ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
+        feature: "tts",
+        unit: "chars",
+        units: 0,
+        attemptNo: 0,
+        provider: "elevenlabs",
+        model: modelId,
+        status: "error",
+        extraMetadata: { http_status: res.status, attempted_chars: text.length },
+      });
       // مفتاح موجود بس فاشل/خلص رصيده — نجرّب Groq بدل ما نكسر الزر.
-      return speakWithGroq(text);
+      // Groq مجاني ⇒ نسترجع حجز Credits قبل الـfallback.
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: meterBase });
     }
 
     const buf = Buffer.from(await res.arrayBuffer());
+    // 🧾 Shadow metering: نجاح ElevenLabs — الحروف الفعلية المُحاسَبة.
+    void recordShadowUsage({
+      ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
+      feature: "tts",
+      unit: "chars",
+      units: text.length,
+      attemptNo: 0,
+      provider: "elevenlabs",
+      model: modelId,
+      status: "completed",
+    });
     ttsCacheSet(cacheKey, { kind: "bytes", buf });
     return new Response(new Uint8Array(buf), {
       status: 200,
@@ -141,6 +183,19 @@ export async function POST(req: Request) {
     });
   } catch (e) {
     console.warn("[tts] fetch failed", e);
+    // 🧾 Shadow metering: فشل شبكة — المحاولة تُسجّل (قياس فقط).
+    void recordShadowUsage({
+      ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
+      feature: "tts",
+      unit: "chars",
+      units: 0,
+      attemptNo: 0,
+      provider: "elevenlabs",
+      model: modelId,
+      status: "error",
+    });
+    // فشل المزود ⇒ استرجاع الحجز — لا خصم على عملية لم تحدث
+    await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
     return NextResponse.json(
       { error: { message: "تعذر الاتصال بخدمة الصوت.", code: "TTS_NETWORK_ERROR" } },
       { status: 502 }
@@ -224,7 +279,13 @@ export function mergeWavSegments(base64Wavs: string[]): string[] {
   return [Buffer.concat([header, ...parts]).toString("base64")];
 }
 
-async function speakWithGroq(text: string): Promise<Response> {
+async function speakWithGroq(
+  text: string,
+  // 🧾 Shadow metering (Phase A) — سياق اختياري: Groq fallback مُدعّم
+  //   (free tier) فتكلفته ظلّية مجهولة، لكن الاستخدام نفسه لازم يتقاس
+  //   عشان نعرف حجم الاعتماد على الـfallback فعليًا.
+  metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string },
+): Promise<Response> {
   const key = process.env.GROQ_API_KEY;
   if (!key) {
     return NextResponse.json(
@@ -250,6 +311,7 @@ async function speakWithGroq(text: string): Promise<Response> {
   }
 
   try {
+    const charsSent = chunks.reduce((sum, c) => sum + c.length, 0);
     const results = await Promise.all(
       chunks.map(async (input) => {
         const res = await fetch(GROQ_TTS_URL, {
@@ -270,12 +332,41 @@ async function speakWithGroq(text: string): Promise<Response> {
     const segments = mergeWavSegments(results);
     const merged = segments[0] ?? "";
     if (segments.length === 1 && merged) ttsCacheSet(cacheKey, { kind: "bytes", buf: Buffer.from(merged, "base64") });
+    // 🧾 Shadow metering: نجاح Groq fallback — الحروف المُرسلة فعليًا
+    //   (مُدعّم free tier ⇒ cost_usd_est = null مع rate_basis subsidized).
+    if (metering) {
+      void recordShadowUsage({
+        ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+        feature: "tts",
+        unit: "chars",
+        units: charsSent,
+        attemptNo: 1,
+        provider: "groq",
+        model,
+        status: "completed",
+        extraMetadata: { fallback: true },
+      });
+    }
     return NextResponse.json(
       { ok: true, segments, format: "wav" },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e) {
     console.warn("[tts] groq orpheus error:", (e as Error).message);
+    // 🧾 Shadow metering: فشل الـfallback نفسه — يُسجّل (قياس فقط).
+    if (metering) {
+      void recordShadowUsage({
+        ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey },
+        feature: "tts",
+        unit: "chars",
+        units: 0,
+        attemptNo: 1,
+        provider: "groq",
+        model: null,
+        status: "error",
+        extraMetadata: { fallback: true },
+      });
+    }
     return NextResponse.json(
       { error: { message: "تعذر توليد الصوت.", code: "TTS_PROVIDER_ERROR" } },
       { status: 502 }

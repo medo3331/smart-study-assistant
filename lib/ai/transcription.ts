@@ -8,6 +8,7 @@ import {
   type LectureTranscript,
   type TranscriptWord,
 } from "./transcription-shared";
+import { recordShadowUsage, type ShadowMeterContext } from "./shadow-meter";
 
 export { TranscriptionError, MAX_LECTURE_FILE_BYTES } from "./transcription-shared";
 export type {
@@ -204,8 +205,13 @@ async function transcribeWithElevenLabs(blob: Blob, fileName: string): Promise<L
   return normalizeGeneric({ text: str(p.text), language: str(p.language_code), duration: null, words, segments: segs.length ? segs : undefined, model: "scribe_v2", provider: "elevenlabs" });
 }
 
-/* ??????????????? Orchestration ??????????????? */
-async function transcribeBlob(blob: Blob, fileName: string, mimeType: string): Promise<LectureTranscript> {
+/* ═══════════════════ Orchestration ═══════════════════ */
+async function transcribeBlob(
+  blob: Blob,
+  fileName: string,
+  mimeType: string,
+  metering?: ShadowMeterContext,
+): Promise<LectureTranscript> {
   /* ═══ ترتيب المزوّدين مقصود ═══
    * محاضرات الجامعة عندنا عربي مشروح بمصطلحات إنجليزي (code-switching).
    * ElevenLabs scribe_v2 أقواهم في الوضع ده: بيكتشف اللغة لوحده وكتابته
@@ -229,26 +235,62 @@ async function transcribeBlob(blob: Blob, fileName: string, mimeType: string): P
     throw new TranscriptionError("SERVICE_NOT_CONFIGURED", "���� ����� ��������� ��� ����� ������. ���� ��� ���� ������.", 503);
   }
   let lastError: unknown = null;
-  for (const p of providers) {
+  for (let i = 0; i < providers.length; i++) {
+    const p = providers[i];
+    // 🧾 Shadow metering (Phase A) — محاولة مزوّد واحدة لكل حدث، بنفس
+    //   مفتاح الطلب المنطقي و attemptNo متزايد (0=أساسي، 1+=fallback).
+    //   الفشل/النجاح بيتسجلوا من الكود نفسه — فميزانية المحاولات الفعلية
+    //   مقاسة، مش مفترضة. الفشل هنا مايأثرش على التفريغ إطلاقًا.
+    const startedAt = Date.now();
     try {
       console.log(`Trying ${p.name}...`);
       const result = await p.run();
+      if (metering) {
+        void recordShadowUsage({
+          ctx: metering,
+          feature: "stt",
+          unit: "audio_seconds",
+          units: Math.max(0, Math.ceil(result.duration ?? 0)),
+          attemptNo: i,
+          provider: result.provider,
+          model: result.model,
+          status: "completed",
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       return result;
     } catch (error) {
       console.warn(`${p.name} failed, falling back`, error);
       lastError = error;
+      if (metering) {
+        void recordShadowUsage({
+          ctx: metering,
+          feature: "stt",
+          unit: "audio_seconds",
+          units: 0,
+          attemptNo: i,
+          provider: p.name,
+          model: null,
+          status: "error",
+          latencyMs: Date.now() - startedAt,
+          extraMetadata: { stt_error: error instanceof TranscriptionError ? error.code : "unknown" },
+        });
+      }
     }
   }
   if (lastError instanceof TranscriptionError) throw lastError;
   throw new TranscriptionError("PROVIDER_ERROR", "���� ����� ����� ����� ��������. ���� ��� ����.", 502);
 }
 
-export async function transcribeLecture(file: File): Promise<LectureTranscript> {
+export async function transcribeLecture(file: File, metering?: ShadowMeterContext): Promise<LectureTranscript> {
   assertLectureFile(file);
-  return transcribeBlob(file, file.name, file.type);
+  return transcribeBlob(file, file.name, file.type, metering);
 }
 
-export async function transcribeLectureFromUrl(signedUrl: string): Promise<LectureTranscript> {
+export async function transcribeLectureFromUrl(
+  signedUrl: string,
+  metering?: ShadowMeterContext,
+): Promise<LectureTranscript> {
   if (typeof signedUrl !== "string" || !signedUrl.startsWith("https://")) {
     throw new TranscriptionError("INVALID_URL", "���� ����� ������� ��� ����. ���� ���� �������� �� ����.", 400);
   }
@@ -262,7 +304,7 @@ export async function transcribeLectureFromUrl(signedUrl: string): Promise<Lectu
     throw new TranscriptionError("NETWORK_ERROR", "���� ����� �� ������� ����� �������. ����� �� ���� ����� ����.", 502);
   }
   const name = signedUrl.split("/").pop()?.split("?")[0] || "lecture.mp3";
-  return transcribeBlob(blob, name, blob.type || "audio/mpeg");
+  return transcribeBlob(blob, name, blob.type || "audio/mpeg", metering);
 }
 
 

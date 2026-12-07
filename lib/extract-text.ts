@@ -6,6 +6,12 @@ import { extractText, getDocumentProxy, renderPageAsImage } from 'unpdf';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 
+// 🧾 Shadow metering (Phase A) — قياس فقط: لا حجز، لا خصم، لا تعديل رصيد.
+import { recordShadowUsage } from './ai/shadow-meter';
+
+/** نوع سياق القياس المظلي — نفس عقد `ShadowMeterContext` في lib/ai/shadow-meter.ts. */
+type ExtractMetering = { userId: string | null; operationId?: string | null; idempotencyKey: string };
+
 /* ==========================================================================
    🎨 canvas للـ PDF → صورة (Node.js)
    ============================================================================
@@ -286,7 +292,9 @@ async function extractTextFromImage(
   apiKey: string,
   buffer: Uint8Array,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  // 🧾 Shadow metering — اختياري: كل محاولة engine تُسجَّل (قياس فقط).
+  metering?: ExtractMetering & { keySuffix?: string }
 ): Promise<string> {
   const attempts: OcrAttempt[] = [{ engine: 1 }, { engine: 3 }];
 
@@ -294,13 +302,41 @@ async function extractTextFromImage(
   // أحسن نص لقيناه لحد دلوقتي — نص قصير أفيد للمستخدم من رسالة خطأ
   let bestText = '';
 
-  for (const attempt of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    const startedAt = Date.now();
     try {
       const text = await callOcrSpace(apiKey, buffer, fileName, mimeType, attempt);
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey + (metering.keySuffix ?? '') },
+          feature: 'ocr',
+          unit: 'pages',
+          units: 1,
+          attemptNo: i,
+          provider: 'ocr.space',
+          model: `engine-${attempt.engine}`,
+          status: 'completed',
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       if (text.replace(/\s/g, '').length >= MIN_USEFUL_CHARS) return text;
       // نص قصير من إنجن ١ = يستاهل نجرّب الأقوى قبل ما نستسلم
       if (text.trim().length > bestText.length) bestText = text.trim();
     } catch (err) {
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey + (metering.keySuffix ?? '') },
+          feature: 'ocr',
+          unit: 'pages',
+          units: 0,
+          attemptNo: i,
+          provider: 'ocr.space',
+          model: `engine-${attempt.engine}`,
+          status: 'error',
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       if (err instanceof ExtractError) {
         lastError = err;
         // مفتاح غلط أو كوتة خلصت: تكرار المحاولة مش هيفيد.
@@ -332,6 +368,12 @@ export type ExtractOptions = {
   maxImageBytes: number;
   /** أقصى طول نص بنرجّعه. */
   maxTextChars: number;
+  /**
+   * 🧾 Shadow metering (Phase A) — اختياري: كل نداء ocr.space فعلي يُسجَّل
+   *   قياسًا فقط في `ai_usage_events` (لا حجز، لا خصم، لا تعديل رصيد).
+   *   سعر الصفحة الفعلي مجهول (plan-only) ⇒ cost_usd_est = null دايمًا.
+   */
+  metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string };
 };
 
 /* ═══════════════════════════ استخراج PPTX ═══════════════════════════ */
@@ -641,7 +683,11 @@ export async function extractDocument(
             apiKey,
             pngBytes,
             `page-${page.number}.png`,
-            'image/png'
+            'image/png',
+            // 🧾 لكل صفحة مفتاح مستقل — التفرّد على مستوى (الطلب، الصفحة).
+            options.metering
+              ? { ...options.metering, keySuffix: `:p${page.number}` }
+              : undefined
           );
           page.text = ocrText.trim();
           page.empty = page.text.replace(/\s/g, '').length < MIN_USEFUL_CHARS;
@@ -725,7 +771,7 @@ export async function extractDocument(
       ? file.type
       : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
 
-    text = await extractTextFromImage(apiKey, buffer, file.name, safeMime);
+    text = await extractTextFromImage(apiKey, buffer, file.name, safeMime, options.metering);
     pages = [
       {
         index: 0,
