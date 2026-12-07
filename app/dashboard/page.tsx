@@ -1528,6 +1528,14 @@ export default function DashboardPage() {
             🎁 أنت بتستكشف كزائر — جرّب كل حاجة براحتك.{" "}
             <span className="text-ink-soft">اعمل حساب عشان خطتك وتقدمك يتحفظوا.</span>
           </span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("magic-tour:start"))}
+            className="btn btn-secondary"
+            style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}
+          >
+            🧭 جولة مع ماجيك
+          </button>
           <Link href="/register" className="btn btn-marker" style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}>
             اعمل حسابك
           </Link>

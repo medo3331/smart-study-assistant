@@ -27,6 +27,7 @@ const FloatingAssistant = dynamic(() => import("@/components/FloatingAssistant")
   ssr: false,
   loading: noop,
 });
+const ExplorationTour = dynamic(() => import("@/components/magic/ExplorationTour"), { ssr: false, loading: noop });
 
 export function DeferredOverlays() {
   return (
@@ -35,6 +36,8 @@ export function DeferredOverlays() {
       <NotificationBell />
       <AnnouncementToast />
       <FloatingAssistant />
+      {/* جولة الاستكشاف مع ماجيك — null UI لحد ما تفتح */}
+      <ExplorationTour />
     </>
   );
 }
