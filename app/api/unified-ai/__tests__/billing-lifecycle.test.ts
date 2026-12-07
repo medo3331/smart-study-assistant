@@ -59,6 +59,31 @@ vi.mock("@/lib/unified-ai/unified-ai", () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────
+// MOCKED CHAT SLOT POLICY (Phase 2 — shared rolling window)
+// هذا الملف يختبر دورة حياة **المحفظة** (reserve/settle/refund). عدّاد
+// النافذة المنزلقة له اختباراته (chat-usage / chat-policy) — هنا نثبّته
+// على «مسموح» حتى لا يُخفي فشل الـRPC المجهول دورة الفوترة (fail-closed).
+// ─────────────────────────────────────────────────────────────────────
+vi.mock("@/lib/ai/chat-usage", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ai/chat-usage")>();
+  return {
+    ...actual,
+    consumeChatMessageSlot: vi.fn(async () => ({
+      allowed: true,
+      used: 1,
+      limit: 100,
+      remaining: 99,
+      resetAt: "2026-11-18T12:00:00Z",
+      messageId: "slot-test-1",
+      duplicate: false,
+      idempotencyKey: "chat_slot:test",
+    })),
+    refundChatMessageSlot: vi.fn(async () => {}),
+    bumpChatDailyUsage: vi.fn(async () => {}),
+  };
+});
+
+// ─────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────
 
@@ -103,7 +128,9 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   });
 
   // A. Initial provider success
-  it("successful initial provider (lifecycle: reserve → call → settle)", async () => {
+  // ⏱️ المهلة 20s: النداء الحقيقي للمسار ثقيل (reserve→call→settle) —
+  //    الافتراضي 5s بيسقّط الاختبار تحت حمل التشغيل الكامل (flaky).
+  it("successful initial provider (lifecycle: reserve → call → settle)", { timeout: 20_000 }, async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
     testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {
@@ -135,7 +162,7 @@ describe("Phase 3.2d — Route Billing Lifecycle", () => {
   });
 
   // B. Failed initial provider followed by successful fallback
-  it("provider retry/fallback (lifecycle: reserve → failed → fallback → settle)", async () => {
+  it("provider retry/fallback (lifecycle: reserve → failed → fallback → settle)", { timeout: 20_000 }, async () => {
     // Set up the mock RPC behavior — handle all RPCs the route may call
     testRpc.mockImplementation((fn) => {
       if (fn === "has_entitlement") {

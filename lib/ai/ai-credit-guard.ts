@@ -107,6 +107,13 @@ export async function guardAiAccessAndReserve(
     agentId?: string | null;
     cost?: number;
     /**
+     * تخطّي حد النافذة العام للمستخدم (Phase A: 30 نص/2h) — **للمسارات التي
+     * تملك حدًا منزلقًا خاصًا بها فقط** (الشات: 100 رسالة/5 ساعات عبر
+     * lib/ai/chat-usage.ts). لا يلغي حدود الموديل/الوكيل/الزائر ولا حجز
+     * المحفظة. استخدامه بدون حد بديل يفتح ثغرة عنفة — ممنوع.
+     */
+    skipUserWindowLimit?: boolean;
+    /**
      * 🔑 مرجع الحجز — **اختياري**.
      *
      * ⚠️ **ليه مهم**: `reserve_ai_credit` **idempotent على `p_ref_id`** —
@@ -161,7 +168,9 @@ export async function guardAiAccessAndReserve(
   }
 
   // ---- Phase A: Per-User Rate Limit (BEFORE entitlement/credit) — 429 ----
-  if (userId && !isAnonymous) {
+  // skipUserWindowLimit: المسار يفرض حده المنزلق الخاص قبل الحارس (الشات:
+  // consume_chat_message_slot 100/5h) — فلا نُحتّه مرتين بحدّين مختلفين.
+  if (userId && !isAnonymous && !opts?.skipUserWindowLimit) {
     const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile: opts?.isVisionOrFile ?? false });
     if (!rate.allowed) {
       // فشل بنية تحتية ⇒ 503 (ليس 429) — المزود المدفوع لا يُستدعى

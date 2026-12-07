@@ -34,6 +34,9 @@ const EXTENSION_TO_CATEGORY: Record<string, FileCategory> = {
   txt: "text",
   md: "text",
   csv: "text",
+  // ⚠️ `detectFileKind` بيقبل .json — فلواجهة تقبله لازم السيرفر يقبله
+  //    (كان ناقص ⇒ واجهة تقبل ما السيرفر يرفضه).
+  json: "text",
   png: "image",
   jpg: "image",
   jpeg: "image",
@@ -53,3 +56,14 @@ export function fileCategory(filename: string): FileCategory | null {
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
   return EXTENSION_TO_CATEGORY[ext] ?? null;
 }
+
+/**
+ * قيمة `accept` لواجهات رفع المستندات — مصدر واحد للحقيقة.
+ *
+ * ⚠️ **PPTX مدعوم في السيرفر بالكامل** (`detectFileKind` بيستخرج الشرائح
+ *    و`fileCategory` بيرجّع 'word') — لكن قوائم `accept` في الواجهات كانت
+ *    ناقصاه ⇒ الطالب مش شايف ملفات العروض في منتقي الملفات أصلًا.
+ *    أي واجهة رفع مستندات بتستخدم الثابت ده بدل قائمة يدوية منسية.
+ */
+export const DOCUMENT_UPLOAD_ACCEPT =
+  ".pdf,.docx,.pptx,.txt,.md,.csv,.json,image/*";
