@@ -73,6 +73,9 @@ export default function BalancePage() {
               <p className="mt-1 text-xs text-ink-soft">
                 الكريدت بيتخصم من استخدام الذكاء الاصطناعي، وبيتجدد حسب باقتك.
               </p>
+              <Link href="/shop#credits" className="btn btn-marker text-sm mt-3 inline-flex">
+                اشحن كريدت
+              </Link>
             </div>
 
             <div className="sheet-card p-5">
