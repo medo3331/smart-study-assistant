@@ -56,6 +56,12 @@ export type IngestInput = {
   /** material مربوط (موجود غالبًا — مساحة العمل أنشأته قبل النداء). */
   materialId?: string | null;
   lectureId?: string | null;
+  /**
+   * 🔗 P4b — مسار الملف في التخزين (files.storage_path) — أساس الرندرة
+   *    البصرية للصفحات. اختياري: المستندات القديمة/النصية بدونه تظل تعمل،
+   *    وعمود documents.storage_path (هجرة 169) لو مش مطبّق ⇒ سقوط رقيق.
+   */
+  storagePath?: string | null;
   subjects?: SubjectCandidate[];
   /** تجاهل الـ dedupe وأعد المعالجة (يمسح الصفحات القديمة). */
   force?: boolean;
@@ -132,6 +138,19 @@ export async function ingestExtractedDocument(
     const existing = await findByChecksum(supabase, userId, checksum);
     if (existing) {
       const classification = parseStoredClassification(existing.classification);
+      // 🔗 P4b — backfill رابط التخزين للمستند الموجود — best-effort
+      //    (عمود هجرة 169 غير مطبق ⇒ try/catch يتجاهل بهدوء).
+      if (input.storagePath) {
+        try {
+          await supabase
+            .from("documents")
+            .update({ storage_path: input.storagePath })
+            .eq("user_id", userId)
+            .eq("id", String(existing.id));
+        } catch {
+          // سقوط رقيق — الرندرة البصرية تبقى غير متاحة لهذا المستند فقط.
+        }
+      }
       return {
         documentId: String(existing.id),
         deduplicated: true,
@@ -189,6 +208,7 @@ export async function ingestExtractedDocument(
     classification: storedClassification,
     class_confirmed: false,
     processed_at: new Date().toISOString(),
+    ...(input.storagePath ? { storage_path: input.storagePath } : {}),
   };
 
   let inserted = await insertDocument(supabase, withIntelligence);

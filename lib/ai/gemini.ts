@@ -51,6 +51,19 @@ function toUsage(response: { usageMetadata?: { promptTokenCount?: number; candid
  * exposes only the provider-neutral text contract; file/image payloads and
  * image generation are introduced with their dedicated flows in later phases.
  */
+/**
+ * 🔑 P3: هل المفتاح **صالح الصيغة** كمفتاح Google API؟
+ *
+ * مفاتيح Google تبدأ بـ `AIza` وطولها ~39 حرفًا. المفتاح الحالي في
+ * البيئة (حسب تدقيق 2026-11) هو مفتاح NVIDIA بصيغة `sk-…` — بيرجع false
+ * ⇒ أي مسار بيدّيkeys Gemini كمرشح بيتخطّاه فورًا بدل نداء 400 مضمون.
+ * لما المالك يضيف مفتاح Gemini حقيقي، المسارات بتتفعّل تلقائيًا بلا كود.
+ */
+export function isPlausibleGeminiKey(key: string | undefined | null): boolean {
+  const trimmed = key?.trim();
+  return typeof trimmed === "string" && /^AIza[0-9A-Za-z_-]{30,}$/.test(trimmed);
+}
+
 export class GeminiProvider implements AiMediaProvider, AiImageProvider {
   readonly name = "gemini" as const;
 

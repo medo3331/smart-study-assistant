@@ -149,6 +149,8 @@ export async function POST(request: NextRequest) {
                 bytes,
                 extracted,
                 materialId: sync.id,
+                // 🔗 P4b — رابط التخزين للرندرة البصرية للصفحات.
+                storagePath: record.storage_path,
               });
               pageIndexing = {
                 documentId: ingest.documentId,

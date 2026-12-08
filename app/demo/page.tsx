@@ -23,6 +23,7 @@ import { useLanguage } from '@/lib/i18n/LanguageProvider';
 import { BrandLock } from '@/components/BrandLogo';
 import { useReducedMotion } from '@/lib/useReducedMotion';
 import { TopControls } from '@/components/TopControls';
+import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/files/limits';
 
 const DEMO_TRIAL_LIMIT = 3;
 
@@ -316,7 +317,7 @@ export default function DemoPage() {
                 ref={inputRef}
                 type="file"
                 className="sr-only"
-                accept=".pdf,.docx,.txt,.md,.csv,image/*"
+                accept={DOCUMENT_UPLOAD_ACCEPT}
                 onChange={(e) => {
                   const next = e.target.files?.[0];
                   if (next) validateAndSet(next);

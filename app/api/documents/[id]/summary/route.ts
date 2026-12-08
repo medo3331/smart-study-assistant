@@ -8,6 +8,7 @@ import {
 } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { getDocumentUnits } from "@/lib/ai/ingest/retrieval";
+import { detectChapters } from "@/lib/ai/ingest/chapters";
 import { summarizeDocument } from "@/lib/ai/ingest/summarize";
 
 /* ==========================================================================
@@ -109,6 +110,17 @@ export async function POST(
     sectionSummaries: result.sectionSummaries,
     coverage: result.coverage,
     complete: result.complete,
+    // 🔖 P2 (حقول إضافية اختيارية — لا تكسر العقد الحالي):
+    //    ادعاءات بأدلة نصية + فصول مكتشفة بأرقام الصفحات (دوال نقية —
+    //    لا تخزين ولا هجرة). الواجهات القديمة تتجاهلها بسلام.
+    unverifiedClaims: result.unverifiedClaims,
+    verifiedClaims: result.sectionSummaries.reduce(
+      (n, s) => n + s.claims.filter((c) => c.verified).length,
+      0,
+    ),
+    chapters: detectChapters(
+      units.map((u) => ({ number: u.page, text: u.text })),
+    ),
     stored,
   });
 }

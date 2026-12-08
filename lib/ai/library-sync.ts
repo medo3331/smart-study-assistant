@@ -57,7 +57,12 @@ export async function syncMaterialToWorkspace(
       if (input.fileType) patch.file_type = input.fileType;
       if (typeof input.fileSize === "number" && input.fileSize > 0) patch.file_size = input.fileSize;
       if (Object.keys(patch).length === 0) return { ok: true, id: match.id, merged: true };
-      const { error: updateError } = await supabase.from("materials").update(patch).eq("id", match.id);
+      // ⚠️ فلتر المالك صريح في الـ UPDATE — RLS alone is not a design.
+      const { error: updateError } = await supabase
+        .from("materials")
+        .update(patch)
+        .eq("id", match.id)
+        .eq("user_id", input.userId);
       if (updateError) return { ok: false, reason: updateError.message };
       return { ok: true, id: match.id, merged: true };
     }

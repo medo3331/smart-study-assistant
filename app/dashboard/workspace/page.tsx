@@ -28,12 +28,13 @@ import {
   deleteMaterial,
   type Material,
 } from "@/lib/pages-data";
-import { MAX_FILE_BYTES, fileCategory } from "@/lib/files/limits";
+import { DOCUMENT_UPLOAD_ACCEPT, MAX_FILE_BYTES, fileCategory } from "@/lib/files/limits";
 import { prepareFileForUpload, isImageFile } from "@/lib/image-compress";
 import { DeckPanel } from "@/components/workspace/DeckPanel";
 import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkeletons";
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
+import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import {
   FileKindIcon,
   fileKindFor,
@@ -770,7 +771,7 @@ export default function WorkspacePage() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".txt,.md,.csv,.json,.pdf,.docx,image/*"
+        accept={DOCUMENT_UPLOAD_ACCEPT}
         onChange={handleFileSelect}
         className="hidden"
       />
@@ -1199,6 +1200,20 @@ export default function WorkspacePage() {
                   {noteState === "saved" && <span className="tag">اتحفظت</span>}
                 </div>
               </div>
+
+              {/* ---- 📄 مستكشف الصفحات + شرح صفحة بأدلة (P4) ---- */}
+              {(() => {
+                // ⚠️ عارض الصفحات يحتاج **document id** — خريطة documents
+                //    مفتاحها material_id لكن قيمة الصف تحمل id المستند نفسه.
+                const docRow = documents.get(openMaterial.id);
+                return docRow ? (
+                  <DocumentPageExplorer
+                    key={docRow.id}
+                    documentId={docRow.id}
+                    title={openMaterial.title}
+                  />
+                ) : null;
+              })()}
 
               {/* ---- النص المستخرج ---- */}
               <details className="sheet-card p-5">

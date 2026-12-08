@@ -42,8 +42,8 @@ export const SHADOW_PRICING_VERSION = "shadow-2026-12-05";
 
 /* ═══════════════════════ الأنواع ═══════════════════════ */
 
-/** الميزات المغطاة بالقياس في المرحلة A. */
-export type ShadowFeature = "stt" | "tts" | "image_gen" | "ocr" | "web_research";
+/** الميزات المغطاة بالقياس في المرحلة A (+ `vision` من P3: رؤية الصفحات). */
+export type ShadowFeature = "stt" | "tts" | "image_gen" | "ocr" | "web_research" | "vision";
 
 /** وحدة القياس الفعلية لكل خدمة (منطق المزوّد، مش توكنز نصية). */
 export type ShadowUnit =

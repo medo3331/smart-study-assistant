@@ -218,3 +218,36 @@ describe("ingestExtractedDocument — السلوك الأساسي", () => {
     expect(result.status).toBe("ready");
   });
 });
+
+describe("ingestExtractedDocument — رابط التخزين (P4b)", () => {
+  it("storagePath ⇒ يُخزَّن في صف المستند", async () => {
+    const supabase = makeSupabase();
+    await ingestExtractedDocument(
+      supabase,
+      makeInput(supabase, { storagePath: "user-1/lecture.pdf" }),
+    );
+    const docs = (supabase as unknown as { __docs: DocRow[] }).__docs;
+    expect(docs[0].storage_path).toBe("user-1/lecture.pdf");
+  });
+
+  it("بدون storagePath ⇒ لا رابط ولا تحديث (المستندات النصية تعمل زي ما هي)", async () => {
+    const supabase = makeSupabase();
+    await ingestExtractedDocument(supabase, makeInput(supabase));
+    const docs = (supabase as unknown as { __docs: DocRow[] }).__docs;
+    expect(docs[0].storage_path).toBeUndefined();
+  });
+
+  it("dedupe مع storagePath ⇒ backfill تحديث على المستند الموجود", async () => {
+    const supabase = makeSupabase();
+    const first = await ingestExtractedDocument(supabase, makeInput(supabase));
+    // نفس المحتوى مرة ثانية — بس المرة دي معرفنا وين الملف في التخزين.
+    const second = await ingestExtractedDocument(
+      supabase,
+      makeInput(supabase, { storagePath: "user-1/lecture.pdf" }),
+    );
+    expect(second.deduplicated).toBe(true);
+    expect(second.documentId).toBe(first.documentId);
+    const updates = (supabase as unknown as { __updates: Array<{ patch: Record<string, unknown> }> }).__updates;
+    expect(updates.some((u) => u.patch.storage_path === "user-1/lecture.pdf")).toBe(true);
+  });
+});

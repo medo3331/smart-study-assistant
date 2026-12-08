@@ -92,6 +92,10 @@ function makeSupabase() {
       }
       if (table === "documents") {
         return {
+          // استعلام الـ dedupe (select → eq → eq → maybeSingle)
+          select: () => builder,
+          eq: () => builder,
+          maybeSingle: async () => ({ data: null, error: null }),
           insert: (values: Record<string, unknown>) => {
             insertCalls.push({ table, values });
             return {
@@ -116,7 +120,8 @@ function makeSupabase() {
         return {
           insert: (rows: Record<string, unknown>[]) => {
             kbInsertCalls.push(rows);
-            return { error: null };
+            // الـ pipeline بيسلسل select("id, content") بعد الإدراج
+            return { select: () => ({ error: null }), error: null };
           },
         };
       }

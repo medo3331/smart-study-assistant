@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { MAX_FILE_BYTES, fileCategory } from "../limits";
+import { DOCUMENT_UPLOAD_ACCEPT, MAX_FILE_BYTES, fileCategory } from "../limits";
 import * as storageLimits from "../storage";
 
 describe("lib/files/limits — سياسة الحجم الموحّدة", () => {
@@ -46,5 +46,23 @@ describe("lib/files/limits — سياسة الحجم الموحّدة", () => {
   it("الأنواع غير المدعومة ترجع null (تُرفض قبل الرفع)", () => {
     expect(fileCategory("malware.exe")).toBeNull();
     expect(fileCategory("no-extension")).toBeNull();
+  });
+});
+
+describe("DOCUMENT_UPLOAD_ACCEPT — قائمة قبول الواجهات (regression: PPTX كان ناقص)", () => {
+  it("بتضم PPTX وPDF وWord والنصوص — مصدر واحد للواجهات كلها", () => {
+    for (const ext of [".pptx", ".pdf", ".docx", ".txt", ".md", ".csv", ".json"]) {
+      expect(DOCUMENT_UPLOAD_ACCEPT).toContain(ext);
+    }
+    expect(DOCUMENT_UPLOAD_ACCEPT).toContain("image/*");
+  });
+
+  it("كل امتداد في القائمة مدعوم فعليًا في fileCategory (لا واجهة تقبل ما السيرفر يرفضه)", () => {
+    const extensions = DOCUMENT_UPLOAD_ACCEPT.split(",")
+      .filter((part) => part.startsWith("."))
+      .map((ext) => ext.slice(1));
+    for (const ext of extensions) {
+      expect(fileCategory(`file.${ext}`)).not.toBeNull();
+    }
   });
 });
