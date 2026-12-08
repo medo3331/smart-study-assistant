@@ -3,12 +3,14 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { PERSONA_NAME } from "@/lib/persona";
+import { DOCUMENT_UPLOAD_ACCEPT } from "@/lib/files/limits";
 import { prepareFileForUpload, isImageFile } from "@/lib/image-compress";
 import { createClient } from "@/lib/supabase/client";
 import { MicButton } from "@/components/MicButton";
 import { ReadAloud } from "@/components/ReadAloud";
 import { MagicAvatar } from "@/components/MagicAvatar";
 import { detectExamIntent, type ExamIntent } from "@/lib/exam-intent";
+import { mapChatError } from "@/lib/chat-errors";
 import { ExamPlanChatCard } from "./ExamPlanChatCard";
 import type { StudyConfig, StudyDay, ThemeStyles } from "./types";
 
@@ -36,6 +38,26 @@ interface LectureOption {
 const TEXT_FILE_TYPES = ["text/plain", "text/markdown", "text/csv", "application/json"];
 
 const MAX_FILE_CHARS = 6000;
+
+/* 💬 حالة استخدام الشات من السيرفر — العدّادات والحدود سيرفر-فقط،
+   والعدّاد التنازلي مبني على توقيت السيرفر (يبقى صحيحًا بعد التحديث
+   أو تسجيل الدخول من جهاز آخر). */
+type ChatUsage = {
+  rolling: { used: number; remaining: number; limit: number; resetAt: string | null; windowHours: number };
+  daily: { messages: number; creditsConsumed: number; resetAt: string | null };
+  creditsBalance: number;
+};
+
+function formatCountdown(retryAt: string | null | undefined): string {
+  if (!retryAt) return "";
+  const ms = new Date(retryAt).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes < 60) return `${minutes} دقيقة`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} ساعة و${rest} دقيقة` : `${hours} ساعة`;
+}
 
 type StudyMode = "explain" | "quiz" | "summarize" | "review" | "file" | "flashcards";
 
@@ -92,6 +114,22 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
   const [lecturesError, setLecturesError] = useState<string | null>(null);
   const [selectedLectureId, setSelectedLectureId] = useState("");
   const [conversationId, setConversationId] = useState("");
+  const [chatUsage, setChatUsage] = useState<ChatUsage | null>(null);
+
+  // 💬 عدّادات الاستخدام من السيرفر — عند الفتح وبعد كل رسالة (والتحديث
+  //    يصحح العدّاد حتى لو الرسالة اتبعتت من جهاز آخر).
+  useEffect(() => {
+    let active = true;
+    fetch("/api/chat/usage")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d && d.rolling) setChatUsage(d as ChatUsage);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // ✅ تحميل محادثة اليوم الحالي لما المودال يفتح أو يتغير الدرس
@@ -336,18 +374,36 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
 
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const msg =
-          (data?.reasonAr as string | undefined) ||
-          (data?.message as string | undefined) ||
-          (data?.error?.message as string | undefined) ||
-          (response.status === 429
-            ? "وصلت للحد الأقصى للرسائل المسموح بها في خطتك الحالية. يرجى الانتظار أو ترقية خطتك."
-            : "خطأ في الاتصال");
-        throw new Error(msg);
+        // 🔎 السبب الحقيقي (رصيد/حد مؤقت/موديل/مزوّد) — مش «اشترك» دايمًا.
+        throw new Error(mapChatError(response.status, data).message);
       }
 
       const returnedConversationId = typeof data?.conversationId === "string" ? data.conversationId : "";
       if (returnedConversationId) setConversationId(returnedConversationId);
+
+      // 💳 تحديث العدّادات من الرد نفسه (billing) أو من السيرفر.
+      if (data?.billing?.rolling) {
+        setChatUsage((prev) => ({
+          rolling: {
+            used: data.billing.rolling.used ?? prev?.rolling.used ?? 0,
+            remaining: data.billing.rolling.remaining ?? prev?.rolling.remaining ?? 0,
+            limit: data.billing.rolling.limit ?? prev?.rolling.limit ?? 100,
+            resetAt: data.billing.rolling.resetAt ?? prev?.rolling.resetAt ?? null,
+            windowHours: data.billing.rolling.windowHours ?? prev?.rolling.windowHours ?? 5,
+          },
+          daily: {
+            messages: (prev?.daily.messages ?? 0) + 1,
+            creditsConsumed: (prev?.daily.creditsConsumed ?? 0) + Number(data.billing.creditsSettled ?? 0),
+            resetAt: prev?.daily.resetAt ?? null,
+          },
+          creditsBalance: (prev?.creditsBalance ?? 0) - Number(data.billing.creditsSettled ?? 0),
+        }));
+      } else {
+        fetch("/api/chat/usage")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => d && setChatUsage(d as ChatUsage))
+          .catch(() => {});
+      }
 
       const aiReply = data?.choices?.[0]?.message?.content || "لم يتم استقبال رد.";
       setChatMessages([...updatedMessages, { sender: "ai", text: aiReply, timestamp: Date.now() }]);
@@ -395,6 +451,26 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
             </button>
           </div>
         </div>
+
+        {/* 💬 عدّادات الاستخدام — من السيرفر (نافذة 5 ساعات + اليوم + المحفظة).
+            العدّاد التنازلي مبني على توقيت السيرفر فيبقى صحيحًا بعد أي تحديث. */}
+        {chatUsage && (
+          <div className="mono px-5 py-1.5 border-b border-rule bg-paper-2 text-[11px] text-ink-soft flex flex-wrap gap-x-4 gap-y-0.5">
+            <span>
+              متاح: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit}
+              {" "}({chatUsage.rolling.windowHours} ساعات)
+            </span>
+            <span>النهارده: {chatUsage.daily.messages} رسالة</span>
+            <span>
+              المحفظة: {Math.round(chatUsage.creditsBalance * 100) / 100} كريدت
+            </span>
+            {chatUsage.rolling.remaining <= 0 && chatUsage.rolling.resetAt && (
+              <span className="text-ink font-bold">
+                الرسالة الجديدة متاحة بعد {formatCountdown(chatUsage.rolling.resetAt)} — حد مؤقت، رصيدك مايتأثرش
+              </span>
+            )}
+          </div>
+        )}
 
         {showChatHistoryList && (
           <div className="absolute inset-x-0 top-[73px] bottom-0 z-10 bg-paper-2 p-4 flex flex-col">
@@ -618,7 +694,7 @@ export function AiChatModal({ activeAiLesson, onClose, onSwitchLesson, days, con
           </div>
           <div className="flex gap-2">
             {/* .doc القديم مش مدعوم في السيرفر (mammoth بيقرا .docx بس) فمشيلناه من القايمة */}
-            <input ref={fileInputRef} type="file" accept=".txt,.md,.csv,.json,.pdf,.docx,image/*" onChange={handleFileSelect} className="hidden" />
+            <input ref={fileInputRef} type="file" accept={DOCUMENT_UPLOAD_ACCEPT} onChange={handleFileSelect} className="hidden" />
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={isAnalyzingFile}

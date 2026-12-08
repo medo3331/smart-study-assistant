@@ -1,6 +1,8 @@
-// الأسعار بالجنيه المصري (EGP) — مطابقة لـ db/27-subscription-plans-egp.sql.
+// الأسعار بالجنيه المصري (EGP) — مطابقة لصفوف subscription_plans في الإنتاج.
+// مصدر الحقيقة للسعر الفعلي هو قاعدة البيانات (price_monthly) — هذا الملف للعرض فقط.
 export const PLAN_PRICES: Record<string, { monthly: number | null; currency: string; label?: string }> = {
   free: { monthly: 0, currency: "EGP", label: "مجاني" },
+  basic: { monthly: 99, currency: "EGP" },
   pro: { monthly: 199, currency: "EGP" },
   ultra: { monthly: 399, currency: "EGP" },
 };

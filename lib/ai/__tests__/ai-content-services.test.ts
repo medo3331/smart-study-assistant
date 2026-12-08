@@ -315,10 +315,12 @@ describe("Diagram Generator", () => {
 // 3. سجل الخدمات وحدود الباقات
 // ─────────────────────────────────────────────
 describe("Service Registry", () => {
-  it("registry covers all seven services", () => {
+  it("registry covers all eight services", () => {
     // ⚠️ `documents_slides` (العرض التقديمي من مستند) خدمة **مستقلة** عن
     //    `file_pptx`: دي بتولّد من مستند (استخراج + توليد + تصدير) مش
     //    مجرد تصدير بيانات موجودة ⇒ تكلفتها أعلى.
+    // ⚠️ `magic_assistant` أُضيفت لتطبيق الحد اليومي 50 من الكاتالوج
+    //    (OPERATION_CATALOG.magic_assistant = SUBSCRIPTION_INCLUDED).
     expect(Object.keys(SERVICE_REGISTRY)).toEqual([
       "image",
       "diagram",
@@ -327,6 +329,7 @@ describe("Service Registry", () => {
       "file_xlsx",
       "file_pptx",
       "documents_slides",
+      "magic_assistant",
     ]);
   });
 

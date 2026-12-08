@@ -39,9 +39,10 @@ export default function SubscriptionQuotaCard() {
   return (
     <div className="rounded-xl border p-4 space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Message Quota</h3>
+        <h3 className="font-semibold">AI Tools Quota</h3>
         <span className="text-xs text-gray-500">Plan: {data.planKey}</span>
       </div>
+      <p className="text-xs text-gray-400">لأدوات الذكاء الاصطناعي غير المحادثية (تلخيص، شرائح، خطط…) — الشات يُحسب من محفظة Credits.</p>
 
       <div>
         <div className="flex justify-between text-sm mb-1">

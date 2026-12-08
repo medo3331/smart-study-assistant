@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- TODO: proper typing requires architecture change, tracked separately */
 import React, { useState } from "react";
 import { studyTutorAgent } from "@/lib/ai/agents/study-tutor";
+import { mapChatError } from "@/lib/chat-errors";
 
 export interface StudyTutorWidgetProps {
   userRole?: string;
@@ -49,7 +50,12 @@ export function StudyTutorWidget(props: StudyTutorWidgetProps) {
             options: { agent: "study_tutor", mode: "study", ...opts?.options },
           }),
         });
-        if (!res.ok) throw new Error(`Route error ${res.status}`);
+        if (!res.ok) {
+          // 🔎 السبب الحقيقي من السيرفر (نقص كريدتس / حد مؤقت / موديل) — لا ترجمة إلى «اشترك».
+          const errData = await res.json().catch(() => null);
+          const info = mapChatError(res.status, errData);
+          throw new Error(info.message);
+        }
         const d = await res.json();
         if (!d.success) throw new Error(d.error?.message || "AI route failed");
         const data = d.data ?? d;

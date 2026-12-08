@@ -16,8 +16,16 @@ import { selectStrategy, temperatureForStrategy, type TeachingStrategy } from "@
 import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
 import { containsExamSignal } from "@/lib/exam-request";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
-import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
-import { resolveActor } from "@/lib/policy";
+import {
+  consumeChatMessageSlot,
+  refundChatMessageSlot,
+  bumpChatDailyUsage,
+  CHAT_ROLLING_LIMIT,
+  CHAT_ROLLING_WINDOW_HOURS,
+} from "@/lib/ai/chat-usage";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { PROVIDER_COST_RATES } from "@/lib/ai/pricing-config";
+import type { AiProviderName } from "@/lib/ai/types";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels, CURRENT_AI_MODEL } from "@/lib/ai/model-access";
@@ -52,18 +60,16 @@ export async function POST(req: Request) {
     const limited = await checkRateLimit(`chat:${user.id}`, 20, 60_000, "message");
     if (limited) return limited;
 
-    // ٢.٥) كوتة الاشتراك للرسايل (Phase 1.5) — messages_per_2h كانت موجودة في
-    // الداتابيز من غير أي فرض فعلي. فحص + استهلاك من السيرفر قبل أي شغل غالي.
-    // fail-open موثق لو جداول الكوتا لسه مش متنفذة.
-    // المالك (owner) يتخطى الحدود الداخلية للمنصة دون استهلاك كوتة.
-    const actor = await resolveActor(supabase, user.id, user.email ?? null);
-    const quota = await checkSubscriptionQuota(user.id, "message", actor.isOwner);
-    if (!quota.allowed) {
-      return NextResponse.json(
-        { error: { message: quota.reasonAr ?? "تم تجاوز حد رسايل الباقة.", code: "MESSAGE_QUOTA_EXCEEDED" } },
-        { status: 429 }
-      );
-    }
+    // ٢.٥) 💳 **قرار المنتج الملزم — وصول الشات من محفظة Credits الموحدة**:
+    // كوتة الاشتراك القديمة (consume_subscription_quota — messages_per_2h)
+    // اتشالت من مسار الشات. هي كانت ترفض مستخدم Free عند استهلاك الحصة أو
+    // فشل الـ RPC (fail-closed) برسالة «شوف الباقات» — حتى لو محفظته فيها
+    // كريدتس. من الآن:
+    //   - الدفع = حجز من المحفظة الموحدة عبر guardAiAccessAndReserve (402
+    //     INSUFFICIENT_CREDITS لو الرصيد لا يكفي — مش «اشترك»).
+    //   - الحد الوحيد للعنفة = النافذة المنزلقة 100 رسالة/5 ساعات على السيرفر
+    //     (consumeChatMessageSlot — بعد فلاتر الصلاحيات تحت).
+    //   - الاشتراك يحدد المزايا والموديلات المؤهلة فقط (entitlement filter).
 
     // ٢.٦) تحديث حالة الموديلات من الداتابيز (Phase 2) — تبديلات الأدمن
     // (enabled/priority/daily_limit في ai_models) بقت بتأثر فعليًا في الراوتر.
@@ -327,18 +333,71 @@ export async function POST(req: Request) {
     //   اترحّلا إلى dataBlocks/lateDataBlocks فوق — مفيش أي لصق بعد Zone 2.
     void rememberSessionContext(supabase, user.id, studentContext, safeMessages.at(-1)?.content ?? "");
 
-    // Phase H: entitlement filter + 1 credit gate (403 before reserve)
+    // Phase H: entitlement filter (403 قبل أي دفع) + 💬 حد النافذة المنزلقة + 💳 حجز المحفظة
     const candidates = routeCandidates("chat");
+    if (candidates.length === 0) {
+      // لا يوجد موديل متاح للمهمة إطلاقًا (إعداد سيرفر) — ليس مشكلة صلاحيات ولا رصيد.
+      return NextResponse.json(
+        { error: { message: "الخدمة غير متاحة حاليًا. حاول لاحقًا.", code: "MODEL_NOT_AVAILABLE" } },
+        { status: 503 }
+      );
+    }
     const hasEnt = async (k: string, v: string) => {
       const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
       return Boolean(data);
     };
     const accessible = await filterAccessibleModels(candidates, hasEnt);
-    if (accessible.length === 0 && candidates.length > 0) {
-      return NextResponse.json({ error: { message: "هذه المهمة تتطلب صلاحية. اشترِها من المتجر.", code: "MODEL_ACCESS_REQUIRED" } }, { status: 403 });
+    if (accessible.length === 0) {
+      // صلاحية الموديل فقط — مش اشتراك ولا رصيد: المستخدم ممكن يدفع بالكريدتس
+      // لو الموديل المطلوب gated، أو يرجّع لموديل أساسي.
+      return NextResponse.json(
+        { error: { message: "هذا الموديل يتطلب صلاحية غير متوفرة لديك. اختر موديلًا أساسيًا أو اشترِ الصلاحية من المتجر.", code: "MODEL_ENTITLEMENT_REQUIRED" } },
+        { status: 403 }
+      );
     }
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? CURRENT_AI_MODEL);
-    if (!guard.ok) return guard.response;
+
+    // 💬 حد العنفة المنزلق (100 رسالة / 5 ساعات) — ذري على السيرفر، وليس حصة
+    //    دفع. لو اتعدى والمحفظة فيها كريدتس، الرسالة توضّح أن ده حد مؤقت.
+    const slot = await consumeChatMessageSlot(supabase, user.id);
+    if (!slot.allowed) {
+      if (slot.kind === "degraded") {
+        return NextResponse.json(
+          { error: { message: slot.reasonAr, code: "CHAT_LIMIT_UNAVAILABLE" } },
+          { status: 503 }
+        );
+      }
+      const retryAfterSec = slot.resetAt
+        ? Math.max(1, Math.ceil((new Date(slot.resetAt).getTime() - Date.now()) / 1000))
+        : undefined;
+      return NextResponse.json(
+        {
+          error: {
+            message: slot.reasonAr,
+            code: "CHAT_RATE_LIMIT_REACHED",
+            retryAt: slot.resetAt,
+            used: slot.used,
+            limit: slot.limit,
+            remaining: 0,
+          },
+        },
+        {
+          status: 429,
+          ...(retryAfterSec ? { headers: { "Retry-After": String(retryAfterSec) } } : {}),
+        }
+      );
+    }
+
+    // 💳 الدفع من المحفظة الموحدة — الكريدتس هي مصدر الحقيقة الوحيد.
+    //    skipUserWindowLimit: الشات يفرض حده المنزلق الخاص (100/5h) فوق —
+    //    مافيش داعي لحد النافذة العام (30 نص/2h) على نفس المسار.
+    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? CURRENT_AI_MODEL, {
+      skipUserWindowLimit: true,
+    });
+    if (!guard.ok) {
+      // الرصيد/الحدود رفضت قبل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع (مقبولة؟ لا).
+      await refundChatMessageSlot(supabase, user.id, slot.messageId);
+      return guard.response;
+    }
 
     let completion;
     try {
@@ -359,27 +418,69 @@ export async function POST(req: Request) {
         usage,
       });
     } catch (error) {
+      // فشل المزوّد ⇒ استرجاع الكريدت (مرة واحدة — idempotent) + شغلة الرسالة.
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      await refundSubscriptionQuota(user.id, "message", quota?.idempotencyKey);
+      await refundChatMessageSlot(supabase, user.id, slot.messageId);
+      await bumpChatDailyUsage(supabase, user.id, {
+        model: accessible[0]?.model ?? CURRENT_AI_MODEL,
+        creditsConsumed: 0,
+        creditsRefunded: getCreditCost("chat"),
+      });
       if (!(error instanceof AiProviderError)) throw error;
+      // 🔎 أخطاء مميّزة: السبب الحقيقي يوصل للواجهة كما هو (لا ترجمة لـ«اشترك»).
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
+      const isTimeout = error.reasonCode === "TIMEOUT" || error.status === 408;
       return NextResponse.json(
         {
           error: {
-            message: isRate
-              ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
-              : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
-            code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+            message: isTimeout
+              ? "استغرق الرد وقتًا أطول من المسموح. حاول تاني."
+              : isRate
+                ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+                : isUnavailable
+                  ? "مزوّد الذكاء الاصطناعي غير متاح حاليًا. حاول تاني بعد قليل."
+                  : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
+            code: isTimeout
+              ? "REQUEST_TIMEOUT"
+              : isRate
+                ? "PROVIDER_RATE_LIMIT"
+                : isUnavailable
+                  ? "PROVIDER_UNAVAILABLE"
+                  : "PROVIDER_ERROR",
           },
         },
-        { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+        { status: isTimeout ? 504 : isUnavailable ? 503 : isRate ? 429 : 502 }
       );
     }
 
     const data = completion.payload;
     const answer = completion.content;
     void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+
+    // 💳 تسوية المحفظة (سياسة السجل الحالي: الحجز = الخصم النهائي لكل رسالة —
+    //    CREDIT_COSTS.chat) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).
+    //    تكلفة المزوّد تُحسب من الأسعار الموثقة فقط — غير المعروفة تبقى
+    //    غير معروفة (null) ولا تُختلق أبدًا.
+    const chatCost = getCreditCost("chat");
+    const inputTokens = Math.max(0, Math.floor(completion.usage?.promptTokens ?? 0));
+    const outputTokens = Math.max(0, Math.floor(completion.usage?.completionTokens ?? 0));
+    const rates = PROVIDER_COST_RATES[completion.provider as AiProviderName];
+    const inputRate = rates ? rates.input_tokens : null;
+    const outputRate = rates ? rates.output_tokens : null;
+    const providerCostKnown =
+      typeof inputRate === "number" && typeof outputRate === "number" && (inputTokens > 0 || outputTokens > 0);
+    const estimatedProviderCostUsd = providerCostKnown
+      ? (inputTokens / 1_000_000) * (inputRate as number) + (outputTokens / 1_000_000) * (outputRate as number)
+      : null;
+    await bumpChatDailyUsage(supabase, user.id, {
+      model: completion.model,
+      creditsConsumed: chatCost,
+      providerCostUsd: estimatedProviderCostUsd,
+      providerCostKnown,
+      inputTokens,
+      outputTokens,
+    });
 
     // الحفظ best-effort: لو migration المحادثات لسه ما اتشغلتش، الشات
     // يفضل شغّال ولا نحرم الطالب من الرد بسبب ميزة تاريخ إضافية.
@@ -399,6 +500,25 @@ export async function POST(req: Request) {
       answer: completion.content,
       conversationId: savedConversationId || undefined,
       suggestedAgent: suggestAgentFromText(safeMessages.at(-1)?.content ?? "") ?? undefined,
+      // 💳 شفافية الفوترة للـ UI: المحفوظ/المسدد/المسترجع + الاستخدام الفعلي.
+      billing: {
+        creditsReserved: chatCost,
+        creditsSettled: chatCost,
+        creditsRefunded: 0,
+        model: completion.model,
+        provider: completion.provider,
+        inputTokens,
+        outputTokens,
+        estimatedProviderCostUsd,
+        providerCostKnown,
+        rolling: {
+          used: slot.used,
+          remaining: slot.remaining,
+          limit: slot.limit ?? CHAT_ROLLING_LIMIT,
+          resetAt: slot.resetAt,
+          windowHours: CHAT_ROLLING_WINDOW_HOURS,
+        },
+      },
     });
   } catch (error) {
     console.error("chat route error:", error);

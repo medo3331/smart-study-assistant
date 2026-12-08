@@ -31,6 +31,7 @@ import {
   type MagicStyleId,
 } from "@/lib/magic/magic-styles";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
+import { mapChatError } from "@/lib/chat-errors";
 
 /* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول تحميل (stats/tasks/nudge)
    من نفس API ترحيب الداشبورد — بدون AI. بيتجاب من الأول عشان اسم الطالب
@@ -276,6 +277,12 @@ export function FloatingAssistant() {
       formData.append("language", "ar");
       const res = await fetch("/api/unified-ai", { method: "POST", body: formData });
       const data = await res.json().catch(() => null);
+      // 🔎 السبب الحقيقي من السيرفر — لا ترجمة إلى «اشترك/خلصت الحصة المجانية».
+      if (!res.ok) {
+        const info = mapChatError(res.status, data);
+        setMessages((m) => [...m, { role: "assistant", content: info.message }]);
+        return;
+      }
       const answer = typeof data?.answer === "string" && data.answer ? data.answer : "حصلت مشكلة مؤقتة — جرب تاني.";
       const artifacts = Array.isArray(data?.artifacts) ? (data.artifacts as AgentArtifact[]) : undefined;
       setMessages((m) => [

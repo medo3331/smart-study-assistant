@@ -50,6 +50,11 @@ import {
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
+import {
+  consumeChatMessageSlot,
+  refundChatMessageSlot,
+  bumpChatDailyUsage,
+} from "@/lib/ai/chat-usage";
 import { interpretReserveResult } from "@/lib/ai/ai-credit-guard";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
@@ -388,6 +393,8 @@ async function updateConversationSummary(params: {
 
 export async function POST(req: Request) {
   let reserveRef: string | null = null;
+  // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
+  let chatSlotRef: string | null = null;
   let userId: string | null = null;
   let supabase: Awaited<ReturnType<typeof createClient>> | null = null;
 
@@ -647,8 +654,20 @@ export async function POST(req: Request) {
       }
     }
 
+    // ---- 💬 تصنيف المحادثة (قبل بوابات الحدود) ----
+    // طلبات المحادثة = chat/tutor/explain بلا مرفقات (الافتراضي chat).
+    // مرفق/صورة/مهمة أداة ⇒ ليست رسالة محادثة — بلا حد الرسايل المشترك.
+    const conversationalTask =
+      !isVisionOrFile &&
+      (requestedTask === undefined ||
+        requestedTask === "chat" ||
+        requestedTask === "tutor" ||
+        requestedTask === "explain");
+
     // ---- Phase H.2: Rate Limit gate (BEFORE reserve) — 429, 0 credit consumed ----
-    if (userId && supabase && !isAnonymous) {
+    // 💬 المحادثة (chat/tutor/explain بلا مرفقات) تفرض حدها المنزلق المشترك
+    //    (100/5h — تحت قبل الحجز) بدل حد النافذة العام هنا — لا تعارض حدود.
+    if (userId && supabase && !isAnonymous && !conversationalTask) {
       const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile });
       if (!rate.allowed) {
         // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
@@ -702,6 +721,49 @@ export async function POST(req: Request) {
         return NextResponse.json(body, { status: 429, headers: { "Retry-After": String(agentRate.retryAfter) } });
       }
     }
+
+    // ---- 💬 Phase 2: حد الرسايل المشترك (100 رسالة / 5 ساعات) — قبل الحجز ----
+    // نفس عدّاد /api/chat و /api/ai (جدول chat_message_events + نفس الـ RPC
+    // الذري) — **عدّاد واحد لكل نقاط الدخول**، ليس حدًّا مستقلًا لكل راوت.
+    // يُطبَّق على طلبات المحادثة فقط (chat/tutor/explain بلا مرفقات — الافتراضي
+    // chat)؛ مهام الأدوات (تلخيص/كويز/وسائط/agent/...) بلا حد رسايل.
+    // يُستثنى الزوار المجهولون (لهم حد Guest مستقل فوق) والحد ينطبق على كل الخطط.
+    if (userId && supabase && !isAnonymous && conversationalTask) {
+      const slot = await consumeChatMessageSlot(supabase, userId);
+      if (!slot.allowed) {
+        if (slot.kind === "degraded") {
+          return NextResponse.json(
+            { ok: false, code: "CHAT_LIMIT_UNAVAILABLE", error: slot.reasonAr },
+            { status: 503 }
+          );
+        }
+        const retryAfterSec = slot.resetAt
+          ? Math.max(1, Math.ceil((new Date(slot.resetAt).getTime() - Date.now()) / 1000))
+          : undefined;
+        return NextResponse.json(
+          {
+            ok: false,
+            error: slot.reasonAr,
+            code: "CHAT_RATE_LIMIT_REACHED",
+            retryAt: slot.resetAt,
+            used: slot.used,
+            limit: slot.limit,
+            remaining: 0,
+          },
+          {
+            status: 429,
+            ...(retryAfterSec ? { headers: { "Retry-After": String(retryAfterSec) } } : {}),
+          }
+        );
+      }
+      chatSlotRef = slot.messageId;
+    }
+    // استرجاع الشغلة — idempotent، يُستدعى أينما استُرجع حجز الكريدت لفشل تنفيذ.
+    const refundChatSlot = async () => {
+      if (userId && supabase && chatSlotRef) {
+        await refundChatMessageSlot(supabase, userId, chatSlotRef);
+      }
+    };
 
     // ---- Phase F: Reserve 1 credit atomically (with free overdraft up to window limit) ----
     // Free models: allowed via overdraft even if balance 0 (windowed)
@@ -785,6 +847,8 @@ export async function POST(req: Request) {
       }
       const reserveOutcome = interpretReserveResult(res, 1);
       if (!reserveOutcome.ok) {
+        // الحجز فشل قبل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع (idempotent).
+        await refundChatSlot();
         const msg = reserveOutcome.message;
         if (reserveOutcome.kind === "insufficient" || reserveOutcome.kind === "reserve_rate_limited") {
           // For guest: map to GUEST_RATE_LIMIT (429), for logged-in: true insufficient (402) vs window limit (429)
@@ -939,6 +1003,7 @@ export async function POST(req: Request) {
         // (idempotent) ثم نعيد جسم الرفض كما أعاده الحارس.
         if (userId && reserveRef && supabase) {
           try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
         }
         const body = research.body as Record<string, unknown> & { retryAfter?: number };
         const headers = typeof body.retryAfter === "number" ? { "Retry-After": String(body.retryAfter) } : undefined;
@@ -1351,6 +1416,7 @@ export async function POST(req: Request) {
             : "مساحة عملك مافيهاش ملفات أو محاضرات لسه. ارفع الملف الأول — وبعدها قولي «اشرحلي الملف اللي رفعته» وهنفهمه مع بعض.";
           if (reserveRef) {
             try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
           }
           return NextResponse.json({ ok: true, answer, metadata: { modelUsed: modelToUse, resolvedVia, persona: personaSelection.persona, personaReason: personaSelection.reason }, conversationId: incomingConversationId || undefined });
         }
@@ -1413,6 +1479,7 @@ export async function POST(req: Request) {
           // refund reserved credit (best-effort)
           if (reserveRef) {
             try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
           }
           return NextResponse.json({ ok: true, answer, metadata: { modelUsed: modelToUse, resolvedVia, persona: personaSelection.persona, personaReason: personaSelection.reason }, conversationId: incomingConversationId || undefined });
         } else if (ws.resolution.status === "not_found") {
@@ -1438,6 +1505,7 @@ export async function POST(req: Request) {
           if (relatedAnswer) {
             if (reserveRef) {
               try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
             }
             return NextResponse.json({
               ok: true,
@@ -1452,6 +1520,7 @@ export async function POST(req: Request) {
 ولّى الأسرع — ارفعه هنا على طول وهفهمه وأشرحه لك فورًا 👇`;
           if (reserveRef) {
             try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
           }
           return NextResponse.json({
             ok: true,
@@ -1464,12 +1533,14 @@ export async function POST(req: Request) {
           const answer = "المصدر موجود لكنه لا يحتوي على محتوى قابل للاستخدام.";
           if (reserveRef) {
             try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
           }
           return NextResponse.json({ ok: true, answer, metadata: { modelUsed: modelToUse, resolvedVia, persona: personaSelection.persona, personaReason: personaSelection.reason }, conversationId: incomingConversationId || undefined });
         } else if (ws.resolution.status === "error") {
           const answer = "تعذّر الوصول للمصدر تقنيًا. حاول مرة أخرى أو حدد الملف.";
           if (reserveRef) {
             try { await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef }); } catch {}
+          await refundChatSlot();
           }
           return NextResponse.json({ ok: true, answer, metadata: { modelUsed: modelToUse, resolvedVia, persona: personaSelection.persona, personaReason: personaSelection.reason }, conversationId: incomingConversationId || undefined });
         }
@@ -1750,6 +1821,8 @@ export async function POST(req: Request) {
           console.error("[PhaseF] refund after provider failure failed:", e);
         }
       }
+      // 💬 فشل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع بنفس السياسة (idempotent).
+      await refundChatSlot();
     };
 
     // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
@@ -1831,6 +1904,14 @@ export async function POST(req: Request) {
             const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
             const creditBalance = await readCreditBalance();
             learnFromTurn(userPromptForMemory, finalAnswer);
+            // 💬 نجاح المحادثة ⇒ تتبع يومي (تقارير فقط — لا يمس المحفظة).
+            //    التوكنز تُسجَّل أصلًا عبر usage-accounting داخل unifiedAI.
+            if (conversationalTask && userId && supabase && !isAnonymous) {
+              await bumpChatDailyUsage(supabase, userId, {
+                model: modelToUse,
+                creditsConsumed: getCreditCost("unified-ai"),
+              });
+            }
             send({
               type: "done",
               ok: true,
@@ -1926,6 +2007,13 @@ export async function POST(req: Request) {
     const creditBalance = await readCreditBalance();
     learnFromTurn(userPromptForMemory, finalAnswer);
 
+    // 💬 نجاح المحادثة ⇒ تتبع يومي (تقارير فقط — لا يمس المحفظة).
+    if (conversationalTask && userId && supabase && !isAnonymous) {
+      await bumpChatDailyUsage(supabase, userId, {
+        model: modelToUse,
+        creditsConsumed: getCreditCost("unified-ai"),
+      });
+    }
     const uiResponse = {
       ok: true,
       answer: finalAnswer,
@@ -1959,6 +2047,10 @@ export async function POST(req: Request) {
       } catch (re) {
         console.error("[PhaseF] refund after exception failed:", re);
       }
+    }
+    // 💬 استثناء غير متوقع ⇒ شغلة الرسالة ترجّع أيضًا (المحادثة لم تُنفَّذ).
+    if (userId && supabase && chatSlotRef) {
+      await refundChatMessageSlot(supabase, userId, chatSlotRef);
     }
     console.error("unified-ai route error:", (e as Error)?.message || String(e));
     return NextResponse.json({ ok: false, error: "حدث خطأ غير متوقع. جرب مرة أخرى.", code: "INTERNAL_ERROR" }, { status: 500 });

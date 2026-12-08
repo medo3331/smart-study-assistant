@@ -160,6 +160,14 @@ const h = vi.hoisted(() => {
         if (name === "reserve_ai_credit") {
           return { data: [{ success: true, already_existed: false, balance: 100 }], error: null };
         }
+        // Phase 2 — عدّاد النافذة المنزلقة: هذا الملف يختبر جدولة الملخصات،
+        // فالعدّاد يُثبَّت على «مسموح» (له اختباراته في chat-usage/chat-policy).
+        if (name === "consume_chat_message_slot") {
+          return { data: [{ allowed: true, used: 1, limit_count: 100, remaining: 99, reset_at: "2026-11-18T12:00:00Z", message_id: "slot-sum-1", already_consumed: false }], error: null };
+        }
+        if (name === "refund_chat_message_slot" || name === "bump_chat_daily_usage") {
+          return { data: null, error: null };
+        }
         return { data: null, error: null };
       },
       from: (table: string) => makeBuilder(table),

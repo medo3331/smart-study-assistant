@@ -515,41 +515,52 @@ export default function OnboardingPage() {
     return { ok: true };
   }
 
-  async function finish(): Promise<void> {
-    setSaving(true); setError(null);
+  /* ---- حمولة الحفظ المشتركة (الإنهاء + الحفظ التلقائي) ---- */
+  function buildAcademicPayload() {
     /* studentType بيتحدد جوّه الأونبوردنج نفسه (أو من PersonaPicker عن طريق التخزين) — الحالة أولاً */
     const studentTypeFromStorage = typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
     const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
-    if (role === "student" && studentTypeParam !== 'university' && !stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam !== 'university' && stageId && !gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam === 'university' && !(universityId || customUniversity.trim())) { setError(locale === "ar" ? "اختر الجامعة أو اكتب اسمها." : "Select a university or type its name."); setSaving(false); return; }
-    if (role === "student" && studentTypeParam === 'university' && !((facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
-    const iso = new Date().toISOString();
-    const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
     /* بيانات الجامعة من الحالة مباشرة — التخزين fallback للتوافق مع PersonaPicker */
     const storageUni = (key: string): string | null => (typeof window !== 'undefined' ? window.localStorage.getItem(key) || null : null);
-    const universityIdFinal = universityId || (studentTypeParam === 'university' ? storageUni('pendingUniversityId') : null);
-    const facultyIdFinal = facultyId || (studentTypeParam === 'university' ? storageUni('pendingFacultyId') : null);
-    const departmentIdFinal = departmentId || (studentTypeParam === 'university' ? storageUni('pendingDepartmentId') : null);
-    const academicLevelIdFinal = academicLevelId || (studentTypeParam === 'university' ? storageUni('pendingAcademicLevelId') : null);
-    const semesterIdFinal = semesterId || (studentTypeParam === 'university' ? storageUni('pendingSemesterId') : null);
-    const { ok, error: err } = await persist({
+    const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
+    return {
       persona,
       studentType: studentTypeParam,
       stageId: (role === "student" && studentTypeParam !== 'university') ? stageId : null,
       gradeId: (role === "student" && studentTypeParam !== 'university') ? gradeId : null,
       trackId: (role === "student" && studentTypeParam !== 'university' && stageId && stages.find(s => s.id === stageId)?.code === "BACCALAUREATE") ? trackId : null,
-      universityId: studentTypeParam === 'university' ? universityIdFinal : null,
-      facultyId: studentTypeParam === 'university' ? facultyIdFinal : null,
-      departmentId: studentTypeParam === 'university' ? departmentIdFinal : null,
-      academicLevelId: studentTypeParam === 'university' ? academicLevelIdFinal : null,
-      semesterId: studentTypeParam === 'university' ? semesterIdFinal : null,
+      universityId: studentTypeParam === 'university' ? (universityId || storageUni('pendingUniversityId')) : null,
+      facultyId: studentTypeParam === 'university' ? (facultyId || storageUni('pendingFacultyId')) : null,
+      departmentId: studentTypeParam === 'university' ? (departmentId || storageUni('pendingDepartmentId')) : null,
+      academicLevelId: studentTypeParam === 'university' ? (academicLevelId || storageUni('pendingAcademicLevelId')) : null,
+      semesterId: studentTypeParam === 'university' ? (semesterId || storageUni('pendingSemesterId')) : null,
       customUniversity: studentTypeParam === 'university' ? customUniversity : null,
       customFaculty: studentTypeParam === 'university' ? customFaculty : null,
       customDepartment: studentTypeParam === 'university' ? customDepartment : null,
-      onboardedAtIso: iso,
-      setOnboarded: false,
-    });
+    };
+  }
+
+  /* الحفظ التلقائي — كل خطوة بتتحفظ فورًا بدون onboarded_at:
+     refresh في نص التدفّق بيرجّع المستخدم لنفس المكان، والـpersona
+     بيتكتب بدري فالأسسمنت مش بيسأل «إنت إيه؟» تاني (مفيش خطوات مكررة). */
+  async function saveProgressNow(): Promise<boolean> {
+    if (saving) return false;
+    setSaving(true); setError(null);
+    const { ok, error: err } = await persist({ ...buildAcademicPayload(), onboardedAtIso: new Date().toISOString(), setOnboarded: false });
+    setSaving(false);
+    if (!ok) console.error("onboarding progress save failed:", err);
+    return ok;
+  }
+
+  async function finish(): Promise<void> {
+    setSaving(true); setError(null);
+    const p = buildAcademicPayload();
+    /* التحقق الكامل بس عند الإنهاء — الحفظ التلقائي بيقبل بيانات ناقصة */
+    if (role === "student" && p.studentType !== 'university' && !p.stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
+    if (role === "student" && p.studentType !== 'university' && p.stageId && !p.gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
+    if (role === "student" && p.studentType === 'university' && !(p.universityId || customUniversity.trim())) { setError(locale === "ar" ? "اختر الجامعة أو اكتب اسمها." : "Select a university or type its name."); setSaving(false); return; }
+    if (role === "student" && p.studentType === 'university' && !((facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
+    const { ok, error: err } = await persist({ ...p, onboardedAtIso: new Date().toISOString(), setOnboarded: false });
     if (!ok) {
       setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
       setSaving(false); return;
@@ -784,7 +795,9 @@ export default function OnboardingPage() {
                 type="button"
                 className="btn btn-marker btn-block"
                 onClick={() => {
-                  if (role === "student") { setStep("stage"); }
+                  /* الحفظ التلقائي من أول خطوة: الـpersona بيتكتب قبل الانتقال —
+                     عشان الأسسمنت (وأي refresh) يعرف مين المستخدم من غير إعادة سؤال */
+                  if (role === "student") { void (async () => { await saveProgressNow(); setStep("stage"); })(); }
                   else { void finish(); }
                 }}
                 disabled={saving}
@@ -985,7 +998,10 @@ export default function OnboardingPage() {
                 <button type="button" className="btn btn-marker btn-block" onClick={() => {
                   if (!gradeId) { setError(locale === "ar" ? "اختر صف." : "Select grade."); return; }
                   const stageCode = stages.find((s) => s.id === stageId)?.code;
-                  if (stageCode === "BACCALAUREATE") { setStep("track"); } else { void finish(); }
+                  if (stageCode === "BACCALAUREATE") {
+                    /* البكالوريا → خطوة الشعبة: بنحفظ المرحلة والصف فورًا قبلها */
+                    void (async () => { await saveProgressNow(); setStep("track"); })();
+                  } else { void finish(); }
                 }} disabled={saving || !gradeId}>
                   {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
                 </button>

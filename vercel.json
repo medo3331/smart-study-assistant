@@ -6,6 +6,10 @@
       "schedule": "0 22 * * *"
     },
     {
+      "path": "/api/cron/cleanup-guests",
+      "schedule": "30 3 * * *"
+    },
+    {
       "path": "/api/cron/streak-reminder",
       "schedule": "0 17 * * *"
     },

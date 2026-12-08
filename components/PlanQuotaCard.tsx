@@ -42,10 +42,13 @@ export function PlanQuotaCard() {
           <p className="text-2xl font-extrabold">{data.credits}</p>
         </div>
         <div className="rounded-2xl bg-white/5 border border-white/10 p-3">
-          <p className="text-[11px] text-[#9AA0C0]">رسائل AI (24h)</p>
-          <p className="text-2xl font-extrabold">
-            {data.messages.used}<span className="text-sm text-[#9AA0C0]">/{data.messages.limit || "∞"}</span>
-          </p>
+          <p className="text-[11px] text-[#9AA0C0]">رسائل الشات (اليوم)</p>
+          <p className="text-2xl font-extrabold">{data.chat?.messagesToday ?? data.messages.used}</p>
+          {data.chat && (
+            <p className="text-[10px] text-[#9AA0C0] mt-0.5">
+              متاح في النافذة: {data.chat.rolling.remaining}/{data.chat.rolling.limit} ({data.chat.rolling.windowHours} ساعات)
+            </p>
+          )}
         </div>
       </div>
 
