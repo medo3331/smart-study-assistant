@@ -7,6 +7,12 @@ export type PlanQuota = {
   tier: string;
   credits: number;
   messages: { used: number; limit: number };
+  /** 💬 الاستخدام الحقيقي للشات — النافذة المنزلقة 100/5h + تتبع اليوم (chat_usage_daily). */
+  chat?: {
+    messagesToday: number;
+    creditsToday: number;
+    rolling: { used: number; limit: number; remaining: number; resetAt: string | null; windowHours: number };
+  };
   services: ServiceUsage[];
 };
 

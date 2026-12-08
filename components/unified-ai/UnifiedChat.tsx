@@ -185,19 +185,7 @@ export function UnifiedChat({
       } catch {}
     })();
   }, []);
-  // ⚡ شفافية الـ credits — الرصيد من السيرفر (مصدر التكلفة الوحيد)، والكلاينت عارض بس.
-  const [creditUsage, setCreditUsage] = useState<{ used: number; limit: number } | null>(null);
-  const loadCreditUsage = useCallback(async () => {
-    try {
-      const res = await fetch("/api/usage");
-      if (!res.ok) { setCreditUsage(null); return; }
-      const d = await res.json().catch(() => null);
-      if (d?.ok && d?.daily && typeof d.daily.used === "number" && typeof d.daily.limit === "number") {
-        setCreditUsage({ used: d.daily.used, limit: d.daily.limit });
-      } else setCreditUsage(null);
-    } catch { setCreditUsage(null); }
-  }, []);
-  useEffect(() => { void loadCreditUsage(); }, [loadCreditUsage]);
+  // 🎨 أسلوب الشرح المختار — بيحقن كتعليمات تعليمية في السيرفر.
   // 💬 نافذة الرسائل المتحركة (100/5 ساعات) — عدّاد مشترك من السيرفر عبر /api/chat/usage.
   //    نفس العدّاد لكل مداخل الشات (chat / ai / unified-ai) — مفيش عدّاد محلي.
   const [chatUsage, setChatUsage] = useState<{
@@ -436,7 +424,6 @@ export function UnifiedChat({
     } finally {
       setLoading(false);
       setContinuing(false);
-      void loadCreditUsage();
       void loadChatUsage();
     }
   };
@@ -550,7 +537,6 @@ export function UnifiedChat({
           },
         ]);
         removeAttachment();
-        void loadCreditUsage();
         void loadChatUsage();
         // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
         if (data?.hasMore && typeof data.answer === "string" && data.answer) {
@@ -1209,11 +1195,9 @@ export function UnifiedChat({
 
       <div className="flex items-center justify-between mt-3 px-1">
          <p className="text-[11px] text-ink-soft">
-          {creditUsage
-            ? `⚡ رصيد اليوم: ${creditUsage.used}/${creditUsage.limit} credit — الطلب = ${CREDIT_COSTS["unified-ai"]} · الشرائح = ${CREDIT_COSTS["generate-slides"]} · الشرح الطويل يكمّل تلقائيًا على أجزاء (حتى ${MAX_CONTINUATION_PARTS})`
-            : `⚡ الطلب = ${CREDIT_COSTS["unified-ai"]} credit · الشرائح = ${CREDIT_COSTS["generate-slides"]} credits · الشرح الطويل يكمّل تلقائيًا على أجزاء`}
+          {`⚡ كريدتس النهارده: ${chatUsage?.daily.creditsConsumed ?? 0} — الطلب = ${CREDIT_COSTS["unified-ai"]} · الشرائح = ${CREDIT_COSTS["generate-slides"]} · الشرح الطويل يكمّل تلقائيًا على أجزاء (حتى ${MAX_CONTINUATION_PARTS})`}
           {chatUsage && (
-            <>{" · "}💬 النافذة: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} رسالة (5 ساعات) · النهارده: {chatUsage.daily.messages} رسالة</>
+            <>{" · "}💬 رسايل النهارده: {chatUsage.daily.messages} · متاح في النافذة: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} (5 ساعات)</>
           )}
         </p>
         <div className="flex items-center gap-1 text-[11px] text-ink-soft">
