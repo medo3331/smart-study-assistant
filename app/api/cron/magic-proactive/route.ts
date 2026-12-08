@@ -34,6 +34,8 @@ type CronResult = {
   nudged: number;
   pushed: number;
   failed: number;
+  comeback_scanned?: number; // C31
+  comeback_pushed?: number; // C31
   reason?: string;
   error?: string;
 };
@@ -144,5 +146,51 @@ export async function GET(req: NextRequest) {
   }
 
   result.finished_at = new Date().toISOString();
+
+  // ── C31 — Push الرجعة: سجل أمس ومارجعش النهاردة ──
+  try {
+    const yesterday = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" })
+      .format(new Date(Date.now() - 24 * 86_400_000));
+    const todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date());
+    const dayStart = new Date(`${todayKey}T00:00:00+02:00`).toISOString();
+    const yStart = new Date(`${yesterday}T00:00:00+02:00`).toISOString();
+    const yEnd = new Date(`${todayKey}T00:00:00+02:00`).toISOString();
+
+    // مسجل أمس + آخر نشاط لسه قبل النهاردة = ما رجعش
+    const { data: newcomers } = await supabase
+      .from("profiles")
+      .select("id")
+      .gte("created_at", yStart)
+      .lt("created_at", yEnd)
+      .limit(2000);
+    const ids = ((newcomers ?? []) as { id: string }[]).map((p) => p.id);
+    if (ids.length > 0) {
+      const { data: acts } = await supabase
+        .from("social_profiles")
+        .select("user_id, last_active_at")
+        .in("user_id", ids)
+        .lt("last_active_at", dayStart);
+      const away = ((acts ?? []) as { user_id: string }[]).map((a) => a.user_id);
+      result.comeback_scanned = away.length;
+      for (const uid of away) {
+        try {
+          const { sendWebPushToUser } = await import("@/lib/messaging/push");
+          await sendWebPushToUser(uid, {
+            title: "اتذكرت بيك 😅",
+            body: "تحدي النهاردة مستنيك — 5 دقايق بس وتخد +30 XP 🧠",
+            url: "/dashboard",
+            tag: "comeback",
+          });
+          result.comeback_pushed = (result.comeback_pushed ?? 0) + 1;
+        } catch {
+          result.failed += 1;
+        }
+      }
+    }
+  } catch (comebackError) {
+    // الرجعة ميزة إضافية — فشلها مايكسرش الـ cron الأساسي
+    console.warn("[cron/magic-proactive] comeback step:", comebackError);
+  }
+
   return NextResponse.json(result, { status: 200 });
 }
