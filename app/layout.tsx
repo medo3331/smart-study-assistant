@@ -6,8 +6,11 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import { LanguageProvider } from '../lib/i18n/LanguageProvider';
 import { AudioProvider } from '@/components/audio/AudioProvider';
 import { QuranAudioProvider } from '@/hooks/useQuranAudio';
-import { QuranAudioPlayer } from '@/components/worship/QuranAudioPlayer';
+/* code-split: المشغّل + framer-motion خارج حزمة first-load — شوف
+   QuranAudioPlayerDeferred. */
+import { QuranAudioPlayerDeferred } from '@/components/worship/QuranAudioPlayerDeferred';
 import { DeferredOverlays } from '@/components/layout/DeferredOverlays';
+import { MagiclySplash } from '@/components/MagiclySplash';
 import { ReferralBootstrap } from "@/components/ReferralBootstrap";
 import { UnifiedNavbar } from '@/components/UnifiedNavbar';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
@@ -70,7 +73,8 @@ export const metadata: Metadata = {
   authors: [{ name: SITE_NAME }],
   creator: SITE_NAME,
   publisher: SITE_NAME,
-  manifest: '/manifest.json',
+  /* الـ manifest بيتولّد من app/manifest.ts على /manifest.webmanifest
+     وبيتلينك أوتوماتيك — مفيش صراحة هنا عشان مايتضاعفش مع public/manifest.json. */
   category: 'education',
 
   /* الأيقونات على مصدرين، والتقسيمة مقصودة:
@@ -189,6 +193,10 @@ const noFlashTheme = `
   try{localStorage.setItem('theme-mode',m);localStorage.setItem('theme-accent',a);}catch(e){}
   var p=localStorage.getItem('shop_pack');
   if(p){d.setAttribute('data-pack',p);}
+  /* شاشة البداية: لو المستخدم شافها قبل كده تبقى ومضة سريعة بدل الأنيميشن
+     الكامل. بيتحدد هنا قبل أول رسم عشان مفيش فلاشة الوضع الغلط —
+     MagiclySplash بيكتب المفتاح ده بعد أول تشغيل كامل. */
+  if(localStorage.getItem('magicly-splash-seen')){d.setAttribute('data-splash','quick');}
   var l=localStorage.getItem('locale');
   if(l==='en'){d.lang='en';d.dir='ltr';}
 }catch(e){try{document.documentElement.setAttribute('data-mode','dark');document.documentElement.setAttribute('data-accent','ember');}catch(_){}}})();`;
@@ -209,6 +217,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: noFlashTheme }} />
       </head>
       <body>
+        {/* شاشة البداية Dark Ember: overlay ثابت بـ pointer-events:none —
+            الصفحة بترندر وتشتغل تحته من أول لحظة ومفيش انتظار للأنيميشن.
+            كامل أول فتح، ومضة سريعة جدًا في الفتحات التالية. */}
+        <MagiclySplash />
+
         {/* البيانات المنظّمة على مستوى الموقع: الكيان (EducationalOrganization)
             والموقع (WebSite). الاتنين هنا مش في صفحة معيّنة لأنهم بيوصفوا
             الموقع كله، وباقي الصفحات بتشاور عليهم بـ @id بدل ما تكرّرهم. */}
@@ -236,7 +249,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 كونتكست التلاوة)، QuranAudioPlayer بيقرا useAudio() وبيتزحزح
                 لفوق (bottom-24) بس لما يكون فيه تراك مكتبة شغّال.
                 شوف components/worship/QuranAudioPlayer.tsx. */}
-            <QuranAudioPlayer />
+            <QuranAudioPlayerDeferred />
           </QuranAudioProvider>
               {/* ودجتس عائمة (دعم/إشعارات/إعلانات/مساعد) — chunks منفصلة
                   بتتحمّل بعد الترطيب بدل ما تدخل الحزمة المشتركة لكل الصفحات. */}

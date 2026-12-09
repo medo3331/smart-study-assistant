@@ -23,7 +23,6 @@ type ItemRow = {
   attempt_count: number;
   transcript_chars: number | null;
   chunk_count: number | null;
-  result_json: unknown;
   error_code: string | null;
   error_message: string | null;
   started_at: string | null;
@@ -67,8 +66,10 @@ export async function GET(
   const { rows: items, error: itemsError } = await selectSessionItems(supabase, {
     sessionId: id,
     userId: user.id,
+    // 🔒 لا `result_json` هنا ولا في أي مسار عميل — مفتاح الإجابة سيرفري
+    //    فقط (db/169 قصر أعمدة SELECT). حالة «فيه نتيجة» من الـstatus.
     columns:
-      "id, lecture_id, topic, ordinal, status, attempt_count, transcript_chars, chunk_count, result_json, error_code, error_message, started_at, completed_at",
+      "id, lecture_id, topic, ordinal, status, attempt_count, transcript_chars, chunk_count, error_code, error_message, started_at, completed_at",
   });
 
   if (itemsError) {
@@ -129,7 +130,7 @@ export async function GET(
       attempt_count: item.attempt_count,
       transcript_chars: item.transcript_chars,
       chunk_count: item.chunk_count,
-      has_result: item.result_json !== null,
+      has_result: item.status === "ready",
       error_code: item.error_code,
       error_message: item.error_message,
       started_at: item.started_at,

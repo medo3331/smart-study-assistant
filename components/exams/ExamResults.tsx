@@ -62,13 +62,9 @@ export function ExamResults({
     void (async () => {
       const supabase = createClient();
       try {
-        const [sessionRes, itemsRes, answersRes] = await Promise.all([
+        const [sessionRes, paperRes, answersRes] = await Promise.all([
           fetch(`/api/exam-sessions/${sessionId}`),
-          supabase
-            .from("exam_session_items")
-            .select("ordinal, result_json")
-            .eq("session_id", sessionId)
-            .order("ordinal", { ascending: true }),
+          fetch(`/api/exam-sessions/${sessionId}/paper`),
           supabase
             .from("exam_session_answers")
             .select("question_key, answer, is_correct, self_score")
@@ -89,16 +85,23 @@ export function ExamResults({
             }
           | null;
         if (!sessionRes.ok || !session) throw new Error(session?.error || "مقدرناش نفتح النتيجة.");
-        if (itemsRes.error) throw new Error(itemsRes.error.message);
+
+        // 🔒 الأسئلة من مسار الإسقاط — بعد التسليم يرجّع النسخة الكاملة
+        //    (مراجعة بمفاتيح الإجابة، مسار التصحيح).
+        const paper = (await paperRes.json().catch(() => null)) as
+          | {
+              review_mode?: boolean;
+              excluded_keys?: string[];
+              items?: Array<{ ordinal: number; questions: ExamQuestion[] }>;
+              error?: string;
+            }
+          | null;
+        if (!paperRes.ok || !paper) throw new Error(paper?.error || "مقدرناش نفتح النتيجة.");
 
         // بنود → أسئلة مرتبة (نفس ترتيب الورقة).
         const questionsByKey = new Map<string, ExamQuestion>();
-        for (const item of (itemsRes.data ?? []) as Array<{
-          ordinal: number;
-          result_json: { questions?: unknown } | null;
-        }>) {
-          const list = Array.isArray(item.result_json?.questions) ? item.result_json!.questions : [];
-          list.forEach((question, index) => {
+        for (const item of paper.items ?? []) {
+          (item.questions ?? []).forEach((question, index) => {
             if (question && typeof question === "object") {
               questionsByKey.set(`${item.ordinal}:${index}`, question as ExamQuestion);
             }
@@ -114,8 +117,12 @@ export function ExamResults({
           }>).map((row) => [row.question_key, row])
         );
 
+        // 🎛️ الأسئلة المستبعدة في المراجعة مش جزء من الامتحان — خارج النتيجة.
+        const excluded = new Set(Array.isArray(paper.excluded_keys) ? paper.excluded_keys : []);
+
         const review: ReviewRow[] = [];
         for (const [key, question] of questionsByKey) {
+          if (excluded.has(key)) continue;
           const answer = answersByKey.get(key);
           review.push({
             key,

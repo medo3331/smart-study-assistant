@@ -10,6 +10,7 @@
    ====================================================================== */
 
 import { type Metadata } from "next";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { ExamsHub } from "@/components/exams/ExamsHub";
 import {
@@ -167,7 +168,30 @@ export default async function ExamsPage({
     </section>
   );
 
-  return <ExamsHub initial={initial}>{bankSlot}</ExamsHub>;
+  return (
+    <>
+      {/* 🎯 رحلة الاستعداد المُوجَّهة — فوق الـhub مباشرة (مسار مستقل عن الامتحان المنفرد). */}
+      <div className="max-w-5xl mx-auto px-6 pt-6">
+        <Link
+          href="/exams/prep"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 px-5 py-3 transition-colors hover:bg-emerald-500/10"
+        >
+          <span>
+            <span className="block text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+              استعد لامتحانك بخطة كاملة
+            </span>
+            <span className="block text-xs text-slate-500">
+              حدد مادتك وموعدك ودرجتك المستهدفة — وخطة استعداد تراجعها وتعتمدها.
+            </span>
+          </span>
+          <span className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white">
+            ابدأ الرحلة
+          </span>
+        </Link>
+      </div>
+      <ExamsHub initial={initial}>{bankSlot}</ExamsHub>
+    </>
+  );
 }
 
 /* ------------------------------------------------------------------ */
