@@ -4,8 +4,13 @@
    ExamPaper — حلّ ورقة الامتحان (سؤال بسؤال + حفظ تلقائي)
    ============================================================================
 
-   • الأسئلة تُقرأ مباشرة من `exam_session_items.result_json` (RLS: المالك
-     يقرأ) — مفتاح السؤال `"<ordinal>:<index>"` نفس اللي بيتبعت في الإجابات.
+   • 🔒 الأسئلة تُقرأ من `GET /api/exam-sessions/[id]/paper` — إسقاط سيرفري
+     **بلا مفتاح إجابة** (correctAnswer/explanation لا يغادران السيرفر
+     إطلاقاً — db/169 + وثيقة المعمارية §7-س1). مفتاح السؤال
+     `"<ordinal>:<index>"` نفس اللي بيتبعت في الإجابات.
+   • 🎛️ شاشة مراجعة قبل الحل (1.5): الطالب يستبعد أسئلة ما قبل البدء —
+     الاستبعادات تُحفظ سيرفرياً (`metadata.excluded_keys` عبر
+     `POST …/review`) فيعرف التصحيح أن يستثنيها.
    • الحفظ التلقائي (`final:false` debounce) + مسودة `localStorage` → الورقة
      **قابلة للاستئناف** بعد إغلاق الصفحة.
    • التسليم (`final:true`) بيبعت **كل** الإجابات دفعة واحدة → السيرفر
@@ -18,11 +23,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Eye, Send, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { ExamQuestion } from "@/lib/ai/exam-review";
+import type { SafeExamQuestion } from "@/lib/ai/exam-quality";
 import type { ExamResultPayload } from "./ExamsHub";
+
+/** سؤال الورقة كما يصل للعميل — النسخة الآمنة (أو الكاملة في مراجعة قديمة). */
+type PaperQuestionData = SafeExamQuestion | ExamQuestion;
 
 type PaperQuestion = {
   key: string;
-  question: ExamQuestion;
+  question: PaperQuestionData;
+};
+
+type PaperResponse = {
+  status?: string;
+  title?: string;
+  excluded_keys?: string[];
+  items?: Array<{ ordinal: number; questions: PaperQuestionData[] }>;
+  error?: string;
 };
 
 type DraftAnswer = {
@@ -44,7 +61,7 @@ function draftKey(sessionId: string): string {
   return `magicly:exam-draft:${sessionId}`;
 }
 
-function isAnswered(question: ExamQuestion, draft: DraftAnswer | undefined): boolean {
+function isAnswered(question: PaperQuestionData, draft: DraftAnswer | undefined): boolean {
   if (!draft) return false;
   if (question.type === "mcq") return typeof draft.option === "number";
   if (question.type === "true_false") return typeof draft.value === "boolean";
@@ -52,7 +69,7 @@ function isAnswered(question: ExamQuestion, draft: DraftAnswer | undefined): boo
 }
 
 /** ما يصلح للحفظ الجزئي (السيرفر يشترط شكل الإجابة الكامل حسب النوع). */
-function isPersistable(question: ExamQuestion, draft: DraftAnswer | undefined): boolean {
+function isPersistable(question: PaperQuestionData, draft: DraftAnswer | undefined): boolean {
   if (!draft) return false;
   if (question.type === "essay") {
     return Boolean(draft.text?.trim()) && typeof draft.self_score === "number";
@@ -60,7 +77,7 @@ function isPersistable(question: ExamQuestion, draft: DraftAnswer | undefined): 
   return isAnswered(question, draft);
 }
 
-function toPayload(question: ExamQuestion, draft: DraftAnswer) {
+function toPayload(question: PaperQuestionData, draft: DraftAnswer) {
   if (question.type === "mcq") return { option: draft.option };
   if (question.type === "true_false") return { value: draft.value };
   return { text: draft.text ?? "" };
@@ -80,6 +97,11 @@ export function ExamPaper({
   const [title, setTitle] = useState("امتحان");
   const [questions, setQuestions] = useState<PaperQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, DraftAnswer>>({});
+  // 🎛️ مراجعة قبل الحل: تظهر لمرة واحدة (حتى أول حفظ استبعادات/إجابة).
+  const [phase, setPhase] = useState<"loading" | "review" | "solve">("loading");
+  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [reviewExcluded, setReviewExcluded] = useState<Set<string>>(new Set());
+  const [reviewSaving, setReviewSaving] = useState(false);
   const [current, setCurrent] = useState(0);
   const [showModel, setShowModel] = useState<Record<string, boolean>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -88,19 +110,14 @@ export function ExamPaper({
   const hydratedRef = useRef(false);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ── تحميل الورقة + المسودة ──
+  // ── تحميل الورقة (من مسار الإسقاط الآمن) + الإجابات + المسودة ──
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       const supabase = createClient();
       try {
-        const [sessionRes, itemsRes, answersRes] = await Promise.all([
-          fetch(`/api/exam-sessions/${sessionId}`),
-          supabase
-            .from("exam_session_items")
-            .select("id, ordinal, result_json")
-            .eq("session_id", sessionId)
-            .order("ordinal", { ascending: true }),
+        const [paperRes, answersRes] = await Promise.all([
+          fetch(`/api/exam-sessions/${sessionId}/paper`),
           supabase
             .from("exam_session_answers")
             .select("question_key, answer, self_score")
@@ -108,27 +125,20 @@ export function ExamPaper({
         ]);
         if (cancelled) return;
 
-        const session = (await sessionRes.json().catch(() => null)) as
-          | { status?: string; metadata?: { title?: string } | null; error?: string }
-          | null;
-        if (!sessionRes.ok || !session) throw new Error(session?.error || "مقدرناش نفتح الامتحان.");
-        if (session.status === "completed") {
+        const paper = (await paperRes.json().catch(() => null)) as PaperResponse | null;
+        if (!paperRes.ok || !paper) throw new Error(paper?.error || "مقدرناش نفتح الامتحان.");
+        if (paper.status === "completed") {
           throw new Error("الامتحان اتسجّل بالفعل — راجع نتيجتك من القائمة.");
         }
-        if (session.status !== "ready") {
+        if (paper.status !== "ready") {
           throw new Error("الامتحان لسه بيتجهّز — استنى شوية وارجع تاني.");
         }
-        if (itemsRes.error) throw new Error(itemsRes.error.message);
 
         const flat: PaperQuestion[] = [];
-        for (const item of (itemsRes.data ?? []) as Array<{
-          ordinal: number;
-          result_json: { questions?: unknown } | null;
-        }>) {
-          const list = Array.isArray(item.result_json?.questions) ? item.result_json!.questions : [];
-          list.forEach((question, index) => {
+        for (const item of paper.items ?? []) {
+          (item.questions ?? []).forEach((question, index) => {
             if (question && typeof question === "object") {
-              flat.push({ key: `${item.ordinal}:${index}`, question: question as ExamQuestion });
+              flat.push({ key: `${item.ordinal}:${index}`, question });
             }
           });
         }
@@ -158,9 +168,15 @@ export function ExamPaper({
           // مسودة فاسدة — نتجاهلها ونكمّل بالمحفوظ.
         }
 
-        setTitle(session.metadata?.title || "امتحان");
+        const excludedKeys = Array.isArray(paper.excluded_keys) ? paper.excluded_keys : [];
+        setTitle(paper.title || "امتحان");
         setQuestions(flat);
         setAnswers(draft);
+        setExcluded(new Set(excludedKeys));
+        // 🎛️ شاشة المراجعة لمرة واحدة: استبعادات محفوظة أو إجابة سابقة ⇒ حل مباشرة.
+        setPhase(
+          excludedKeys.length > 0 || Object.keys(saved).length > 0 ? "solve" : "review"
+        );
         setLoadError(null);
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof Error ? err.message : "مقدرناش نفتح الامتحان.");
@@ -176,11 +192,35 @@ export function ExamPaper({
     };
   }, [sessionId]);
 
-  // ── الحفظ التلقائي (debounce) — بعد التحميل فقط ──
+  // ── حفظ الاستبعادات ثم بدء الحل ──
+  const startSolving = useCallback(async () => {
+    if (reviewSaving) return;
+    setReviewSaving(true);
+    try {
+      const response = await fetch(`/api/exam-sessions/${sessionId}/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ excluded: [...reviewExcluded] }),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error || "مقدرناش نحفظ مراجعتك — جرّب تاني.");
+      }
+      setExcluded(new Set(reviewExcluded));
+      setCurrent(0);
+      setPhase("solve");
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "حصل خطأ — جرّب تاني.");
+    } finally {
+      setReviewSaving(false);
+    }
+  }, [reviewExcluded, reviewSaving, sessionId]);
+
+  // ── الحفظ التلقائي (debounce) — بعد التحميل فقط، وللأسئلة غير المستبعدة ──
   const persistPartial = useCallback(async () => {
     const entries = questions
       .map((paper) => ({ paper, draft: answers[paper.key] }))
-      .filter(({ paper, draft }) => isPersistable(paper.question, draft))
+      .filter(({ paper, draft }) => !excluded.has(paper.key) && isPersistable(paper.question, draft))
       .map(({ paper, draft }) => ({
         question_key: paper.key,
         answer: toPayload(paper.question, draft!),
@@ -208,7 +248,7 @@ export function ExamPaper({
     } finally {
       setSaveState((value) => (value === "saving" ? "idle" : value));
     }
-  }, [answers, questions, sessionId]);
+  }, [answers, questions, excluded, sessionId]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -220,10 +260,18 @@ export function ExamPaper({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- حفظ عند تغيّر الإجابات فقط
   }, [answers]);
 
-  const question = questions[current];
+  // 🎛️ أسئلة الحل = كل الأسئلة ما عدا المستبعد في شاشة المراجعة.
+  // useMemo: معلَّقة لـ`answeredCount` تحت — وإعادة بنائها كل render تكسر
+  // حفظ الـmemoization في React Compiler (react-hooks/preserve-manual-memoization).
+  const solvingQuestions = useMemo(
+    () => questions.filter((paper) => !excluded.has(paper.key)),
+    [questions, excluded]
+  );
+
+  const question = solvingQuestions[current];
   const answeredCount = useMemo(
-    () => questions.filter((paper) => isAnswered(paper.question, answers[paper.key])).length,
-    [questions, answers]
+    () => solvingQuestions.filter((paper) => isAnswered(paper.question, answers[paper.key])).length,
+    [solvingQuestions, answers]
   );
 
   function patchAnswer(key: string, patch: Partial<DraftAnswer>) {
@@ -236,7 +284,7 @@ export function ExamPaper({
     setSubmitError(null);
 
     // فحص محلي الأول (أسرع من الـ409).
-    const missingIndex = questions.findIndex(
+    const missingIndex = solvingQuestions.findIndex(
       (paper) => !isAnswered(paper.question, answers[paper.key])
     );
     if (missingIndex >= 0) {
@@ -247,7 +295,7 @@ export function ExamPaper({
 
     setSubmitting(true);
     try {
-      const payload = questions.map((paper) => ({
+      const payload = solvingQuestions.map((paper) => ({
         question_key: paper.key,
         answer: toPayload(paper.question, answers[paper.key]),
         ...(paper.question.type === "essay"
@@ -304,9 +352,98 @@ export function ExamPaper({
     );
   }
 
+  // ── 🎛️ شاشة المراجعة (قبل الحل — مرة واحدة) ──
+  if (phase === "review") {
+    const remaining = questions.length - reviewExcluded.size;
+    return (
+      <div className="space-y-4" dir="rtl">
+        <button
+          onClick={onExit}
+          className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-slate-200 transition"
+        >
+          <X size={15} aria-hidden />
+          خروج
+        </button>
+
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] px-5 py-4 space-y-1">
+          <h2 className="text-base font-extrabold">راجع أسئلتك قبل ما تبدأ</h2>
+          <p className="text-xs leading-relaxed text-slate-400">
+            لو في سؤال مش عايزه في الورقة (مش من مذاكرتك مثلًا) استبعده —
+            مش هيحتسب في الدرجة.
+          </p>
+        </div>
+
+        <ul className="space-y-2.5">
+          {questions.map((paper, index) => {
+            const isExcluded = reviewExcluded.has(paper.key);
+            return (
+              <li
+                key={paper.key}
+                className={`rounded-2xl border px-4 py-3 transition ${
+                  isExcluded
+                    ? "border-[var(--border-strong)] bg-[var(--surface-2)] opacity-60"
+                    : "border-[var(--border-strong)] bg-[var(--surface-1)]"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <span className="text-[10px] font-extrabold text-slate-500">
+                      سؤال {index + 1} · {TYPE_LABELS[paper.question.type]}
+                    </span>
+                    <p className="text-sm font-bold leading-relaxed text-[var(--text)]">
+                      {paper.question.question}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() =>
+                      setReviewExcluded((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(paper.key)) next.delete(paper.key);
+                        else next.add(paper.key);
+                        return next;
+                      })
+                    }
+                    aria-pressed={isExcluded}
+                    aria-label={isExcluded ? "إرجاع السؤال" : "استبعاد السؤال"}
+                    className={`shrink-0 rounded-xl border px-3 py-1.5 text-[11px] font-extrabold transition ${
+                      isExcluded
+                        ? "border-amber-400/60 bg-amber-400/10 text-amber-300"
+                        : "border-[var(--border-strong)] text-slate-400 hover:border-slate-500"
+                    }`}
+                  >
+                    {isExcluded ? "مستبعد — ارجعه" : "استبعاد"}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+
+        {loadError && (
+          <p className="text-sm text-red-400" role="alert">
+            {loadError}
+          </p>
+        )}
+
+        <div className="flex items-center justify-end pt-1">
+          <button
+            onClick={() => void startSolving()}
+            disabled={reviewSaving || remaining < 1}
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-[var(--on-marker)] px-6 py-2.5 text-sm font-extrabold transition-colors"
+          >
+            <Send size={15} aria-hidden />
+            {reviewSaving
+              ? "بيتحفظ…"
+              : `ابدأ الحل (${remaining} ${remaining === 1 ? "سؤال" : "أسئلة"})`}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!question) return null;
 
-  const isLast = current === questions.length - 1;
+  const isLast = current === solvingQuestions.length - 1;
   const draft = answers[question.key];
 
   return (
@@ -329,7 +466,7 @@ export function ExamPaper({
         <h2 className="text-base font-extrabold">{title}</h2>
         <div className="flex items-center gap-3 text-xs text-slate-400">
           <span className="ltr-num">
-            سؤال {current + 1} من {questions.length}
+            سؤال {current + 1} من {solvingQuestions.length}
           </span>
           <span className="ltr-num text-emerald-400">{answeredCount} متجاوب</span>
         </div>
@@ -337,7 +474,7 @@ export function ExamPaper({
 
       {/* نقاط التنقّل */}
       <div className="flex flex-wrap gap-1.5" aria-label="تنقّل بين الأسئلة">
-        {questions.map((paper, index) => {
+        {solvingQuestions.map((paper, index) => {
           const done = isAnswered(paper.question, answers[paper.key]);
           return (
             <button
@@ -520,7 +657,7 @@ export function ExamPaper({
           </button>
         ) : (
           <button
-            onClick={() => setCurrent((value) => Math.min(questions.length - 1, value + 1))}
+            onClick={() => setCurrent((value) => Math.min(solvingQuestions.length - 1, value + 1))}
             className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-5 py-2.5 text-sm font-extrabold transition-colors"
           >
             التالي
