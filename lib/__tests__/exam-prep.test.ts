@@ -19,6 +19,7 @@ import {
   approvePrepPlan,
   canTransition,
   discardPrepPlan,
+  distributeSourceRefs,
   fallbackPrepDescription,
   fallbackPrepTitle,
   fetchProposedPrep,
@@ -429,5 +430,65 @@ describe("fetchProposedPrep + discardPrepPlan", () => {
     );
     await discardPrepPlan(sb as never, "user-1", "p1");
     expect(sb.tables.exam_plans.map((p) => p.id)).toEqual(["p2"]);
+  });
+});
+
+/* ═══════════════════ ٦) توزيع المصادر على الأيام (db/172) ═══════════════════ */
+
+describe("distributeSourceRefs — توزيع المحاضرات على أيام content", () => {
+  const shape = (n: number): PrepDraftDay[] =>
+    shapePrepDays(n, "فيزياء").map((d) => ({
+      dayNumber: d.dayNumber,
+      kind: d.kind,
+      title: d.title,
+      description: d.description,
+    }));
+
+  it("توزيع متساوٍ تقريباً بالترتيب — 6 محاضرات على 3 أيام content", () => {
+    const days = shape(5); // آخر يوم quiz واللي قبله review ⇒ 3 أيام content
+    const lectures = ["L1", "L2", "L3", "L4", "L5", "L6"];
+    const refs = distributeSourceRefs(days, lectures, []);
+    const contentRefs = refs.filter((_, i) => days[i].kind === "content");
+    // كل يوم content بياخد محاضرتين بالظبط (6/3)
+    expect(contentRefs.map((r) => r.lectureIds)).toEqual([
+      ["L1", "L2"],
+      ["L3", "L4"],
+      ["L5", "L6"],
+    ]);
+    // أيام المراجعة والاختبار بلا محاضرات
+    refs.forEach((r, i) => {
+      if (days[i].kind !== "content") expect(r.lectureIds).toEqual([]);
+    });
+  });
+
+  it("توزيع غير قابل للقسمة — 5 محاضرات على 3 أيام (2/2/1) والترتيب محفوظ", () => {
+    const days = shape(5);
+    const refs = distributeSourceRefs(days, ["L1", "L2", "L3", "L4", "L5"], []);
+    const counts = refs.map((r) => r.lectureIds.length);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(5);
+    expect(Math.max(...counts) - Math.min(...counts.filter((c) => c > 0))).toBeLessThanOrEqual(1);
+    // الترتيب العام محفوظ
+    const ordered = refs.flatMap((r) => r.lectureIds);
+    expect(ordered).toEqual(["L1", "L2", "L3", "L4", "L5"]);
+  });
+
+  it("مفيش أيام content (خطة يوم واحد = quiz فقط) ⇒ الكل على أول يوم", () => {
+    const days = shape(1);
+    const refs = distributeSourceRefs(days, ["L1", "L2"], ["D1"]);
+    expect(refs[0].lectureIds).toEqual(["L1", "L2"]);
+    expect(refs[0].documentIds).toEqual(["D1"]);
+  });
+
+  it("مفيش مصادر ⇒ كل الأيام فارغة (الكارت يخفي القسم)", () => {
+    const days = shape(5);
+    const refs = distributeSourceRefs(days, [], []);
+    expect(refs.every((r) => r.lectureIds.length === 0 && r.documentIds.length === 0)).toBe(true);
+  });
+
+  it("نفس المدخلات ⇒ نفس النتيجة دايماً (deterministic)", () => {
+    const days = shape(7);
+    const a = distributeSourceRefs(days, ["L1", "L2", "L3", "L4"], ["D1", "D2"]);
+    const b = distributeSourceRefs(days, ["L1", "L2", "L3", "L4"], ["D1", "D2"]);
+    expect(a).toEqual(b);
   });
 });

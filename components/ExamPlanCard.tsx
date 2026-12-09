@@ -2,6 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- Syncing with external system (Supabase/localStorage) is intentional; see TODO for future useEffectEvent refactor */
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import {
   fetchActiveExamPlan,
@@ -37,11 +38,38 @@ interface ExamPlanCardProps {
   onChanged?: () => void;
 }
 
+
+/** رقائق مصادر اليوم — كل واحدة تفتح مساحة الدرس (/workspace/lesson/[id]).
+ *  معرّف على مستوى الموديول (قاعدة React Compiler: لا components أثناء render). */
+function DaySourceChips({ day, titles }: { day: ExamPlanDay; titles: Record<string, string> }) {
+  const refs = [
+    ...day.lectureIds.map((id) => ({ id, fallback: "محاضرة" })),
+    ...day.documentIds.map((id) => ({ id, fallback: "مستند" })),
+  ];
+  if (refs.length === 0) return null;
+  return (
+    <span className="flex items-center gap-1.5 flex-wrap pt-1">
+      {refs.map(({ id, fallback }) => (
+        <Link
+          key={id}
+          href={`/workspace/lesson/${id}`}
+          className="inline-flex items-center gap-1 rounded-full border border-rule bg-paper-2 px-2 py-0.5 mono text-[10px] text-ink-soft hover:text-ink hover:border-rule-strong transition-colors"
+        >
+          <span aria-hidden>📖</span>
+          <span className="max-w-40 truncate">{titles[id] ?? fallback}</span>
+        </Link>
+      ))}
+    </span>
+  );
+}
+
 export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardProps) {
   const [plan, setPlan] = useState<ExamPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  /** عناوين مصادر الأيام (db/172) — id → title، لعرضها كروابط لمساحة الدرس. */
+  const [sourceTitles, setSourceTitles] = useState<Record<string, string>>({});
 
   /**
    * قفل لكل يوم — نفس درس صفحة المخطط.
@@ -80,6 +108,34 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
       aliveRef.current = false;
     };
   }, [load]);
+
+  // ── عناوين مصادر الأيام (db/172) — استعلامان فقط مهما كان عدد الأيام ──
+  //    المحاضرات من `lectures` والمستندات من `materials` — كلاهما تحت RLS.
+  //    الفشل هنا غير قاتل: الرابط بيظهر باسم افتراضي بدل العنوان.
+  useEffect(() => {
+    if (!plan) return;
+    const ids = Array.from(
+      new Set(plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]))
+    );
+    if (ids.length === 0) return;
+    let alive = true;
+    void (async () => {
+      const [lectures, materials] = await Promise.all([
+        supabase.from("lectures").select("id,title").in("id", ids),
+        supabase.from("materials").select("id,title").in("id", ids),
+      ]);
+      if (!alive) return;
+      const map: Record<string, string> = {};
+      for (const row of lectures.data ?? []) map[row.id] = row.title || "محاضرة";
+      for (const row of materials.data ?? []) map[row.id] = row.title || "مستند";
+      setSourceTitles(map);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [plan, supabase]);
+
+  /** رقائق مصادر اليوم — كل واحدة تفتح مساحة الدرس (/workspace/lesson/[id]). */
 
   async function handleToggle(day: ExamPlanDay) {
     if (busyRef.current.has(day.id)) return;
@@ -174,6 +230,8 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
           {currentDay.description && (
             <p className="text-xs text-ink-soft leading-relaxed">{currentDay.description}</p>
           )}
+          {/* 🎯 الربط: كل مصدر يفتح مساحة الدرس مباشرة — مفيش خروج من الخطة. */}
+          <DaySourceChips day={currentDay} titles={sourceTitles} />
           {isLate && (
             <p className="text-[11px] text-ink-soft leading-relaxed pt-1">
               ده كان مطلوب {relativeDayLabel(currentDay.studyDate, today)} — لسه تقدر تلحّقه.
@@ -245,6 +303,8 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
                   </span>
                 </span>
               </button>
+              {/* المصادر خارج الـbutton (HTML صحيح — مفيش link جوه button). */}
+              <DaySourceChips day={day} titles={sourceTitles} />
             </li>
           );
         })}
