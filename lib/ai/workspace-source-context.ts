@@ -5,6 +5,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { retrieveMaterialContent } from "./material-retrieval";
 import {
+  retrieveSegments,
+  segmentContext,
+} from "./lecture-chat-context";
+import type { TimedSegment } from "./lecture-intensive-prompts";
+import {
   resolveWorkspaceSource,
   validateSourceOwnership,
   type ResolvedSource,
@@ -26,6 +31,39 @@ export interface WorkspaceSourceContextFail {
 export type WorkspaceSourceContextResult = WorkspaceSourceContextOk | WorkspaceSourceContextFail;
 
 const DEFAULT_MAX_CHARS = 8000;
+
+/**
+ * مقاطع مُوقّتة من transcript_data (نفس منطق extractSegments في
+ * lecture-intensive — نسخة محلية لتفادي جرّ deps المزوّدين لهذه الوحدة
+ * الخفيفة)؛ بلا مقاطع صالحة ⇒ مقطع زمني واحد من النص كله.
+ */
+function toTimedSegments(
+  transcriptData: unknown,
+  fallbackText: string,
+): TimedSegment[] {
+  const segments: TimedSegment[] = [];
+  if (typeof transcriptData === "object" && transcriptData !== null) {
+    const raw = (transcriptData as { segments?: unknown }).segments;
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (typeof item !== "object" || item === null) continue;
+        const seg = item as { text?: unknown; start?: unknown; end?: unknown };
+        if (typeof seg.text !== "string" || seg.text.trim() === "") continue;
+        if (typeof seg.start !== "number" || !Number.isFinite(seg.start)) continue;
+        segments.push({
+          index: segments.length,
+          start: seg.start,
+          end: typeof seg.end === "number" && Number.isFinite(seg.end) ? seg.end : seg.start,
+          text: seg.text.trim(),
+        });
+      }
+    }
+  }
+  if (segments.length === 0 && fallbackText) {
+    segments.push({ index: 0, start: 0, end: 0, text: fallbackText });
+  }
+  return segments;
+}
 
 export async function buildWorkspaceSourceContext(input: {
   supabase: SupabaseClient;
@@ -83,11 +121,11 @@ export async function buildWorkspaceSourceContext(input: {
     return { ok: true, source, context: cleaned };
   }
 
-  // lecture: read transcript_text with ownership filter
+  // lecture: read transcript with ownership filter — selection, not blind truncation.
   try {
     const { data, error } = await supabase
       .from("lectures")
-      .select("transcript_text")
+      .select("transcript_text, transcript_data, transcript_reviewed_text")
       .eq("id", source.id)
       .eq("user_id", userId)
       .maybeSingle();
@@ -98,9 +136,13 @@ export async function buildWorkspaceSourceContext(input: {
         message: "Failed to load lecture content.",
       };
     }
-    const raw = ((data as { transcript_text: string | null }).transcript_text ?? "");
+    // ⚠️ النص المُراجَع مفضّل على الخام (نفس أولوية lecture chat).
+    const raw =
+      (data as { transcript_reviewed_text?: string | null }).transcript_reviewed_text ||
+      (data as { transcript_text: string | null }).transcript_text ||
+      "";
     // Clean NULL bytes (defensive)
-    const text = raw.replace(/\x00/g, "").trim();
+    const text = String(raw).replace(/\x00/g, "").trim();
     if (!text) {
       return {
         ok: false,
@@ -108,7 +150,21 @@ export async function buildWorkspaceSourceContext(input: {
         message: "Lecture has no transcript.",
       };
     }
-    return { ok: true, source, context: text.slice(0, maxChars) };
+    // ✅ محاضرة أطول من السقف ⇒ نختار المقاطع الأقرب لسؤال الطالب
+    //    (نفس منطق lecture-chat-context) بدل القص الأعمى من أول النص —
+    //    اللي كان معناه إن الإجابة دايمًا من دقيقة صفر.
+    if (text.length > maxChars) {
+      const segments = toTimedSegments(
+        (data as { transcript_data?: unknown }).transcript_data,
+        text,
+      );
+      if (segments.length > 1) {
+        const selected = retrieveSegments(message, segments, maxChars);
+        return { ok: true, source, context: segmentContext(selected) };
+      }
+      return { ok: true, source, context: text.slice(0, maxChars) };
+    }
+    return { ok: true, source, context: text };
   } catch (err) {
     console.error("[workspace-source-context] lecture fetch failed:", err);
     return {
