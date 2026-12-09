@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 import {
   rememberReferralCodeFromUrl,
   readStoredReferralCode,
@@ -29,6 +28,9 @@ export function ReferralBootstrap() {
       const stored = readStoredReferralCode();
       if (!stored) return;
 
+      /* dynamic import: مكتبة Supabase كاملة مش لازم تدخل first-load
+         لكل صفحة عشان لاقط إحالة نادر الاستخدام — بتتحمّل بس لو فيه كود. */
+      const { createClient } = await import("@/lib/supabase/client");
       const supabase = createClient();
       const {
         data: { user },
