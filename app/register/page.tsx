@@ -11,6 +11,7 @@ import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import { ProviderRow } from "@/components/AuthProviders";
 import { isValidReferralCode, readStoredReferralCode, clearStoredReferralCode } from "@/lib/referral/client";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { saveLastAccount } from "@/lib/auth/last-account";
 
 /**
@@ -343,6 +344,7 @@ export default function RegisterPage() {
                   className="btn btn-secondary"
                   onClick={async () => {
                     await supabaseRef.current?.auth.signOut();
+                    await clearCachedPages();
                     setExistingAccount(null);
                     setMessage(null);
                   }}

@@ -19,6 +19,7 @@ import {
   type NavSignal,
   type RailAccount,
 } from "./nav-config";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { NAV_ICONS } from "./nav-icons";
 
 /* --------------------------------------------------------------------------
@@ -223,7 +224,9 @@ export function NavRail({
 
   async function handleSignOut(): Promise<void> {
     await createClient().auth.signOut();
-    // بعد الخروج: شاشة الترحيب هي البداية الطبيعية للتدفّق الجديد.
+    // بعد الخروج: مسح كاش صفحات المستخدم قبل مغادرة الشاشة.
+    await clearCachedPages();
+    // شاشة الترحيب هي البداية الطبيعية للتدفّق الجديد.
     router.push("/welcome");
   }
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { authCallbackUrl, resolveNext as resolveNextPath, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
@@ -114,6 +115,8 @@ function LoginForm() {
         setMessage({ type: "error", text: t.login_err_credentials });
       } else {
         saveLastAccount({ email });
+        // تبديل حساب: صفحات الحساب القديم في الكاش لازم تمسح.
+        await clearCachedPages();
         router.push(resolveNext());
         router.refresh();
       }
@@ -132,6 +135,7 @@ function LoginForm() {
       } else if (outcome.kind === "session") {
         // الحساب جاهز فورًا — نفس سلوك الدخول الناجح.
         saveLastAccount({ email });
+        await clearCachedPages();
         router.push(resolveNext());
         router.refresh();
       } else {
@@ -169,6 +173,8 @@ function LoginForm() {
       return;
     }
 
+    // دخول زائر جديد: صفحات الجلسة اللي قبله (لو حصلت) تمسح.
+    await clearCachedPages();
     router.push(resolveNext());
     router.refresh();
     setGuestLoading(false);
@@ -196,6 +202,7 @@ function LoginForm() {
     } else {
       // signup و email_change (ترقية الزائر) — الاثنين بيدخلوا على طول بعد التأكيد.
       saveLastAccount({ email });
+      await clearCachedPages();
       router.push(resolveNext());
       router.refresh();
     }

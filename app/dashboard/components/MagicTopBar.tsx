@@ -7,6 +7,7 @@ import { LogOut, Settings, UserRound, UserPlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import NotificationBell from "@/components/NotificationBell";
 import MessagesBadge from "@/components/MessagesBadge";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { railAccountFromUser, type RailAccount } from "./nav-config";
 
 const AVATAR_STORAGE_KEY = "magicly_avatar";
@@ -64,6 +65,8 @@ function AccountMenu({ account }: { account: RailAccount | null }) {
     setSigningOut(true);
     setOpen(false);
     await createClient().auth.signOut();
+    // صفحات المستخدم المُخزّنة أوفلاين لازم تمسح قبل مغادرة الشاشة.
+    await clearCachedPages();
     router.push("/welcome");
   };
 

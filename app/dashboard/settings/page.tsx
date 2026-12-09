@@ -9,6 +9,7 @@ import { useTheme, ACCENT_IDS, ACCENT_META } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
 import type { ThemeColor, ThemeStyles } from "../components/types";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { THEME_STYLES } from "../components/theme-helpers";
 
 /* ==========================================================================
@@ -334,6 +335,7 @@ export default function SettingsPage() {
     setSigningOut(true);
     try {
       await supabase.auth.signOut();
+      await clearCachedPages();
       router.replace("/login");
     } catch {
       setSigningOut(false);
