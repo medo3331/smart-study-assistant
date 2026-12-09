@@ -34,6 +34,8 @@ const ARRAY_ANSWER = JSON.stringify([
     options: ["أ", "ب", "ج", "د"],
     correctAnswer: 0,
     explanation: "لأنه معروف.",
+    // موجود حرفياً في نص القطعة ("البناء الضوئي") ⇒ يجتاز Gate G2.
+    source_quote: "البناء الضوئي",
   },
   {
     type: "mcq",
@@ -41,6 +43,7 @@ const ARRAY_ANSWER = JSON.stringify([
     options: ["أ", "ب", "ج", "د"],
     correctAnswer: 1,
     explanation: "لأنه معروف.",
+    source_quote: "البناء الضوئي",
   },
 ]);
 
@@ -52,6 +55,7 @@ const OBJECT_ANSWER = JSON.stringify({
       options: ["أ", "ب", "ج", "د"],
       correctAnswer: 0,
       explanation: "لأنه معروف.",
+      source_quote: "البناء الضوئي",
     },
   ],
 });

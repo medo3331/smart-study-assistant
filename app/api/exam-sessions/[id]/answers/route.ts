@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/api-guard";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { ENGAGEMENT_EVENT_TYPES, recordEngagementEvent } from "@/lib/engagement/events";
 import type { ExamQuestion, ExamQuestionType } from "@/lib/ai/exam-review";
+import { readExcludedKeys } from "@/lib/ai/exam-quality";
 import { summarizeByTopic, FALLBACK_TOPIC } from "@/lib/ai/exam-topics";
 
 /* ==========================================================================
@@ -101,13 +102,30 @@ export async function POST(
   }
 
   // ── البنود + مخزون الأسئلة (مصدر الحقيقة) ──
-  const { data: items, error: itemsError } = await supabase
+  //
+  // 🔒 **service-role بعد إثبات الملكية**: قراءة `result_json` بعميل
+  //    الطالب كانت تصلح لكن db/169 قصرت أعمدة SELECT على العميل —
+  //    والملكية مُثبتة أعلاه بعميل الطالب (RLS). المفتاح لا يغادر
+  //    هذا المسار إطلاقاً (الاستجابة تعيد الدرجات فقط).
+  let admin;
+  try {
+    admin = createServiceClient();
+  } catch (error) {
+    console.warn("[exam-sessions] answers service unavailable:", error);
+    return fail("INTERNAL", 500);
+  }
+
+  const { data: items, error: itemsError } = await admin
     .from("exam_session_items")
     .select("id, ordinal, result_json")
     .eq("session_id", sessionId)
-    .eq("user_id", user.id)
     .order("ordinal", { ascending: true });
   if (itemsError) return fail("INTERNAL", 500, itemsError.message);
+
+  // 🎛️ **مفاتيح مستبعدة**: الأسئلة التي استبعد الطالب ورقتها في شاشة
+  //    المراجعة (1.5) — تخرج من المخزون كلياً: لا تُصحَّح ولا تدخل
+  //    في شرط الاكتمال ولا في تقييم الأجزاء.
+  const excludedKeys = readExcludedKeys(session.metadata);
 
   const inventory = new Map<string, InventoryEntry>();
   for (const item of (items ?? []) as Array<{
@@ -119,7 +137,9 @@ export async function POST(
     if (!result || !Array.isArray(result.questions)) continue;
     result.questions.forEach((question, index) => {
       if (!question || typeof question !== "object") return;
-      inventory.set(`${item.ordinal}:${index}`, {
+      const key = `${item.ordinal}:${index}`;
+      if (excludedKeys.has(key)) return;
+      inventory.set(key, {
         itemId: item.id,
         ordinal: item.ordinal,
         index,
@@ -201,14 +221,6 @@ export async function POST(
   }
 
   // ── الكتابة (service role — لا سياسة INSERT للعميل) ──
-  let admin;
-  try {
-    admin = createServiceClient();
-  } catch (error) {
-    console.warn("[exam-sessions] answers service unavailable:", error);
-    return fail("INTERNAL", 500);
-  }
-
   const { error: upsertError } = await admin
     .from("exam_session_answers")
     .upsert(rows, { onConflict: "session_id,question_key" });

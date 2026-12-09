@@ -32,6 +32,14 @@ import {
 } from "./structured";
 import type { AiChatMessage } from "./types";
 import type { AiUsageContext } from "./usage-context";
+import {
+  applySupportVerdicts,
+  buildSupportVerifyMessages,
+  emptyGateStats,
+  parseSupportVerdicts,
+  quoteVerbatimInSource,
+  type ExamGateStats,
+} from "./exam-quality";
 
 /* ═══════════════════════ الأنواع ═══════════════════════ */
 
@@ -40,7 +48,9 @@ export type ExamAiTask =
   | "summary"
   | "summary_merge"
   | "questions"
-  | "questions_repair";
+  | "questions_repair"
+  /** 🔍 Gate G3/G4 — نداء تحقق الدعم والمشتتات (واحد لكل عنصر). */
+  | "questions_verify";
 
 export type ExamQuestionType = "mcq" | "true_false" | "essay";
 export type ExamDifficulty = "easy" | "medium" | "hard";
@@ -71,7 +81,14 @@ export type ExamMcq = {
 };
 
 /** ما يُخزَّن في `result_json.questions` — discriminated union. */
-export type ExamMcqQuestion = ExamMcq & { type: "mcq"; topic?: string };
+/**
+ * 🔍 اقتباس حرفي من المصدر — أساس Gate G2 (تحقق تمركز المصدر، حتمي بلا AI).
+ * يُطلب من الموديل في وضع المصدر فقط، ويُتحقق منه ضد نص القطعة قبل
+ * قبول السؤال (انظر exam-quality.ts).
+ */
+export type ExamSourceQuote = { source_quote?: string };
+
+export type ExamMcqQuestion = ExamMcq & { type: "mcq"; topic?: string } & ExamSourceQuote;
 export type ExamTrueFalseQuestion = {
   type: "true_false";
   question: string;
@@ -79,7 +96,7 @@ export type ExamTrueFalseQuestion = {
   explanation: string;
   /** 🏷️ الجزء اللي السؤال بيقيسه من المحاضرة — أساس تقييم نقاط الضعف. */
   topic?: string;
-};
+} & ExamSourceQuote;
 export type ExamEssayQuestion = {
   type: "essay";
   question: string;
@@ -87,7 +104,7 @@ export type ExamEssayQuestion = {
   rubric: string[];
   maxScore: 5;
   topic?: string;
-};
+} & ExamSourceQuote;
 
 export type ExamQuestion = ExamMcqQuestion | ExamTrueFalseQuestion | ExamEssayQuestion;
 
@@ -109,6 +126,11 @@ export type GenerateExamReviewResult = {
   chunks: number;
   /** عدد النداءات المنطقية الفعلية — أساس `incrementUsage`. */
   logicalCalls: number;
+  /**
+   * 🔍 إحصاءات بوابات الجودة (G2/G3/G4) — تُخزَّن في `result_json.gate_stats`
+   *    وفي `question_bank_items.gate_stats`، ومنها يُقاس Source Support Rate.
+   */
+  gates: ExamGateStats;
 };
 
 export const EXAM_MCQ_OPTIONS = 4;
@@ -189,16 +211,23 @@ export function examMaxTokens(aiTask: ExamAiTask, quota = 1): number {
     case "questions":
     case "questions_repair":
       return Math.min(4_096, Math.max(2_000, Math.trunc(quota) * 800));
+    case "questions_verify":
+      // 🔍 مدقّق الأحكام: رد صغير (results فقط) — سقف مضغوط كافٍ.
+      return 2_000;
   }
 }
 
 /** مهلة الطلب الواحد (ms) — التوليد بياخد وقت أطول من الطلبات القصيرة. */
 export const EXAM_CALL_TIMEOUT_MS = 60_000;
 
+/** 🔍 نداء التحقق من الدعم (G3/G4) — واحد لكل عنصر مهما كان عدد الأسئلة. */
+export const EXAM_VERIFY_LOGICAL_CALLS = 1;
+
 /**
  * تقدير ميزانية عنصر واحد **قبل** أي نداء:
  *   summary = chunks + (chunks > 1 ? 1 merge : 0)
  *   questions = عدد المجموعات (كل مجموعة حتى 5 أسئلة)
+ *   verify = 1 (Gate G3/G4 — واحد لكل عنصر)
  *   attempts = logical × 3  (سقف محاولات الراوتر لكل نداء منطقي)
  *
  * ⚠️ **ليه `count` بقى مُدخل**: بعد تقسيم الأسئلة لمجموعات 5، عدد نداءات
@@ -212,7 +241,7 @@ export function estimateItemBudget(
   const chunks = Math.max(1, Math.trunc(chunkCount) || 1);
   const summaryCalls = chunks + (chunks > 1 ? 1 : 0);
   const questionCalls = estimateQuestionCalls(chunks, count);
-  const logical = summaryCalls + questionCalls;
+  const logical = summaryCalls + questionCalls + EXAM_VERIFY_LOGICAL_CALLS;
   return { logical, attempts: logical * 3 };
 }
 
@@ -390,16 +419,18 @@ function buildMergeMessages(notes: string[]): AiChatMessage[] {
 }
 
 /** صيغ JSON المطلوبة لكل نوع — جزء واحد مشترك بين التوليد والإصلاح. */
-function typeShapes(types: ExamQuestionType[]): string[] {
+function typeShapes(types: ExamQuestionType[], general: boolean): string[] {
   const shapes: string[] = [];
+  // 🔍 وضع المصدر: كل سؤال لازم يكون له اقتباس حرفي (أساس Gate G2).
+  const quoteKey = general ? "" : '"source_quote":"…جملة حرفية من النص…",';
   if (types.includes("mcq")) {
-    shapes.push('{"type":"mcq","topic":"…","question":"…","options":["…","…","…","…"],"correctAnswer":0,"explanation":"…"}');
+    shapes.push(`{"type":"mcq","topic":"…",${quoteKey}"question":"…","options":["…","…","…","…"],"correctAnswer":0,"explanation":"…"}`);
   }
   if (types.includes("true_false")) {
-    shapes.push('{"type":"true_false","topic":"…","question":"…","correct":true,"explanation":"…"}');
+    shapes.push(`{"type":"true_false","topic":"…",${quoteKey}"question":"…","correct":true,"explanation":"…"}`);
   }
   if (types.includes("essay")) {
-    shapes.push('{"type":"essay","topic":"…","question":"…","modelAnswer":"…","rubric":["…","…","…"],"maxScore":5}');
+    shapes.push(`{"type":"essay","topic":"…",${quoteKey}"question":"…","modelAnswer":"…","rubric":["…","…","…"],"maxScore":5}`);
   }
   return shapes;
 }
@@ -413,11 +444,16 @@ function specRules(spec: ExamSpec, mode: ExamKnowledgeMode = "source"): string[]
     //    مباشر بدل الـobject ⇒ الـparse بيرمي ⇒ 502/503. فالمثال بقى
     //    كامل (بطاقة questions) والـparser بيقبل الشكلين مع بعض ✓.
     `  {"questions":[ … ${spec.count} عنصر … ]}`,
-    ...typeShapes(spec.types).map((shape) => `  ${shape}`),
+    ...typeShapes(spec.types, general).map((shape) => `  ${shape}`),
     "",
     `الأنواع المطلوبة بالظبط: ${labels}. أي سؤال بغير هذا النوع مرفوض.`,
     // 🏷️ أساس تقييم نقاط الضعف: كل سؤال مربوط بالجزء اللي بيقيسه.
     'الحقل "topic" إجباري عقب كل سؤال: عنوان قصير (2–5 كلمات) للجزء اللي السؤال بيقيسه مأخوذ من النص — مثال: "القلب والأوعية"، "المعادلات التفاضلية". ممنوع "عام" أو "المحاضرة" أو تكرار نص السؤال.',
+    // 🔍 Gate G2 — الاقتباس الحرفي: بيتحقق منه حتمياً على السيرفر ضد النص،
+    //    وأي اقتباس مش موجود حرفياً بيُسقط السؤال.
+    general
+      ? ""
+      : 'الحقل "source_quote" إجباري لكل سؤال: جملة **حرفية** من النص المعروض تدعم السؤال والإجابة معاً (15–300 حرف) — انقلها كما هي بلا أي تعديل. لاقتباس من مواضع متباعدة استخدم «…» بين الجزأين. ممنوع تلخيص أو إعادة صياغة أو دمج جمل بلا علامة «…».',
     spec.types.length > 1 ? "يجب أن يظهر كل نوع من الأنواع المختارة مرة واحدة على الأقل." : "",
     `مستوى الصعوبة: ${spec.difficulty} — ${difficultyGuidanceFor(mode, spec.difficulty)}`,
     "",
@@ -537,6 +573,13 @@ function readTopic(obj: Record<string, unknown>): string | undefined {
   return clean.length > 0 ? clean : undefined;
 }
 
+/** 🔍 قراءة الاقتباس الحرفي (Gate G2) — اختياري في الشكل، الفحص لاحق. */
+function readSourceQuote(obj: Record<string, unknown>): string | undefined {
+  if (typeof obj.source_quote !== "string") return undefined;
+  const clean = obj.source_quote.replace(/\s+/g, " ").trim().slice(0, 400);
+  return clean.length > 0 ? clean : undefined;
+}
+
 export function validateExamQuestion(raw: unknown, allowedTypes: ExamQuestionType[]): ExamQuestion {
   const obj = expectObject(raw);
 
@@ -555,10 +598,12 @@ export function validateExamQuestion(raw: unknown, allowedTypes: ExamQuestionTyp
 
   const question = expectString(obj.question, "question");
   const topic = readTopic(obj);
+  const sourceQuote = readSourceQuote(obj);
+  const optionalSource = sourceQuote ? { source_quote: sourceQuote } : {};
 
   switch (type) {
     case "mcq": {
-      rejectUnknownKeys(obj, ["type", "topic", "question", "options", "correctAnswer", "explanation"], "mcq");
+      rejectUnknownKeys(obj, ["type", "topic", "source_quote", "question", "options", "correctAnswer", "explanation"], "mcq");
       const options = expectArray(obj.options).map((option, i) => expectString(option, `options[${i}]`));
       if (options.length !== EXAM_MCQ_OPTIONS) {
         throw new Error(`Expected exactly ${EXAM_MCQ_OPTIONS} options, got ${options.length}`);
@@ -572,18 +617,18 @@ export function validateExamQuestion(raw: unknown, allowedTypes: ExamQuestionTyp
         throw new Error("Expected correctAnswer to be an integer in 0..3");
       }
       const explanation = expectString(obj.explanation, "explanation");
-      return { type, question, options, correctAnswer, explanation, ...(topic ? { topic } : {}) };
+      return { type, question, options, correctAnswer, explanation, ...(topic ? { topic } : {}), ...optionalSource };
     }
     case "true_false": {
-      rejectUnknownKeys(obj, ["type", "topic", "question", "correct", "explanation"], "true_false");
+      rejectUnknownKeys(obj, ["type", "topic", "source_quote", "question", "correct", "explanation"], "true_false");
       if (typeof obj.correct !== "boolean") {
         throw new Error('Expected "correct" to be a boolean');
       }
       const explanation = expectString(obj.explanation, "explanation");
-      return { type, question, correct: obj.correct, explanation, ...(topic ? { topic } : {}) };
+      return { type, question, correct: obj.correct, explanation, ...(topic ? { topic } : {}), ...optionalSource };
     }
     case "essay": {
-      rejectUnknownKeys(obj, ["type", "topic", "question", "modelAnswer", "rubric", "maxScore"], "essay");
+      rejectUnknownKeys(obj, ["type", "topic", "source_quote", "question", "modelAnswer", "rubric", "maxScore"], "essay");
       const modelAnswer = expectString(obj.modelAnswer, "modelAnswer");
       if (modelAnswer.trim().length < 20) {
         throw new Error("Expected modelAnswer to be at least20 characters");
@@ -595,7 +640,7 @@ export function validateExamQuestion(raw: unknown, allowedTypes: ExamQuestionTyp
       if (obj.maxScore !== 5) {
         throw new Error('Expected maxScore to be5');
       }
-      return { type, question, modelAnswer, rubric, maxScore: 5, ...(topic ? { topic } : {}) };
+      return { type, question, modelAnswer, rubric, maxScore: 5, ...(topic ? { topic } : {}), ...optionalSource };
     }
   }
   throw new Error("unreachable question type");
@@ -896,6 +941,8 @@ export async function generateExamReview(input: {
   }
 
   let logicalCalls = 0;
+  // 🔍 إحصاءات بوابات الجودة — تُخزَّن مع النتيجة (القياس من اليوم الأول).
+  const gates = emptyGateStats(mode);
   const callTask = async (
     aiTask: ExamAiTask,
     messages: AiChatMessage[],
@@ -984,17 +1031,63 @@ export async function generateExamReview(input: {
         }
       }
       if (raw === null) continue;
-      const batch = validateItemsLenient(parseQuestionsEnvelope(raw), spec.types);
+      let batch = validateItemsLenient(parseQuestionsEnvelope(raw), spec.types);
       // 🏷️ كل سؤال لازم يكون له جزء: لو الموديل نساه، بديل حتمي من رقم
       //    القطعة — عشان تقييم نقاط الضعف يفضل شغّال مهما كان المزوّد.
-      for (const question of batch) {
-        const topic = snapTopic(question.topic, sections) ?? `الجزء ${index + 1}`;
-        collected.push({ ...question, topic });
+      batch = batch.map((question) => ({
+        ...question,
+        topic: snapTopic(question.topic, sections) ?? `الجزء ${index + 1}`,
+      }));
+      // 🔍 Gate G2 (حتمي): الاقتباس لازم يكون موجود حرفياً في نص القطعة
+      //    دي — السؤال بلا اقتباس أو باقتباس مخترع بيُسقط هنا قبل العدّ.
+      if (mode === "source") {
+        const before = batch.length;
+        batch = batch.filter(
+          (question) =>
+            typeof question.source_quote === "string" &&
+            quoteVerbatimInSource(question.source_quote, chunk)
+        );
+        gates.quotes_checked += before;
+        gates.quotes_rejected += before - batch.length;
       }
+      collected.push(...batch);
     }
   }
 
   let final = dedupeQuestions(collected);
+
+  // 🔍 Gate G3/G4 — نداء تحقق واحد لكل عنصر: هل الاقتباس (المُتحقَّق منه
+  //    حرفياً في G2) **يدعم فعلاً** السؤال والإجابة؟ وهل الإجابة غير محل
+  //    شك والمشتتات خاطئة بوضوح؟ فشل النداء ⇒ fail-open (لا نعاقب الطالب
+  //    على عطل المزوّد) — يُسجَّل في gate_stats.
+  if (mode === "source" && final.length > 0) {
+    gates.support_checked = final.length;
+    try {
+      const verifyRaw = await callTask(
+        "questions_verify",
+        buildSupportVerifyMessages({ questions: final }),
+        0.0,
+        final.length
+      );
+      const verdicts = parseSupportVerdicts(verifyRaw, final.length);
+      if (verdicts) {
+        const applied = applySupportVerdicts(final, verdicts);
+        final = applied.kept;
+        gates.support_rejected = applied.rejected;
+      } else {
+        gates.verify_call_failed = true;
+        console.warn("[exam-review] verify verdicts unparseable — fail-open");
+      }
+    } catch (error) {
+      // ⚠️ ضياع الـlease = عامل تاني ⇒ خطأ قاتل (مش fail-open).
+      if (error instanceof ExamLeaseLostError) throw error;
+      gates.verify_call_failed = true;
+      console.warn(
+        "[exam-review] support verify call failed — fail-open",
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
 
   // ٤) الالتزام بالأنواع والعدد — نداء إصلاح (أو أكثر) عند النقص
   const missingTypes = () => spec.types.filter((type) => !final.some((q) => q.type === type));
@@ -1012,7 +1105,19 @@ export async function generateExamReview(input: {
           0.4,
           part
         );
-        const repaired = validateItemsLenient(parseQuestionsEnvelope(raw), repairTypes);
+        let repaired = validateItemsLenient(parseQuestionsEnvelope(raw), repairTypes);
+        // 🔍 Gate G2 على الإصلاح: مصدره الملخّص — الاقتباس يُتحقق منه ضد
+        //    الملخّص (نصه المصرَّح به للنداء).
+        if (mode === "source") {
+          const before = repaired.length;
+          repaired = repaired.filter(
+            (question) =>
+              typeof question.source_quote === "string" &&
+              quoteVerbatimInSource(question.source_quote, summary)
+          );
+          gates.quotes_checked += before;
+          gates.quotes_rejected += before - repaired.length;
+        }
         // 🏷️ الإصلاح بيتم من الملخّص مش من قطعة محددة ⇒ عنوان محايد
         //    بدل ما نسيب الجزء فاضي (بيظهر في تقييم الضعف تحت "عام").
         final = dedupeQuestions([
@@ -1046,5 +1151,6 @@ export async function generateExamReview(input: {
     review: { summary, key_points: extractKeyPoints(summary), questions: final },
     chunks: chunks.length,
     logicalCalls,
+    gates,
   };
 }

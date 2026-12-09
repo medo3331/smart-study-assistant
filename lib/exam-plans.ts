@@ -45,7 +45,7 @@ export function toExamDataError(error: unknown): DataError {
     return {
       kind: MISSING_TABLE,
       message:
-        "جدول خطط الامتحان لسه مش موجود. افتح Supabase → SQL Editor وشغّل ملف db/exam-plans.sql، وبعدها حدّث الصفحة. تشغيله أكتر من مرة مش بيضرّ.",
+        "جداول خطط الامتحان لسه مش موجودة. افتح Supabase → SQL Editor وشغّل ملف db/exam-plans.sql ثم db/171-exam-prep-journey.sql، وبعدها حدّث الصفحة. تشغيلهما أكتر من مرة مش بيضرّ.",
     };
   }
 
@@ -229,6 +229,10 @@ export async function fetchActiveExamPlan(
       .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)")
       .eq("user_id", userId)
       .eq("is_archived", false)
+      // 🎯 رحلة الاستعداد (db/171): المقترح الذي لم يعتمده الطالب بعد
+      //    (status='proposed') لا يظهر في كارت الخطط النشطة — يظهر في
+      //    الـwizard للاستئناف فقط، ولا يتفعّل إلا باعتماده.
+      .neq("status", "proposed")
       // الامتحانات اللي فاتت مش بتتعرض. المستخدم اللي امتحانه إمبارح
       // مش محتاج يشوف كارت بيقوله «راجع» — ده بيوجع بس.
       .gte("exam_date", today)

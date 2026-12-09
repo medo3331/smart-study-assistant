@@ -422,9 +422,10 @@ export async function POST(
   }
 
   if (claimed.data.kind === "already_ready") {
+    // 🔒 لا `result_json` في أي استجابة للعميل — الورقة تُقرا من مسار
+    //    الإسقاط الآمن (`GET …/paper`) فقط.
     return NextResponse.json({
       status: "ready",
-      result: claimed.data.state.result_json,
     });
   }
   if (claimed.data.kind === "busy") {
@@ -701,6 +702,42 @@ export async function POST(
   }
   if (!saved.data) return fail("LEASE_LOST", 423);
 
+  // ── ١٠-ب) بذرة بنك الأسئلة (1.4) — تخزين موازٍ best-effort ──
+  //
+  // ⚠️ **service-role فقط**: الجدول بلا سياسات RLS للعميل (db/170) لأنه
+  //    يحفظ الأسئلة بمفاتيح إجاباتها. الفشل (جدول غير مطبَّق/خطأ عابر)
+  //    مايوقفش التسليم — التخزين تحسين لا شرط.
+  try {
+    const bankAdmin = createServiceClient();
+    const bankRows = generated.review.questions.map((question, index) => ({
+      user_id: user.id,
+      session_id: sessionId,
+      item_id: itemId,
+      source_kind: sourceKind,
+      source_id: sourceKey.slice(0, 300),
+      question_index: index,
+      question: question as unknown as Record<string, unknown>,
+      verification_status: "verified",
+      gate_stats: generated.gates,
+    }));
+    const { error: bankError } = await bankAdmin
+      .from("question_bank_items")
+      .insert(bankRows);
+    if (bankError) {
+      const code = (bankError as { code?: string }).code;
+      if (code === "42P01" || code === "PGRST205") {
+        console.info("[exam-sessions] question bank table missing (migration 170) — skipped");
+      } else {
+        console.warn("[exam-sessions] question bank insert failed", bankError.message);
+      }
+    }
+  } catch (error) {
+    console.warn(
+      "[exam-sessions] question bank skipped",
+      error instanceof Error ? error.message : String(error)
+    );
+  }
+
   // ── ١١) حالة الجلسة: ready لو كل البنود جاهزة
   const { count: readyCount } = await supabase
     .from("exam_session_items")
@@ -724,11 +761,20 @@ export async function POST(
     durationMs: Date.now() - startedAt,
     logicalCalls: generated.logicalCalls,
     attempts,
+    // 🔍 قياس جودة الأسئلة من اليوم الأول (Source Support Rate):
+    quotesRejected: generated.gates.quotes_rejected,
+    quotesChecked: generated.gates.quotes_checked,
+    supportRejected: generated.gates.support_rejected,
+    supportChecked: generated.gates.support_checked,
+    verifyCallFailed: generated.gates.verify_call_failed,
   });
 
+  // 🔒 **الاستجابة بلا ورقة**: الأسئلة بمفاتيحها سيرفري فقط — العميل
+  //    يقرأ النسخة الآمنة من `GET /api/exam-sessions/[id]/paper`.
   return NextResponse.json({
     status: "ready",
-    result: generated.review,
+    questions: generated.review.questions.length,
+    gates: generated.gates,
     usage: {
       logical_calls: generated.logicalCalls,
       attempts,

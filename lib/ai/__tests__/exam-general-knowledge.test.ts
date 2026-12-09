@@ -37,6 +37,8 @@ function makeDeps(captured: AiChatMessage[][]) {
               options: ["أ", "ب", "ج", "د"],
               correctAnswer: 0,
               explanation: "لأنه معروف في المجال.",
+              // موجود حرفياً في نص القطعة ⇒ يجتاز Gate G2 في وضع المصدر.
+              source_quote: "نص محاضرة طويل كفاية",
             },
             {
               type: "mcq",
@@ -44,6 +46,7 @@ function makeDeps(captured: AiChatMessage[][]) {
               options: ["أ", "ب", "ج", "د"],
               correctAnswer: 1,
               explanation: "لأنه معروف.",
+              source_quote: "نص محاضرة طويل كفاية",
             },
           ],
         }),
