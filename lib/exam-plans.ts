@@ -259,8 +259,35 @@ export async function fetchActiveExamPlan(
   }
 }
 
-/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */
-export async function fetchAllExamPlans(
+/**
+ * كل الخطط النشطة (زنقة الفاينل ⚡) — عكس fetchActiveExamPlan اللي بترجّع
+ * أقرب خطة بس. لوحة الزنقة محتاجة **كل** المواد عشان ترتبها بالخطورة.
+ * نفس فلاتر fetchActiveExamPlan: بلا proposed (الرحلة اللي لسه متعتمدة)
+ * وبلا الماضي — بس بلا limit.
+ */
+export async function fetchSurvivalPlans(
+  supabase: SupabaseClient,
+  userId: string,
+  today: string = todayISO()
+): Promise<Result<ExamPlan[]>> {
+  try {
+    const { data, error } = await supabase
+      .from("exam_plans")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .eq("user_id", userId)
+      .eq("is_archived", false)
+      .neq("status", "proposed")
+      .gte("exam_date", today)
+      .order("exam_date", { ascending: true });
+
+    if (error) return fail(error);
+    return ok(((data ?? []) as PlanRow[]).map(mapPlan));
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */export async function fetchAllExamPlans(
   supabase: SupabaseClient,
   userId: string
 ): Promise<Result<ExamPlan[]>> {
