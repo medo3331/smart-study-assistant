@@ -249,11 +249,50 @@ export interface PrepPlanRow {
     title: string;
     description: string | null;
     is_done: boolean;
+    lecture_ids?: string[] | null;
+    document_ids?: string[] | null;
   }>;
 }
 
 const PLAN_COLUMNS =
-  "id, subject, exam_date, source_text, status, target_grade, journey, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)";
+  "id, subject, exam_date, source_text, status, target_grade, journey, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)";
+
+/**
+ * توزيع مصادر الخطة على الأيام — **deterministic، pure** (db/172).
+ *
+ *   • المحاضرات تتوزع بالترتيب على أيام `content` بالتساوي تقريباً:
+ *     المصدر k يذهب لليوم floor(k·m/n) — يحفظ الترتيب وبيوزع الفرق
+ *     على الأيام الأولى (اليوم الأقرب للامتحان مش محمّل زيادة).
+ *   • المستندات نفس المنطق بمحاضرتها.
+ *   • مفيش أيام content (خطة قصيرة جداً) ⇒ الكل على أول يوم.
+ *   • مفيش مصادر ⇒ كل الأيام `[]` — الكارت يخفي قسم المصادر.
+ *
+ * ليه سيرفري ولا يُقبل من العميل؟ نفس عقد planShape: أرقام الأدوار
+ * لا تُقبل من العميل إطلاقاً — العميل يرسل المصادر مرة واحدة عند
+ * التوليد، والخريطة يوم↔مصدر تُشتق هنا بقرار واحد قابل للاختبار.
+ */
+export function distributeSourceRefs(
+  days: PrepDraftDay[],
+  lectureIds: string[],
+  documentIds: string[]
+): Array<{ lectureIds: string[]; documentIds: string[] }> {
+  const contentIndexes = days
+    .map((d, i) => (d.kind === "content" ? i : -1))
+    .filter((i) => i >= 0);
+  const targets = contentIndexes.length > 0 ? contentIndexes : days.length > 0 ? [0] : [];
+
+  const spread = (ids: string[]): string[][] => {
+    const out: string[][] = days.map(() => []);
+    ids.forEach((id, k) => {
+      if (targets.length > 0) out[targets[Math.floor((k * targets.length) / ids.length)]].push(id);
+    });
+    return out;
+  };
+
+  const byLecture = spread(lectureIds);
+  const byDocument = spread(documentIds);
+  return days.map((_, i) => ({ lectureIds: byLecture[i], documentIds: byDocument[i] }));
+}
 
 /**
  * حفظ الرحلة **بحالة proposed** — الخطة المقترحة تُحفظ فوراً (الطالب
@@ -294,7 +333,9 @@ export async function savePrepProposal(
     planId = (plan as PrepPlanRow).id;
 
     const start = todayISO();
-    const rows = days.map((day) => ({
+    // توزيع المصادر على الأيام قبل الحفظ (db/172) — قرار سيرفري واحد.
+    const refs = distributeSourceRefs(days, input.lectureIds, input.documentIds);
+    const rows = days.map((day, i) => ({
       plan_id: planId,
       user_id: userId,
       day_number: day.dayNumber,
@@ -303,6 +344,8 @@ export async function savePrepProposal(
       kind: day.kind,
       title: day.title,
       description: day.description,
+      lecture_ids: refs[i].lectureIds,
+      document_ids: refs[i].documentIds,
     }));
     const { data: savedDays, error: daysError } = await supabase
       .from("exam_plan_days")
@@ -458,4 +501,52 @@ export async function discardPrepPlan(
       error: error instanceof Error ? error.message : "خطأ غير متوقع.",
     };
   }
+}
+
+/* ============================================================================
+   ⚡ زنقة الفاينل — إنشاء مقترح من الوكيل (Onboarding هجين)
+   ----------------------------------------------------------------------------
+   أداة exam_prep في الوكيل (lib/agent/actions.ts) بتجمع البيانات محادثةً
+   وبتنده هنا. **صفر كريدت**: شكل الأيام عقد `planShape` والعناوين من
+   fallbackPrepTitle/fallbackPrepDescription — deterministic بلا نداء AI.
+   نفس عقد /api/exam-prep بالظبط: normalize صارم + حفظ `proposed` —
+   المقترح لا يتفعّل إلا باعتماد الطالب في /exams/prep.
+   ============================================================================ */
+
+export interface AgentPrepInput {
+  subject: string;
+  examDate: string;
+  targetGrade?: string;
+  topics?: string;
+}
+
+export type AgentPrepResult =
+  | { ok: true; daysCount: number }
+  | { ok: false; error: string };
+
+export async function createAgentPrepProposal(
+  supabase: SupabaseClient,
+  userId: string,
+  input: AgentPrepInput
+): Promise<AgentPrepResult> {
+  const normalized = normalizeExamPrepInput(
+    {
+      subject: input.subject,
+      exam_date: input.examDate,
+      target_grade: input.targetGrade,
+      topics: input.topics,
+      // الوكيل مش بيحدد مصادر — الطالب يضيفها من الـwizard بعد الاعتماد
+      // (journey.lecture_ids يفضل فاضي والأيام بلا رقائق — سلوك صحيح).
+      lecture_ids: [],
+      document_ids: [],
+      include_diagnostic: false,
+    },
+    todayISO()
+  );
+  if (!normalized.ok) return { ok: false, error: normalized.error };
+
+  const days = shapePrepDays(normalized.daysCount, normalized.value.subject);
+  const saved = await savePrepProposal(supabase, userId, normalized.value, days);
+  if (saved.error) return { ok: false, error: saved.error };
+  return { ok: true, daysCount: normalized.daysCount };
 }

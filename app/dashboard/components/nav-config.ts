@@ -36,6 +36,7 @@ export type NavIconName =
   | "lectures"
   | "files"
   | "exams"
+  | "finalSurvival"
   | "slides"
   | "aiMentor"
   | "agents"
@@ -132,6 +133,8 @@ export const NAV_GROUPS: NavGroupDef[] = [
       // 📁 ملفات الطالب — رفع مباشر للتخزين + عارض داخل الصفحة.
       { id: "files", icon: "files", label: "ملفاتي", latin: "My Files", href: "/files" },
       { id: "exams", icon: "exams", label: "بنك الامتحانات", latin: "Past Exams", href: "/exams" },
+      // ⚡ زنقة الفاينل — لوحة الإنقاذ قبل الامتحانات (كل المواد بالخطورة).
+      { id: "final-survival", icon: "finalSurvival", label: "زنقة الفاينل", latin: "Final Survival", href: "/final-survival" },
       { id: "slides", icon: "slides", label: "العروض", latin: "Slides", href: "/dashboard/slides" },
     ],
   },

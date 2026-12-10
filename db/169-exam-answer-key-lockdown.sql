@@ -26,7 +26,12 @@
 -- 1) RPC حالة البند — بدون `result_json` (مسار ②)
 --    نفس الدالة والاسم: كل مستهلكيها السيرفيون يحتاجون الحالة فقط
 --    (`status/is_claimed/is_ready`) لا النتيجة.
+--
+--    ⚠️ نوع الـreturn يتغيّر (سقوط `result_json`) ⇒ CREATE OR REPLACE
+--    يرفضه PostgreSQL («cannot change return type») ⇒ DROP أولاً.
+--    الملف يُنفَّذ كوحدة واحدة (implicit transaction) فلا لحظة بلا دالة.
 -- ═══════════════════════════════════════════════════════════
+drop function if exists public.get_exam_session_item_state(uuid);
 create or replace function public.get_exam_session_item_state(
   p_item_id uuid
 )

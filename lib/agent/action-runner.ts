@@ -31,6 +31,7 @@ import {
   type ListTasksAction,
   type MagicAction,
   type CreatePathAction,
+  type ExamPrepAction,
   type QuizAction,
   type SaveMemoryAction,
   type WebSearchAction,
@@ -95,6 +96,14 @@ export interface AgentActionRunnerContext {
    */
   lab?: {
     open(input: { exerciseId?: string; topic?: string; language?: string }): Promise<LabOpenedArtifact>;
+  };
+  /**
+   * ⚡ زنقة الفاينل — منفذ رحلة الاستعداد (Onboarding هجين):
+   * الإنشاء عبر createAgentPrepProposal (نفس عقد /api/exam-prep — صفر كريدت).
+   * غائب (زائر بلا جلسة) ⇒ خطأ لطيف — لا كتابة في قاعدة البيانات.
+   */
+  examPrep?: {
+    create(input: { subject: string; examDate: string; targetGrade?: string; topics?: string }): Promise<{ ok: true; daysCount: number } | { ok: false; error: string }>;
   };
 }
 
@@ -311,8 +320,7 @@ async function runSaveMemory(action: SaveMemoryAction, ctx: AgentActionRunnerCon
   }
 }
 
-/** 🛤️ إنشاء مسار تعلم — خطوات المسار بتتسجل في مخطط الطالب (زائر = خطأ لطيف). */
-async function runCreatePath(action: CreatePathAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+/** 🛤️ إنشاء مسار تعلم — خطوات المسار بتتسجل في مخطط الطالب (زائر = خطأ لطيف). */async function runCreatePath(action: CreatePathAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
   const base = { kind: "path_created" as const, title: action.title, subject: action.subject, steps: action.steps };
   if (!ctx.paths) {
     return { ...base, error: "المسارات متاحة للطالب المسجّل بس." };
@@ -350,6 +358,34 @@ async function runLabOpen(action: LabOpenAction, ctx: AgentActionRunnerContext):
 }
 
 /**
+ * ⚡ زنقة الفاينل — إنشاء مقترح خطة استعداد (Onboarding هجين).
+ * صفر كريدت: deterministic عبر createAgentPrepProposal. الزائر (بلا port)
+ * = خطأ لطيف، ونفس نمط runCreatePath في النتيجة.
+ */
+async function runExamPrep(action: ExamPrepAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = {
+    kind: "exam_prep_created" as const,
+    subject: action.subject,
+    examDate: action.examDate,
+  };
+  if (!ctx.examPrep) {
+    return { ...base, error: "رحلة الاستعداد متاحة للطالب المسجّل بس." };
+  }
+  try {
+    const result = await ctx.examPrep.create({
+      subject: action.subject,
+      examDate: action.examDate,
+      targetGrade: action.targetGrade,
+      topics: action.topics,
+    });
+    if (!result.ok) return { ...base, error: result.error };
+    return { ...base, daysCount: result.daysCount };
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل إنشاء مقترح الخطة." };
+  }
+}
+
+/**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
 export async function runAgentActions(
@@ -370,6 +406,7 @@ export async function runAgentActions(
       else if (action.tool === "save_memory") artifacts.push(await runSaveMemory(action, ctx));
       else if (action.tool === "create_path") artifacts.push(await runCreatePath(action, ctx));
       else if (action.tool === "lab_open") artifacts.push(await runLabOpen(action, ctx));
+      else if (action.tool === "exam_prep") artifacts.push(await runExamPrep(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

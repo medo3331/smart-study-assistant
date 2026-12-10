@@ -1,0 +1,31 @@
+-- ============================================================================
+-- db/172-exam-plan-day-lectures.sql — ربط أيام الخطة بمصادرها (Vertical Slice)
+-- Magicly Final Survival — زنقة الفاينل
+-- ----------------------------------------------------------------------------
+-- PROPOSED, NOT APPLIED. يُنفَّذ يدوياً من Supabase SQL Editor بعد مراجعة
+-- بشرية، مع إصدار الكود. Additive بالكامل (IF NOT EXISTS) ⇒ آمن للتشغيل
+-- المتكرر.
+--
+-- الفكرة: **توسيع `exam_plan_days` لا استبداله.** رحلة الاستعداد (db/171)
+-- تحفظ مصادر الخطة في `exam_plans.journey.lecture_ids/document_ids` —
+-- لكن بمستوى الخطة كلها. الطالب محتاج «مهمة اليوم تفتح مساحة الدرس» ⇒
+-- المصادر لازم تنزل لمستوى اليوم.
+--
+--   lecture_ids   — محاضرات اليوم (ترتيبها = ترتيب الدراسة) → /workspace/lesson/[id]
+--   document_ids  — مستندات اليوم → /workspace/lesson/[id] (مسار materials)
+--
+-- لماذا jsonb لا uuid[]؟ نفس نمط journey (db/171) المجرَّب: لا حاجة لعلاقات
+-- FK (المصادر تُحذف من طرفها — القراءة تتحقق بـRLS)، والاستعلامات الحالية
+-- لا تفلتر على هذه القيم أبداً.
+--
+-- الصفوف القديمة: default '[]' — الكارت يعرض الرابط فقط للأيام التي لها
+-- مصادر، فلا يتأثر أي سلوك قائم.
+--
+-- ROLLBACK (غير هادم):
+--   alter table public.exam_plan_days drop column if exists document_ids;
+--   alter table public.exam_plan_days drop column if exists lecture_ids;
+--   (الكود القديم لا يقرأ هذه الأعمدة أصلاً.)
+-- ============================================================================
+
+alter table public.exam_plan_days add column if not exists lecture_ids jsonb not null default '[]'::jsonb;
+alter table public.exam_plan_days add column if not exists document_ids jsonb not null default '[]'::jsonb;

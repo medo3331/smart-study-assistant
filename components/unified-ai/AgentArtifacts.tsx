@@ -522,6 +522,42 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
             </Card>
           );
         }
+        if (a.kind === "exam_prep_created") {
+          // ⚡ زنقة الفاينل — مقترح خطة استعداد: دايمًا proposed، الاعتماد
+          //    في /exams/prep هو التفعيل الوحيد (Guided Planning — قرار معتمد).
+          const days = a.daysCount;
+          return (
+            <Card
+              key={i}
+              title={a.error ? "معرفتش أجهز الخطة ⚡" : `خطة استعداد جاهزة للمراجعة ⚡ — ${a.subject}`}
+              accent="linear-gradient(90deg, #059669, #0D9488)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">⚠️ {a.error}</p>
+              ) : (
+                <div className="space-y-2">
+                  <p className="m-0 text-xs leading-6 text-ink-soft">
+                    امتحان <span className="font-bold text-ink">{a.subject}</span> يوم{" "}
+                    <span className="font-bold text-ink ltr-num">{a.examDate}</span>
+                    {typeof days === "number" ? (
+                      <> — خطة من <span className="font-bold text-ink ltr-num">{days}</span> يوم مقترحة لك</>
+                    ) : null}
+                    .
+                  </p>
+                  <p className="m-0 text-xs leading-6 text-ink-soft">
+                    راجعها وعدّل عناوين الأيام واعتمدها عشان تشتغل — وكل مهمة هتفتحلك مساحة الدرس مباشرة.
+                  </p>
+                  <Link
+                    href="/exams/prep"
+                    className="inline-block rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    راجع واعتمد الخطة ⚡
+                  </Link>
+                </div>
+              )}
+            </Card>
+          );
+        }
         return (
           <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />

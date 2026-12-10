@@ -27,7 +27,9 @@ describe("Notifications 401 and service worker FetchEvent regression", () => {
   });
 
   it("service worker does not resolve FetchEvent with Response.error", () => {
-    expect(sw).toContain('VERSION = "v3"');
+    // sw.js في تطور مستمر (v5 = Dark Ember) — المهم إن VERSION موجودة
+    // والكاش بيتدار بمتغير الإصدار، مش قيمة ثابتة.
+    expect(sw).toMatch(/VERSION = "v\d+"/);
     expect(sw).not.toContain("Response.error()");
   });
 

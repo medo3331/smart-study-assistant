@@ -140,6 +140,10 @@ export interface ExamPlanDay {
   title: string;
   description: string;
   isDone: boolean;
+  /** محاضرات اليوم (db/172) — كل واحدة تفتح /workspace/lesson/[id]. */
+  lectureIds: string[];
+  /** مستندات اليوم (db/172) — مسار materials في نفس مساحة الدرس. */
+  documentIds: string[];
 }
 
 export interface ExamPlan {
@@ -172,6 +176,8 @@ interface DayRow {
   title: string;
   description: string | null;
   is_done: boolean;
+  lecture_ids?: string[] | null;
+  document_ids?: string[] | null;
 }
 
 interface PlanRow {
@@ -188,6 +194,10 @@ function isDayKind(v: string): v is DayKind {
   return v === "content" || v === "review" || v === "quiz";
 }
 
+function stringIdArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
 function mapDay(row: DayRow): ExamPlanDay {
   return {
     id: row.id,
@@ -198,6 +208,8 @@ function mapDay(row: DayRow): ExamPlanDay {
     title: row.title,
     description: row.description ?? "",
     isDone: row.is_done,
+    lectureIds: stringIdArray(row.lecture_ids),
+    documentIds: stringIdArray(row.document_ids),
   };
 }
 
@@ -226,7 +238,7 @@ export async function fetchActiveExamPlan(
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .eq("is_archived", false)
       // 🎯 رحلة الاستعداد (db/171): المقترح الذي لم يعتمده الطالب بعد
@@ -247,15 +259,42 @@ export async function fetchActiveExamPlan(
   }
 }
 
-/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */
-export async function fetchAllExamPlans(
+/**
+ * كل الخطط النشطة (زنقة الفاينل ⚡) — عكس fetchActiveExamPlan اللي بترجّع
+ * أقرب خطة بس. لوحة الزنقة محتاجة **كل** المواد عشان ترتبها بالخطورة.
+ * نفس فلاتر fetchActiveExamPlan: بلا proposed (الرحلة اللي لسه متعتمدة)
+ * وبلا الماضي — بس بلا limit.
+ */
+export async function fetchSurvivalPlans(
+  supabase: SupabaseClient,
+  userId: string,
+  today: string = todayISO()
+): Promise<Result<ExamPlan[]>> {
+  try {
+    const { data, error } = await supabase
+      .from("exam_plans")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .eq("user_id", userId)
+      .eq("is_archived", false)
+      .neq("status", "proposed")
+      .gte("exam_date", today)
+      .order("exam_date", { ascending: true });
+
+    if (error) return fail(error);
+    return ok(((data ?? []) as PlanRow[]).map(mapPlan));
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */export async function fetchAllExamPlans(
   supabase: SupabaseClient,
   userId: string
 ): Promise<Result<ExamPlan[]>> {
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .order("exam_date", { ascending: false });
 

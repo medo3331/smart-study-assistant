@@ -1,0 +1,110 @@
+/* ============================================================================
+   ⚡ زنقة الفاينل — منطق العرض (pure، بلا React ولا Supabase)
+
+   المدخلات: خطط نشطة (fetchSurvivalPlans) + تاريخ النهاردة.
+   المخرجات: تصنيف خطورة كل مادة + ترتيبها + الجاهزية الإجمالية.
+
+   القواعد الحاكمة:
+   1. الجاهزية رقم **صادق**: نسبة الأيام المنجزة فقط — مفيش «درجة متوقعة»
+      ولا وعود. التقرير يقول إنت عملت إيه، مش هتاخد كام.
+   2. الخطورة من الوقت المتبقي فقط هنا — دمج نقاط الضعف من diagnostic
+      جاي في مرحلة لاحقة (نفس مسار exam-plan-replanner).
+   3. نفس درس exam-plans: التواريخ نصوص "YYYY-MM-DD" ومقارنات نصية.
+   ========================================================================== */
+
+import { diffDaysISO, type ExamPlan, type ExamPlanDay } from "./exam-plans";
+
+/** مستوى الخطورة — نفس عتبات exam-plan-replanner (CRITICAL_DAYS_THRESHOLD=3). */
+export type SurvivalRisk = "critical" | "pressure" | "normal";
+
+export const CRITICAL_DAYS = 3;
+export const PRESSURE_DAYS = 7;
+
+export const RISK_LABEL: Record<SurvivalRisk, string> = {
+  critical: "حرج",
+  pressure: "ضغط",
+  normal: "عادي",
+};
+
+export function survivalRisk(daysLeft: number): SurvivalRisk {
+  if (daysLeft <= CRITICAL_DAYS) return "critical";
+  if (daysLeft <= PRESSURE_DAYS) return "pressure";
+  return "normal";
+}
+
+/** ملخص مادة واحدة في لوحة الزنقة. */
+export interface SurvivalSubject {
+  plan: ExamPlan;
+  /** أيام حتى الامتحان (0 = النهاردة). */
+  daysLeft: number;
+  risk: SurvivalRisk;
+  doneDays: number;
+  totalDays: number;
+  /** نسبة الإنجاز 0..100 — رقم صادق: الأيام المنجزة فقط. */
+  progress: number;
+  /** مهمة النهاردة: يوم النهاردة، وإلا أول يوم متأخر ما اتعملش. */
+  todaysTask: ExamPlanDay | null;
+  /** اليوم متأخر؟ (تاريخه فات وما اتعملش) */
+  isLate: boolean;
+  /** عدد محاضرات الخطة الكلية (من أيام content). */
+  lectureCount: number;
+}
+
+/** قارئ مصادر اليوم — بيتستخدم في العد والإجماليات. */
+function dayLectures(day: ExamPlanDay): string[] {
+  return day.lectureIds;
+}
+
+export function toSurvivalSubject(plan: ExamPlan, today: string): SurvivalSubject {
+  // نفس اتفاقية exam-plans: مقارنة نصية/Date.UTC — لا new Date على يوم بلا ساعة.
+  const daysLeft = Math.max(0, diffDaysISO(today, plan.examDate));
+  const totalDays = plan.days.length;
+  const doneDays = plan.days.filter((d) => d.isDone).length;
+  const todaysTask =
+    plan.days.find((d) => d.studyDate === today) ??
+    plan.days.filter((d) => !d.isDone && d.studyDate < today).pop() ??
+    null;
+  return {
+    plan,
+    daysLeft,
+    risk: survivalRisk(daysLeft),
+    doneDays,
+    totalDays,
+    progress: totalDays > 0 ? Math.round((doneDays / totalDays) * 100) : 0,
+    todaysTask,
+    isLate: todaysTask ? todaysTask.studyDate < today : false,
+    lectureCount: plan.days.reduce((n, d) => n + dayLectures(d).length, 0),
+  };
+}
+
+/** اللوحة كلها: مرتبة بالخطورة ثم قرب الامتحان (الأخطر فوق دايماً). */
+export interface SurvivalOverview {
+  subjects: SurvivalSubject[];
+  /** أقرب امتحان — رأس العد الإجمالي. */
+  nearest: SurvivalSubject | null;
+  /** جاهزية صادقة: متوسط نسبة الإنجاز — null لو مفيش خطط. */
+  readiness: number | null;
+  /** محاضرات لسه مستنية في كل المواد. */
+  totalLectures: number;
+}
+
+const RISK_ORDER: Record<SurvivalRisk, number> = { critical: 0, pressure: 1, normal: 2 };
+
+export function survivalOverview(plans: ExamPlan[], today: string): SurvivalOverview {
+  const subjects = plans
+    .map((p) => toSurvivalSubject(p, today))
+    .sort(
+      (a, b) =>
+        RISK_ORDER[a.risk] - RISK_ORDER[b.risk] || a.daysLeft - b.daysLeft
+    );
+  const readiness =
+    subjects.length > 0
+      ? Math.round(subjects.reduce((s, x) => s + x.progress, 0) / subjects.length)
+      : null;
+  return {
+    subjects,
+    nearest: subjects.length > 0 ? subjects.reduce((a, b) => (a.daysLeft <= b.daysLeft ? a : b)) : null,
+    readiness,
+    totalLectures: subjects.reduce((s, x) => s + x.lectureCount, 0),
+  };
+}

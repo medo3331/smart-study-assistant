@@ -156,7 +156,7 @@ function day(
   kind: ExamPlanDay["kind"] = "content",
   isDone = false
 ): ExamPlanDay {
-  return { id, dayNumber, studyDate, kind, title, description: "", isDone };
+  return { id, dayNumber, studyDate, kind, title, description: "", isDone, lectureIds: [], documentIds: [] };
 }
 
 function weak(

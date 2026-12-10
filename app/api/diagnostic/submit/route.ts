@@ -450,7 +450,7 @@ export async function POST(req: Request) {
     const { data: plan, error: planError } = await supabase
       .from("exam_plans")
       .select(
-        "id, exam_date, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)"
+        "id, exam_date, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)"
       )
       .eq("id", planId)
       .maybeSingle();
@@ -468,6 +468,8 @@ export async function POST(req: Request) {
         title: string;
         description: string | null;
         is_done: boolean;
+        lecture_ids?: unknown;
+        document_ids?: unknown;
       }>).map((d) => ({
         id: d.id,
         dayNumber: d.day_number,
@@ -478,6 +480,14 @@ export async function POST(req: Request) {
         title: d.title,
         description: d.description ?? "",
         isDone: d.is_done,
+        // db/172 — الروابط تمر للـreplanner كما هي (الدالة تحدّث الأعمدة
+        // المحددة فقط، فروابط الأيام الموجودة محفوظة حتى بعد إعادة الترتيب).
+        lectureIds: Array.isArray(d.lecture_ids)
+          ? d.lecture_ids.filter((x): x is string => typeof x === "string")
+          : [],
+        documentIds: Array.isArray(d.document_ids)
+          ? d.document_ids.filter((x): x is string => typeof x === "string")
+          : [],
       } satisfies ExamPlanDay));
 
       const today = todayISO();

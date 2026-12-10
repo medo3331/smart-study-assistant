@@ -155,6 +155,39 @@ export async function POST(req: Request) {
         status: "error",
         extraMetadata: { http_status: res.status, attempted_chars: text.length },
       });
+      // 🔁 429 = حد الدقيقة في الخطة المجانية — إعادة محاولة واحدة سريعة
+      //    بتنقذ أغلب الحالات من النزول للـfallback (صوت مختلف عن الطباع).
+      if (res.status === 429) {
+        await new Promise((r) => setTimeout(r, 1200));
+        try {
+          const retry = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`, {
+            method: "POST",
+            headers: {
+              "xi-api-key": elevenApiKey,
+              "Content-Type": "application/json",
+              Accept: "audio/mpeg",
+            },
+            body: JSON.stringify({
+              text,
+              model_id: modelId,
+              voice_settings: { stability: 0.45, similarity_boost: 0.8, speed },
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+          if (retry.ok) {
+            const retryBuf = Buffer.from(await retry.arrayBuffer());
+            ttsCacheSet(cacheKey, { kind: "bytes", buf: retryBuf });
+            console.warn("[tts] elevenlabs 429 → retry succeeded");
+            return new Response(new Uint8Array(retryBuf), {
+              status: 200,
+              headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-TTS-Provider": "elevenlabs-retry" },
+            });
+          }
+          console.warn("[tts] elevenlabs retry failed", retry.status);
+        } catch (e) {
+          console.warn("[tts] elevenlabs retry errored:", (e as Error).message);
+        }
+      }
       // مفتاح موجود بس فاشل/خلص رصيده — نجرّب Groq بدل ما نكسر الزر.
       // Groq مجاني ⇒ نسترجع حجز Credits قبل الـfallback.
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
@@ -179,6 +212,7 @@ export async function POST(req: Request) {
       headers: {
         "Content-Type": "audio/mpeg",
         "Cache-Control": "no-store",
+        "X-TTS-Provider": "elevenlabs",
       },
     });
   } catch (e) {

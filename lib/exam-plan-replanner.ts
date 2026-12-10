@@ -255,6 +255,9 @@ export function replanExamPlan(
       title: `مراجعة ${w.topic}`,
       description: `موضوع ضعيف — مستواك ${Math.round(w.accuracy * 100)}% في آخر اختبار. راجعه قبل الامتحان.`,
       isDone: false,
+      // يوم مُصنّع للمراجعة — من غير محاضرات/مستندات مربوطة (الطالب يختارها).
+      lectureIds: [],
+      documentIds: [],
     });
     reasons.push({
       topic: w.topic,
