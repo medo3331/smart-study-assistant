@@ -63,6 +63,7 @@ import {
   computeAttachmentBrief,
   signAttachmentToken,
 } from "@/lib/chat/attachment-processing";
+import { checkAttachmentQuota } from "@/lib/chat/attachment-quota";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
 // 🌐 Phase 6 S5 — بوابة البحث وصيغها من المحرك (نسخ الراوث المكررة حُذفت لصالح
 //    التصدير من web-research.ts)، والتنفيذ عبر web-research-server (سلك الدمج).
@@ -2026,10 +2027,19 @@ export async function POST(req: Request) {
               .eq("user_id", userId)
               .maybeSingle();
             if (ownedConv?.id) {
-              // ⚙️ 0.5b — fast path: brief من نص الاستخراج المتاح الآن، والحالة
-              //    processing — الفهرسة الكاملة (documents+knowledge_base+
-              //    embeddings) تتم خلفيًا في attachments/process (300s).
-              const reg = await registerAttachmentFromBytes(privileged, {
+              // 💰 0.5c — حصص المرفقات قبل التسجيل (fail-open — لا تعطّل الشات).
+              const quota = await checkAttachmentQuota(privileged, {
+                userId,
+                conversationId: incomingConversationId,
+                incomingBytes: fileInput.size,
+              });
+              if (!quota.allowed) {
+                console.warn("[unified-ai] attachment quota exceeded:", quota.reason);
+              } else {
+                // ⚙️ 0.5b — fast path: brief من نص الاستخراج المتاح الآن، والحالة
+                //    processing — الفهرسة الكاملة (documents+knowledge_base+
+                //    embeddings) تتم خلفيًا في attachments/process (300s).
+                const reg = await registerAttachmentFromBytes(privileged, {
                 userId,
                 conversationId: incomingConversationId,
                 originalName: attachmentName,
@@ -2083,6 +2093,7 @@ export async function POST(req: Request) {
                 } catch (tokenError) {
                   console.warn("[unified-ai] attachment process trigger skipped:", tokenError);
                 }
+              }
               }
             }
           } catch (regError) {

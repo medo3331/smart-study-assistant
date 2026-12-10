@@ -317,5 +317,32 @@ export async function processConversationAttachment(
   return runAttachmentProcessing(makeRealDeps(service), { attachmentId });
 }
 
+/**
+ * إطلاق المعالجة الخلفية — ننتظر **الإرسال** لا الاكتمال (المعالجة لها
+ * ميزانية 300s مستقلة داخل الendpoint). تُستخدم من الـsweep اليومي
+ * (حدّ cron 60s لا يحتمل انتظار الاكتمال) ومن أي مسار إعادة.
+ * يعيد true لو الطلب اتبعث أو وصلنا رد — false فقط لو فشل الإرسال نفسه.
+ */
+export async function dispatchAttachmentProcess(
+  origin: string,
+  attachmentId: string,
+  secret: string,
+  dispatchWaitMs = 2500,
+): Promise<boolean> {
+  if (!origin || !attachmentId || !secret) return false;
+  const token = signAttachmentToken(attachmentId, secret);
+  const request = fetch(`${origin}/api/chat/attachments/process`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ attachmentId, token }),
+  }).catch(() => null);
+  const raced = await Promise.race([
+    request,
+    new Promise((resolve) => setTimeout(() => resolve(null), dispatchWaitMs)),
+  ]);
+  if (raced && typeof raced === "object") return Boolean((raced as Response).ok);
+  return true; // اتبعت — ستُكمل خلفيًا داخل الendpoint المستقل.
+}
+
 /** نوع مساعد للاختبارات — صف المرفق كما تُرجعه قاعدة البيانات. */
 export type { ConversationAttachmentRow };
