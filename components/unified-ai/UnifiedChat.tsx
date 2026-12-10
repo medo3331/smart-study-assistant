@@ -320,13 +320,22 @@ export function UnifiedChat({
       browserSpeakingRef.current = true;
       window.speechSynthesis.speak(u);
     };
+    let serverTtsError: string | null = null;
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: answer }),
       });
-      if (!res.ok) throw new Error("tts-failed");
+      if (!res.ok) {
+        // 📢 سبب الفشل الحقيقي بيرجع من السيرفر (رصيد/حد استخدام/خدمة) —
+        //    نعرضه للطالب بدل الصمت عشان يعرف ليه الصوت اتغيّر.
+        try {
+          const j = (await res.json()) as { error?: { message?: string } | string };
+          serverTtsError = typeof j.error === "string" ? j.error : j.error?.message ?? null;
+        } catch { /* بدون تفاصيل */ }
+        throw new Error("tts-failed");
+      }
       const ct = res.headers.get("content-type") || "";
       const play = async (src: Blob | string) => {
         if (speakTokenRef.current !== token) return;
@@ -355,6 +364,12 @@ export function UnifiedChat({
         await play(await res.blob());
       }
     } catch {
+      // 📢 الشفافية: صوت المتصفح مؤقت ومختلف عن أصوات الشخصيات — الطالب يستحق يعرف ليه.
+      setVoiceNotice(
+        serverTtsError
+          ? `الصوت البشري مش متاح دلوقتي (${serverTtsError}) — شغّلنا صوت مؤقت من المتصفح بداله.`
+          : "الصوت البشري مش متاح دلوقتي — شغّلنا صوت مؤقت من المتصفح بداله.",
+      );
       speakBrowser();
     } finally {
       // لو صوت المتصفح شغّال، الإيقاف بيتظبط من onend/onerror — من غيرها هينقطع فوراً.
