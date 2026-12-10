@@ -27,6 +27,7 @@ import { recordAiUsage, type UsageStatus } from "@/lib/ai/usage-accounting";
 import { scheduleUsageRecording } from "@/lib/ai/usage-scheduler";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { MODEL_REGISTRY } from "@/lib/ai/models";
+import { untrustedEnvelope } from "@/lib/ai/prompt-architecture";
 import { resolveLanguage, detectHistoryLanguage } from "@/lib/ai/understanding";
 
 // Groq adapter — verified working (key from env, HTTP 200)
@@ -516,6 +517,96 @@ async function attemptNvidiaFallback(
   }
 }
 
+// ═══ Phase 1 (context-unlock) — الدرس والمرفقات بيانات مرجعية، لا قيود ═══
+// القديم: lessonPrefix («أجب بناءً على محتوى هذا الدرس فقط») كان يُحقن في موضع
+// رسالة الطالب — أقوى موضع recency — فتحوّل السياق إلى قفل يرفض أي سؤال خارج
+// الدرس، وكان محتوى المرفق يُقص عند 1200 حرف. الجديد: الدرس والمرفق كتل بيانات
+// موسومة (untrustedEnvelope) آخر الـ system مع توجيه Zone 1 ناعم.
+
+export const ATTACHMENT_NOTE_MAX_CHARS = 8000;
+const LESSON_TITLE_MAX = 200;
+const LESSON_SUBJECT_MAX = 100;
+const LESSON_CONTENT_MAX = 4000;
+
+/** توجيه Zone 1 الناعم — بديل قفل «فقط»: الدرس مرجع افتراضي وليس حدًا على الطالب. */
+export const LESSON_SOFT_ANCHOR =
+  "--- سياق الدرس الحالي (مرجع) ---\n" +
+  "الدرس الحالي هو السياق الافتراضي للأسئلة الأكاديمية غير المحددة، وليس حدًا على مواضيع الطالب. " +
+  "الطالب حر يسأل عن أي موضوع — لو سأل خارج الدرس فأجبه بشكل طبيعي. " +
+  "لو السؤال يجمع بين الدرس والملفات المرفقة والمصادر الخارجية، اجمع من كل المصادر الموسومة ووضّح مصدر كل جزء.";
+
+export interface LessonContextInput {
+  title?: string;
+  subject?: string;
+  content?: string;
+  description?: string;
+}
+
+export function hasLessonContext(lesson: unknown): lesson is LessonContextInput {
+  if (lesson === null || typeof lesson !== "object") return false;
+  const l = lesson as LessonContextInput;
+  return Boolean(l.title || l.content || l.description);
+}
+
+/** كتلة مرجع الدرس — توجيه ناعم + بيانات الدرس داخل غلاف البيانات غير الموثوقة. */
+export function buildLessonReferenceBlock(lesson: LessonContextInput): string {
+  const t = String(lesson.title || "").slice(0, LESSON_TITLE_MAX);
+  const s = String(lesson.subject || "").slice(0, LESSON_SUBJECT_MAX);
+  const c = String(lesson.content || lesson.description || "").slice(0, LESSON_CONTENT_MAX);
+  return [
+    LESSON_SOFT_ANCHOR,
+    untrustedEnvelope("مرجع الدرس الحالي — بيانات مرجعية (ليست حدودًا على مواضيع الطالب)"),
+    `عنوان الدرس: ${t}`,
+    `المادة: ${s}`,
+    `محتوى الدرس: ${c}`,
+  ].join("\n");
+}
+
+/**
+ * كتلة محتوى المرفق — سقف 8000 حرف مع علامة اختصار صريحة.
+ * ⚠️ مؤقت بحكم التصميم: يستبدله استرجاع chunks من الفهرس في Phase 0.5d.
+ */
+export function buildAttachmentBlock(
+  extractedText: string,
+  lang: "ar" | "en",
+  attachmentName?: string,
+): string {
+  const text = (extractedText || "").trim();
+  if (!text) return "";
+  const truncated = text.length > ATTACHMENT_NOTE_MAX_CHARS;
+  const content = truncated
+    ? `${text.slice(0, ATTACHMENT_NOTE_MAX_CHARS)}\n…[تم اختصار جزء من محتوى الملف المرفق — الملف الأصلي محفوظ ويمكن الرجوع لبقية أجزائه]`
+    : text;
+  const header = lang === "ar" ? "محتوى الملف/الصورة المرفقة" : "Attached file content";
+  return [
+    untrustedEnvelope(`${header}${attachmentName ? ` (${attachmentName})` : ""} — بيانات من حساب الطالب`),
+    content,
+  ].join("\n");
+}
+
+/**
+ * تجميع سياق الطلب: رسالة الطالب تبقى وحدها في موضع المستخدم (بلا أي prefix)،
+ * وكتل الدرس والمرفق تُلحق آخر الـ system. بدون درس ولا مرفق ⇒ الناتج مطابق
+ * تمامًا للسلوك القديم (لا بلاكات ولا تغيير في الـ system).
+ */
+export function composePromptWithContext(args: {
+  baseSystem: string;
+  prompt: string;
+  lesson: unknown;
+  extractedText: string;
+  attachmentName?: string;
+  lang: "ar" | "en";
+}): { system: string; prompt: string } {
+  const blocks: string[] = [];
+  if (hasLessonContext(args.lesson)) blocks.push(buildLessonReferenceBlock(args.lesson));
+  const attachmentBlock = buildAttachmentBlock(args.extractedText, args.lang, args.attachmentName);
+  if (attachmentBlock) blocks.push(attachmentBlock);
+  return {
+    system: blocks.length ? `${args.baseSystem}\n\n${blocks.join("\n\n")}` : args.baseSystem,
+    prompt: args.prompt,
+  };
+}
+
 export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult> {
   try {
     let extractedText = "";
@@ -722,23 +813,11 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       historyLanguage: detectHistoryLanguage(input.history),
     });
     const lang = langResolved.lang === "en" ? "en" : "ar";
-    // حقن سياق الدرس الحقيقي إذا متوفر — hidden system prompt (المستخدم لا يراه)
-    let lessonPrefix = "";
-    const lesson = (input.context as Record<string, unknown> | undefined)?.lesson as
-      | { title?: string; subject?: string; content?: string; description?: string }
-      | undefined;
-    if (lesson && (lesson.title || lesson.content || lesson.description)) {
-      const t = String(lesson.title || "").slice(0, 200);
-      const s = String(lesson.subject || "").slice(0, 100);
-      const c = String(lesson.content || lesson.description || "").slice(0, 4000);
-      lessonPrefix = `أنت المساعد التعليمي الذكي للدرس الحالي.\nعنوان الدرس: ${t}\nالمادة: ${s}\nمحتوى الدرس: ${c}\n\nأجب على أسئلة الطالب بناءً على محتوى هذا الدرس فقط وبأسلوب مبسّط مع الإبقاء على المصطلحات التقنية بالإنجليزية كما هي.\n\n---\n\n`;
-    }
-    const ocrNote = extractedText
-      ? (lang === "ar"
-          ? `\n\nملاحظة من الصورة/الملف المرفق (تم استخراج النص عبر OCR):\n${extractedText.slice(0, 1200)}${extractedText.length > 1200 ? "..." : ""}`
-          : `\n\nNote from attached file (OCR extracted):\n${extractedText.slice(0, 1200)}${extractedText.length > 1200 ? "..." : ""}`)
-      : "";
-    const combinedPrompt = `${lessonPrefix}${input.prompt}${ocrNote}`;
+    // 🧭 Phase 1 (context-unlock) — كان هنا حقن lessonPrefix («أجب بناءً على
+    //    محتوى هذا الدرس فقط») وocrNote (1200 حرف) في موضع رسالة الطالب
+    //    — أقوى موضع recency — فتحوّل السياق إلى قفل («أنا مخصص أساعدك بس
+    //    في...»). الآن الدرس والمرفق كتل بيانات موسومة آخر الـ system عبر
+    //    composePromptWithContext تحت — رسالة الطالب تبقى وحدها بلا prefix.
 
     // 4. REAL model call — Phase H: respect explicit model if provided (already entitlement-checked in route)
     // If input.model is present, route already verified entitlement before reserve — use it.
@@ -761,6 +840,27 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       ? systemPrompt
       : `${systemPrompt}\n\n${SEGMENTATION_DIRECTIVE}`;
 
+    // 🧭 Phase 1 (context-unlock) — الدرس والمرفق بيانات مرجعية في آخر الـ system
+    //    (آخر ما يقرأه الموديل — recency محفوظ) داخل untrustedEnvelope، ورسالة
+    //    الطالب تبقى وحدها في موضع المستخدم. بدون درس ولا مرفق ⇒ مطابق للسلوك القديم.
+    const lesson = (input.context as Record<string, unknown> | undefined)?.lesson;
+    const attachmentName =
+      input.fileInput instanceof File
+        ? input.fileInput.name
+        : input.imageInput instanceof File
+          ? input.imageInput.name
+          : undefined;
+    const composed = composePromptWithContext({
+      baseSystem: systemWithSegmentation,
+      prompt: input.prompt,
+      lesson,
+      extractedText,
+      attachmentName,
+      lang,
+    });
+    const systemWithSegmentsAndContext = composed.system;
+    const combinedPrompt = composed.prompt;
+
     // 🛡️ سلسلة المرشّحين: الموديل المختار أولًا ثم بدائل السجل (Groq 20b → NVIDIA)
     // — عند 429/فشل المزوّد الأساسي بدل ما الخطأ يرجع للطالب فورًا.
     const chain = modelFallbackChain(modelToUse);
@@ -774,7 +874,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
     {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentation, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
       if (primary.ok) providerResult = primary;
       else {
         lastFailure = primary.error;
@@ -789,8 +889,8 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
         const r =
           candidate.provider === "groq"
-            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.usage, input.history, 20000, undefined, attemptSeq)
-            : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentation, input.history, input.usage, attemptSeq);
+            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, 20000, undefined, attemptSeq)
+            : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
         if (r.ok) { providerResult = r; break; }
         lastFailure = r.error;
         lastPayloadTooLarge = lastPayloadTooLarge || (r as { payloadTooLarge?: boolean }).payloadTooLarge === true;

@@ -13,11 +13,12 @@
 
 /* ⚠️ زوّد الرقم ده مع أي تعديل في السيرفس وركر عشان الكاش القديم يتمسح
    ويتفعّل الجديد للمستخدمين. */
-const VERSION = "v5";
+const VERSION = "v6";
 const PRECACHE = `magicly-precache-${VERSION}`;
 const STATIC = `magicly-static-${VERSION}`;
 const PAGES = `magicly-pages-${VERSION}`;
-const CURRENT_CACHES = [PRECACHE, STATIC, PAGES];
+const RSC = `magicly-rsc-${VERSION}`;
+const CURRENT_CACHES = [PRECACHE, STATIC, PAGES, RSC];
 
 /* صفحة الأوفلاين لازم تتخزّن وقت التنصيب عشان تبقى موجودة من غير نت. */
 const OFFLINE_URL = "/offline.html";
@@ -215,6 +216,53 @@ async function trimCache(cacheName, maxItems) {
   }
 }
 
+/* شبكة-أول لطلبات RSC — نفس منطق الصفحات بس في كاش منفصل (RSC) عشان
+   بيانات الـ flight بتاعت الـ router ماتتخامش مع مستندات الصفحات.
+   لو فشلت الشبكة ومفيش كاش بنرجّع 503 بدل صفحة HTML — الراوتر متوقع
+   بيانات flight مش مستند، وصفحة أوفلاين هنا بتكسر التنقّل الناعم. */
+async function networkFirstRsc(request, event) {
+  let cache = null;
+  try { cache = await caches.open(RSC); } catch { cache = null; }
+  try {
+    const res = await fetchWithTimeout(request, NAVIGATION_TIMEOUT);
+    if (res && res.ok && res.type === "basic" && cache) {
+      try {
+        cache.put(request, res.clone());
+        trimCache(RSC, MAX_PAGES);
+      } catch {}
+    }
+    return res;
+  } catch (networkError) {
+    let cached = null;
+    if (cache) {
+      try { cached = await cache.match(request); } catch {}
+    }
+    if (cached) {
+      /* نسخة موجودة — نرجّعها فورًا ونحدّث في الخلفية. */
+      if (event) {
+        event.waitUntil(
+          (async () => {
+            try {
+              const fresh = await fetch(request);
+              if (fresh && fresh.ok && fresh.type === "basic" && cache) {
+                try {
+                  cache.put(request, fresh.clone());
+                  trimCache(RSC, MAX_PAGES);
+                } catch {}
+              }
+            } catch {}
+          })()
+        );
+      }
+      return cached;
+    }
+    if (networkError && networkError.name === "AbortError") {
+      try { return await fetch(request); } catch {}
+    }
+    return new Response("", { status: 503, statusText: "Service Unavailable" });
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
 
@@ -233,8 +281,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // طلبات RSC (تنقّل ناعم داخل التطبيق) وبيانات Next الديناميكية — شبكة.
-  if (request.headers.get("RSC") === "1" || url.searchParams.has("_rsc")) return;
+  // طلبات RSC (تنقّل ناعم + prefetch بتاع Next): للصفحات العامة بيدخل
+  // نفس المعاملة — شبكة-أول بمهلة وكاش رجوع — في كاش منفصل. الصفحات
+  // الخاصة بتفضل شبكة بس (مابتتخزنش أصلًا)، فالتنقّل الناعم أوفلاين
+  // بيبقى شغال على اللي اتفتح قبل كده من غير ما بيانات حد تتخزن.
+  if (request.headers.get("RSC") === "1" || url.searchParams.has("_rsc")) {
+    if (PUBLIC_PAGES.has(publicPagePath(url))) {
+      event.respondWith(networkFirstRsc(request, event));
+    }
+    return;
+  }
 
   // Bypass SW interception for large WASM/ffmpeg assets.
   // Reason: respondWith+cache.put on ~32MB ffmpeg-core.wasm returns a network error (see FFmpeg loading report). Let browser fetch directly.

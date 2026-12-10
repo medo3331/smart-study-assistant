@@ -6,7 +6,9 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import { LanguageProvider } from '../lib/i18n/LanguageProvider';
 import { AudioProvider } from '@/components/audio/AudioProvider';
 import { QuranAudioProvider } from '@/hooks/useQuranAudio';
-import { QuranAudioPlayer } from '@/components/worship/QuranAudioPlayer';
+/* code-split: المشغّل + framer-motion خارج حزمة first-load — شوف
+   QuranAudioPlayerDeferred. */
+import { QuranAudioPlayerDeferred } from '@/components/worship/QuranAudioPlayerDeferred';
 import { DeferredOverlays } from '@/components/layout/DeferredOverlays';
 import { MagiclySplash } from '@/components/MagiclySplash';
 import { ReferralBootstrap } from "@/components/ReferralBootstrap";
@@ -247,7 +249,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 كونتكست التلاوة)، QuranAudioPlayer بيقرا useAudio() وبيتزحزح
                 لفوق (bottom-24) بس لما يكون فيه تراك مكتبة شغّال.
                 شوف components/worship/QuranAudioPlayer.tsx. */}
-            <QuranAudioPlayer />
+            <QuranAudioPlayerDeferred />
           </QuranAudioProvider>
               {/* ودجتس عائمة (دعم/إشعارات/إعلانات/مساعد) — chunks منفصلة
                   بتتحمّل بعد الترطيب بدل ما تدخل الحزمة المشتركة لكل الصفحات. */}

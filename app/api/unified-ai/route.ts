@@ -57,6 +57,7 @@ import {
 } from "@/lib/ai/chat-usage";
 import { interpretReserveResult } from "@/lib/ai/ai-credit-guard";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
+import { registerAttachmentFromBytes, CHAT_ATTACHMENT_TTL_DAYS } from "@/lib/chat/attachments";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
 // 🌐 Phase 6 S5 — بوابة البحث وصيغها من المحرك (نسخ الراوث المكررة حُذفت لصالح
 //    التصدير من web-research.ts)، والتنفيذ عبر web-research-server (سلك الدمج).
@@ -1991,27 +1992,68 @@ export async function POST(req: Request) {
       try {
         const privileged = createServiceClient();
         const category = fileCategory(attachmentName);
+        // 📎 Phase 0.5a — bytes تُقرأ مرة واحدة: الرفع + checksum الـdedupe.
+        const bytes = new Uint8Array(await fileInput.arrayBuffer());
+        let fileId: string | null = null;
         if (category) {
           await ensureFileBucket();
           const storagePath = buildFilePath(userId, attachmentName);
-          await uploadObject(storagePath, await fileInput.arrayBuffer());
-          await privileged.from("files").insert({
-            profile_id: userId,
-            file_name: attachmentName,
-            original_name: attachmentName,
-            file_size: fileInput.size,
-            file_type: category,
-            storage_path: storagePath,
-            stage: "ready",
-          });
+          await uploadObject(storagePath, bytes.buffer as ArrayBuffer);
+          const { data: fileRow } = await privileged
+            .from("files")
+            .insert({
+              profile_id: userId,
+              file_name: attachmentName,
+              original_name: attachmentName,
+              file_size: fileInput.size,
+              file_type: category,
+              storage_path: storagePath,
+              stage: "ready",
+              // 📎 0.5a — ملفات الشات مؤقتة (TTL) — ملفات المكتبة دائمة.
+              origin: "chat",
+              expires_at: new Date(Date.now() + CHAT_ATTACHMENT_TTL_DAYS * 24 * 3600 * 1000).toISOString(),
+            })
+            .select("id")
+            .single();
+          fileId = (fileRow as { id?: string } | null)?.id ?? null;
         }
-        await syncMaterialToWorkspace(privileged, {
+        const sync = await syncMaterialToWorkspace(privileged, {
           userId,
           title: attachmentName,
           fileType: category,
           fileSize: fileInput.size,
           content: result.extractedText,
         });
+        // 📎 Phase 0.5a — تسجيل المرفق في سجل المحادثة: استمرارية بلا إعادة رفع
+        //    + dedupe بالـchecksum داخل المحادثة. best-effort — فشله لا يمس الرد.
+        if (incomingConversationId) {
+          try {
+            const { data: ownedConv } = await supabase
+              .from("chat_conversations")
+              .select("id")
+              .eq("id", incomingConversationId)
+              .eq("user_id", userId)
+              .maybeSingle();
+            if (ownedConv?.id) {
+              const reg = await registerAttachmentFromBytes(privileged, {
+                userId,
+                conversationId: incomingConversationId,
+                originalName: attachmentName,
+                fileType: category ?? null,
+                fileSize: fileInput.size,
+                bytes,
+                materialId: sync.ok ? sync.id : null,
+                fileId,
+                status: "ready",
+              });
+              if (!reg.ok) {
+                console.warn("[unified-ai] attachment registration skipped:", reg.reason);
+              }
+            }
+          } catch (regError) {
+            console.warn("[unified-ai] attachment registration failed (non-blocking):", regError);
+          }
+        }
       } catch (e) {
         console.warn("[unified-ai] chat attachment library sync failed (non-blocking):", e);
       }
