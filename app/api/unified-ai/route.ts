@@ -131,6 +131,7 @@ import {
   extractAgentActions,
 } from "@/lib/agent/actions";
 import { runAgentActions, type AgentArtifact, type AgentTasksPort } from "@/lib/agent/action-runner";
+import { createAgentPrepProposal } from "@/lib/exam-prep";
 import { openLabExercise } from "@/lib/lab/exercises";
 import { createStreamFenceFilter } from "@/lib/agent/fence-filter";
 import { fetchGoals, insertGoal } from "@/lib/pages-data";
@@ -1600,6 +1601,9 @@ export async function POST(req: Request) {
           case "task_completed":
             lines.push(a.error ? `فشل إنهاء المهمة «${a.title}»: ${a.error}` : `✅ تم إنهاء المهمة «${a.title}» وكسب ${a.coins} كوينز.`);
             break;
+          case "exam_prep_created":
+            lines.push(a.error ? `فشل إنشاء خطة استعداد «${a.subject}»: ${a.error}` : `⚡ مقترح خطة استعداد «${a.subject}» اتحفظ (${a.daysCount ?? "?"} يوم حتى الامتحان ${a.examDate}) — بانتظار مراجعة الطالب واعتماده في /exams/prep.`);
+            break;
         }
       }
       return lines.join("\n").slice(0, 8000);
@@ -1615,6 +1619,16 @@ export async function POST(req: Request) {
         subject: typeof ctxInput?.subject === "string" ? ctxInput.subject : null,
         stage: null,
         tasks: userId && supabase && !isAnonymous ? makeAgentTasksPort(supabase, userId) : undefined,
+        // ⚡ زنقة الفاينل — أداة exam_prep: إنشاء مقترح خطة استعداد عبر نفس
+        //     عقد /api/exam-prep (normalize صارم + proposed — صفر كريدت).
+        //     الزائر/anonymous بلا port ⇒ خطأ لطيف، لا كتابة في القاعدة.
+        examPrep:
+          userId && supabase && !isAnonymous
+            ? ((prepUserId, prepDb) => ({
+                create: (input: { subject: string; examDate: string; targetGrade?: string; topics?: string }) =>
+                  createAgentPrepProposal(prepDb, prepUserId, input),
+              }))(userId, supabase)
+            : undefined,
         // 💳 Phase 7 (V6) — منفذ الكريدت لأداة الصورة (runImage في action-runner):
         //     موجود ⇒ توليد الصورة يمر ببوابة guardAiAccessAndReserve (نمط
         //     /api/ai/image-gen — خصم محلي عبر الأنماط الموجودة). الزائر بحساب

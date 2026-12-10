@@ -18,7 +18,7 @@
 
 import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open";
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open" | "exam_prep";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -32,6 +32,7 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "save_memory",
   "create_path",
   "lab_open",
+  "exam_prep",
 ];
 
 export interface WebSearchAction {
@@ -168,6 +169,23 @@ export interface LabOpenAction {
   language?: LabLanguage;
 }
 
+/**
+ * ⚡ بدء رحلة استعداد للامتحان (زنقة الفاينل) — **Onboarding هجين**:
+ * الوكيل يجمع البيانات محادثةً (المادة، تاريخ الامتحان، الدرجة المستهدفة،
+ * المنهج) وينشئ **مقترح خطة** بحالة `proposed` — نفس منطق `/api/exam-prep`
+ * المُتحقق منه (normalize + planShape + حفظ)، بصفر كريدت (عناوين
+ * احتياطية deterministic — التوليد بالـAI للطالب في الـwizard لو حب).
+ * المقترح لا يتفعّل إلا باعتماد الطالب في /exams/prep.
+ */
+export interface ExamPrepAction {
+  tool: "exam_prep";
+  subject: string;
+  /** YYYY-MM-DD — تاريخ الامتحان نفسه، لا يُخمَّن أبدًا. */
+  examDate: string;
+  targetGrade?: string;
+  topics?: string;
+}
+
 export type MagicAction =
   | WebSearchAction
   | DiagramAction
@@ -179,7 +197,8 @@ export type MagicAction =
   | CompleteTaskAction
   | SaveMemoryAction
   | CreatePathAction
-  | LabOpenAction;
+  | LabOpenAction
+  | ExamPrepAction;
 
 /* -------------------------------------------------------------------------- */
 /* حدود الأمان                                                                 */
@@ -211,6 +230,10 @@ export const MAGIC_ACTION_LIMITS = {
   /** أقصى حجم كود يمر عبر أي مسار Lab (20KB) — يُقاس بالبايت لا بالحروف. */
   maxLabCodeBytes: 20 * 1024,
   maxLabHints: 5,
+  /** ⚡ رحلة الاستعداد — نفس حدود normalizeExamPrepInput (مصدر واحد للحقيقة). */
+  maxExamPrepSubject: 120,
+  maxExamPrepTargetGrade: 30,
+  maxExamPrepTopics: 1500,
 } as const;
 
 const FENCE_RE = /```magic-action\s*\n([\s\S]*?)```/g;
@@ -376,6 +399,28 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
       ...(exerciseId ? { exerciseId } : {}),
       ...(topic ? { topic } : {}),
       ...(language ? { language } : {}),
+    };
+  }
+
+  if (tool === "exam_prep") {
+    // ⚡ المادة والتاريخ إلزاميان — التاريخ ISO فقط وصالح تقويميًا، ولا
+    //    يُخمَّن أبدًا (الوكيل يسأل الطالب لو ناقص — التوجيه في
+    //    AGENT_ACTION_INSTRUCTIONS). الصلاحية الكاملة (أفق 30 يوم) في
+    //    normalizeExamPrepInput — هنا نرفض المشوّه مبكرًا فقط.
+    const subject = clampStr(data.subject, MAGIC_ACTION_LIMITS.maxExamPrepSubject);
+    const examDate = clampStr(data.examDate, 10);
+    if (!subject || !ISO_DATE_RE.test(examDate)) return null;
+    const [y, m, d] = examDate.split("-").map(Number);
+    // سنة معقولة + شهر/يوم في مداها — التفاصيل الكاملة (أفق 30 يوم) في normalize.
+    if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const targetGrade = clampStr(data.targetGrade, MAGIC_ACTION_LIMITS.maxExamPrepTargetGrade);
+    const topics = clampStr(data.topics, MAGIC_ACTION_LIMITS.maxExamPrepTopics);
+    return {
+      tool,
+      subject,
+      examDate,
+      ...(targetGrade ? { targetGrade } : {}),
+      ...(topics ? { topics } : {}),
     };
   }
 
@@ -545,7 +590,22 @@ export type AgentArtifact =
   | TaskCompletedArtifact
   | MemorySavedArtifact
   | PathCreatedArtifact
-  | LabOpenedArtifact;
+  | LabOpenedArtifact
+  | ExamPrepCreatedArtifact;
+
+/**
+ * ⚡ مقترح خطة استعداد اتعمل بأداة exam_prep — دايمًا `proposed`:
+ * الطالب لازم يراجعه ويعتمده في /exams/prep قبل ما يشتغل.
+ */
+export interface ExamPrepCreatedArtifact {
+  kind: "exam_prep_created";
+  subject: string;
+  /** تاريخ الامتحان YYYY-MM-DD. */
+  examDate: string;
+  /** عدد أيام الخطة (حتى الامتحان). */
+  daysCount?: number;
+  error?: string;
+}
 
 /* -------------------------------------------------------------------------- */
 /* تعليمات الأدوات — تُحقن في system prompt                                    */
@@ -570,11 +630,11 @@ export const AGENT_ACTION_INSTRUCTIONS = [
   "- ✅ إنهاء مهمة: {\"tool\":\"complete_task\",\"taskId\":\"...\"} أو {\"tool\":\"complete_task\",\"title\":\"عنوان المهمة\"} — بتعلّمها منجزة في مخطط الطالب والطالب بيكسب كوينز 🪙 فورًا. لا تنهي مهمة غير لما الطالب يقولك إنه خلّصها فعلًا — اسأله («خلّصت مراجعة OSI؟ لما تخلص أعلّمها وياخد كوينز»).",
   "- 🏅 أنت مدرب شخصي زي Duolingo: بناءً على مادة الطالب ومستواه وأهدافه (من السياق) اقترح عليه مهام يومية محددة وصغيرة قابلة للإنجاز («راجع ١٠ سلايدات من محاضرة الخلية واعملك اختبار عليها؟») — وناقشه ووافق قبل ما تسجّل بأداة add_task. لو عندك مهامه الحالية في السياق تابعها معاه: اسأله عن اللي فات موعده بتأثير إيجابي مش لوم.",
   "قواعد صارمة:",
+  "- ⚡ زنقة الفاينل — بدء رحلة استعداد للامتحان: {\"tool\":\"exam_prep\",\"subject\":\"المادة\",\"examDate\":\"YYYY-MM-DD\",\"targetGrade\":\"الدرجة المستهدفة\",\"topics\":\"أهم المواضيع\"} — لما الطالب يقولك عنده امتحانات وجاي في الزنقة 😅. **Onboarding هجين — اسأل قبل ما تنشئ:** المادة وتاريخ امتحانها إلزاميان — لو ناقصين اسأل سؤال سؤال («عندك كام مادة؟»، «امتحان الفيزياء إمتى بالظبط؟») و**ممنوع تخمّن التاريخ إطلاقًا**. الدرجة المستهدفة والمواضيع اختيارية — سأل عنهم بس مرة واحدة. المقترح بيتحفظ فورًا بحالة «بانتظار مراجعته» والطالب يراجعه ويعتمده في صفحة الاستعداد — قل له ده صراحة بعد الإنشاء («جهزتلك خطة مقترحة — راجعها واعتمدها هنا»). الإنشاء ببلاش — الكريدت بيُستهلك بس لما يولّد اختبارات.",
   "- اكتب في ردك جملة أو جملتين تشرح اللي عملته، وبعدها الكتلة — الكتلة مش بتنعرض كنص، بتتنفّذ وتظهر للطالب كاملة.",
   "- متبعتش روابط لصفحات المنصة بدل التنفيذ: لو تقدر تعمل الحاجة بأداة، اعملها فورًا.",
   "- للبحث في محتوى ملفات الطالب نفسه اعتمد على السياق المرفق — أداة web_search للإنترنت فقط.",
-  "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",
-  "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
+  "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",  "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
   "- 🛤️ بناء مسار تعلم: {\"tool\":\"create_path\",\"title\":\"عنوان المسار\",\"subject\":\"المادة\",\"steps\":[{\"title\":\"الخطوة\",\"kind\":\"lesson|quiz|practice|review\"}]} — لما الطالب يطلب تطوير مادة أو هدف متعدد الخطوات («عايز أقوي الرياضيات»، «وريني الطريق أذاكر بيولوجي») — ناقشه الأول واتفقوا على الخطة، وبعدها ابنِ مسار من 3 لـ 6 خطوات مرتبة منطقيًا (اشرح/درس ← اختبار ← تمرين ← مراجعة). قل له إن المسار هيتسجل في مخططه وهيمشي عليه خطوة خطوة، وتابعه لاحقًا بأداة list_tasks («وصلت لفين في مسار الفيزياء؟»).",
 ].join("\n");
 

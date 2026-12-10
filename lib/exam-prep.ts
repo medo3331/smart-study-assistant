@@ -502,3 +502,51 @@ export async function discardPrepPlan(
     };
   }
 }
+
+/* ============================================================================
+   ⚡ زنقة الفاينل — إنشاء مقترح من الوكيل (Onboarding هجين)
+   ----------------------------------------------------------------------------
+   أداة exam_prep في الوكيل (lib/agent/actions.ts) بتجمع البيانات محادثةً
+   وبتنده هنا. **صفر كريدت**: شكل الأيام عقد `planShape` والعناوين من
+   fallbackPrepTitle/fallbackPrepDescription — deterministic بلا نداء AI.
+   نفس عقد /api/exam-prep بالظبط: normalize صارم + حفظ `proposed` —
+   المقترح لا يتفعّل إلا باعتماد الطالب في /exams/prep.
+   ============================================================================ */
+
+export interface AgentPrepInput {
+  subject: string;
+  examDate: string;
+  targetGrade?: string;
+  topics?: string;
+}
+
+export type AgentPrepResult =
+  | { ok: true; daysCount: number }
+  | { ok: false; error: string };
+
+export async function createAgentPrepProposal(
+  supabase: SupabaseClient,
+  userId: string,
+  input: AgentPrepInput
+): Promise<AgentPrepResult> {
+  const normalized = normalizeExamPrepInput(
+    {
+      subject: input.subject,
+      exam_date: input.examDate,
+      target_grade: input.targetGrade,
+      topics: input.topics,
+      // الوكيل مش بيحدد مصادر — الطالب يضيفها من الـwizard بعد الاعتماد
+      // (journey.lecture_ids يفضل فاضي والأيام بلا رقائق — سلوك صحيح).
+      lecture_ids: [],
+      document_ids: [],
+      include_diagnostic: false,
+    },
+    todayISO()
+  );
+  if (!normalized.ok) return { ok: false, error: normalized.error };
+
+  const days = shapePrepDays(normalized.daysCount, normalized.value.subject);
+  const saved = await savePrepProposal(supabase, userId, normalized.value, days);
+  if (saved.error) return { ok: false, error: saved.error };
+  return { ok: true, daysCount: normalized.daysCount };
+}
