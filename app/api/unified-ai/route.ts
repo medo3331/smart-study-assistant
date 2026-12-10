@@ -64,6 +64,7 @@ import {
   signAttachmentToken,
 } from "@/lib/chat/attachment-processing";
 import { checkAttachmentQuota } from "@/lib/chat/attachment-quota";
+import { buildAttachmentRetrievalBlock } from "@/lib/chat/attachment-retrieval";
 import { findRelatedRecordings, formatRecordingsHint } from "@/lib/ai/related-lectures";
 // 🌐 Phase 6 S5 — بوابة البحث وصيغها من المحرك (نسخ الراوث المكررة حُذفت لصالح
 //    التصدير من web-research.ts)، والتنفيذ عبر web-research-server (سلك الدمج).
@@ -1143,6 +1144,23 @@ export async function POST(req: Request) {
           }
         }
         if (incomingConversationId) {
+          // 🔎 0.5d — استرجاع أجزاء مرفقات المحادثة السابقة حسب السؤال
+          //    (خلف سقف 8000 للمرفق المضمّن) — fail-open، وللمسارين
+          //    (بث ونص) لأن input.context مشترك.
+          if (userId && supabase && !isAnonymous) {
+            try {
+              const retrievalBlock = await buildAttachmentRetrievalBlock(supabase, {
+                userId,
+                conversationId: incomingConversationId,
+                query: prompt,
+              });
+              if (retrievalBlock) {
+                (context as Record<string, unknown>).attachmentRetrievalBlock = retrievalBlock;
+              }
+            } catch (retrievalError) {
+              console.warn("[unified-ai] attachment retrieval failed (non-blocking):", retrievalError);
+            }
+          }
           conversationTurns = await loadConversationTurns(supabase, userId, incomingConversationId);
           input.history = conversationTurns.map((t) => ({
             role: t.role === "assistant" ? "assistant" : "user",

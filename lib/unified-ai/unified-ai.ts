@@ -595,12 +595,17 @@ export function composePromptWithContext(args: {
   lesson: unknown;
   extractedText: string;
   attachmentName?: string;
+  /** ⚙️ 0.5d — أجزاء مسترجعة من فهرس مرفقات المحادثة (خلف سقف 8000). */
+  attachmentRetrievalBlock?: string;
   lang: "ar" | "en";
 }): { system: string; prompt: string } {
   const blocks: string[] = [];
   if (hasLessonContext(args.lesson)) blocks.push(buildLessonReferenceBlock(args.lesson));
   const attachmentBlock = buildAttachmentBlock(args.extractedText, args.lang, args.attachmentName);
   if (attachmentBlock) blocks.push(attachmentBlock);
+  // ⚙️ 0.5d — كتلة الاسترجاع بعد المرفق المضمّن: مرفقات سابقة مفهرسة تُسترجع
+  //    حسب السؤال بدل تحميلها كاملة (الفصل الثلاثي: ingest/process/context).
+  if (args.attachmentRetrievalBlock?.trim()) blocks.push(args.attachmentRetrievalBlock.trim());
   return {
     system: blocks.length ? `${args.baseSystem}\n\n${blocks.join("\n\n")}` : args.baseSystem,
     prompt: args.prompt,
@@ -844,6 +849,11 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     //    (آخر ما يقرأه الموديل — recency محفوظ) داخل untrustedEnvelope، ورسالة
     //    الطالب تبقى وحدها في موضع المستخدم. بدون درس ولا مرفق ⇒ مطابق للسلوك القديم.
     const lesson = (input.context as Record<string, unknown> | undefined)?.lesson;
+    // ⚙️ 0.5d — أجزاء مسترجعة من فهرس مرفقات المحادثة (جهّزها الراوتر fail-open).
+    const attachmentRetrievalBlock =
+      typeof (input.context as Record<string, unknown> | undefined)?.attachmentRetrievalBlock === "string"
+        ? ((input.context as Record<string, unknown>).attachmentRetrievalBlock as string)
+        : undefined;
     const attachmentName =
       input.fileInput instanceof File
         ? input.fileInput.name
@@ -856,6 +866,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       lesson,
       extractedText,
       attachmentName,
+      attachmentRetrievalBlock,
       lang,
     });
     const systemWithSegmentsAndContext = composed.system;
