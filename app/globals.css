@@ -6731,12 +6731,55 @@ html {
 
 .mw-ring-dash {
   border: 2px dashed color-mix(in srgb, var(--accent) 32%, transparent);
-  animation: mw-rotate-dash 28s linear infinite;
+  /* متزامنة مع الروتور (60s) — الحلقة والعناصر بيلفوا كوحدة واحدة */
+  animation: mw-rotate-dash 60s linear infinite;
 }
 
 .mw-ring-dot {
   border: 1.5px dotted color-mix(in srgb, var(--accent-highlight) 30%, transparent);
   animation: mw-rotate-dot 40s linear infinite reverse;
+}
+
+/* 🎡 الروتور — الحلقة الدوّارة نفسها. العناصر راكبة عليه بـ .mw-node-slot
+   وبيلف هو مش هما؛ اللف العكسي على .mw-node-counter بيخلي كل كارت مستقيم. */
+.mw-rotor {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 9999px;
+  animation: mw-rotate-dash 60s linear infinite;
+  will-change: transform;
+}
+
+/* كل فرع في slot بزاوية ثابتة (--mw-phi) على محيط الروتور —
+   نصف القطر min(36cqw, 260px) = نصف قطر الحلقة المنقطة بالظبط،
+   فالمسافات بين الكروت متساوية وثابتة مهما لفّت الحلقة. */
+.mw-node-slot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  transform: rotate(var(--mw-phi, 0deg)) translateY(calc(-1 * min(36cqw, 260px)));
+}
+
+/* لف عكسي متزامن مع الروتور حول مركز العقدة نفسها — يلغي ميلان الكارت */
+.mw-node-counter {
+  width: 0;
+  height: 0;
+  animation: mw-rotate-dot 60s linear infinite;
+  will-change: transform;
+}
+
+.mw-node-upright {
+  width: 0;
+  height: 0;
+}
+
+/* إيقاف اللف مؤقتًا لما المستخدم يقف على كارت — يسهّل الضغط */
+.mw-wheel-square:has(.mw-node:hover) .mw-rotor,
+.mw-wheel-square:has(.mw-node:hover) .mw-node-counter {
+  animation-play-state: paused;
 }
 
 .mw-node {
@@ -7003,6 +7046,8 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .mw-root .mw-ring-dash,
   .mw-root .mw-ring-dot,
+  .mw-root .mw-rotor,
+  .mw-root .mw-node-counter,
   .mw-root .mw-center,
   .mw-root .mw-node-card,
   .mw-root .mw-shimmer-band,

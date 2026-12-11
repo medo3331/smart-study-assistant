@@ -453,7 +453,14 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               aria-hidden
             />
 
-            {/* الخطوط من المركز للفروع — ثابتة زي العناصر بالظبط */}
+            {/* 🎡 الروتور — الحلقة الدوّارة نفسها. بيلف 360° كل 60 ثانية،
+                والعناصر راكبة عليه بـ .mw-node-slot واللف العكسي بيخلي
+                الكلام ثابت مستقيم. نفس نصف قطر الحلقة المنقطة بالظبط. */}
+            <div
+              className="mw-rotor"
+              style={{ width: "min(72cqw, 520px)", height: "min(72cqw, 520px)" }}
+            >
+            {/* الخطوط من المركز للفروع — جوه الروتور فبتلف مع العناصر */}
             <svg
               className="pointer-events-none absolute inset-0 z-[5] h-full w-full overflow-visible"
               viewBox="0 0 100 100"
@@ -461,11 +468,9 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               aria-hidden
             >
               {branches.map((b, i) => {
-                const a = ANGLES_DEG[i];
-                const r = 36;
-                const rad = ((a - 90) * Math.PI) / 180;
-                const cx = 50 + Math.sin(rad) * r;
-                const cy = 50 + Math.cos(rad) * r;
+                const phi = ((270 - ANGLES_DEG[i]) * Math.PI) / 180;
+                const cx = 50 + Math.sin(phi) * 50;
+                const cy = 50 - Math.cos(phi) * 50;
                 return (
                   <g key={b.id}>
                     <line
@@ -491,7 +496,39 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               })}
             </svg>
 
-            {/* المركز — لوجو Magicly، رجوع للرئيسية */}
+            {/* الأفرع التسعة — راكبة على الروتور: كل فرع في slot بزاوية ثابتة
+                (المسافات متساوية ٤٠°)، واللف العكسي على العقدة نفسها بيخلي
+                الكارت مستقيم مهما لفّ الروتور */}
+            <nav aria-label="تنقل العجلة — عرض دائري">
+              {branches.map((b, i) => {
+                const phiDeg = 270 - ANGLES_DEG[i];
+                return (
+                  <div
+                    key={b.id}
+                    className="mw-node-slot"
+                    style={{ ["--mw-phi" as string]: `${phiDeg}deg` }}
+                  >
+                    <div className="mw-node-counter">
+                      <div className="mw-node-upright" style={{ transform: `rotate(${-phiDeg}deg)` }}>
+                        <WheelBranch
+                          branch={b}
+                          color={colorFor(i)}
+                          badge={badgeFor(b.id)}
+                          onOpenSettings={openSettings}
+                          layout="circle"
+                          delayMs={reduced ? 0 : i * 130}
+                          size="clamp(74px, 21cqw, 130px)"
+                          highlight={b.id === activeBranch}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </nav>
+            </div>
+
+            {/* المركز — لوجو Magicly، رجوع للرئيسية (خارج الروتور عشان يفضل ثابت) */}
             <Link
               href="/"
               className="mw-center"
@@ -503,36 +540,6 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
                 Magicly
               </span>
             </Link>
-
-            {/* الأفرع التسعة — ثابتة على محيط الحلقة (نصف قطر ٣٦٪ من المربع،
-                مطابق للحلقة المنقطة)، من غير أي لف أو حركة */}
-            <nav aria-label="تنقل العجلة — عرض دائري">
-              {branches.map((b, i) => {
-                const a = ANGLES_DEG[i];
-                const r = 36;
-                const rad = ((a - 90) * Math.PI) / 180;
-                const cx = 50 + Math.sin(rad) * r;
-                const cy = 50 + Math.cos(rad) * r;
-                return (
-                  <div
-                    key={b.id}
-                    className="absolute h-0 w-0"
-                    style={{ top: `${cy}%`, left: `${cx}%` }}
-                  >
-                    <WheelBranch
-                      branch={b}
-                      color={colorFor(i)}
-                      badge={badgeFor(b.id)}
-                      onOpenSettings={openSettings}
-                      layout="circle"
-                      delayMs={reduced ? 0 : i * 130}
-                      size="clamp(74px, 21cqw, 130px)"
-                      highlight={b.id === activeBranch}
-                    />
-                  </div>
-                );
-              })}
-            </nav>
 
             {!reduced && (
               <div className="mw-shimmer" aria-hidden>
