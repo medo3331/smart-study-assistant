@@ -336,6 +336,12 @@ export function FloatingAssistant() {
       formData.append("prompt", text);
       formData.append("context", JSON.stringify({ page: pathname, language: "ar", quick: true }));
       formData.append("language", "ar");
+      // 📓 نوتات الطالب من مفكرته المحلية — فشل صامت (الفقاعة سريعة).
+      try {
+        const { getNotesContextForPrompt } = await import("@/lib/notes/chat-notes-bridge");
+        const notesContext = await getNotesContextForPrompt(text);
+        if (notesContext) formData.append("notesContext", notesContext);
+      } catch { /* بدون نوتات */ }
       const res = await fetch("/api/unified-ai", { method: "POST", body: formData });
       const data = await res.json().catch(() => null);
       // 🔎 السبب الحقيقي من السيرفر — لا ترجمة إلى «اشترك/خلصت الحصة المجانية».

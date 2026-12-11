@@ -601,6 +601,13 @@ export function UnifiedChat({
       }
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
+      // 📓 نوتات الطالب من مفكرته المحلية — مقتطفات مطابقة لموضوع الرسالة
+      //    (بيانات من جهازه، السيرفر بيعاملها كمصدر غير موثوق). الفشل صامت.
+      try {
+        const { getNotesContextForPrompt } = await import("@/lib/notes/chat-notes-bridge");
+        const notesContext = await getNotesContextForPrompt(text);
+        if (notesContext) formData.append("notesContext", notesContext);
+      } catch { /* بدون نوتات — الشات عادي */ }
 
       // ⚡ البث الحقيقي — بدون مرفقات فقط (مسار السيرفر stream للشات النصي).
       const wantsStreamHere = !attachment;

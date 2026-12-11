@@ -423,6 +423,8 @@ export async function POST(req: Request) {
     let previousTail = "";
     // ⚡ البث الحقيقي — العميل يطلب NDJSON streaming (chat فقط، بدون مرفقات).
     let wantsStream = false;
+    // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها) — بيانات غير موثوقة.
+    let notesContext = "";
 
     if (isMultipart) {
       const formData = await req.formData();
@@ -434,6 +436,8 @@ export async function POST(req: Request) {
       if (i instanceof File) imageInput = i;
       const lang = formData.get("language");
       if (typeof lang === "string") language = lang;
+      const nc = formData.get("notesContext");
+      if (typeof nc === "string") notesContext = nc;
       const ctx = formData.get("context");
       if (typeof ctx === "string") {
         try {
@@ -468,6 +472,8 @@ export async function POST(req: Request) {
       previousTail = String((body as Record<string, unknown>).previousTail ?? "");
       const rawStream = (body as Record<string, unknown>).stream;
       wantsStream = rawStream === true || rawStream === "1";
+      const rawNotes = (body as Record<string, unknown>).notesContext;
+      if (typeof rawNotes === "string") notesContext = rawNotes;
       // Legacy: body.model as X handled above
     }
 
@@ -1201,6 +1207,121 @@ export async function POST(req: Request) {
           } catch (e) {
             console.error("[UNIFIED-AI DEBUG] student retrieval failed:", e);
           }
+        }
+        // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها مع الرسالة) —
+        //    بيانات غير موثوقة من جهازه: تُحقن في Zone 2 كتلة معنونة، مش تعليمات.
+        const cleanNotesContext =
+          typeof notesContext === "string" ? notesContext.trim().slice(0, 2000) : "";
+        if (cleanNotesContext) {
+          dataBlocks.push({
+            label: "نوتات الطالب من مفكرته (بيانات من جهازه — مصدر غير موثوق)",
+            content: cleanNotesContext,
+          });
+        }
+        // 🕌 عباداته — لو عليه بيانات عبادة (worship) ماجيك يفتكره بلطف.
+        //    best-effort: فشل = بدون كتلة.
+        try {
+          const today = todayISO();
+          const [worshipRow, worshipSettings] = await Promise.all([
+            supabase
+              .from("worship_progress")
+              .select("prayers, adhkar, quran_pages")
+              .eq("user_id", userId)
+              .eq("day", today)
+              .maybeSingle(),
+            supabase
+              .from("profiles")
+              .select("worship_settings")
+              .eq("id", userId)
+              .maybeSingle(),
+          ]);
+          const prayers = (worshipRow?.data?.prayers ?? null) as Record<string, unknown> | null;
+          // مؤشر مسلم: بيانات عبادة فعلية أو إعدادات worship على البروفايل —
+          // لو مفيش دليل، مايتكلمش في الموضوع خالص (احترام للخصوصية).
+          const settingsObj = (worshipSettings?.data?.worship_settings ?? null) as Record<string, unknown> | null;
+          if (prayers || settingsObj) {
+            const prayerNames = ["fajr", "dhuhr", "asr", "maghrib", "isha"] as const;
+            const donePrayers = prayers
+              ? prayerNames.filter((p) => prayers[p] === true).length
+              : null;
+            const adhkarObj = (worshipRow?.data?.adhkar ?? null) as Record<string, unknown> | null;
+            const adhkarTotal = adhkarObj
+              ? Object.values(adhkarObj).reduce((a: number, v) => a + (typeof v === "number" ? v : 0), 0)
+              : null;
+            const quranPages = typeof worshipRow?.data?.quran_pages === "number" ? worshipRow.data.quran_pages : null;
+            const quranTarget = typeof settingsObj?.quran_daily_target === "number" ? settingsObj.quran_daily_target : 10;
+            const lines: string[] = [];
+            if (donePrayers !== null) {
+              lines.push(`- الصلوات المفروضة النهاردة: ${donePrayers} من 5.`);
+            }
+            if (adhkarTotal !== null) lines.push(`- عدّاد الأذكار النهاردة: ${adhkarTotal}.`);
+            if (quranPages !== null) {
+              lines.push(`- ورد القرآن النهاردة: ${quranPages} صفحة (هدفه ${quranTarget}).`);
+            }
+            if (lines.length > 0) {
+              dataBlocks.push({
+                label: "عباداته النهاردة (من تقدمه الذاتي — استخدمه بلطف مش لوم)",
+                content: [
+                  ...lines,
+                  "- لما يبقى وقت صلاة قريب أو لسه ما صلىش من وقتها، فكّره بلطف وقصار في نهاية ردك لو الموضوع مناسب — بدون إلحاح ولا شرعنة، ولو خلّص صلواته شجّعه بكلمة حلوة.",
+                ].join("\n"),
+              });
+            }
+          }
+        } catch (e) {
+          console.warn("[unified-ai] worship context failed (non-blocking):", e);
+        }
+        // 🎮 ألعابه — ماجيك يستخدمها للتحفيز (استراحة محسوبة بعد مذاكرة).
+        try {
+          const { data: gameRows } = await supabase
+            .from("game_profiles")
+            .select("game_id, xp, best_score, plays")
+            .eq("user_id", userId)
+            .order("xp", { ascending: false })
+            .limit(5);
+          if (gameRows && gameRows.length > 0) {
+            const gameLines = (gameRows as Array<{ game_id: string; xp: number; best_score: number; plays: number }>)
+              .map((g) => `- ${g.game_id}: XP ${g.xp}، أفضل نتيجة ${g.best_score}، لعب ${g.plays} مرة`)
+              .join("\n");
+            dataBlocks.push({
+              label: "ألعابه على المنصة (استخدمها للتحفيز والاستراحة المحسوبة)",
+              content: gameLines,
+            });
+          }
+        } catch (e) {
+          console.warn("[unified-ai] games context failed (non-blocking):", e);
+        }
+        // 👥 نشاطه في المجتمع — ماجيك يربطه بالزمايل والتحديات.
+        try {
+          const [postsRes, friendsRes] = await Promise.all([
+            supabase
+              .from("community_posts")
+              .select("title, created_at")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .limit(3),
+            supabase
+              .from("friendships")
+              .select("id", { count: "exact", head: true })
+              .or(`user_id.eq.${userId},friend_id.eq.${userId}`),
+          ]);
+          const posts = (postsRes.data ?? []) as Array<{ title: string | null; created_at: string }>;
+          const friendsCount = friendsRes.count ?? 0;
+          if (posts.length > 0 || friendsCount > 0) {
+            const communityLines: string[] = [];
+            if (friendsCount > 0) communityLines.push(`- أصحابه في المجتمع: ${friendsCount}.`);
+            if (posts.length > 0) {
+              communityLines.push(
+                `- آخر منشوراتهم: ${posts.map((p) => p.title?.trim() || "بدون عنوان").join("، ")}.`
+              );
+            }
+            dataBlocks.push({
+              label: "نشاطه في مجتمع Magicly (استخدمه للربط الاجتماعي والتحديات)",
+              content: communityLines.join("\n"),
+            });
+          }
+        } catch (e) {
+          console.warn("[unified-ai] community context failed (non-blocking):", e);
         }
         if (incomingConversationId) {
           // 🔎 0.5d — استرجاع أجزاء مرفقات المحادثة السابقة حسب السؤال
