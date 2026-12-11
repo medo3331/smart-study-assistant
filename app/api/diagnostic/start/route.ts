@@ -150,6 +150,17 @@ export async function POST(req: Request) {
 
   // The session row still goes through the caller's own client, so RLS
   // applies to the write and the session is owned by the authenticated user.
+  // بيانات البروفايل التعليمية (مرحلة/صف/شعبة/دولة/منهج) بتتقري من نفس
+  // العميل — الجلسة بتبقى على مقاس الطالب مش عامة، والأعمدة موجودة أصلًا
+  // في diagnostic_sessions من الفَندَيشن فمفيش أي تغيير في المخطط.
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select(
+      "selected_country_id, selected_stage_id, selected_grade_id, selected_track_id, selected_curriculum_id"
+    )
+    .eq("id", user.id)
+    .maybeSingle();
+
   const { data: session, error: sessionError } = await supabase
     .from("diagnostic_sessions")
     .insert({
@@ -157,6 +168,11 @@ export async function POST(req: Request) {
       subject_id: subjectId,
       question_count: picked.length,
       status: "in_progress",
+      country_id: profile?.selected_country_id ?? null,
+      stage_id: profile?.selected_stage_id ?? null,
+      grade_id: profile?.selected_grade_id ?? null,
+      track_id: profile?.selected_track_id ?? null,
+      curriculum_id: profile?.selected_curriculum_id ?? null,
     })
     .select("id, subject_id, question_count, status, started_at")
     .single();

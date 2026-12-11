@@ -2,7 +2,7 @@ import { type Metadata } from "next";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
-import { DiagnosticFlow } from "@/components/diagnostic/DiagnosticFlow";
+import { DiagnosticSubjectChooser } from "@/components/diagnostic/DiagnosticSubjectChooser";
 import { fetchActiveExamPlan } from "@/lib/exam-plans";
 
 export const metadata: Metadata = {
@@ -13,17 +13,21 @@ export const metadata: Metadata = {
 /* ============================================================================
    صفحة التشخيص
    ----------------------------------------------------------------------------
-   Server component that resolves which subject the diagnostic should run
-   against, then hands off to the client flow.
+   Server component that resolves which subjects the diagnostic can run
+   against, then hands off to the client chooser.
 
    ⚠️ WHY IT RESOLVES THE SUBJECT HERE AND NOT IN THE CLIENT
-   The exam bank holds verified, eligible questions for exactly one subject
-   (Mathematics, from the MOE paper). The route requires a subject_id, and
-   picking one arbitrarily in the browser would be a guess that 404s the
-   moment the bank grows. Instead we ask the database which subject actually
-   has eligible questions, using the same eligibility rule the start route
-   and the RPC apply, and say so plainly when none does — an honest empty
-   state beats a button that fails.
+   The exam bank holds verified, eligible questions for a few subjects only
+   (Mathematics today). The route requires a subject_id, and picking one
+   arbitrarily in the browser would be a guess that 404s the moment the bank
+   grows. Instead we ask the database which subjects actually have eligible
+   questions, using the same eligibility rule the start route and the RPC
+   apply, and say so plainly when none does — an honest empty state beats a
+   button that fails.
+
+   ✅ مادة خطة الطاول الأول — لا الرياضيات بالاسم ولا أكثر مادة فيها أسئلة.
+      لو مادة الخطة النشطة متاحة في البنك هي اللي بتفتح، ولو مش متاحة
+      بيتقال الطالب الصدق بدل قفل صامت على مادة ما اختارهاش.
 
    ⚠️ NO NEW API ROUTE. This reuses /api/diagnostic/start and
       /api/diagnostic/submit as they are. The count query is a read the
@@ -36,11 +40,17 @@ interface SubjectRow {
   count: number;
 }
 
-async function resolveSubject(
+/** تطبيع بسيط لمقارنة اسم مادة الخطة (نص حر) بأسماء البنك. */
+function normalizeSubjectName(name: string): string {
+  return name.trim().replace(/\s+/g, " ");
+}
+
+async function resolveSubjects(
   userId: string
 ): Promise<{
-  subject: SubjectRow | null;
+  subjects: SubjectRow[];
   planId: string | null;
+  planSubject: string | null;
   error: string | null;
 }> {
   const sb = await createClient();
@@ -50,6 +60,7 @@ async function resolveSubject(
   // but the schedule is never touched, and plan_updated comes back false.
   const { data: plan } = await fetchActiveExamPlan(sb, userId);
   const planId = plan?.id ?? null;
+  const planSubject = plan?.subject?.trim() || null;
 
   // Counted with the service-role client, deliberately.
   //
@@ -73,7 +84,7 @@ async function resolveSubject(
     .select("id, subject_id, subjects(id, name)");
 
   if (examError) {
-    return { subject: null, planId, error: examError.message };
+    return { subjects: [], planId, planSubject, error: examError.message };
   }
 
   const examIds = (exams ?? []).map((e) => e.id);
@@ -89,7 +100,7 @@ async function resolveSubject(
     .limit(1000);
 
   if (qError) {
-    return { subject: null, planId, error: qError.message };
+    return { subjects: [], planId, planSubject, error: qError.message };
   }
 
   // Grouped in JS from two flat queries rather than through a Supabase embed.
@@ -118,16 +129,12 @@ async function resolveSubject(
     byId.set(s.id, entry);
   }
 
-  if (byId.size === 0) return { subject: null, planId, error: null };
+  // الأكثر أسئلة أولاً — هو الأقدر على تقديم ١٠ أسئلة فعلية.
+  const subjects: SubjectRow[] = [...byId.entries()]
+    .map(([id, v]) => ({ id, name: v.name, count: v.count }))
+    .sort((a, b) => b.count - a.count);
 
-  // The subject with the most questions is the one most likely to have 10.
-  let best: SubjectRow | null = null;
-  for (const [id, v] of byId) {
-    if (!best || v.count > best.count) {
-      best = { id, name: v.name, count: v.count };
-    }
-  }
-  return { subject: best, planId, error: null };
+  return { subjects, planId, planSubject, error: null };
 }
 
 export default async function DiagnosticPage() {
@@ -150,7 +157,7 @@ export default async function DiagnosticPage() {
     );
   }
 
-  const { subject, planId, error } = await resolveSubject(user.id);
+  const { subjects, planId, planSubject, error } = await resolveSubjects(user.id);
 
   if (error) {
     return (
@@ -164,7 +171,7 @@ export default async function DiagnosticPage() {
     );
   }
 
-  if (!subject) {
+  if (subjects.length === 0) {
     return (
       <main dir="rtl" className="max-w-2xl mx-auto p-6 text-center space-y-3">
         <h1 className="text-2xl font-bold">تشخيص سريع</h1>
@@ -178,17 +185,21 @@ export default async function DiagnosticPage() {
     );
   }
 
+  // مادة الخطة أولاً — تطبيع بسيط عشان اسم المادة في الخطة نص حر.
+  const planMatch = planSubject
+    ? subjects.find((s) => normalizeSubjectName(s.name) === normalizeSubjectName(planSubject))
+    : undefined;
+  const preferredSubjectId = planMatch?.id;
+  const unavailablePlanSubjectName = planSubject && !planMatch ? planSubject : undefined;
+
   return (
     <main dir="rtl" className="py-6">
-      <DiagnosticFlow
-        subjectId={subject.id}
-        subjectName={subject.name}
+      <DiagnosticSubjectChooser
+        subjects={subjects}
         planId={planId ?? undefined}
-        // The exam plan is rendered by ExamPlanCard on the dashboard, so
-        // that is where "see your plan" should land. Without this prop the
-        // notice renders its heading and reasons but no link at all, since
-        // PlanChangeNotice treats planHref as optional.
         planHref={planId ? "/dashboard" : undefined}
+        preferredSubjectId={preferredSubjectId}
+        unavailablePlanSubjectName={unavailablePlanSubjectName}
       />
     </main>
   );
