@@ -3,6 +3,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { DiagnosticSubjectChooser } from "@/components/diagnostic/DiagnosticSubjectChooser";
+import { AIDiagnosticFlow } from "@/components/diagnostic/AIDiagnosticFlow";
 import { fetchActiveExamPlan } from "@/lib/exam-plans";
 
 export const metadata: Metadata = {
@@ -173,14 +174,19 @@ export default async function DiagnosticPage() {
 
   if (subjects.length === 0) {
     return (
-      <main dir="rtl" className="max-w-2xl mx-auto p-6 text-center space-y-3">
-        <h1 className="text-2xl font-bold">تشخيص سريع</h1>
-        <p className="text-[var(--muted-foreground)] leading-relaxed">
-          مفيش أسئلة منشورة لسه. إحنا بنجهّز bank&apos;s أول اختبار متاح قريب.
-        </p>
-        <Link href="/dashboard" className="inline-block text-sm underline underline-offset-4">
-          ارجع للداشبورد
-        </Link>
+      <main dir="rtl" className="mx-auto max-w-2xl space-y-8 py-6">
+        <div className="text-center space-y-2">
+          <h1 className="text-2xl font-bold">تشخيص سريع</h1>
+          <p className="text-[var(--muted-foreground)] leading-relaxed">
+            البنك الرسمي لسه فاضي — بس تقدر تعمل تشخيص AI من محاضراتك تحت.
+          </p>
+        </div>
+        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} />
+        <div className="text-center">
+          <Link href="/dashboard" className="inline-block text-sm underline underline-offset-4">
+            ارجع للداشبورد
+          </Link>
+        </div>
       </main>
     );
   }
@@ -193,14 +199,26 @@ export default async function DiagnosticPage() {
   const unavailablePlanSubjectName = planSubject && !planMatch ? planSubject : undefined;
 
   return (
-    <main dir="rtl" className="py-6">
-      <DiagnosticSubjectChooser
-        subjects={subjects}
-        planId={planId ?? undefined}
-        planHref={planId ? "/dashboard" : undefined}
-        preferredSubjectId={preferredSubjectId}
-        unavailablePlanSubjectName={unavailablePlanSubjectName}
-      />
+    <main dir="rtl" className="mx-auto max-w-2xl space-y-10 py-6">
+      <section>
+        <h2 className="mb-3 text-sm font-bold opacity-70">
+          ✅ التشخيص الرسمي — أسئلة متحقق منها من البنك
+        </h2>
+        <DiagnosticSubjectChooser
+          subjects={subjects}
+          planId={planId ?? undefined}
+          planHref={planId ? "/dashboard" : undefined}
+          preferredSubjectId={preferredSubjectId}
+          unavailablePlanSubjectName={unavailablePlanSubjectName}
+        />
+      </section>
+
+      <section className="border-t pt-8">
+        <h2 className="mb-3 text-sm font-bold opacity-70">
+          🤖 مادتك مش فوق؟ تشخيص AI من محاضراتك — لأي مادة
+        </h2>
+        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} />
+      </section>
     </main>
   );
 }
