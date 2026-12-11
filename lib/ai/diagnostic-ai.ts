@@ -27,6 +27,21 @@ export const AI_DIAGNOSTIC_MIN_QUESTIONS = 4;
 /** أقصى محاضرات بتدخل في تشخيص واحد — تحديد التكلفة والسياق. */
 export const AI_DIAGNOSTIC_MAX_LECTURES = 5;
 
+/* وضع ليلة الامتحان — المحاكاة النهائية (db/174). */
+export type DiagnosticMode = "diagnostic" | "final_sim";
+/** المحاكاة أطول: ١٠ أسئلة. */
+export const FINAL_SIM_QUESTION_COUNT = 10;
+/** ١٥ دقيقة افتراضيًا — كريدت واحد زي التشخيص بالظبط. */
+export const FINAL_SIM_DEFAULT_SECONDS = 900;
+export const FINAL_SIM_MIN_SECONDS = 300;
+export const FINAL_SIM_MAX_SECONDS = 3600;
+
+export function resolveSimDurationSeconds(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return FINAL_SIM_DEFAULT_SECONDS;
+  return Math.min(FINAL_SIM_MAX_SECONDS, Math.max(FINAL_SIM_MIN_SECONDS, Math.trunc(n)));
+}
+
 export interface LectureSource {
   id: string;
   title: string;
@@ -91,13 +106,14 @@ export function sanitizeGeneratedMcqs(
  */
 export async function generateDiagnosticQuestions(
   subjectName: string,
-  lectures: LectureSource[]
+  lectures: LectureSource[],
+  count: number = AI_DIAGNOSTIC_QUESTION_COUNT
 ): Promise<Mcq[]> {
   const transcript = buildDiagnosticTranscript(lectures);
   const { items } = await generateStudyContent({
     kind: "mcq",
     transcript: `المادة: ${subjectName}\n\n${transcript}`,
-    count: AI_DIAGNOSTIC_QUESTION_COUNT,
+    count,
     deps: {
       runTask: runAiTask,
       chunk: chunkTranscript,

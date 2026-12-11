@@ -63,6 +63,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "مفيش إجابات صالحة." }, { status: 400 });
   }
 
+  // ⏱️ وضع ليلة الامتحان (db/174): القراءة قبل الـRPC — الجلسة بتتقفل فيه.
+  // الإنفورسمنت لين: الوقت الزايد مابيرفضش التصحيح، بس بيبقى صادق في النتيجة.
+  const { data: sessionRow } = await supabase
+    .from("ai_diagnostic_sessions")
+    .select("mode, duration_seconds, started_at")
+    .eq("id", sessionId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
   const { data, error } = await supabase.rpc("submit_ai_diagnostic_answers", {
     p_session_id: sessionId,
     p_answers: answers,
@@ -99,7 +108,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "رد التصحيح غير متوقع." }, { status: 500 });
   }
 
-  return NextResponse.json({ success: true, data: result });
+  // ⏱️ المحاكاة النهائية: هل تسليم الطالب عدّى المدة + سماحية دقيقة؟
+  let timeExceeded = false;
+  if (
+    (sessionRow as { mode?: string } | null)?.mode === "final_sim" &&
+    typeof (sessionRow as { duration_seconds?: number | null }).duration_seconds === "number" &&
+    typeof (sessionRow as { started_at?: string | null }).started_at === "string"
+  ) {
+    const duration = (sessionRow as { duration_seconds: number }).duration_seconds;
+    const startedMs = Date.parse((sessionRow as { started_at: string }).started_at);
+    if (Number.isFinite(startedMs) && duration > 0) {
+      timeExceeded = (Date.now() - startedMs) / 1000 > duration + 60;
+    }
+  }
+
+  return NextResponse.json({ success: true, data: { ...result, timeExceeded } });
 }
 
 export const runtime = "nodejs";

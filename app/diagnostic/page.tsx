@@ -138,7 +138,15 @@ async function resolveSubjects(
   return { subjects, planId, planSubject, error: null };
 }
 
-export default async function DiagnosticPage() {
+export default async function DiagnosticPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  // وضع ليلة الامتحان: ?mode=sim ⇒ محاكاة نهائية بوقت حقيقي (db/174).
+  const params = await searchParams;
+  const simMode = params["mode"] === "sim";
+
   // A student with no session gets the honest empty state rather than a
   // crash: the routes would reject the submission anyway.
   const sb = await createClient();
@@ -181,7 +189,7 @@ export default async function DiagnosticPage() {
             البنك الرسمي لسه فاضي — بس تقدر تعمل تشخيص AI من محاضراتك تحت.
           </p>
         </div>
-        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} />
+        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} mode={simMode ? "final_sim" : "diagnostic"} />
         <div className="text-center">
           <Link href="/dashboard" className="inline-block text-sm underline underline-offset-4">
             ارجع للداشبورد
@@ -217,7 +225,7 @@ export default async function DiagnosticPage() {
         <h2 className="mb-3 text-sm font-bold opacity-70">
           🤖 مادتك مش فوق؟ تشخيص AI من محاضراتك — لأي مادة
         </h2>
-        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} />
+        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} mode={simMode ? "final_sim" : "diagnostic"} />
       </section>
     </main>
   );

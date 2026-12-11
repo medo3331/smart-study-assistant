@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /* ============================================================================
    تشخيص AI — لكل مادة، مبنية على محاضرات الطالب نفسه
@@ -21,6 +21,8 @@ interface StartResponse {
   session_id: string;
   subject_name: string;
   question_count: number;
+  mode?: "diagnostic" | "final_sim";
+  duration_seconds?: number | null;
   questions: AiQuestion[];
 }
 
@@ -30,6 +32,7 @@ interface SubmitResult {
   score_percentage: number;
   correct_count: number;
   wrong_count: number;
+  timeExceeded?: boolean;
   breakdown: Array<{ question_id: string; selected_option_index: number; is_correct: boolean }>;
 }
 
@@ -40,9 +43,19 @@ interface LectureChip {
 
 type Stage = "intro" | "generating" | "quiz" | "submitting" | "result";
 
-export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }) {
+export function AIDiagnosticFlow({
+  defaultSubject,
+  mode = "diagnostic",
+}: {
+  defaultSubject?: string;
+  /** final_sim = محاكاة نهائية بوقت حقيقي (وضع ليلة الامتحان). */
+  mode?: "diagnostic" | "final_sim";
+}) {
+  const isSim = mode === "final_sim";
   const [stage, setStage] = useState<Stage>("intro");
   const [error, setError] = useState<string | null>(null);
+  /** ثواني باقية في المحاكاة — null = مفيش مؤقّت (التشخيص العادي). */
+  const [timeLeft, setTimeLeft] = useState<number | null>(null);
 
   // الإدخال
   const [subject, setSubject] = useState(defaultSubject ?? "");
@@ -107,7 +120,11 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
       const res = await fetch("/api/diagnostic/ai/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subjectName: subject.trim(), lectureIds: [...selectedLectures] }),
+        body: JSON.stringify({
+          subjectName: subject.trim(),
+          lectureIds: [...selectedLectures],
+          mode,
+        }),
       });
       const json = (await res.json().catch(() => null)) as
         | (StartResponse & { error?: string })
@@ -122,12 +139,25 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
       setQuestions(json.questions);
       setCurrent(0);
       setAnswers({});
+      setTimeLeft(isSim && typeof json.duration_seconds === "number" ? json.duration_seconds : null);
       setStage("quiz");
     } catch {
       setError("تعذر الاتصال — جرّب تاني.");
       setStage("intro");
     }
   }
+
+  /* ⏱️ مؤقّت المحاكاة — العد في الكلاينت، والحقيقة في السيرفر (time_exceeded). */
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => {
+    if (stage !== "quiz" || timeLeft === null) return;
+    timerRef.current = setInterval(() => {
+      setTimeLeft((t) => (t !== null && t > 0 ? t - 1 : 0));
+    }, 1000);
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [stage, timeLeft === null]); // eslint-disable-line react-hooks/exhaustive-deps -- إعادة الضبط عند بداية/نهاية العد فقط
 
   function pick(optionIndex: number) {
     const q = questions[current];
@@ -177,6 +207,7 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
     setResult(null);
     setError(null);
     setCurrent(0);
+    setTimeLeft(null);
   }
 
   /* ── النتيجة ── */
@@ -198,6 +229,11 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
             {percent}%<span className="ms-2 text-sm font-normal opacity-60">({result.score} من {result.total})</span>
           </p>
           <p className="mt-2 text-sm leading-relaxed opacity-80">{verdict.text}</p>
+          {result.timeExceeded && (
+            <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              ⏱️ سلّمت بعد انتهاء الوقت — النتيجة محسوبة زي ما هي، بلا أي خصم.
+            </p>
+          )}
         </div>
 
         <ol className="space-y-1.5">
@@ -241,7 +277,24 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
         </div>
         <p className="text-xs font-semibold opacity-50">
           سؤال {current + 1} من {questions.length} · {subject}
+          {isSim && timeLeft !== null && (
+            <span
+              className={`ms-2 rounded-full px-2 py-0.5 mono ltr-num ${
+                timeLeft <= 60
+                  ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                  : "bg-black/5 dark:bg-white/10 text-ink-soft"
+              }`}
+            >
+              ⏱ {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, "0")}
+            </span>
+          )}
         </p>
+
+        {isSim && timeLeft === 0 && (
+          <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-700 dark:text-amber-400">
+            ⏱️ الوقت خلص — سلّم اللي معاك، النتيجة هتحسب زي ما هي.
+          </p>
+        )}
 
         {q && (
           <div className="rounded-3xl border bg-white p-6 shadow-sm dark:bg-transparent">
@@ -311,10 +364,13 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
             🤖
           </div>
           <div>
-            <h3 className="text-base font-bold leading-snug">تشخيص AI من محاضراتك</h3>
+            <h3 className="text-base font-bold leading-snug">
+              {isSim ? "🎬 محاكاة الامتحان النهائي — وقت حقيقي" : "تشخيص AI من محاضراتك"}
+            </h3>
             <p className="mt-1 text-sm leading-relaxed opacity-70">
-              بنبني {8} أسئلة من تفريغ محاضراتك الحقيقي — مفيش أسئلة من الهوا. التوليد بيستهلك
-              كريدت واحد.
+              {isSim
+                ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
+                : `بنبني ٨ أسئلة من تفريغ محاضراتك الحقيقي — مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد.`}
             </p>
           </div>
         </div>
@@ -366,7 +422,7 @@ export function AIDiagnosticFlow({ defaultSubject }: { defaultSubject?: string }
         disabled={stage === "generating"}
         className="w-full rounded-xl bg-gradient-to-l from-emerald-600 to-teal-600 px-8 py-3.5 text-sm font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-60"
       >
-        {stage === "generating" ? "بيولّد الأسئلة من محاضراتك…" : "ولّد التشخيص ⚡ (كريدت واحد)"}
+        {stage === "generating" ? "بيولّد الأسئلة من محاضراتك…" : isSim ? "ابدأ المحاكاة ⏱️ (كريدت واحد)" : "ولّد التشخيص ⚡ (كريدت واحد)"}
       </button>
     </div>
   );

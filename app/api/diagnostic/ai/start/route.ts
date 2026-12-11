@@ -18,8 +18,12 @@ import {
 import {
   AI_DIAGNOSTIC_GUARD_MODEL_ID,
   AI_DIAGNOSTIC_MAX_LECTURES,
+  AI_DIAGNOSTIC_QUESTION_COUNT,
   DiagnosticGenerationError,
+  FINAL_SIM_QUESTION_COUNT,
   generateDiagnosticQuestions,
+  resolveSimDurationSeconds,
+  type DiagnosticMode,
 } from "@/lib/ai/diagnostic-ai";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,6 +46,8 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => null)) as {
       subjectName?: unknown;
       lectureIds?: unknown;
+      mode?: unknown;
+      durationSeconds?: unknown;
     } | null;
 
     const subjectName =
@@ -49,6 +55,13 @@ export async function POST(req: Request) {
     if (!subjectName) {
       return NextResponse.json({ error: "لازم تكتب اسم المادة." }, { status: 400 });
     }
+
+    // الوضع: تشخيص عادي أو محاكاة نهائية بوقت حقيقي (db/174) — أي قيمة تانية
+    // بتترجّع تشخيص عادي، ومافيش ثقة بعمليل في تحديد الوضع.
+    const mode: DiagnosticMode = body?.mode === "final_sim" ? "final_sim" : "diagnostic";
+    const durationSeconds =
+      mode === "final_sim" ? resolveSimDurationSeconds(body?.durationSeconds) : null;
+    const questionCount = mode === "final_sim" ? FINAL_SIM_QUESTION_COUNT : AI_DIAGNOSTIC_QUESTION_COUNT;
 
     // المحاضرات: إما ids محددة من الطالب، أو أحدث محاضراته اللي فيها تفريغ.
     // القراءة بعميل المستخدم تحت RLS — مستحيل نشوف محاضرة مش بتاعته.
@@ -102,7 +115,8 @@ export async function POST(req: Request) {
     try {
       questions = await generateDiagnosticQuestions(
         subjectName,
-        lectures.map((l) => ({ id: l.id, title: l.title, transcriptText: l.transcript_text }))
+        lectures.map((l) => ({ id: l.id, title: l.title, transcriptText: l.transcript_text })),
+        questionCount
       );
     } catch (err) {
       // الطالب مايتحمّلش كريدت على فشل مش من فعله.
@@ -127,6 +141,8 @@ export async function POST(req: Request) {
         source_lecture_ids: lectures.map((l) => l.id),
         question_count: questions.length,
         status: "in_progress",
+        mode,
+        duration_seconds: durationSeconds,
       })
       .select("id, subject_name, question_count, status, started_at")
       .single();
@@ -176,6 +192,8 @@ export async function POST(req: Request) {
       session_id: session.id,
       subject_name: session.subject_name,
       question_count: clientQuestions.length,
+      mode,
+      duration_seconds: durationSeconds,
       questions: clientQuestions,
     });
   } catch (err) {

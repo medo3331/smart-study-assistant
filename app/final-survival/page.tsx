@@ -24,6 +24,8 @@ import {
 } from "@/lib/exam-plans";
 import {
   survivalOverview,
+  diagnosticSignals,
+  signalVerdict,
   RISK_LABEL,
   type SurvivalSubject,
 } from "@/lib/final-survival";
@@ -83,6 +85,25 @@ export default async function FinalSurvivalPage() {
     supabase,
     overview.subjects.flatMap((s) => s.plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]))
   );
+
+  // تقرير الجاهزية — قياسات التشخيص المكتملة (أحدث أولاً) جنب تقدم الخطة.
+  const { data: diagRows } = await supabase
+    .from("ai_diagnostic_sessions")
+    .select("subject_name, score_percentage")
+    .eq("user_id", user.id)
+    .eq("status", "completed")
+    .order("completed_at", { ascending: false })
+    .limit(200);
+  const signals = diagnosticSignals(
+    ((diagRows ?? []) as Array<{ subject_name: string; score_percentage: number | null }>).map(
+      (r) => ({
+        subjectName: r.subject_name,
+        scorePercentage: r.score_percentage,
+      })
+    ),
+    overview.subjects.map((s) => s.plan.subject)
+  );
+  const signalsBySubject = new Map(signals.map((s) => [s.subject, s]));
 
   return (
     <PageShell
@@ -161,6 +182,33 @@ export default async function FinalSurvivalPage() {
                   <div className="meter-fill bg-ink" style={{ width: `${s.progress}%` }} />
                 </div>
 
+                {/* 📊 قياس التشخيص — رقم صادق جنب تقدم الخطة */}
+                {(() => {
+                  const signal = signalsBySubject.get(s.plan.subject);
+                  if (!signal) return null;
+                  return (
+                    <div className="flex items-center gap-2 flex-wrap text-[11px]">
+                      <span className="mono text-ink-soft">
+                        📊 آخر تشخيص:{" "}
+                        {signal.latest !== null ? (
+                          <span className={`font-bold ltr-num ${signal.weak ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                            {toArabicNum(Math.round(signal.latest))}%
+                          </span>
+                        ) : (
+                          <span className="text-ink-soft">مفيش</span>
+                        )}
+                      </span>
+                      <span className="text-ink-soft leading-relaxed">{signalVerdict(signal)}</span>
+                      <Link
+                        href="/diagnostic"
+                        className="rounded-full border border-rule bg-paper-2 px-2 py-0.5 mono text-[10px] text-ink-soft hover:text-ink hover:border-rule-strong transition-colors"
+                      >
+                        قيس مستواك
+                      </Link>
+                    </div>
+                  );
+                })()}
+
                 {/* مهمة النهاردة */}
                 {s.todaysTask ? (
                   <div className="bg-paper-2 border border-rule rounded-[var(--r-sm)] p-3 space-y-1">
@@ -211,6 +259,12 @@ export default async function FinalSurvivalPage() {
                         className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/30 px-2 py-0.5 mono text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition-colors"
                       >
                         <span aria-hidden>📝</span> امتحان سريع
+                      </Link>
+                      <Link
+                        href={`/diagnostic?mode=sim`}
+                        className="inline-flex items-center gap-1 rounded-full bg-red-500/10 border border-red-500/30 px-2 py-0.5 mono text-[10px] font-bold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition-colors"
+                      >
+                        <span aria-hidden>🎬</span> محاكاة بوقت حقيقي
                       </Link>
                     </div>
                   </div>

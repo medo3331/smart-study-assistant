@@ -108,3 +108,67 @@ export function survivalOverview(plans: ExamPlan[], today: string): SurvivalOver
     totalLectures: subjects.reduce((s, x) => s + x.lectureCount, 0),
   };
 }
+
+/* ============================================================================
+   📊 تقرير الجاهزية — قياسات التشخيص جنب تقدم الخطة
+   ----------------------------------------------------------------------------
+   القاعدة الحاكمة رقم ١ برضه: رقم صادق. تقدم الخطة = أيام منجزة (فوق).
+   قياسات التشخيص (تشخيص AI / التشخيص الرسمي) بتتعرض **جنبها** كدليل
+   مستوى مقاس — مش بتتخلط جوه رقم واحد مخترع. weak = آخر تشخيص < 60%.
+   ========================================================================== */
+
+/** مفتاح مقارنة أسماء المواد — نص حر في الخطط وفي جلسات التشخيص AI. */
+export function normalizeSubjectKey(name: string): string {
+  return name.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export interface DiagnosticSignalRow {
+  subjectName: string;
+  /** 0..100 — من جلسة مكتملة. */
+  scorePercentage: number | null;
+}
+
+export interface SubjectSignal {
+  subject: string;
+  /** آخر تشخيص مكتمل — null لو مفيش. */
+  latest: number | null;
+  /** متوسط كل التشخيصات المكتملة — null لو مفيش. */
+  average: number | null;
+  sessions: number;
+  /** آخر قياس أقل من 60% ⇒ المادة محتاجة تدريب إضافي. */
+  weak: boolean;
+}
+
+export const WEAK_THRESHOLD = 60;
+
+/** مادة خطة واحدة → إشارة القياس بتاعتها (أحدث التشخيصات أولاً في rows). */
+export function diagnosticSignals(
+  rows: DiagnosticSignalRow[],
+  planSubjects: string[]
+): SubjectSignal[] {
+  return planSubjects.map((subject) => {
+    const key = normalizeSubjectKey(subject);
+    const matched = rows.filter((r) => normalizeSubjectKey(r.subjectName) === key);
+    const scores = matched
+      .map((r) => r.scorePercentage)
+      .filter((s): s is number => typeof s === "number" && Number.isFinite(s));
+    const latest = scores.length > 0 ? scores[0] : null;
+    return {
+      subject,
+      latest,
+      average:
+        scores.length > 0
+          ? Math.round(scores.reduce((s, x) => s + x, 0) / scores.length)
+          : null,
+      sessions: matched.length,
+      weak: latest !== null && latest < WEAK_THRESHOLD,
+    };
+  });
+}
+
+/** حكم صادق واحد لكل مادة — بدون وعود. */
+export function signalVerdict(signal: SubjectSignal): string {
+  if (signal.latest === null) return "مفيش قياس لسه — اعمل تشخيص يقيس مستواك الحقيقي.";
+  if (signal.weak) return "آخر قياس تحت 60% — المادة محتاجة تدريب إضافي قبل الامتحان.";
+  return "قياساتك كويسة — ثبّت المستوى بمراجعة سريعة.";
+}
