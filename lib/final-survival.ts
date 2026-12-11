@@ -172,3 +172,38 @@ export function signalVerdict(signal: SubjectSignal): string {
   if (signal.weak) return "آخر قياس تحت 60% — المادة محتاجة تدريب إضافي قبل الامتحان.";
   return "قياساتك كويسة — ثبّت المستوى بمراجعة سريعة.";
 }
+
+/* ============================================================================
+   📝 إشارة اختبارات الدروس — من lesson_quiz_attempts (db/118)
+   ----------------------------------------------------------------------------
+   الاختبارات مربوطة بيوم خطة (day_id) فبتترجع لمادتها. رقم صادق:
+   معدل النجاح من المحاولات المكتملة فقط — مفيش تقدير من محاولات ناقصة.
+   ========================================================================== */
+
+export interface LessonQuizRow {
+  passed: boolean | null;
+  dayId: string | null;
+}
+
+export interface LessonQuizSignal {
+  /** محاولات مكتملة على أيام الخطة دي. */
+  attempts: number;
+  /** محاولات ناجحة (passed=true). */
+  passed: number;
+  /** نسبة النجاح 0..100 — null لو مفيش محاولات. */
+  passRate: number | null;
+}
+
+export function lessonQuizSignal(
+  rows: LessonQuizRow[],
+  planDayIds: Set<string>
+): LessonQuizSignal {
+  const matched = rows.filter((r) => r.dayId !== null && planDayIds.has(r.dayId));
+  const passed = matched.filter((r) => r.passed === true).length;
+  return {
+    attempts: matched.length,
+    passed,
+    passRate:
+      matched.length > 0 ? Math.round((passed / matched.length) * 100) : null,
+  };
+}

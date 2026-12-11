@@ -2,38 +2,37 @@ import { type Metadata } from "next";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { DiagnosticHub, type HubSubject } from "@/components/diagnostic/DiagnosticHub";
 import { DiagnosticSubjectChooser } from "@/components/diagnostic/DiagnosticSubjectChooser";
 import { AIDiagnosticFlow } from "@/components/diagnostic/AIDiagnosticFlow";
 import { ProfessorStyleFlow } from "@/components/diagnostic/ProfessorStyleFlow";
-import { fetchActiveExamPlan } from "@/lib/exam-plans";
+import {
+  fetchSurvivalPlans,
+  fetchActiveExamPlan,
+  toExamDataError,
+  todayISO,
+} from "@/lib/exam-plans";
+import {
+  survivalOverview,
+  diagnosticSignals,
+  lessonQuizSignal,
+  normalizeSubjectKey,
+} from "@/lib/final-survival";
 
 export const metadata: Metadata = {
-  title: "تشخيص سريع — Magicly",
-  description: "اختبار قصير يقيس مستواك ويعدّل خطة مذاكرتك على أساس النتيجة.",
+  title: "مركز التشخيص — Magicly",
+  description:
+    "كل مادة من موادك لوحدها: تقدم خطتك، آخر تشخيصاتك، اختبارات دروسك — وأدوات القياس والتدريب كلها في مكان واحد.",
 };
 
 /* ============================================================================
-   صفحة التشخيص
+   🧭 مركز التشخيص الموحد
    ----------------------------------------------------------------------------
-   Server component that resolves which subjects the diagnostic can run
-   against, then hands off to the client chooser.
-
-   ⚠️ WHY IT RESOLVES THE SUBJECT HERE AND NOT IN THE CLIENT
-   The exam bank holds verified, eligible questions for a few subjects only
-   (Mathematics today). The route requires a subject_id, and picking one
-   arbitrarily in the browser would be a guess that 404s the moment the bank
-   grows. Instead we ask the database which subjects actually have eligible
-   questions, using the same eligibility rule the start route and the RPC
-   apply, and say so plainly when none does — an honest empty state beats a
-   button that fails.
-
-   ✅ مادة خطة الطاول الأول — لا الرياضيات بالاسم ولا أكثر مادة فيها أسئلة.
-      لو مادة الخطة النشطة متاحة في البنك هي اللي بتفتح، ولو مش متاحة
-      بيتقال الطالب الصدق بدل قفل صامت على مادة ما اختارهاش.
-
-   ⚠️ NO NEW API ROUTE. This reuses /api/diagnostic/start and
-      /api/diagnostic/submit as they are. The count query is a read the
-      page has to make anyway to decide whether to render the flow at all.
+   الترتيب بروفايل الطالب: مواد خططه النشطة ككروت كبيرة، وكل كارت فيه
+   نتايجها الحقيقية (تقدم الخطة / آخر تشخيص AI / التشخيص الرسمي / اختبارات
+   الدروس) وأدواتها الثلاثة (تشخيص AI · محاكاة بوقت حقيقي · تدريب نمط
+   الدكتور) جواها. الأرقام كلها صادقة: القياسات المكتملة فقط، ونقص القياس
+   بيتقال له بصراحة — مش صفر ولا درجة مخترعة.
    ========================================================================== */
 
 interface SubjectRow {
@@ -42,56 +41,17 @@ interface SubjectRow {
   count: number;
 }
 
-/** تطبيع بسيط لمقارنة اسم مادة الخطة (نص حر) بأسماء البنك. */
-function normalizeSubjectName(name: string): string {
-  return name.trim().replace(/\s+/g, " ");
-}
-
-async function resolveSubjects(
-  userId: string
-): Promise<{
-  subjects: SubjectRow[];
-  planId: string | null;
-  planSubject: string | null;
-  error: string | null;
-}> {
-  const sb = await createClient();
-
-  // The student's active exam plan, if any. The submit route needs the id
-  // to run the replanner; without it the diagnostic is scored and stored
-  // but the schedule is never touched, and plan_updated comes back false.
-  const { data: plan } = await fetchActiveExamPlan(sb, userId);
-  const planId = plan?.id ?? null;
-  const planSubject = plan?.subject?.trim() || null;
-
-  // Counted with the service-role client, deliberately.
-  //
-  // This is the same reasoning as /api/diagnostic/start, applied one level up:
-  // whether an exam is published on /exams and whether its questions are
-  // eligible for the diagnostic are different facts. That exam is deliberately
-  // unpublished while its year and sitting are still contradicted, and the
-  // diagnostic does not need the publication claim to serve a verified
-  // question.
-  //
-  // Using RLS here instead would report zero subjects and every student would
-  // see the empty state — accurate about /exams, wrong about the diagnostic.
-  //
-  // The eligibility filter is the same one the start route and the RPC apply,
-  // restated here rather than inherited, so a subject only appears when the
-  // diagnostic could actually run for it.
+async function resolveBankSubjects(): Promise<SubjectRow[]> {
+  // نفس مسار التأهيل في /api/diagnostic/start — مادة تظهر فقط لو التشخيص
+  // الرسمي ينفع يشتغل عليها فعلًا.
   const admin = createServiceClient();
-
-  const { data: exams, error: examError } = await admin
+  const { data: exams } = await admin
     .from("past_exams")
     .select("id, subject_id, subjects(id, name)");
-
-  if (examError) {
-    return { subjects: [], planId, planSubject, error: examError.message };
-  }
-
   const examIds = (exams ?? []).map((e) => e.id);
+  if (examIds.length === 0) return [];
 
-  const { data: eligible, error: qError } = await admin
+  const { data: eligible } = await admin
     .from("past_exam_questions")
     .select("id, exam_id")
     .eq("question_type", "mcq")
@@ -101,15 +61,6 @@ async function resolveSubjects(
     .in("exam_id", examIds)
     .limit(1000);
 
-  if (qError) {
-    return { subjects: [], planId, planSubject, error: qError.message };
-  }
-
-  // Grouped in JS from two flat queries rather than through a Supabase embed.
-  // The relation shape for a nested select is exactly the thing a live smoke
-  // test once got wrong here, and counting in JS over ids cannot be wrong in
-  // the same way: a question has an exam_id, the exam has a subject_id, and
-  // the join is a Map lookup.
   const subjectByExam = new Map<string, { id: string; name: string }>();
   for (const row of (exams ?? []) as Array<{
     id: string;
@@ -131,12 +82,9 @@ async function resolveSubjects(
     byId.set(s.id, entry);
   }
 
-  // الأكثر أسئلة أولاً — هو الأقدر على تقديم ١٠ أسئلة فعلية.
-  const subjects: SubjectRow[] = [...byId.entries()]
+  return [...byId.entries()]
     .map(([id, v]) => ({ id, name: v.name, count: v.count }))
     .sort((a, b) => b.count - a.count);
-
-  return { subjects, planId, planSubject, error: null };
 }
 
 export default async function DiagnosticPage({
@@ -144,12 +92,10 @@ export default async function DiagnosticPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  // وضع ليلة الامتحان: ?mode=sim ⇒ محاكاة نهائية بوقت حقيقي (db/174).
+  // ?mode=sim من وضع ليلة الامتحان — بيفتح المحاكاة في القسم العام تحت.
   const params = await searchParams;
   const simMode = params["mode"] === "sim";
 
-  // A student with no session gets the honest empty state rather than a
-  // crash: the routes would reject the submission anyway.
   const sb = await createClient();
   const {
     data: { user },
@@ -158,7 +104,7 @@ export default async function DiagnosticPage({
   if (!user) {
     return (
       <main dir="rtl" className="max-w-2xl mx-auto p-6 text-center space-y-3">
-        <h1 className="text-2xl font-bold">تشخيص سريع</h1>
+        <h1 className="text-2xl font-bold">مركز التشخيص</h1>
         <p className="text-[var(--muted-foreground)]">لازم تسجّل دخول الأول.</p>
         <Link href="/login" className="inline-block text-sm underline underline-offset-4">
           سجّل دخول
@@ -167,73 +113,156 @@ export default async function DiagnosticPage({
     );
   }
 
-  const { subjects, planId, planSubject, error } = await resolveSubjects(user.id);
+  const today = todayISO();
+  const plansResult = await fetchSurvivalPlans(sb, user.id, today);
+  // جداول الخطط ناقصة (migrations مش متطبقة)؟ منعطلش الصفحة كلها —
+  // نظهر تنبيه والأدوات العامة (تشخيص AI / نمط الدكتور) تفضل شغالة.
+  const plansError = plansResult.error ? toExamDataError(plansResult.error) : null;
+  const overview = plansResult.error ? null : survivalOverview(plansResult.data, today);
+  const hasPlans = overview !== null && overview.subjects.length > 0;
+  const { data: activePlan } = await fetchActiveExamPlan(sb, user.id);
+  const planId = activePlan?.id ?? null;
 
-  if (error) {
-    return (
-      <main dir="rtl" className="max-w-2xl mx-auto p-6 text-center space-y-3">
-        <h1 className="text-2xl font-bold">تشخيص سريع</h1>
-        <p className="text-[var(--muted-foreground)]">
-          مش قادرين نحمّل الأسئلة دلوقتي. جرب تاني بعد شوية.
-        </p>
-        <p className="text-xs text-[var(--muted-foreground)] opacity-70">{error}</p>
-      </main>
+  /* ── إشارات كل مادة — ٣ استعلامات فقط مهما كان عدد المواد ── */
+  let hubSubjects: HubSubject[] = [];
+
+  if (hasPlans && overview) {
+    const planSubjects = overview.subjects.map((s) => s.plan.subject);
+    const [aiRows, officialRows, quizRows] = await Promise.all([
+      sb
+        .from("ai_diagnostic_sessions")
+        .select("subject_name, score_percentage")
+        .eq("user_id", user.id)
+        .eq("status", "completed")
+        .order("completed_at", { ascending: false })
+        .limit(200),
+      sb
+        .from("diagnostic_sessions")
+        .select("score_percentage, subjects(name)")
+        .eq("user_id", user.id)
+        .eq("status", "completed")
+        .order("completed_at", { ascending: false })
+        .limit(200),
+      sb
+        .from("lesson_quiz_attempts")
+        .select("passed, day_id")
+        .eq("user_id", user.id)
+        .eq("status", "completed")
+        .order("created_at", { ascending: false })
+        .limit(200),
+    ]);
+
+    // آخر تشخيص AI لكل مادة (أحدث أولاً).
+    const aiSignals = diagnosticSignals(
+      ((aiRows.data ?? []) as Array<{ subject_name: string; score_percentage: number | null }>).map(
+        (r) => ({ subjectName: r.subject_name, scorePercentage: r.score_percentage })
+      ),
+      planSubjects
     );
+    const aiBySubject = new Map(aiSignals.map((s) => [normalizeSubjectKey(s.subject), s]));
+
+    // آخر تشخيص رسمي — بالمطابقة الاسمية بين taxonomy subjects واسم الخطة.
+    const officialBySubject = new Map<string, number>();
+    for (const row of (officialRows.data ?? []) as Array<{
+      score_percentage: number | null;
+      subjects: { name: string } | { name: string }[] | null;
+    }>) {
+      const rel = row.subjects;
+      const s = Array.isArray(rel) ? rel[0] : rel;
+      if (!s?.name) continue;
+      const key = normalizeSubjectKey(s.name);
+      if (!officialBySubject.has(key) && typeof row.score_percentage === "number") {
+        officialBySubject.set(key, Math.round(row.score_percentage));
+      }
+    }
+
+    // اختبارات الدروس — مربوطة بأيام الخطة فبتترجع لمادتها.
+    const quizRowList = ((quizRows.data ?? []) as Array<{
+      passed: boolean | null;
+      day_id: string | null;
+    }>).map((r) => ({ passed: r.passed, dayId: r.day_id }));
+
+    hubSubjects = overview.subjects.map((s) => {
+      const key = normalizeSubjectKey(s.plan.subject);
+      const ai = aiBySubject.get(key);
+      const quiz = lessonQuizSignal(
+        quizRowList,
+        new Set(s.plan.days.map((d) => d.id))
+      );
+      return {
+        name: s.plan.subject,
+        daysLeft: s.daysLeft,
+        risk: s.risk,
+        progress: s.progress,
+        doneDays: s.doneDays,
+        totalDays: s.totalDays,
+        latestDiagnostic: ai?.latest ?? null,
+        diagnosticSessions: ai?.sessions ?? 0,
+        officialDiagnostic: officialBySubject.get(key) ?? null,
+        quizzesPassed: quiz.passed,
+        quizAttempts: quiz.attempts,
+      };
+    });
   }
 
-  if (subjects.length === 0) {
-    return (
-      <main dir="rtl" className="mx-auto max-w-2xl space-y-8 py-6">
-        <div className="text-center space-y-2">
-          <h1 className="text-2xl font-bold">تشخيص سريع</h1>
-          <p className="text-[var(--muted-foreground)] leading-relaxed">
-            البنك الرسمي لسه فاضي — بس تقدر تعمل تشخيص AI من محاضراتك تحت.
-          </p>
-        </div>
-        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} mode={simMode ? "final_sim" : "diagnostic"} />
-        <div className="text-center">
-          <Link href="/dashboard" className="inline-block text-sm underline underline-offset-4">
-            ارجع للداشبورد
-          </Link>
-        </div>
-      </main>
-    );
-  }
-
-  // مادة الخطة أولاً — تطبيع بسيط عشان اسم المادة في الخطة نص حر.
-  const planMatch = planSubject
-    ? subjects.find((s) => normalizeSubjectName(s.name) === normalizeSubjectName(planSubject))
-    : undefined;
-  const preferredSubjectId = planMatch?.id;
-  const unavailablePlanSubjectName = planSubject && !planMatch ? planSubject : undefined;
+  const bankSubjects = await resolveBankSubjects();
 
   return (
-    <main dir="rtl" className="mx-auto max-w-2xl space-y-10 py-6">
-      <section>
-        <h2 className="mb-3 text-sm font-bold opacity-70">
-          ✅ التشخيص الرسمي — أسئلة متحقق منها من البنك
-        </h2>
-        <DiagnosticSubjectChooser
-          subjects={subjects}
-          planId={planId ?? undefined}
-          planHref={planId ? "/dashboard" : undefined}
-          preferredSubjectId={preferredSubjectId}
-          unavailablePlanSubjectName={unavailablePlanSubjectName}
-        />
+    <main dir="rtl" className="mx-auto max-w-3xl space-y-10 py-8">
+      {plansError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 text-sm leading-relaxed text-amber-900"
+        >
+          ⚠️ {plansError.message}
+        </div>
+      )}
+      {/* ── مواد الطالب — التجربة الموحدة ── */}
+      {hubSubjects.length > 0 && (
+        <section>
+          <header className="mb-5">
+            <h2 className="font-display font-extrabold text-2xl text-ink">موادك — كل مادة لوحدها</h2>
+            <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+              نتايجك الحقيقية جنب أدوات القياس والتدريب — اختار الأداة من كارت المادة.
+            </p>
+          </header>
+          <DiagnosticHub subjects={hubSubjects} />
+        </section>
+      )}
+
+      {/* ── البنك الرسمي — للمواد اللي مش في الخطط ── */}
+      <section className={hubSubjects.length > 0 ? "border-t pt-8" : ""}>
+        <header className="mb-4">
+          <h2 className="font-display font-extrabold text-xl text-ink">
+            🏛️ التشخيص الرسمي — أسئلة متحقق منها من البنك
+          </h2>
+        </header>
+        {bankSubjects.length > 0 ? (
+          <DiagnosticSubjectChooser subjects={bankSubjects} planId={planId ?? undefined} planHref={planId ? "/dashboard" : undefined} />
+        ) : (
+          <p className="rounded-2xl border border-rule bg-paper-2 px-5 py-4 text-sm leading-relaxed text-ink-soft">
+            البنك الرسمي لسه مفيهوش أسئلة متحقق منها — استخدم تشخيص AI أو تدريب نمط الدكتور تحت.
+          </p>
+        )}
+      </section>
+
+      {/* ── أدوات عامة (لما مفيش خطط أو من وضع ليلة الامتحان) ── */}
+      <section className="border-t pt-8">
+        <header className="mb-4">
+          <h2 className="font-display font-extrabold text-xl text-ink">
+            🤖 تشخيص AI من محاضراتك — لأي مادة
+          </h2>
+        </header>
+        <AIDiagnosticFlow mode={simMode ? "final_sim" : "diagnostic"} />
       </section>
 
       <section className="border-t pt-8">
-        <h2 className="mb-3 text-sm font-bold opacity-70">
-          🤖 مادتك مش فوق؟ تشخيص AI من محاضراتك — لأي مادة
-        </h2>
-        <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} mode={simMode ? "final_sim" : "diagnostic"} />
-      </section>
-
-      <section className="border-t pt-8">
-        <h2 className="mb-3 text-sm font-bold opacity-70">
-          🎓 تدريب على نمط دكتورك — من امتحاناته السابقة
-        </h2>
-        <ProfessorStyleFlow defaultSubject={planSubject ?? undefined} />
+        <header className="mb-4">
+          <h2 className="font-display font-extrabold text-xl text-ink">
+            🎓 تدريب على نمط دكتورك — من امتحاناته السابقة
+          </h2>
+        </header>
+        <ProfessorStyleFlow />
       </section>
     </main>
   );

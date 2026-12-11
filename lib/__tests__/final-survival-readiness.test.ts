@@ -89,3 +89,42 @@ describe("diagnosticSignals", () => {
     expect(signals[0]?.sessions).toBe(2);
   });
 });
+
+import { lessonQuizSignal } from "../final-survival";
+
+describe("lessonQuizSignal", () => {
+  it("بيعد المحاولات المكتملة على أيام الخطة فقط", () => {
+    const s = lessonQuizSignal(
+      [
+        { passed: true, dayId: "d1" },
+        { passed: false, dayId: "d1" },
+        { passed: true, dayId: "d2" },
+        { passed: true, dayId: "d-other-plan" },
+        { passed: true, dayId: null },
+      ],
+      new Set(["d1", "d2"])
+    );
+    expect(s.attempts).toBe(3);
+    expect(s.passed).toBe(2);
+    expect(s.passRate).toBe(67);
+  });
+
+  it("مفيش محاولات ⇒ rate null — نقص ≠ صفر", () => {
+    const s = lessonQuizSignal([{ passed: true, dayId: "d1" }], new Set(["d2"]));
+    expect(s.attempts).toBe(0);
+    expect(s.passRate).toBeNull();
+  });
+
+  it("محاولات مش متكمّلة (passed null) بتتحسب محاولة بلا نجاح", () => {
+    const s = lessonQuizSignal(
+      [
+        { passed: null, dayId: "d1" },
+        { passed: true, dayId: "d1" },
+      ],
+      new Set(["d1"])
+    );
+    expect(s.attempts).toBe(2);
+    expect(s.passed).toBe(1);
+    expect(s.passRate).toBe(50);
+  });
+});

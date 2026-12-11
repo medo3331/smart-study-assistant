@@ -184,7 +184,7 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
               🎓
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-bold leading-snug">
+              <h3 className="text-lg font-bold leading-snug">
                 نمط دكتور «{activeProfile.subjectName}» — {activeProfile.title}
               </h3>
               <div className="mt-2 space-y-1 text-xs leading-relaxed">
@@ -292,8 +292,8 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
             🎓
           </div>
           <div>
-            <h3 className="text-base font-bold leading-snug">تدريب على نمط دكتورك</h3>
-            <p className="mt-1 text-sm leading-relaxed opacity-70">
+            <h3 className="text-lg font-bold leading-snug">تدريب على نمط دكتورك</h3>
+            <p className="mt-1.5 text-base leading-relaxed opacity-70">
               الصق نص امتحان قديم من الدكتور — هنحلل نمطه ونولّد تدريبات **جديدة** بنفس
               الصياغة والصعوبة من محاضراتك. (كريدت للتحليل + كريدت لكل تدريب)
             </p>
@@ -302,9 +302,9 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
 
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           <label className="block">
-            <span className="text-sm font-semibold">اسم المادة</span>
+            <span className="text-base font-bold">اسم المادة</span>
             <input
-              className="mt-1 w-full rounded-2xl border bg-transparent px-4 py-3 text-sm font-semibold outline-none transition focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/30"
+              className="mt-1.5 w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base font-semibold outline-none transition focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/30"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               maxLength={120}
@@ -312,9 +312,9 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
             />
           </label>
           <label className="block">
-            <span className="text-sm font-semibold">اسم الورقة (اختياري)</span>
+            <span className="text-base font-bold">اسم الورقة (اختياري)</span>
             <input
-              className="mt-1 w-full rounded-2xl border bg-transparent px-4 py-3 text-sm font-semibold outline-none transition focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/30"
+              className="mt-1.5 w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base font-semibold outline-none transition focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/30"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={160}
@@ -324,7 +324,7 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
         </div>
 
         <label className="mt-3 block">
-          <span className="text-sm font-semibold">نص امتحان الدكتور</span>
+          <span className="text-base font-bold">نص امتحان الدكتور</span>
           <textarea
             className="mt-1 h-40 w-full rounded-2xl border bg-transparent px-4 py-3 text-sm leading-relaxed outline-none transition focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/30"
             value={examText}

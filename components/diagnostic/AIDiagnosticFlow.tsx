@@ -114,10 +114,10 @@ export function AIDiagnosticFlow({
             {isSim ? "🎬" : "🤖"}
           </div>
           <div>
-            <h3 className="text-base font-bold leading-snug">
+            <h3 className="text-lg font-bold leading-snug">
               {isSim ? "محاكاة الامتحان النهائي — وقت حقيقي" : "تشخيص AI من محاضراتك"}
             </h3>
-            <p className="mt-1 text-sm leading-relaxed opacity-70">
+            <p className="mt-1.5 text-base leading-relaxed opacity-70">
               {isSim
                 ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
                 : "بنبني ٨ أسئلة من تفريغ محاضراتك الحقيقي — مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد."}
@@ -126,9 +126,9 @@ export function AIDiagnosticFlow({
         </div>
 
         <label className="mt-5 block">
-          <span className="text-sm font-semibold">اسم المادة</span>
+          <span className="text-base font-bold">اسم المادة</span>
           <input
-            className="mt-1 w-full rounded-2xl border bg-transparent px-4 py-3 text-sm font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+            className="mt-1.5 w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             maxLength={120}

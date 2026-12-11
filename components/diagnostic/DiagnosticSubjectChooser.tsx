@@ -49,22 +49,22 @@ export function DiagnosticSubjectChooser({
     <div className="space-y-5">
       {subjects.length > 1 && (
         <div>
-          <p className="mb-2 text-sm font-semibold opacity-70">اختار المادة:</p>
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="مادة التشخيص">
+          <p className="mb-3 text-base font-bold opacity-70">اختار المادة:</p>
+          <div className="flex flex-wrap gap-3" role="radiogroup" aria-label="مادة التشخيص">
             {subjects.map((s) => (
               <button
                 key={s.id}
                 role="radio"
                 aria-checked={s.id === selectedId}
                 onClick={() => setSelectedId(s.id)}
-                className={`rounded-2xl border px-4 py-2 text-sm font-semibold transition ${
+                className={`rounded-2xl border-2 px-5 py-3 text-base font-bold transition ${
                   s.id === selectedId
                     ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
                     : "opacity-80 hover:border-emerald-500/50 hover:bg-black/5 dark:hover:bg-white/10"
                 }`}
               >
                 {s.name}
-                <span className="ms-1.5 text-xs opacity-50">({s.count} سؤال)</span>
+                <span className="ms-1.5 text-sm font-semibold opacity-50">({s.count} سؤال)</span>
               </button>
             ))}
           </div>

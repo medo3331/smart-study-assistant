@@ -124,13 +124,13 @@ export function AiQuizRunner({
           <div className="mx-auto grid size-14 place-items-center rounded-full bg-emerald-500/15 text-3xl">
             {verdict.icon}
           </div>
-          <p className="mt-3 text-3xl font-bold">
+          <p className="mt-4 text-4xl font-extrabold ltr-num">
             {percent}%
-            <span className="ms-2 text-sm font-normal opacity-60">
+            <span className="ms-3 text-base font-semibold opacity-60">
               ({result.score} من {result.total})
             </span>
           </p>
-          <p className="mt-2 text-sm leading-relaxed opacity-80">{verdict.text}</p>
+          <p className="mt-3 text-base leading-relaxed opacity-80">{verdict.text}</p>
           {result.timeExceeded && (
             <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
               ⏱️ سلّمت بعد انتهاء الوقت — النتيجة محسوبة زي ما هي، بلا أي خصم.
@@ -145,11 +145,11 @@ export function AiQuizRunner({
             return (
               <li
                 key={q.id}
-                className={`rounded-2xl border px-4 py-2.5 text-sm ${
+                className={`rounded-2xl border px-5 py-3 text-base ${
                   ok ? "border-emerald-500/40" : "border-red-500/40 bg-red-500/5"
                 }`}
               >
-                <span className="me-2">{ok ? "✅" : "❌"}</span>
+                <span className="me-2 text-lg">{ok ? "✅" : "❌"}</span>
                 <span className="font-semibold">س{i + 1}.</span>{" "}
                 {q.question_text.length > 80
                   ? `${q.question_text.slice(0, 80)}…`
@@ -202,18 +202,18 @@ export function AiQuizRunner({
       )}
 
       {q && (
-        <div className="rounded-3xl border bg-white p-6 shadow-sm dark:bg-transparent">
-          <p className="text-base font-bold leading-relaxed">{q.question_text}</p>
-          <div className="mt-4 space-y-2">
+        <div className="rounded-3xl border bg-white p-7 shadow-sm sm:p-8 dark:bg-transparent">
+          <p className="text-lg font-bold leading-relaxed sm:text-xl">{q.question_text}</p>
+          <div className="mt-5 space-y-3">
             {q.options.map((opt, i) => (
               <button
                 key={i}
                 onClick={() => pick(i)}
                 disabled={stage === "submitting"}
-                className={`block w-full rounded-2xl border px-4 py-3 text-start text-sm transition ${
+                className={`block w-full rounded-2xl border-2 px-5 py-4 text-start text-base font-semibold transition ${
                   picked === i
-                    ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
-                    : "hover:border-emerald-500/50 hover:bg-black/5 dark:hover:bg-white/10"
+                    ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                    : "border-rule hover:border-emerald-500/50 hover:bg-black/5 dark:hover:bg-white/10"
                 }`}
               >
                 {opt}
@@ -224,7 +224,7 @@ export function AiQuizRunner({
       )}
 
       {error && (
-        <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-600 dark:text-red-400">
+        <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
@@ -234,7 +234,7 @@ export function AiQuizRunner({
           <button
             onClick={() => setCurrent((c) => c - 1)}
             disabled={stage === "submitting"}
-            className="rounded-xl border px-4 py-3 text-sm font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
+            className="rounded-xl border px-5 py-3.5 text-sm font-bold transition hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
           >
             السؤال اللي فات
           </button>
@@ -242,7 +242,7 @@ export function AiQuizRunner({
         {current < questions.length - 1 ? (
           <button
             onClick={() => setCurrent((c) => c + 1)}
-            className="flex-1 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 sm:flex-none sm:px-8"
+            className="flex-1 rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-700 sm:flex-none sm:px-10"
           >
             التالي
           </button>
@@ -250,7 +250,7 @@ export function AiQuizRunner({
           <button
             onClick={() => void finish()}
             disabled={stage === "submitting"}
-            className="flex-1 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none sm:px-8"
+            className="flex-1 rounded-xl bg-emerald-600 px-6 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none sm:px-10"
           >
             {stage === "submitting" ? "بيصحّح…" : "سلّم وصحّح"}
           </button>
