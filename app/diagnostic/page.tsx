@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { DiagnosticSubjectChooser } from "@/components/diagnostic/DiagnosticSubjectChooser";
 import { AIDiagnosticFlow } from "@/components/diagnostic/AIDiagnosticFlow";
+import { ProfessorStyleFlow } from "@/components/diagnostic/ProfessorStyleFlow";
 import { fetchActiveExamPlan } from "@/lib/exam-plans";
 
 export const metadata: Metadata = {
@@ -226,6 +227,13 @@ export default async function DiagnosticPage({
           🤖 مادتك مش فوق؟ تشخيص AI من محاضراتك — لأي مادة
         </h2>
         <AIDiagnosticFlow defaultSubject={planSubject ?? undefined} mode={simMode ? "final_sim" : "diagnostic"} />
+      </section>
+
+      <section className="border-t pt-8">
+        <h2 className="mb-3 text-sm font-bold opacity-70">
+          🎓 تدريب على نمط دكتورك — من امتحاناته السابقة
+        </h2>
+        <ProfessorStyleFlow defaultSubject={planSubject ?? undefined} />
       </section>
     </main>
   );
