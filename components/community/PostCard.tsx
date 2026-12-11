@@ -9,8 +9,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag } from "lucide-react";
-import type { CommunityCommentRow, CommunityPostRow } from "@/lib/community/types";
+import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag, Share2, X, SmilePlus, BadgeCheck } from "lucide-react";
+import type { CommunityCommentRow, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { postErrorAr, POST_KIND_AR } from "@/lib/community/types";
 import ReportPanel from "@/components/community/ReportPanel";
 
@@ -68,16 +68,22 @@ export default function PostCard({
   currentUserId,
   onDeleted,
   onQuoted,
+  reactions: reactionsProp,
 }: {
   post: CommunityPostRow;
   currentUserId: string | null;
   onDeleted?: (postId: string) => void;
   onQuoted?: () => void;
+  reactions?: PostReactionsSummary | null;
 }) {
   const [liked, setLiked] = useState(post.liked_by_me);
   const [likeCount, setLikeCount] = useState(post.like_count);
   const [saved, setSaved] = useState(post.saved_by_me);
   const [busy, setBusy] = useState(false);
+  // C32 — تفاعل متقدم: مشاركة (نسخ الرابط) + لايت بوكس للصورة + دبل-كليك لايك
+  const [shareCopied, setShareCopied] = useState(false);
+  const [lightbox, setLightbox] = useState(false);
+  const [burst, setBurst] = useState(false);
 
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState<CommunityCommentRow[] | null>(null);
@@ -87,6 +93,77 @@ export default function PostCard({
   const [sending, setSending] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+
+  // C33 — تفاعلات الإيموجي (👍🔥💡😂🎯) + أفضل إجابة على أسئلة المجتمع
+  const [reactions, setReactions] = useState<PostReactionsSummary | null>(reactionsProp ?? null);
+  const [showPicker, setShowPicker] = useState(false);
+  const [reactBusy, setReactBusy] = useState(false);
+  useEffect(() => {
+    if (reactionsProp) setReactions(reactionsProp);
+  }, [reactionsProp]);
+  useEffect(() => {
+    if (!reactionsProp && currentUserId) {
+      fetch(`/api/community/posts/${post.post_id}/reactions`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.success) setReactions({ counts: data.counts ?? {}, myReactions: data.myReactions ?? [] });
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per post mount
+  }, []);
+  const toggleReaction = async (reaction: string) => {
+    if (reactBusy || !currentUserId) return;
+    setReactBusy(true);
+    setReactions((prev) => {
+      const counts = { ...(prev?.counts ?? {}) };
+      const mine = prev?.myReactions ?? [];
+      const had = mine.includes(reaction);
+      counts[reaction] = Math.max(0, (counts[reaction] ?? 0) + (had ? -1 : 1));
+      return { counts, myReactions: had ? mine.filter((r) => r !== reaction) : [...mine, reaction] };
+    });
+    try {
+      const res = await fetch(`/api/community/posts/${post.post_id}/reactions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reaction }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setReactions({ counts: data.counts ?? {}, myReactions: data.myReactions ?? [] });
+      } else {
+        setError("معرفناش نسجّل التفاعل — حاول تاني.");
+      }
+    } catch {
+      setError("مشكلة شبكة — حاول تاني.");
+    } finally {
+      setReactBusy(false);
+    }
+  };
+  const canMarkBest = post.kind === "question" && currentUserId !== null && currentUserId === post.author_id;
+  const markBest = async (commentId: string) => {
+    try {
+      const res = await fetch(`/api/community/posts/${post.post_id}/comments/${commentId}/best-answer`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setComments((cs) =>
+          cs
+            ? cs.map((c) =>
+                c.parent_id === null
+                  ? { ...c, is_best_answer: c.comment_id === commentId ? Boolean(data.isBestAnswer) : false }
+                  : c,
+              )
+            : cs,
+        );
+      } else {
+        setError("معرفناش نحدد أفضل إجابة — حاول تاني.");
+      }
+    } catch {
+      setError("مشكلة شبكة — حاول تاني.");
+    }
+  };
 
   // الأصل المقتبس/المعاد نشره — بيتجلب بالخصوصية المفروضة من get_post_details
   const embeddedId = post.repost_of_post_id ?? post.quote_post_id;
@@ -211,6 +288,26 @@ export default function PostCard({
     }
   };
 
+  // C32 — مشاركة المنشور: نسخ الرابط المباشر
+  const sharePost = async () => {
+    const url = `${window.location.origin}/community?post=${post.post_id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 1600);
+    } catch {
+      // المتصفح رفض الحقن — نفتحشارك النظام
+      if (navigator.share) void navigator.share({ url, title: "منشور من مجتمع Magicly" });
+    }
+  };
+
+  // C32 — دبل-كليك على الصورة = لايك + انفجار قلب
+  const imageDoubleClick = () => {
+    if (!liked) void toggleLike();
+    setBurst(true);
+    setTimeout(() => setBurst(false), 800);
+  };
+
   const toggleSave = async () => {
     if (busy) return;
     setBusy(true);
@@ -292,7 +389,7 @@ export default function PostCard({
     }
   };
 
-  const topLevel = (comments ?? []).filter((c) => !c.parent_id);
+  const topLevel = (comments ?? []).filter((c) => !c.parent_id).sort((a, b) => Number(b.is_best_answer) - Number(a.is_best_answer));
   const repliesOf = (id: string) => (comments ?? []).filter((c) => c.parent_id === id);
 
   return (
@@ -374,9 +471,46 @@ export default function PostCard({
         </p>
       )}
       {post.image_url && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={post.image_url} alt="" className="mt-3 max-h-96 w-full rounded-xl object-cover" />
+        <div className="relative mt-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={post.image_url}
+            alt=""
+            className="mt-1 max-h-96 w-full cursor-zoom-in rounded-xl object-cover"
+            onClick={() => setLightbox(true)}
+            onDoubleClick={imageDoubleClick}
+          />
+          {burst ? (
+            <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <Heart className="h-24 w-24 fill-red-500 text-red-500 opacity-80 drop-shadow-lg transition-transform duration-300 scale-125" />
+            </span>
+          ) : null}
+          <span className="absolute bottom-2 left-2 rounded-full bg-black/40 px-2 py-0.5 text-[10px] text-white backdrop-blur">
+            دبل-كليك = ❤️
+          </span>
+        </div>
       )}
+
+      {/* C32 — لايت بوكس: عرض الصورة بالحجم الكامل */}
+      {lightbox && post.image_url ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصورة بالحجم الكامل"
+          onClick={() => setLightbox(false)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={post.image_url} alt="" className="max-h-[90vh] max-w-full rounded-xl object-contain" />
+          <button
+            onClick={() => setLightbox(false)}
+            aria-label="إغلاق"
+            className="absolute top-4 left-4 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      ) : null}
 
       {/* الأصل المقتبس/المعاد نشره — بيتجلب بخصوصية مفروضة سيرفر سايد */}
       {embeddedId && (
@@ -448,6 +582,38 @@ export default function PostCard({
 
       {/* الإجراءات */}
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-rule pt-3">
+        <div className="relative">
+          <button
+            onClick={() => setShowPicker((v) => !v)}
+            disabled={!currentUserId || busy}
+            className={`inline-flex items-center gap-1.5 text-sm font-medium transition disabled:opacity-50 ${
+              (reactions?.myReactions.length ?? 0) > 0 ? "text-marker" : "text-ink-soft hover:text-marker"
+            }`}
+            aria-expanded={showPicker}
+            aria-label="أضف تفاعل"
+          >
+            <SmilePlus className="h-4 w-4" />
+            {(reactions?.myReactions.length ?? 0) > 0 ? reactions!.myReactions.join("") : "تفاعل"}
+          </button>
+          {showPicker && (
+            <div className="absolute bottom-full z-10 mb-1 flex gap-1 rounded-full border border-rule bg-paper px-2 py-1 shadow-md start-0">
+              {["👍", "🔥", "💡", "😂", "🎯"].map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => void toggleReaction(emoji)}
+                  disabled={reactBusy}
+                  className={`rounded-full px-1.5 py-0.5 text-lg transition hover:scale-125 disabled:opacity-50 ${
+                    reactions?.myReactions.includes(emoji) ? "bg-marker/15" : ""
+                  }`}
+                  aria-label={`تفاعل ${emoji}`}
+                  aria-pressed={reactions?.myReactions.includes(emoji) ?? false}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button
           onClick={() => void toggleLike()}
           disabled={busy}
@@ -477,6 +643,17 @@ export default function PostCard({
           <Repeat2 className="h-4 w-4" />
           {reposted ? "أُعيد النشر" : "إعادة نشر"}
         </button>
+        {/* C32 — مشاركة: نسخ رابط المنشور */}
+        <button
+          onClick={() => void sharePost()}
+          className={`inline-flex items-center gap-1.5 text-sm font-medium transition ${
+            shareCopied ? "text-marker" : "text-ink-soft hover:text-marker"
+          }`}
+          aria-label="نسخ رابط المنشور"
+        >
+          <Share2 className="h-4 w-4" />
+          {shareCopied ? "اتنسخ الرابط ✅" : "مشاركة"}
+        </button>
         <button
           onClick={() => setShowQuote((v) => !v)}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-soft transition hover:text-marker"
@@ -497,6 +674,31 @@ export default function PostCard({
           {saved ? "محفوظ" : "حفظ"}
         </button>
       </div>
+
+      {/* عدّادات التفاعلات — كبسولات الإيموجي */}
+      {reactions && Object.values(reactions.counts).some((n) => n > 0) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {Object.entries(reactions.counts)
+            .filter(([, n]) => n > 0)
+            .map(([emoji, n]) => (
+              <button
+                key={emoji}
+                onClick={() => void toggleReaction(emoji)}
+                disabled={reactBusy || !currentUserId}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition disabled:opacity-50 ${
+                  reactions.myReactions.includes(emoji)
+                    ? "border-marker bg-marker/10 font-semibold text-marker"
+                    : "border-rule bg-paper text-ink-soft hover:border-marker"
+                }`}
+                aria-label={`تفاعل ${emoji} (${n})`}
+                aria-pressed={reactions.myReactions.includes(emoji)}
+              >
+                <span>{emoji}</span>
+                <span>{n}</span>
+              </button>
+            ))}
+        </div>
+      )}
 
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
 
@@ -536,6 +738,9 @@ export default function PostCard({
                   onDelete={() => void deleteComment(c.comment_id)}
                   onReport={() => setCommentReport(c)}
                   reported={commentReport?.comment_id === c.comment_id}
+                  isBestAnswer={c.is_best_answer}
+                  canMarkBest={canMarkBest}
+                  onMarkBest={() => void markBest(c.comment_id)}
                 />
                 {commentReport?.comment_id === c.comment_id && (
                   <ReportPanel
@@ -622,6 +827,9 @@ function CommentRow({
   onDelete,
   onReport,
   reported,
+  isBestAnswer,
+  canMarkBest,
+  onMarkBest,
 }: {
   comment: CommunityCommentRow;
   currentUserId: string | null;
@@ -629,12 +837,20 @@ function CommentRow({
   onDelete: () => void;
   onReport?: () => void;
   reported?: boolean;
+  isBestAnswer?: boolean;
+  canMarkBest?: boolean;
+  onMarkBest?: () => void;
 }) {
   const isMine = currentUserId !== null && comment.author_id === currentUserId;
   const canDelete = comment.can_delete || isMine;
   return (
     <div className="flex items-start gap-2">
-      <div className="min-w-0 flex-1 rounded-xl bg-paper px-3 py-2">
+      <div className={`min-w-0 flex-1 rounded-xl px-3 py-2 ${isBestAnswer ? "border border-emerald-300 bg-emerald-50" : "bg-paper"}`}>
+        {isBestAnswer && (
+          <p className="mb-1 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+            <BadgeCheck className="h-3 w-3" /> أفضل إجابة
+          </p>
+        )}
         <Link href={`/u/${comment.author_code ?? comment.author_id}`} className="text-xs font-bold text-ink hover:text-marker">
           {comment.author_name || "طالب"}
         </Link>
@@ -644,6 +860,11 @@ function CommentRow({
           <button onClick={onReply} className="hover:text-marker">
             رد
           </button>
+          {canMarkBest && onMarkBest && (
+            <button onClick={onMarkBest} className={isBestAnswer ? "text-emerald-600" : "hover:text-emerald-600"}>
+              {isBestAnswer ? "إلغاء أفضل إجابة" : "علّمها كأفضل إجابة"}
+            </button>
+          )}
           {canDelete && (
             <button onClick={onDelete} className="hover:text-red-600">
               حذف

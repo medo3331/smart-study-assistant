@@ -10,8 +10,8 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame } from "lucide-react";
-import type { SocialProfileSummary, CommunityPostRow } from "@/lib/community/types";
+import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine } from "lucide-react";
+import type { SocialProfileSummary, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
 import CommunityComposer from "@/components/community/CommunityComposer";
@@ -87,6 +87,7 @@ export default function CommunityHubPage() {
 
   // feed
   const [feed, setFeed] = useState<CommunityPostRow[]>([]);
+  const [reactionsMap, setReactionsMap] = useState<Record<string, PostReactionsSummary>>({});
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedBefore, setFeedBefore] = useState<string | null>(null);
   const [feedDone, setFeedDone] = useState(false);
@@ -99,6 +100,9 @@ export default function CommunityHubPage() {
   const [myWeeklyRank, setMyWeeklyRank] = useState<number | null>(null);
   const [lbScope, setLbScope] = useState<"week" | "all">("week");
   const [trending, setTrending] = useState<{ tag: string; post_count: number }[]>([]);
+  // C32 — إحصائيات الهيدر + إشارة فتح الكومبوزر من الزرار العائم
+  const [stats, setStats] = useState({ active_today: 0, members: 0, posts_today: 0 });
+  const [composerSignal, setComposerSignal] = useState(0);
 
   // saved
   const [savedPosts, setSavedPosts] = useState<CommunityPostRow[]>([]);
@@ -187,6 +191,22 @@ export default function CommunityHubPage() {
       setFeed((prev) => (append ? [...prev, ...posts] : posts));
       if (posts.length < 20) setFeedDone(true);
       else setFeedBefore(posts[posts.length - 1]?.created_at ?? null);
+      // C33 — عدّادات التفاعلات لدفعة المنشورات في طلب واحد
+      if (posts.length > 0) {
+        try {
+          const rres = await fetch("/api/community/reactions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ postIds: posts.map((p) => p.post_id) }),
+          });
+          const rdata = await rres.json().catch(() => null);
+          if (rres.ok && rdata?.success) {
+            setReactionsMap((prev) => ({ ...prev, ...(rdata.perPost ?? {}) }));
+          }
+        } catch {
+          // تجاهل — الكروت هتجلب تفاعلاتها لوحدها لو مفيش
+        }
+      }
     } catch {
       setFeed([]);
     } finally {
@@ -245,6 +265,16 @@ export default function CommunityHubPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- loadLeaderboard is shared with refresh flows; setState is part of the async fetch lifecycle, not render sync
     void loadLeaderboard();
     void loadTrending();
+    // C32 — إحصائيات الهيدر
+    void (async () => {
+      try {
+        const res = await fetch("/api/community/stats");
+        const d = await res.json().catch(() => null);
+        if (res.ok && d?.success) {
+          setStats({ active_today: d.active_today ?? 0, members: d.members ?? 0, posts_today: d.posts_today ?? 0 });
+        }
+      } catch { /* الهيدر يعرض أصفار */ }
+    })();
   }, [loadLeaderboard, loadTrending]);
 
   useEffect(() => {
@@ -393,28 +423,49 @@ export default function CommunityHubPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold text-ink">مجتمع Magicly</h1>
-          <p className="mt-1 text-sm text-ink-soft">
-            لاقي زمايلك في نفس جامعتك وتخصصك — أصدقاء، متابعة، واكتشاف طلاب بيذاكروا زيّك.
-          </p>
+      {/* C32 — هيدر احترافي: بانر متدرج + إحصائيات حية + روابط سريعة */}
+      <header className="mb-5 overflow-hidden rounded-3xl bg-gradient-to-l from-violet-600 via-indigo-600 to-violet-700 p-6 text-white shadow-lg shadow-violet-200 sm:p-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-white/70">
+              <Sparkles className="h-3.5 w-3.5" /> مجتمع Magicly
+            </p>
+            <h1 className="text-2xl font-extrabold leading-snug sm:text-3xl">
+              زمايلك في نفس الجامعة والتخصص
+            </h1>
+            <p className="mt-1.5 max-w-xl text-sm text-white/80">
+              انشر إنجازك، اسأل زمايلك، شارك في التحديات — وكل ده بمجتمع بيذاكر زيّك.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href="/community/groups"
+              className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25"
+            >
+              <Users className="h-4 w-4" />
+              المجموعات
+            </Link>
+            <Link
+              href="/community/competitions"
+              className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25"
+            >
+              <Trophy className="h-4 w-4" />
+              التحديات
+            </Link>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/community/groups"
-            className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-paper/50"
-          >
-            <Users className="h-4 w-4" />
-            المجموعات
-          </Link>
-          <Link
-            href="/community/competitions"
-            className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-paper/50"
-          >
-            <Trophy className="h-4 w-4" />
-            التحديات والمسابقات
-          </Link>
+        <div className="mt-5 flex flex-wrap gap-3" aria-label="إحصائيات المجتمع">
+          {[
+            { label: "طالب نشط النهاردة", value: stats.active_today, emoji: "🟢" },
+            { label: "طالب في المجتمع", value: stats.members, emoji: "👥" },
+            { label: "منشور النهاردة", value: stats.posts_today, emoji: "✍️" },
+          ].map((s) => (
+            <div key={s.label} className="flex items-center gap-2 rounded-2xl bg-white/10 px-4 py-2 backdrop-blur">
+              <span aria-hidden>{s.emoji}</span>
+              <span className="font-extrabold">{s.value.toLocaleString("ar-EG")}</span>
+              <span className="text-xs text-white/75">{s.label}</span>
+            </div>
+          ))}
         </div>
       </header>
 
@@ -424,26 +475,29 @@ export default function CommunityHubPage() {
         </div>
       )}
 
-      <nav className="mb-5 flex gap-2 overflow-x-auto pb-1" aria-label="أقسام المجتمع">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            aria-current={tab === id ? "page" : undefined}
-            className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
-              tab === id
-                ? "bg-marker text-[var(--on-accent)]"
-                : "border border-rule bg-paper-2 text-ink hover:bg-paper/50"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-            {id === "requests" && pendingCount > 0 && (
-              <span className="rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
-            )}
-          </button>
-        ))}
-      </nav>
+      {/* C32 — أقسام المجتمع: شريط لاصق مع blur */}
+      <div className="sticky top-0 z-20 -mx-3 mb-5 bg-paper/80 px-3 py-2 backdrop-blur sm:-mx-5 sm:px-5">
+        <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="أقسام المجتمع">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setTab(id)}
+              aria-current={tab === id ? "page" : undefined}
+              className={`inline-flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold shadow-sm transition ${
+                tab === id
+                  ? "bg-gradient-to-l from-violet-600 to-indigo-600 text-white"
+                  : "border border-rule bg-paper-2 text-ink hover:bg-paper/50"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+              {id === "requests" && pendingCount > 0 && (
+                <span className="rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+      </div>
 
       {/* 🛡️ C9 — رابط لوحة الإشراف للمشرفين (يظهر للمخوّلين فقط) */}
       {canModerate && (
@@ -554,14 +608,17 @@ export default function CommunityHubPage() {
           <StoriesBar />
 
           {/* الكومبوزر (C7 — مطوّر + Magic AI) */}
-          <CommunityComposer
-            displayName={profile?.display_name}
-            onPublished={() => {
-              setFeedDone(false);
-              void loadFeed(null, false);
-              void loadTrending();
-            }}
-          />
+          <div id="community-composer">
+            <CommunityComposer
+              displayName={profile?.display_name}
+              openSignal={composerSignal}
+              onPublished={() => {
+                setFeedDone(false);
+                void loadFeed(null, false);
+                void loadTrending();
+              }}
+            />
+          </div>
 
           {/* المنشورات */}
           {feedLoading && feed.length === 0 ? (
@@ -581,6 +638,7 @@ export default function CommunityHubPage() {
                   currentUserId={currentUserId}
                   onDeleted={(id) => setFeed((prev) => prev.filter((x) => x.post_id !== id))}
                   onQuoted={() => void loadFeed(null, false)}
+                  reactions={reactionsMap[p.post_id] ?? null}
                 />
               ))}
               {!feedDone && feedBefore && (
@@ -909,6 +967,21 @@ export default function CommunityHubPage() {
           )}
         </section>
       )}
+
+      {/* C32 — الزرار العائم لإضافة منشور (يفتح الكومبوزر في تاب الفيد) */}
+      <button
+        onClick={() => {
+          setTab("feed");
+          setComposerSignal((c) => c + 1);
+          requestAnimationFrame(() => {
+            document.getElementById("community-composer")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          });
+        }}
+        aria-label="إضافة منشور جديد"
+        className="fixed bottom-6 left-6 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-l from-violet-600 to-indigo-600 text-white shadow-xl shadow-violet-300 transition hover:scale-105 active:scale-95"
+      >
+        <Plus className="h-6 w-6" />
+      </button>
     </main>
   );
 }

@@ -107,6 +107,29 @@ function LessonShell({
   const [tab, setTab] = useState<LessonTab>("explain");
   const [mediaOpen, setMediaOpen] = useState(false);
   const [mediaMounted, setMediaMounted] = useState(false);
+  // زنقة الفاينل: لما الطالب ينجح في كويز المحاضرة، اليوم المرتبط بيها في خطة الامتحان يتحسب منجز.
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
+
+  const handleQuizFinished = useCallback(
+    async ({ percent }: { percent: number }) => {
+      if (percent < 60) return;
+      try {
+        const res = await fetch("/api/exam-plan-days/complete-by-lecture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lectureId }),
+        });
+        if (!res.ok) return;
+        const data: { completedDays?: number } = await res.json();
+        if ((data.completedDays ?? 0) > 0) {
+          setPlanNotice("✅ اتحسب اليوم المرتبط بالمحاضرة دي منجز في خطة امتحانك");
+        }
+      } catch {
+        // مزامنة خطة الامتحان ليست حرجة — فشل صامت
+      }
+    },
+    [lectureId],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -328,7 +351,16 @@ function LessonShell({
                   title="اختبار الدرس"
                   lede="جاوب على الأسئلة وشوف شرح كل إجابة."
                 >
-                  <McqQuiz mcqs={mcqs} />
+                  <McqQuiz mcqs={mcqs} onFinished={handleQuizFinished} />
+                {planNotice && (
+                  <div
+                    className="notice notice-success mt-2"
+                    role="status"
+                  >
+                    <span aria-hidden>🎉</span>
+                    <span className="leading-relaxed">{planNotice}</span>
+                  </div>
+                )}
                 </LectureSection>
               )}
               {!hasQuiz && (
