@@ -6852,36 +6852,9 @@ html {
   50% { transform: scale(1.15); opacity: 0.85; }
 }
 
-/* — عجلة ماجيك: حلقة الأفرع — الحلقة نفسها هي اللي بتلف ببطء،
-   وكل عقدة بتلف عكسها بنفس التوقيت بالظبط عشان الكلام يفضل مستقيم.
-   العقد نفسها ثابتة على محيط الحلقة (نصف قطر موحد = مسافات متساوية
-   من مركز «ماجيك») — مفيش طفو ولا تلألؤ اختفاء.
-   كلها transform/opacity فقط (GPU-friendly) وتتعطل كاملة مع Reduce Motion. */
-.mw-spin-ring {
-  position: absolute;
-  border-radius: 9999px;
-  transform-origin: 50% 50%;
-  animation: mw-orbit 90s linear infinite;
-  will-change: transform;
-}
-.mw-spin-counter {
-  width: 0;
-  height: 0;
-  /* نقطة الأصل = نقطة الفرع نفسها (صندوق صفري) — فاللف العكسي بيدور
-     الكارت حوالي مركزه الصح ويبطل دوران الحلقة */
-  transform-origin: 50% 50%;
-  animation: mw-orbit-rev 90s linear infinite;
-  will-change: transform;
-}
-.mw-wheel-square:hover .mw-spin-ring,
-.mw-wheel-square:hover .mw-spin-counter {
-  animation-play-state: paused;
-}
-/* Reduce Motion: الحلقة واقفة والعقد ثابتة — مفيش لف خالص */
-.mw-spin-ring-paused,
-.mw-spin-ring-paused .mw-spin-counter {
-  animation: none;
-}
+/* — عجلة ماجيك: العناصر ثابتة على الحلقة بمسافات متساوية من المركز —
+   مفيش أي دوران أو طفو على العقد نفسها. الحركة الوحيدة في الحلقة
+   المنقطة (mw-rotate-dash/dot) ونقاط الضوء على الخطوط. */
 
 .mw-center::before {
   content: "";
@@ -6927,14 +6900,6 @@ html {
   will-change: transform, opacity;
 }
 
-@keyframes mw-orbit {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-@keyframes mw-orbit-rev {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(-360deg); }
-}
 @keyframes mw-halo {
   0%, 100% { opacity: 0.3; transform: scale(0.92); }
   50% { opacity: 0.9; transform: scale(1.08); }
@@ -7034,8 +6999,6 @@ html {
   .mw-root .mw-ring-dot,
   .mw-root .mw-center,
   .mw-root .mw-node-card,
-  .mw-root .mw-spin-ring,
-  .mw-root .mw-spin-counter,
   .mw-root .mw-shimmer-band,
   .mw-root .mw-center::before,
   .mw-root .mw-celebrate,

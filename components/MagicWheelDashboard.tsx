@@ -434,15 +434,14 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
           </div>
         </header>
 
-        {/* ═════ أفرع العجلة — حلقة دائرية واحدة ═════
-            العناصر التسعة ثابتة على محيط حلقة واحدة بمسافات زاوية متساوية
-            (٤٠° لكل فرع)، والحلقة نفسها هي اللي بتلف ببطء — وكل عنصر بيلف
-            عكس دوران الحلقة عشان الكلام يفضل مستقيم ومقروء. مفيش عناصر
-            عائمة ولا تلألؤ اختفاء — الحركة كلها في الحلقة نفسها. */}
+        {/* ═════ أفرع العجلة — حلقة دائرية واحدة ثابتة ═════
+            العناصر التسعة واقفة على محيط الحلقة بمسافات زاوية متساوية
+            (٤٠° لكل فرع ونصف قطر موحد) — مفيش أي دوران أو طفو عليها.
+            الحركة كلها في الحلقة المنقطة نفسها (mw-rotate-dash/dot). */}
           <div
             className={`mw-wheel-square relative mx-auto flex aspect-square w-full max-w-[720px] items-center justify-center${celebrating && !reduced ? " mw-celebrate" : ""}`}
           >
-            {/* الحلقة المرئية — نفس قطر حلقة الأفرع بالظبط عشان العناصر تقعد عليها */}
+            {/* الحلقات — دي اللي بتلف، ونصف قطر الحلقة المنقطة = نصف قطر العناصر */}
             <div
               className="mw-ring mw-ring-dash"
               style={{ width: "min(72cqw, 520px)", height: "min(72cqw, 520px)" }}
@@ -454,81 +453,45 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               aria-hidden
             />
 
-            {/* حلقة الأفرع — دي اللي بتلف. الخطوط من المركز للفروع جواها
-                فبتلف معاها وتفضل موصلة العناصر بالمركز طول الوقت. */}
-            <div
-              className={`mw-spin-ring${reduced ? " mw-spin-ring-paused" : ""}`}
-              style={{ width: "min(72cqw, 520px)", height: "min(72cqw, 520px)" }}
+            {/* الخطوط من المركز للفروع — ثابتة زي العناصر بالظبط */}
+            <svg
+              className="pointer-events-none absolute inset-0 z-[5] h-full w-full overflow-visible"
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden
             >
-              <svg
-                className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-                viewBox="0 0 100 100"
-                preserveAspectRatio="none"
-                aria-hidden
-              >
-                {branches.map((b, i) => {
-                  const a = ANGLES_DEG[i];
-                  const rad = ((a - 90) * Math.PI) / 180;
-                  const cx = 50 + Math.sin(rad) * 50;
-                  const cy = 50 + Math.cos(rad) * 50;
-                  return (
-                    <g key={b.id}>
-                      <line
-                        x1="50" y1="50" x2={cx} y2={cy}
-                        stroke={colors.accent}
-                        strokeOpacity="0.4"
-                        strokeWidth="0.4"
-                        strokeLinecap="round"
-                      />
-                      {!reduced && (
-                        <circle r="1.1" fill={colors.highlight} style={{ filter: `drop-shadow(0 0 4px ${colors.highlight})` }}>
-                          <animateMotion
-                            dur="2.6s"
-                            begin={`${i * 160 + 900}ms`}
-                            repeatCount="indefinite"
-                            calcMode="linear"
-                            path={`M50 50 L${cx} ${cy}`}
-                          />
-                        </circle>
-                      )}
-                    </g>
-                  );
-                })}
-              </svg>
-
-              {/* الأفرع التسعة — ثابتة على محيط الحلقة (نصف قطر ٥٠٪ من الحلقة)،
-                  وكل واحد لفّه العكسي جوه .mw-spin-counter */}
-              <nav aria-label="تنقل العجلة — عرض دائري">
-                {branches.map((b, i) => {
-                  const a = ANGLES_DEG[i];
-                  const rad = ((a - 90) * Math.PI) / 180;
-                  const cx = 50 + Math.sin(rad) * 50;
-                  const cy = 50 + Math.cos(rad) * 50;
-                  return (
-                    <div
-                      key={b.id}
-                      className="absolute h-0 w-0"
-                      style={{ top: `${cy}%`, left: `${cx}%` }}
-                    >
-                      <div className="mw-spin-counter">
-                        <WheelBranch
-                          branch={b}
-                          color={colorFor(i)}
-                          badge={badgeFor(b.id)}
-                          onOpenSettings={openSettings}
-                          layout="circle"
-                          delayMs={reduced ? 0 : i * 130}
-                          size="clamp(74px, 21cqw, 130px)"
-                          highlight={b.id === activeBranch}
+              {branches.map((b, i) => {
+                const a = ANGLES_DEG[i];
+                const r = 36;
+                const rad = ((a - 90) * Math.PI) / 180;
+                const cx = 50 + Math.sin(rad) * r;
+                const cy = 50 + Math.cos(rad) * r;
+                return (
+                  <g key={b.id}>
+                    <line
+                      x1="50" y1="50" x2={cx} y2={cy}
+                      stroke={colors.accent}
+                      strokeOpacity="0.4"
+                      strokeWidth="0.4"
+                      strokeLinecap="round"
+                    />
+                    {!reduced && (
+                      <circle r="1.1" fill={colors.highlight} style={{ filter: `drop-shadow(0 0 4px ${colors.highlight})` }}>
+                        <animateMotion
+                          dur="2.6s"
+                          begin={`${i * 160 + 900}ms`}
+                          repeatCount="indefinite"
+                          calcMode="linear"
+                          path={`M50 50 L${cx} ${cy}`}
                         />
-                      </div>
-                    </div>
-                  );
-                })}
-              </nav>
-            </div>
+                      </circle>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
 
-            {/* المركز — لوجو Magicly، رجوع للرئيسية — ثابت مش بيلف */}
+            {/* المركز — لوجو Magicly، رجوع للرئيسية */}
             <Link
               href="/"
               className="mw-center"
@@ -540,6 +503,36 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
                 Magicly
               </span>
             </Link>
+
+            {/* الأفرع التسعة — ثابتة على محيط الحلقة (نصف قطر ٣٦٪ من المربع،
+                مطابق للحلقة المنقطة)، من غير أي لف أو حركة */}
+            <nav aria-label="تنقل العجلة — عرض دائري">
+              {branches.map((b, i) => {
+                const a = ANGLES_DEG[i];
+                const r = 36;
+                const rad = ((a - 90) * Math.PI) / 180;
+                const cx = 50 + Math.sin(rad) * r;
+                const cy = 50 + Math.cos(rad) * r;
+                return (
+                  <div
+                    key={b.id}
+                    className="absolute h-0 w-0"
+                    style={{ top: `${cy}%`, left: `${cx}%` }}
+                  >
+                    <WheelBranch
+                      branch={b}
+                      color={colorFor(i)}
+                      badge={badgeFor(b.id)}
+                      onOpenSettings={openSettings}
+                      layout="circle"
+                      delayMs={reduced ? 0 : i * 130}
+                      size="clamp(74px, 21cqw, 130px)"
+                      highlight={b.id === activeBranch}
+                    />
+                  </div>
+                );
+              })}
+            </nav>
 
             {!reduced && (
               <div className="mw-shimmer" aria-hidden>
