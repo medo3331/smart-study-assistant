@@ -1,14 +1,14 @@
 "use client";
 
 /* ==========================================================================
-   رحلة الاستعداد للامتحان — Wizard (Phase 1)
+   رحلة الاستعداد للامتحان — Wizard سؤال وراء سؤال (Phase 1 + إعادة تصميم)
    --------------------------------------------------------------------------
-   ١) بيانات الرحلة: المادة + موعد الامتحان + الدرجة المستهدفة + المواضيع
-      + المصادر (اختياري — من محاضرات ومستندات الطالب الحقيقية).
-   ٢) الخطة المقترحة: معاينة + تعديل عناوين الأيام (الأدوار ثابتة).
-   ٣) الاعتماد: موافقة الطالب تُفعّل الخطة — أو إلغاء المقترح.
+   بدل فورم طويل، الوكيل بيسأل سؤال واحد في كل خطوة (زي المحادثة):
+     ١) ترحيب → ٢) المادة → ٣) موعد الامتحان → ٤) الدرجة المستهدفة
+     → ٥) المواضيع (اختياري) → ٦) ربط المصادر (اختياري) → ٧) التشخيص
+   ثم شاشة مراجعة الخطة واعتمادها.
    الاستئناف: لو فيه مقترح محفوظ (status=proposed) يفتح على خطة المراجعة
-   مباشرة. الامتحان المنفرد يفضل متاح في /exams كما هو.
+   مباشرة. عقد الـ API وترتيب الأدوار (محتوى → مراجعة → اختبار) ثابت.
    ========================================================================== */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -52,6 +52,12 @@ const KIND_LABEL: Record<DayKind, string> = {
   quiz: "اختبار",
 };
 
+const KIND_ICON: Record<DayKind, string> = {
+  content: "📖",
+  review: "🔄",
+  quiz: "📝",
+};
+
 const KIND_COLOR: Record<DayKind, string> = {
   content: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
   review: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
@@ -69,9 +75,17 @@ function maxExamDate(): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
 
+/* خطوات الأسئلة — سؤال واحد في كل شاشة. */
+const QUESTION_STEPS = ["subject", "date", "grade", "topics", "sources", "diagnostic"] as const;
+type QuestionStep = (typeof QUESTION_STEPS)[number];
+
+/* اختيارات سريعة للدرجة المستهدفة — ضغطة واحدة تجاوب وتتكبّر. */
+const GRADE_CHOICES = ["95%+", "85%+", "70%+", "مادام أنا ناجح 🙏"];
+
 export function ExamPrepWizard() {
-  const [step, setStep] = useState<"form" | "review">("form");
+  const [formStepIndex, setFormStepIndex] = useState(-1); // -1 = شاشة الترحيب
   const [resuming, setResuming] = useState(true);
+  const [view, setView] = useState<"form" | "review">("form");
 
   // بيانات الرحلة
   const [subject, setSubject] = useState("");
@@ -107,7 +121,7 @@ export function ExamPrepWizard() {
           setExamDate(found.exam_date);
           setTargetGrade(found.target_grade ?? "");
           setTopics(found.source_text ?? "");
-          setStep("review");
+          setView("review");
         }
       } catch {
         // لا مقترح محفوظ — بداية عادية.
@@ -157,6 +171,51 @@ export function ExamPrepWizard() {
     return diff >= 0 && diff < 30 ? diff + 1 : 0;
   }, [examDate]);
 
+  /* ── التنقل بين الأسئلة — تحقق لكل سؤال قبل التقدّم ── */
+  const currentStep: QuestionStep | "intro" =
+    formStepIndex < 0 ? "intro" : QUESTION_STEPS[formStepIndex];
+
+  function stepError(step: QuestionStep): string | null {
+    switch (step) {
+      case "subject":
+        return subject.trim() ? null : "اكتب اسم المادة الأول.";
+      case "date":
+        return daysCount > 0 ? null : "تاريخ الامتحان لازم يكون من النهاردة لحد ٣٠ يوم.";
+      case "grade":
+        return targetGrade.trim() ? null : "اختار الدرجة اللي مستهدفها.";
+      default:
+        return null;
+    }
+  }
+
+  function nextStep() {
+    setError(null);
+    const step = currentStep;
+    if (step === "intro") {
+      setFormStepIndex(0);
+      return;
+    }
+    const problem = stepError(step);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
+  }
+
+  function prevStep() {
+    setError(null);
+    setFormStepIndex((i) => Math.max(i - 1, 0));
+  }
+
+  /* الدخول بـ Enter — نفس إيقاع المحادثة. */
+  function onEnter(e: React.KeyboardEvent, action: () => void) {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      action();
+    }
+  }
+
   async function submitForm() {
     if (submitting) return;
     setError(null);
@@ -188,7 +247,7 @@ export function ExamPrepWizard() {
       }
       setPlan(payload.data.plan);
       setEditedTitles({});
-      setStep("review");
+      setView("review");
     } catch {
       setError("تعذر الاتصال — حاول تاني.");
     } finally {
@@ -232,7 +291,8 @@ export function ExamPrepWizard() {
       setPlan(null);
       setApproved(false);
       setEditedTitles({});
-      setStep("form");
+      setView("form");
+      setFormStepIndex(-1);
     } catch {
       setError("تعذر الإلغاء — حاول تاني.");
     } finally {
@@ -251,18 +311,21 @@ export function ExamPrepWizard() {
   /* ── شاشة ما بعد الاعتماد ── */
   if (approved && plan) {
     return (
-      <div className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-6 text-center">
-        <h2 className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+      <div className="mx-auto max-w-2xl space-y-5 rounded-3xl border border-emerald-500/30 bg-gradient-to-b from-emerald-500/10 to-transparent p-8 text-center">
+        <div className="mx-auto grid size-14 place-items-center rounded-full bg-emerald-500/15 text-3xl">
+          🎉
+        </div>
+        <h2 className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
           خطتك اتفتّلت — يلا نبدأ 💪
         </h2>
-        <p className="text-sm opacity-80">
+        <p className="mx-auto max-w-md text-sm leading-relaxed opacity-80">
           خطة «{plan.subject}» لحد {plan.exam_date} بقت شغالة. هتلاقيها في كارت خطط الامتحان على
           الداشبورد، وتتحدّث تلقائياً لو عملت اختبار تشخيصي حسب نقاط ضعفك.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <Link
             href="/dashboard"
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+            className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700"
           >
             افتح الداشبورد
           </Link>
@@ -270,14 +333,14 @@ export function ExamPrepWizard() {
             plan.source_text) && (
             <Link
               href="/diagnostic"
-              className="rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+              className="rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-black/5 dark:hover:bg-white/10"
             >
               اعمل اختبار تشخيصي الأول
             </Link>
           )}
           <Link
             href="/exams"
-            className="rounded-lg border px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10"
+            className="rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-black/5 dark:hover:bg-white/10"
           >
             امتحان منفرد
           </Link>
@@ -287,34 +350,57 @@ export function ExamPrepWizard() {
   }
 
   /* ── شاشة المراجعة والاعتماد ── */
-  if (step === "review" && plan) {
+  if (view === "review" && plan) {
     const days = plan.exam_plan_days ?? [];
+    const contentDays = days.filter((d) => d.kind === "content").length;
+    const reviewDays = days.filter((d) => d.kind === "review").length;
+    const quizDays = days.filter((d) => d.kind === "quiz").length;
     return (
       <div className="mx-auto max-w-2xl space-y-4">
-        <div className="rounded-2xl border p-4">
-          <h2 className="text-lg font-bold">خطة مقترحة — راجعها قبل ما تتفعّل</h2>
-          <p className="mt-1 text-sm opacity-70">
-            {plan.subject} · الامتحان {plan.exam_date} · الهدف: {plan.target_grade} ·{" "}
-            {days.length} يوم
-          </p>
-          <p className="mt-1 text-xs opacity-60">
-            تقدر تعدّل عناوين الأيام. ترتيب الأدوار (محتوى → مراجعة → اختبار نهائي) ثابت — ده عقد
-            الخطة.
-          </p>
+        {/* ملخص الرحلة */}
+        <div className="overflow-hidden rounded-3xl border">
+          <div className="bg-gradient-to-l from-emerald-600 to-teal-600 px-5 py-4 text-white">
+            <h2 className="text-lg font-bold">خطة مقترحة — راجعها قبل ما تتفعّل</h2>
+            <p className="mt-1 text-sm opacity-90">
+              {days.length} يوم · {contentDays} محتوى · {reviewDays} مراجعة · {quizDays} اختبار
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-px bg-black/5 sm:grid-cols-4 dark:bg-white/10">
+            {[
+              { label: "المادة", value: plan.subject },
+              { label: "الامتحان", value: plan.exam_date },
+              { label: "الهدف", value: plan.target_grade ?? "—" },
+              { label: "الأيام", value: `${days.length}` },
+            ].map((s) => (
+              <div key={s.label} className="bg-white px-4 py-3 dark:bg-transparent">
+                <p className="text-[11px] font-semibold opacity-50">{s.label}</p>
+                <p className="truncate text-sm font-bold" title={s.value}>
+                  {s.value}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
+
+        <p className="text-xs opacity-60">
+          تقدر تعدّل عناوين الأيام. ترتيب الأدوار (محتوى → مراجعة → اختبار نهائي) ثابت — ده عقد
+          الخطة.
+        </p>
 
         <ol className="space-y-2">
           {days.map((day) => (
-            <li key={day.day_number} className="rounded-xl border p-3">
+            <li key={day.day_number} className="rounded-2xl border p-3 transition hover:border-emerald-500/40">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-bold opacity-60">{day.day_number}.</span>
-                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_COLOR[day.kind]}`}>
-                  {KIND_LABEL[day.kind]}
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-black/5 text-xs font-bold dark:bg-white/10">
+                  {day.day_number}
                 </span>
-                <span className="text-xs opacity-50">{day.study_date}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_COLOR[day.kind]}`}>
+                  {KIND_ICON[day.kind]} {KIND_LABEL[day.kind]}
+                </span>
+                <span className="ms-auto text-xs opacity-50">{day.study_date}</span>
               </div>
               <input
-                className="mt-2 w-full rounded-lg border bg-transparent px-3 py-2 text-sm font-semibold outline-none focus:ring-2 focus:ring-emerald-500/40"
+                className="mt-2 w-full rounded-lg border bg-transparent px-3 py-2 text-sm font-semibold outline-none transition focus:ring-2 focus:ring-emerald-500/40"
                 value={editedTitles[day.day_number] ?? day.title}
                 onChange={(e) =>
                   setEditedTitles((prev) => ({ ...prev, [day.day_number]: e.target.value }))
@@ -322,25 +408,31 @@ export function ExamPrepWizard() {
                 maxLength={120}
                 aria-label={`عنوان اليوم ${day.day_number}`}
               />
-              <p className="mt-1 text-xs opacity-70">{day.description}</p>
+              {day.description && (
+                <p className="mt-1 text-xs leading-relaxed opacity-70">{day.description}</p>
+              )}
             </li>
           ))}
         </ol>
 
-        {error && <p className="text-sm text-red-500">{error}</p>}
+        {error && (
+          <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-600 dark:text-red-400">
+            {error}
+          </p>
+        )}
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="sticky bottom-4 flex flex-wrap items-center gap-3 rounded-2xl border bg-white/95 p-3 shadow-lg backdrop-blur dark:bg-black/80">
           <button
             onClick={() => void approve()}
             disabled={submitting}
-            className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="flex-1 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
           >
             {submitting ? "جاري الاعتماد…" : "أوافق على الخطة وابدأ"}
           </button>
           <button
             onClick={() => void discard()}
             disabled={submitting}
-            className="rounded-lg border px-4 py-2.5 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
+            className="rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
           >
             ارفض وابدأ من الأول
           </button>
@@ -349,141 +441,308 @@ export function ExamPrepWizard() {
     );
   }
 
-  /* ── شاشة إدخال البيانات ── */
+  /* ── رحلة الأسئلة: سؤال واحد في كل شاشة ── */
+  const progress =
+    formStepIndex < 0 ? 0 : Math.round(((formStepIndex + 1) / QUESTION_STEPS.length) * 100);
+
+  const stepMeta: Record<QuestionStep | "intro", { icon: string; question: string; hint: string }> = {
+    intro: {
+      icon: "⚡",
+      question: "زنقة الفاينل؟ متقلقش.",
+      hint: "هسألك كام سؤال سريع عن المادة والامتحان، وبعدها أبني لك خطة يوم-بيوم تراجعها وتعتمدها.",
+    },
+    subject: {
+      icon: "📚",
+      question: "إيه المادة اللي عايز ننجزها؟",
+      hint: "اكتب اسم المادة زي ما هو عندك في الجدول.",
+    },
+    date: {
+      icon: "📅",
+      question: "الامتحان إمتى؟",
+      hint: "الخطة بتغطي لحد ٣٠ يوم قبل الامتحان.",
+    },
+    grade: {
+      icon: "🎯",
+      question: "مستهدف كام؟",
+      hint: "اختار من الجاهز أو اكتب درجتك بنفسك.",
+    },
+    topics: {
+      icon: "🗂️",
+      question: "إيه المواضيع أو الفصول؟",
+      hint: "اختياري — لو كتبتها الخطة تبقى أدق. لو مش متأكد، تخطّى.",
+    },
+    sources: {
+      icon: "🔗",
+      question: "نربط الخطة بمحاضراتك وملفاتك؟",
+      hint: "اختياري — كل مهمة هتفتح مساحة الدرس مباشرة.",
+    },
+    diagnostic: {
+      icon: "🩺",
+      question: "نبدأ باختبار تشخيصي؟",
+      hint: "يقيس مستواك الحقيقي ويعدّل الخطة حسب نقاط ضعفك.",
+    },
+  };
+  const meta = stepMeta[currentStep];
+
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <div className="rounded-2xl border p-4">
-        <h2 className="text-lg font-bold">ابدأ رحلة استعداد للامتحان</h2>
-        <p className="mt-1 text-sm opacity-70">
-          Magicly هتقسّم المنهج على الأيام المتبقية لحد الامتحان، وتعرض عليك الخطة للموافقة قبل
-          تفعيلها — وتعدّلها لاحقاً حسب أدائك.
+    <div className="mx-auto max-w-2xl">
+      {/* شريط التقدم */}
+      <div className="mb-6">
+        <div
+          className="h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress}
+        >
+          <div
+            className="h-full rounded-full bg-gradient-to-l from-emerald-500 to-teal-400 transition-all duration-300"
+            style={{ width: `${Math.max(progress, 3)}%` }}
+          />
+        </div>
+        <p className="mt-2 text-xs font-semibold opacity-50">
+          {formStepIndex < 0
+            ? "بسم الله — ٦ أسئلة سريعة قدامك"
+            : `سؤال ${formStepIndex + 1} من ${QUESTION_STEPS.length}`}
         </p>
       </div>
 
-      <div className="space-y-3">
-        <label className="block">
-          <span className="text-sm font-semibold">المادة *</span>
-          <input
-            className="mt-1 w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500/40"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            maxLength={120}
-            placeholder="مثال: الرياضيات — تفاضل وتكامل"
-          />
-        </label>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block">
-            <span className="text-sm font-semibold">موعد الامتحان *</span>
-            <input
-              type="date"
-              className="mt-1 w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500/40"
-              value={examDate}
-              min={todayStr()}
-              max={maxExamDate()}
-              onChange={(e) => setExamDate(e.target.value)}
-            />
-            <span className="mt-1 block text-xs opacity-60">
-              الخطة بتغطي حتى ٣٠ يوم قبل الامتحان.
-            </span>
-          </label>
-          <label className="block">
-            <span className="text-sm font-semibold">الدرجة المستهدفة *</span>
-            <input
-              className="mt-1 w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500/40"
-              value={targetGrade}
-              onChange={(e) => setTargetGrade(e.target.value)}
-              maxLength={30}
-              placeholder="مثال: 95%"
-            />
-          </label>
+      {/* بطاقة السؤال */}
+      <div
+        key={currentStep}
+        className="rounded-3xl border bg-white p-6 shadow-sm sm:p-8 dark:bg-transparent"
+      >
+        <div className="flex items-start gap-3">
+          <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-xl shadow-sm">
+            {meta.icon}
+          </div>
+          <div>
+            <h2 className="text-lg font-bold leading-snug sm:text-xl">{meta.question}</h2>
+            <p className="mt-1 text-sm leading-relaxed opacity-70">{meta.hint}</p>
+          </div>
         </div>
 
-        <label className="block">
-          <span className="text-sm font-semibold">المواضيع / الفصول (اختياري)</span>
-          <textarea
-            className="mt-1 h-20 w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500/40"
-            value={topics}
-            onChange={(e) => setTopics(e.target.value)}
-            maxLength={1500}
-            placeholder="مثال: النهايات والاتصال، الاشتقاق، تطبيقات الاشتقاق"
-          />
-        </label>
+        <div className="mt-6">
+          {currentStep === "intro" && null}
 
-        <details className="rounded-xl border p-3">
-          <summary className="cursor-pointer text-sm font-semibold">
-            اربط مصادرك ({selectedLectures.size + selectedDocuments.size} مختار) — اختياري
-          </summary>
-          {lectures.length > 0 && (
-            <div className="mt-2">
-              <p className="text-xs font-semibold opacity-60">محاضراتك</p>
-              <div className="mt-1 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
-                {lectures.map((lecture) => (
+          {currentStep === "subject" && (
+            <input
+              autoFocus
+              className="w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              onKeyDown={(e) => onEnter(e, nextStep)}
+              maxLength={120}
+              placeholder="مثال: الرياضيات — تفاضل وتكامل"
+              aria-label="اسم المادة"
+            />
+          )}
+
+          {currentStep === "date" && (
+            <div className="space-y-3">
+              <input
+                autoFocus
+                type="date"
+                className="w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+                value={examDate}
+                min={todayStr()}
+                max={maxExamDate()}
+                onChange={(e) => setExamDate(e.target.value)}
+                aria-label="موعد الامتحان"
+              />
+              {examDate && daysCount > 0 && (
+                <p className="rounded-xl bg-emerald-500/10 px-4 py-2.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                  ⏳ فاضل {daysCount} {daysCount === 1 ? "يوم" : "أيام"} على الامتحان — هنقسّمهم
+                  لك بالعدل.
+                </p>
+              )}
+            </div>
+          )}
+
+          {currentStep === "grade" && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {GRADE_CHOICES.map((choice) => (
                   <button
-                    key={lecture.id}
-                    onClick={() => setSelectedLectures((prev) => toggle(prev, lecture.id))}
-                    className={`max-w-full truncate rounded-full border px-2.5 py-1 text-xs ${
-                      selectedLectures.has(lecture.id)
-                        ? "border-emerald-500 bg-emerald-500/10 font-semibold"
-                        : "opacity-80"
+                    key={choice}
+                    onClick={() => {
+                      setTargetGrade(choice);
+                      setError(null);
+                      setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
+                    }}
+                    className={`rounded-2xl border px-4 py-2.5 text-sm font-semibold transition ${
+                      targetGrade === choice
+                        ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
+                        : "hover:border-emerald-500/50 hover:bg-black/5 dark:hover:bg-white/10"
                     }`}
-                    title={lecture.title}
                   >
-                    {lecture.title}
+                    {choice}
                   </button>
                 ))}
               </div>
+              <input
+                className="w-full rounded-2xl border bg-transparent px-4 py-3 text-sm font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+                value={GRADE_CHOICES.includes(targetGrade) ? "" : targetGrade}
+                onChange={(e) => setTargetGrade(e.target.value)}
+                onKeyDown={(e) => onEnter(e, nextStep)}
+                maxLength={30}
+                placeholder="أو اكتب درجتك بنفسك — مثال: 90%"
+                aria-label="درجة مخصصة"
+              />
             </div>
           )}
-          {documents.length > 0 && (
-            <div className="mt-2">
-              <p className="text-xs font-semibold opacity-60">ملفاتك</p>
-              <div className="mt-1 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
-                {documents.map((doc) => (
-                  <button
-                    key={doc.id}
-                    onClick={() => setSelectedDocuments((prev) => toggle(prev, doc.id))}
-                    className={`max-w-full truncate rounded-full border px-2.5 py-1 text-xs ${
-                      selectedDocuments.has(doc.id)
-                        ? "border-emerald-500 bg-emerald-500/10 font-semibold"
-                        : "opacity-80"
-                    }`}
-                    title={doc.title}
-                  >
-                    {doc.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {lectures.length === 0 && documents.length === 0 && (
-            <p className="mt-2 text-xs opacity-60">
-              مفيش محاضرات أو ملفات لسه — الخطة هتتولد من المواضيع، والمصادر تت.link لاحقاً مع
-              الامتحانات المولَّدة.
-            </p>
-          )}
-        </details>
 
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={includeDiagnostic}
-            onChange={(e) => setIncludeDiagnostic(e.target.checked)}
-            className="size-4 accent-emerald-600"
-          />
-          اقترح عليّ اختبار تشخيصي بعد الاعتماد (يقيس مستواي الحقيقي ويعدّل الخطة حسب نقاط ضعفي)
-        </label>
+          {currentStep === "topics" && (
+            <textarea
+              autoFocus
+              className="h-28 w-full rounded-2xl border bg-transparent px-4 py-3 text-sm leading-relaxed outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+              value={topics}
+              onChange={(e) => setTopics(e.target.value)}
+              onKeyDown={(e) => onEnter(e, nextStep)}
+              maxLength={1500}
+              placeholder="مثال: النهايات والاتصال، الاشتقاق، تطبيقات الاشتقاق"
+              aria-label="المواضيع والفصول"
+            />
+          )}
+
+          {currentStep === "sources" && (
+            <div className="space-y-3">
+              {lectures.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold opacity-60">محاضراتك</p>
+                  <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                    {lectures.map((lecture) => (
+                      <button
+                        key={lecture.id}
+                        onClick={() => setSelectedLectures((prev) => toggle(prev, lecture.id))}
+                        className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                          selectedLectures.has(lecture.id)
+                            ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                            : "opacity-80 hover:border-emerald-500/40"
+                        }`}
+                        title={lecture.title}
+                      >
+                        {lecture.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {documents.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold opacity-60">ملفاتك</p>
+                  <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                    {documents.map((doc) => (
+                      <button
+                        key={doc.id}
+                        onClick={() => setSelectedDocuments((prev) => toggle(prev, doc.id))}
+                        className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                          selectedDocuments.has(doc.id)
+                            ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                            : "opacity-80 hover:border-emerald-500/40"
+                        }`}
+                        title={doc.title}
+                      >
+                        {doc.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {lectures.length === 0 && documents.length === 0 && (
+                <p className="rounded-xl bg-black/5 px-4 py-3 text-xs leading-relaxed opacity-70 dark:bg-white/5">
+                  مفيش محاضرات أو ملفات لسه — الخطة هتتولد من المواضيع، والمصادر تتربط لاحقاً مع
+                  الامتحانات المولَّدة.
+                </p>
+              )}
+              <p className="text-xs font-semibold opacity-70">
+                {selectedLectures.size + selectedDocuments.size} مصدر مختار — تقدر تخطّي الخطوة دي.
+              </p>
+            </div>
+          )}
+
+          {currentStep === "diagnostic" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {[
+                { yes: true, title: "أيوه، خد مستواي", desc: "اختبار سريع يحدد نقاط ضعفك" },
+                { yes: false, title: "لا، ابدأ الخطة على طول", desc: "من غير تشخيص" },
+              ].map((opt) => (
+                <button
+                  key={String(opt.yes)}
+                  onClick={() => {
+                    setIncludeDiagnostic(opt.yes);
+                    setError(null);
+                    setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
+                  }}
+                  className={`rounded-2xl border p-4 text-start transition hover:shadow-sm ${
+                    includeDiagnostic === opt.yes
+                      ? "border-emerald-500 bg-emerald-500/10"
+                      : "hover:border-emerald-500/50"
+                  }`}
+                >
+                  <p className="text-sm font-bold">{opt.title}</p>
+                  <p className="mt-0.5 text-xs opacity-60">{opt.desc}</p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-600 dark:text-red-400">
+            {error}
+          </p>
+        )}
       </div>
 
-      {error && <p className="text-sm text-red-500">{error}</p>}
-
-      <button
-        onClick={() => void submitForm()}
-        disabled={submitting}
-        className="w-full rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-      >
-        {submitting ? "جاري بناء الخطة…" : "ولّد خطة الاستعداد وراجعها"}
-      </button>
+      {/* أزرار التنقل */}
+      <div className="mt-5 flex items-center gap-3">
+        {formStepIndex > 0 && (
+          <button
+            onClick={prevStep}
+            disabled={submitting}
+            className="rounded-xl border px-4 py-3 text-sm font-semibold transition hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-50"
+          >
+            السؤال اللي فات
+          </button>
+        )}
+        {formStepIndex >= 0 && (
+          <button
+            onClick={() => {
+              if (formStepIndex === QUESTION_STEPS.length - 1) void submitForm();
+              else nextStep();
+            }}
+            disabled={submitting}
+            className="flex-1 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none sm:px-8"
+          >
+            {formStepIndex === QUESTION_STEPS.length - 1
+              ? submitting
+                ? "جاري بناء الخطة…"
+                : "ولّد خطة الاستعداد وراجعها"
+              : "التالي"}
+          </button>
+        )}
+        {formStepIndex < 0 && (
+          <button
+            onClick={nextStep}
+            className="w-full rounded-xl bg-gradient-to-l from-emerald-600 to-teal-600 px-8 py-4 text-base font-bold text-white shadow-lg transition hover:brightness-110"
+          >
+            يلا نبدأ ⚡
+          </button>
+        )}
+        {(currentStep === "topics" || currentStep === "sources") && (
+          <button
+            onClick={() => {
+              setError(null);
+              setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
+            }}
+            disabled={submitting}
+            className="rounded-xl px-4 py-3 text-sm font-semibold opacity-60 transition hover:opacity-100"
+          >
+            تخطّي
+          </button>
+        )}
+      </div>
     </div>
   );
 }
