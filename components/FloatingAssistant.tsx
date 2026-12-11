@@ -184,6 +184,21 @@ function clampMagicPos(x: number, y: number): { x: number; y: number } {
   return { x: Math.min(Math.max(m, x), maxX), y: Math.min(Math.max(m, y), maxY) };
 }
 
+/** 🔊 الترحيب اليومي — مرة واحدة في اليوم على أي صفحة (مفتاح التاريخ في localStorage). */
+const MAGIC_GREETED_KEY = "magic-greeted-date";
+function isGreetedToday(): boolean {
+  try {
+    return window.localStorage.getItem(MAGIC_GREETED_KEY) === new Date().toDateString();
+  } catch {
+    return false;
+  }
+}
+function markGreetedToday() {
+  try {
+    window.localStorage.setItem(MAGIC_GREETED_KEY, new Date().toDateString());
+  } catch { /* ignore */ }
+}
+
 export function FloatingAssistant() {
   const pathname = usePathname();
   const router = useRouter();
@@ -218,6 +233,33 @@ export function FloatingAssistant() {
   const activeNudges = proactiveNudges.filter((n) => !dismissedNudges.has(n.kind));
   const dismissNudge = (kind: string) => setDismissedNudges((s) => new Set(s).add(kind));
 
+  // ── 🔊 الترحيب اليومي — أول فتح للموقع في أي صفحة: كارت ترحيب باسم الطالب
+  //     مع زر صوت (الصوت بضغطة عشان سياسة autoplay في المتصفحات) — مرة/يوم.
+  const [dailyGreeting, setDailyGreeting] = useState<{ text: string; sub: string } | null>(null);
+  useEffect(() => {
+    if (isGreetedToday()) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/magic/greeting");
+        const data = await res.json();
+        const g = data?.greeting;
+        if (alive && typeof g?.greeting === "string") {
+          setDailyGreeting({
+            text: g.greeting as string,
+            sub: typeof g.sub === "string" ? g.sub : "",
+          });
+          markGreetedToday();
+        }
+      } catch { /* من غير ترحيب — الفقاعة تشتغل عادي */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+  const dismissDailyGreeting = () => {
+    setDailyGreeting(null);
+    markGreetedToday();
+  };
+
   // ── 🖐️ سحب الفقاعة في أي مكان على الشاشة (كل الـ hooks قبل أي early return) ──
   // الموضع المحفوظ من جلسة سابقة (localStorage) بيبدأ بيه على طول.
   const [pos, setPos] = useState<{ x: number; y: number } | null>(() =>
@@ -238,6 +280,25 @@ export function FloatingAssistant() {
   const mediaRef = useRef<{ recorder: MediaRecorder; chunks: Blob[] } | null>(null);
   // 🎙️ رسالة واضحة لما المايك يفشل — بدل الصمت اللي يخلي المستخدم يفتكره مكسور.
   const [micNote, setMicNote] = useState<string | null>(null);
+
+  // ── 🔄 تقييم ردود ماجيك — آخر رد بس (هو اللي بيتحسّن منه البرومبت) ──
+  const [ratedIdx, setRatedIdx] = useState<number | null>(null);
+  const lastAssistantIdx = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") return i;
+    }
+    return -1;
+  })();
+  const sendFeedback = async (rating: "up" | "down", idx: number) => {
+    setRatedIdx(idx);
+    try {
+      await fetch("/api/magic/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating }),
+      });
+    } catch { /* التقييم اختياري — الفشل صامت */ }
+  };
 
   // ── 🎭 طباع ماجيك + الصوت — اختيار الطالب نفسه (محفوظ في profiles) ──
   const [personaStyle, setPersonaStyle] = useState<MagicStyleId>("magic");
@@ -340,22 +401,15 @@ export function FloatingAssistant() {
     });
   };
 
-  // ── 🔊 الترحيب الصوتي — صوت طبيعي من السيرفر (ElevenLabs أو Groq Orpheus
-  //     العربي المجاني) مش صوت المتصفح الـ روبوتي.
+  // ── 🔊 تشغيل أي نص بصوت ماجيك — صوت طبيعي من السيرفر (ElevenLabs أو Groq
+  //     Orpheus العربي المجاني) مش صوت المتصفح الـ روبوتي.
   const stopWelcomeAudio = () => {
     if (welcomeAudioRef.current) {
       welcomeAudioRef.current.pause();
       welcomeAudioRef.current = null;
     }
   };
-  const speakWelcome = async () => {
-    if (welcomedRef.current || typeof window === "undefined") return;
-    welcomedRef.current = true;
-    const name = quickStats?.name;
-    const styleName = MAGIC_STYLES[personaStyle].name;
-    // 🚻 صيغ الجنس + 🎭 اسم الطباع المختار — الترحيب بيتبدل على مزاج الطالب
-    const hello = personaGender === "female" ? "أهلاً بيكي" : "أهلاً بيك";
-    const text = `${hello}${name ? ` يا ${name}` : ""}! أنا ${styleName}، مساعدك الشخصي. ${personaGender === "female" ? "عايزة" : "عايز"} أساعدك إزاي النهاردة؟`;
+  const playTts = async (text: string) => {
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
@@ -388,6 +442,16 @@ export function FloatingAssistant() {
     } catch {
       speakBrowser(text);
     }
+  };
+  const speakWelcome = async () => {
+    if (welcomedRef.current || typeof window === "undefined") return;
+    welcomedRef.current = true;
+    const name = quickStats?.name;
+    const styleName = MAGIC_STYLES[personaStyle].name;
+    // 🚻 صيغ الجنس + 🎭 اسم الطباع المختار — الترحيب بيتبدل على مزاج الطالب
+    const hello = personaGender === "female" ? "أهلاً بيكي" : "أهلاً بيك";
+    const text = `${hello}${name ? ` يا ${name}` : ""}! أنا ${styleName}، مساعدك الشخصي. ${personaGender === "female" ? "عايزة" : "عايز"} أساعدك إزاي النهاردة؟`;
+    await playTts(text);
   };
 
   // 🔇 بديل المتصفح لو السيرفر فشل — أحسن من الصمت التام.
@@ -649,6 +713,32 @@ export function FloatingAssistant() {
                   {typeof msg.creditsUsed === "number" && (
                     <span className="mt-1 block text-[9px] text-ink-soft">⚡ {msg.creditsUsed} credit</span>
                   )}
+                  {msg.role === "assistant" && i === lastAssistantIdx && !loading && (
+                    <span className="mt-1 flex items-center gap-1.5">
+                      {ratedIdx === i ? (
+                        <span className="text-[9px] text-ink-soft">شكرًا على تقييمك 🌟 — بيتعلّم منه</span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void sendFeedback("up", i)}
+                            className="rounded-full border border-rule px-1.5 py-0.5 text-[10px] leading-none text-ink-soft transition hover:text-ink"
+                            aria-label="رد مفيد"
+                          >
+                            👍
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void sendFeedback("down", i)}
+                            className="rounded-full border border-rule px-1.5 py-0.5 text-[10px] leading-none text-ink-soft transition hover:text-ink"
+                            aria-label="رد مش مفيد"
+                          >
+                            👎
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
@@ -724,6 +814,34 @@ export function FloatingAssistant() {
             <MessageCircle size={13} /> موضوع أكبر؟ افتح الشات الكامل
           </button>
         </section>
+      )}
+
+      {/* 🔊 كارت الترحيب اليومي — أول فتح للموقع في أي صفحة، مرة واحدة/يوم */}
+      {!open && dailyGreeting && activeNudges.length === 0 && (
+        <div className="mb-3 w-[min(92vw,300px)] rounded-2xl border border-rule bg-paper p-3 shadow-lg" role="status">
+          <div className="flex items-start gap-2">
+            <MagicAvatar state="speaking" size="sm" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-black leading-relaxed text-ink">{dailyGreeting.text}</p>
+              {dailyGreeting.sub && (
+                <p className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">{dailyGreeting.sub}</p>
+              )}
+              <div className="mt-1.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void playTts(dailyGreeting.text)}
+                  className="rounded-full px-2.5 py-1 text-[10px] font-black text-white"
+                  style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                >
+                  🔊 اسمعني
+                </button>
+                <button type="button" onClick={dismissDailyGreeting} className="text-[10px] text-ink-soft underline">
+                  قفل
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 🔔 بطاقة الرسالة الاستباقية — تظهر فوق الفقاعة وهي مقفولة */}

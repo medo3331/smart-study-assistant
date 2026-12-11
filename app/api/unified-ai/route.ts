@@ -135,6 +135,7 @@ import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories }
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { buildMentorDirective } from "@/lib/magic/mentor";
+import { buildSelfImproveDirective, SELF_IMPROVE_WINDOW_DAYS } from "@/lib/magic/self-improve";
 import {
   EXAM_ACTION_DIRECTIVE,
   extractAgentActions,
@@ -1159,6 +1160,29 @@ export async function POST(req: Request) {
         } catch (e) {
           console.warn("[unified-ai] mentor directive failed (non-blocking):", e);
         }
+        // 🔄 التحسين الذاتي — تقييمات الطالب لردود ماجيك آخر أسبوعين بتتحول
+        //    directive حي بيتحقن في الـ system prompt. best-effort: فشل = بدون توجيه.
+        let selfImproveDirective: string | null = null;
+        try {
+          const since = new Date(Date.now() - SELF_IMPROVE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+          const { data: feedbackRows } = await supabase
+            .from("magic_message_feedback")
+            .select("rating, note")
+            .eq("user_id", userId)
+            .gte("created_at", since)
+            .order("created_at", { ascending: false })
+            .limit(30);
+          if (feedbackRows && feedbackRows.length > 0) {
+            const rows = feedbackRows as Array<{ rating: string; note: string | null }>;
+            selfImproveDirective = buildSelfImproveDirective({
+              up: rows.filter((r) => r.rating === "up").length,
+              down: rows.filter((r) => r.rating === "down").length,
+              notes: rows.filter((r) => r.rating === "down" && r.note).map((r) => r.note as string),
+            }) || null;
+          }
+        } catch (e) {
+          console.warn("[unified-ai] self-improve directive failed (non-blocking):", e);
+        }
         // 🎯 Magic Agent: لما الرسالة طلب تخطيط مذاكرة، بيطلع خطة قابلة للاعتماد — المسودة في كتلة ```plan
         //    والطالب هو الوحيد اللي بينشئها فعليًا بزر «اعتمد الخطة» (حماية من الإنشاء التلقائي).
         const planToolDirective = isPlanningRequest(prompt)
@@ -1248,6 +1272,7 @@ export async function POST(req: Request) {
         magiclySystemExtras.styleDirective = magicStyleDirective;
         magiclySystemExtras.knowYou = knowYou || null;
         magiclySystemExtras.mentor = mentorDirective;
+        magiclySystemExtras.selfImprove = selfImproveDirective;
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;
         magiclySystemExtras.examRequestRules = containsExamSignal(prompt);

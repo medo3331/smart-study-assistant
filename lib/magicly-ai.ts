@@ -471,6 +471,8 @@ export interface MagiclySystemExtras {
   knowYou?: string | null;
   /** 🎓 توجيه المرشد الأكاديمي (buildMentorDirective) — إرشاد المنصة وتطوير المستوى. */
   mentor?: string | null;
+  /** 🔄 توجيه التحسين الذاتي (buildSelfImproveDirective) — تعلم من تقييم ردوده. */
+  selfImprove?: string | null;
   /** توجيه أداة اعتماد الخطة (isPlanningRequest) — تعليمات مشروطة. */
   planToolDirective?: string | null;
   /** حقن تعليمات أدوات magic-action (المسار الذكي فقط — /api/chat بدون أدوات). */
@@ -566,6 +568,7 @@ export function buildMagiclySystemPrompt(
       extraInstructions: [
         extras.knowYou,
         extras.mentor,
+        extras.selfImprove,
         extras.planToolDirective,
         ...(extras.extraInstructions ?? []),
       ].filter(

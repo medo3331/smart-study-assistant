@@ -137,6 +137,19 @@ export function UnifiedChat({
   ]);
   const [input, setInput] = useState(initialDraft ?? "");
   const [loading, setLoading] = useState(false);
+  // 🔄 تقييم ردود ماجيك — آخر رد بس (بيتخزن ويستخدم في تحسين البرومبت).
+  const [ratedIdx, setRatedIdx] = useState<number | null>(null);
+  const lastAssistantIdx = messages.reduce((acc, m, i) => (m.role === "assistant" ? i : acc), -1);
+  const sendFeedback = async (rating: "up" | "down", idx: number) => {
+    setRatedIdx(idx);
+    try {
+      await fetch("/api/magic/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating }),
+      });
+    } catch { /* التقييم اختياري — الفشل صامت */ }
+  };
   // ⚡ البث الحقيقي — نص الرد وهو واصل لحظة بلحظة (delta) قبل رسالة نهائية.
   const [streamText, setStreamText] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
@@ -1062,6 +1075,33 @@ export function UnifiedChat({
                   )}
                   {typeof msg.creditsUsed === "number" && (
                     <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
+                  )}
+                </div>
+              )}
+              {/* 🔄 تقييم آخر رد — بيغذي حلقة تحسين البرومبت */}
+              {msg.role === "assistant" && i === lastAssistantIdx && !loading && (
+                <div className="mt-2 flex items-center gap-1.5 border-t border-[var(--rule)] pt-2">
+                  {ratedIdx === i ? (
+                    <span className="text-[10px] text-ink-soft">شكرًا على تقييمك 🌟 — ماجيك بيتعلّم منه</span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void sendFeedback("up", i)}
+                        className="rounded-lg border border-[var(--rule)] px-2 py-0.5 text-xs text-ink-soft transition hover:text-ink"
+                        aria-label="رد مفيد"
+                      >
+                        👍 مفيد
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendFeedback("down", i)}
+                        className="rounded-lg border border-[var(--rule)] px-2 py-0.5 text-xs text-ink-soft transition hover:text-ink"
+                        aria-label="رد مش مفيد"
+                      >
+                        👎 مش مفيد
+                      </button>
+                    </>
                   )}
                 </div>
               )}
