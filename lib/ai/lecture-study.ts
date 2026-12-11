@@ -391,7 +391,10 @@ export async function generateStudyContent(input: {
         { role: "system", content: system },
         { role: "user", content: chunk },
       ],
-      options: { temperature: 0.4 },
+      // ⚠️ maxTokens إلزامي هنا — موديلات الاستدلال (gpt-oss) من غيره بتصرّف
+      //    سقف المزوّد الافتراضي كله على التفكير ويرجّع content فاضي، وده
+      //    كان سبب فشل متقطع INVALID_AI_OUTPUT في التشخيص ومساحة الدرس.
+      options: { temperature: 0.4, maxTokens: 8192 },
     });
     aiCalls += 1;
 
