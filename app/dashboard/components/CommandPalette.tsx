@@ -173,10 +173,10 @@ export function CommandPalette({ onSignal }: { onSignal?: (signal: NavSignal) =>
             onKeyDown={onInputKey}
             placeholder="دوّر على أي أداة… (مواد، امتحانات، مهام…)"
             aria-label="ابحث في أدوات المنصة"
-            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-sm text-ink placeholder:text-ink-soft/60"
+            className="flex-1 min-w-0 bg-transparent border-0 outline-none text-sm text-ink placeholder:text-ink-soft"
             autoComplete="off"
           />
-          <kbd className="mono text-[0.62rem] text-ink-soft/70 border border-rule rounded px-1.5 py-0.5 hidden sm:inline">
+          <kbd className="mono text-[0.62rem] text-ink-soft border border-rule rounded px-1.5 py-0.5 hidden sm:inline">
             Esc
           </kbd>
         </div>
@@ -202,7 +202,7 @@ export function CommandPalette({ onSignal }: { onSignal?: (signal: NavSignal) =>
                   >
                     <Icon size={16} strokeWidth={1.8} className="shrink-0" aria-hidden />
                     <span className="flex-1 min-w-0 text-sm font-medium truncate">{item.label}</span>
-                    <span className="mono text-[0.6rem] text-ink-soft/60 shrink-0 hidden sm:inline">
+                    <span className="mono text-[0.6rem] text-ink-soft shrink-0 hidden sm:inline">
                       {groupTitle}
                     </span>
                   </button>

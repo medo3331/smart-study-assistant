@@ -81,7 +81,7 @@ export function DashboardStats({ streak, progressPct, coursesCount }: DashboardS
             {it.icon}
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-medium tracking-wide" style={{ color: "var(--muted)" }}>
+            <p className="text-xs font-medium tracking-wide" style={{ color: "var(--muted)" }}>
               {it.sublabel}
             </p>
             <p className="mt-1 flex items-baseline gap-1">

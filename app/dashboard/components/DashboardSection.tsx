@@ -62,23 +62,23 @@ export function DashboardSection({
         open ? "" : "dashboard-entrance"
       }`}
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 transition hover:bg-[var(--color-surface-2)] [&::-webkit-details-marker]:hidden marker:content-none">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 transition hover:bg-[var(--color-surface-2)] [&::-webkit-details-marker]:hidden marker:content-none">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="text-sm font-bold text-[var(--color-text-primary)] sm:text-base">
+          <span className="text-base font-bold text-[var(--color-text-primary)] sm:text-lg">
             {title}
           </span>
           {hint && (
-            <span className="truncate text-xs text-[var(--color-text-muted)]">{hint}</span>
+            <span className="truncate text-[0.8rem] text-[var(--color-text-muted)]">{hint}</span>
           )}
         </span>
         <span
           aria-hidden
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-muted)] transition group-open:rotate-180"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] text-[var(--color-text-muted)] transition group-open:rotate-180"
         >
           ▾
         </span>
       </summary>
-      <div className="space-y-4 border-t border-[var(--color-border)] p-4">{children}</div>
+      <div className="space-y-5 border-t border-[var(--color-border)] p-5">{children}</div>
     </details>
   );
 }

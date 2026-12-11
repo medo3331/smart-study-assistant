@@ -145,24 +145,24 @@ export interface WheelBranchDef {
 export function buildWheelBranches(opts: { currentDay?: number | null; currentDayId?: string | null } = {}): WheelBranchDef[] {
   const { currentDay, currentDayId } = opts;
   return [
-    { id: "home", label: "الرئيسية", latin: "Home", icon: <Home size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/", note: "صفحة الهبوط الرئيسية" },
-    { id: "courses", label: "الكورسات", latin: "Courses", icon: <BookOpen size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/courses", note: "قايمة التراكات (study_configs)" },
+    { id: "home", label: "الرئيسية", latin: "Home", icon: <Home size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/", note: "صفحة الهبوط الرئيسية" },
+    { id: "courses", label: "الكورسات", latin: "Courses", icon: <BookOpen size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/courses", note: "قايمة التراكات (study_configs)" },
     {
       id: "lesson",
       label: currentDay ? `الدرس — يوم ${currentDay}` : "ابدأ درسك",
       latin: "Lesson",
-      icon: <GraduationCap size={18} strokeWidth={2} aria-hidden />,
+      icon: <GraduationCap size={20} strokeWidth={2} aria-hidden />,
       kind: "link",
       // FIX: link uses UUID (currentDayId) not display number (currentDay)
       href: currentDayId ? `/lesson/${currentDayId}` : (currentDay ? "/lesson/" + String(currentDay) : "/dashboard/create"),
       note: currentDay ? `يوم ${currentDay}` + (currentDayId ? ` (UUID: ${currentDayId.slice(0,8)}...)` : ``) : "مفيش خطة بعد → /dashboard/create",
     },
-    { id: "workspace", label: "مساحة العمل", latin: "Workspace", icon: <FolderOpen size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/workspace", note: "الملفات والمذاكرة" },
-    { id: "worship", label: "عباداتي", latin: "Worship", icon: <Landmark size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/worship", note: "الصلوات + الأذكار + القرآن" },
-    { id: "ai", label: "المساعد الذكي", latin: "AI Assistant", icon: <Sparkles size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/chat", note: "الشات الحقيقي (/chat) — بقرار من المستخدم" },
-    { id: "shop", label: "المتجر", latin: "Shop", icon: <ShoppingBag size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/shop", note: "نقاطك والرفيق والبالتات" },
-    { id: "analytics", label: "التحليلات", latin: "Analytics", icon: <BarChart3 size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/progress", note: "تقدم المنهج — صفحة فعلية" },
-    { id: "settings", label: "الإعدادات", latin: "Settings", icon: <Settings size={18} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/settings", note: "صفحة الإعدادات الكاملة /dashboard/settings" },
+    { id: "workspace", label: "مساحة العمل", latin: "Workspace", icon: <FolderOpen size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/workspace", note: "الملفات والمذاكرة" },
+    { id: "worship", label: "عباداتي", latin: "Worship", icon: <Landmark size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/worship", note: "الصلوات + الأذكار + القرآن" },
+    { id: "ai", label: "المساعد الذكي", latin: "AI Assistant", icon: <Sparkles size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/chat", note: "الشات الحقيقي (/chat) — بقرار من المستخدم" },
+    { id: "shop", label: "المتجر", latin: "Shop", icon: <ShoppingBag size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/shop", note: "نقاطك والرفيق والبالتات" },
+    { id: "analytics", label: "التحليلات", latin: "Analytics", icon: <BarChart3 size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/progress", note: "تقدم المنهج — صفحة فعلية" },
+    { id: "settings", label: "الإعدادات", latin: "Settings", icon: <Settings size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/settings", note: "صفحة الإعدادات الكاملة /dashboard/settings" },
   ];
 }
 
@@ -291,20 +291,20 @@ function BranchFace({
         {branch.icon}
       </span>
       <span
-        className="px-1 text-center text-[0.56rem] font-extrabold leading-tight tracking-wide md:text-[0.62rem]"
+        className="px-1 text-center text-[0.68rem] font-extrabold leading-tight tracking-wide md:text-[0.78rem]"
         style={{ color }}
       >
         {branch.label}
       </span>
       <span
-        className="font-mono text-[0.42rem] uppercase tracking-[0.15em] md:text-[0.45rem]"
-        style={{ color: `color-mix(in srgb, ${color} 70%, white 8%)` }}
+        className="font-mono text-[0.52rem] font-semibold uppercase tracking-[0.12em] md:text-[0.56rem]"
+        style={{ color: `color-mix(in srgb, ${color} 88%, white 12%)` }}
       >
         {branch.latin}
       </span>
       {badge && (
         <span
-          className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[0.45rem] font-bold text-[#0d0d0d] shadow-md"
+          className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-2 py-0.5 text-[0.5rem] font-bold text-[#0d0d0d] shadow-md"
           style={{ backgroundColor: color }}
         >
           {badge}
@@ -434,13 +434,18 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
           </div>
         </header>
 
-        {/* ═════ أفرع العجلة — العرض الدائري (كل الشاشات: العجلة بتتقاس نسبيًا فتصغر على الموبايل) ═════ */}
+        {/* ═════ أفرع العجلة — حلقة دائرية واحدة ═════
+            العناصر التسعة ثابتة على محيط حلقة واحدة بمسافات زاوية متساوية
+            (٤٠° لكل فرع)، والحلقة نفسها هي اللي بتلف ببطء — وكل عنصر بيلف
+            عكس دوران الحلقة عشان الكلام يفضل مستقيم ومقروء. مفيش عناصر
+            عائمة ولا تلألؤ اختفاء — الحركة كلها في الحلقة نفسها. */}
           <div
             className={`mw-wheel-square relative mx-auto flex aspect-square w-full max-w-[720px] items-center justify-center${celebrating && !reduced ? " mw-celebrate" : ""}`}
           >
+            {/* الحلقة المرئية — نفس قطر حلقة الأفرع بالظبط عشان العناصر تقعد عليها */}
             <div
               className="mw-ring mw-ring-dash"
-              style={{ width: "min(65cqw, 470px)", height: "min(65cqw, 470px)" }}
+              style={{ width: "min(72cqw, 520px)", height: "min(72cqw, 520px)" }}
               aria-hidden
             />
             <div
@@ -449,50 +454,81 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               aria-hidden
             />
 
-            {/* الخطوط من المركز للفروع — لونها التوكين فبتتبع الثيم.
-                الحاضن square فالـ viewBox هنا بيضمن إن الإحداثيات والمُتحرّك
-                يعيشوا في نفس نظام 0–100 (في النسخة القديمة كانت الخطوط %
-                والنقاط px فتتضارب). */}
-            <svg
-              className={`pointer-events-none absolute inset-0 z-[5] h-full w-full overflow-visible${reduced ? "" : " mw-orbit"}`}
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-              aria-hidden
+            {/* حلقة الأفرع — دي اللي بتلف. الخطوط من المركز للفروع جواها
+                فبتلف معاها وتفضل موصلة العناصر بالمركز طول الوقت. */}
+            <div
+              className={`mw-spin-ring${reduced ? " mw-spin-ring-paused" : ""}`}
+              style={{ width: "min(72cqw, 520px)", height: "min(72cqw, 520px)" }}
             >
-              {branches.map((b, i) => {
-                const a = ANGLES_DEG[i];
-                const r = 42;
-                const rad = ((a - 90) * Math.PI) / 180;
-                const cx = 50 + Math.sin(rad) * r;
-                const cy = 50 + Math.cos(rad) * r;
-                return (
-                  <g key={b.id}>
-                    <line
-                      x1="50" y1="50" x2={cx} y2={cy}
-                      stroke={colors.accent}
-                      strokeOpacity="0.4"
-                      strokeWidth="0.4"
-                      strokeLinecap="round"
-                      className={reduced ? undefined : "mw-line"}
-                      style={{ ["--mw-delay" as string]: `${i * 160}ms` }}
-                    />
-                    {!reduced && (
-                      <circle r="1.1" fill={colors.highlight} style={{ filter: `drop-shadow(0 0 4px ${colors.highlight})` }}>
-                        <animateMotion
-                          dur="2.6s"
-                          begin={`${i * 160 + 900}ms`}
-                          repeatCount="indefinite"
-                          calcMode="linear"
-                          path={`M50 50 L${cx} ${cy}`}
-                        />
-                      </circle>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
+              <svg
+                className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden
+              >
+                {branches.map((b, i) => {
+                  const a = ANGLES_DEG[i];
+                  const rad = ((a - 90) * Math.PI) / 180;
+                  const cx = 50 + Math.sin(rad) * 50;
+                  const cy = 50 + Math.cos(rad) * 50;
+                  return (
+                    <g key={b.id}>
+                      <line
+                        x1="50" y1="50" x2={cx} y2={cy}
+                        stroke={colors.accent}
+                        strokeOpacity="0.4"
+                        strokeWidth="0.4"
+                        strokeLinecap="round"
+                      />
+                      {!reduced && (
+                        <circle r="1.1" fill={colors.highlight} style={{ filter: `drop-shadow(0 0 4px ${colors.highlight})` }}>
+                          <animateMotion
+                            dur="2.6s"
+                            begin={`${i * 160 + 900}ms`}
+                            repeatCount="indefinite"
+                            calcMode="linear"
+                            path={`M50 50 L${cx} ${cy}`}
+                          />
+                        </circle>
+                      )}
+                    </g>
+                  );
+                })}
+              </svg>
 
-            {/* المركز — لوجو Magicly، رجوع للرئيسية */}
+              {/* الأفرع التسعة — ثابتة على محيط الحلقة (نصف قطر ٥٠٪ من الحلقة)،
+                  وكل واحد لفّه العكسي جوه .mw-spin-counter */}
+              <nav aria-label="تنقل العجلة — عرض دائري">
+                {branches.map((b, i) => {
+                  const a = ANGLES_DEG[i];
+                  const rad = ((a - 90) * Math.PI) / 180;
+                  const cx = 50 + Math.sin(rad) * 50;
+                  const cy = 50 + Math.cos(rad) * 50;
+                  return (
+                    <div
+                      key={b.id}
+                      className="absolute h-0 w-0"
+                      style={{ top: `${cy}%`, left: `${cx}%` }}
+                    >
+                      <div className="mw-spin-counter">
+                        <WheelBranch
+                          branch={b}
+                          color={colorFor(i)}
+                          badge={badgeFor(b.id)}
+                          onOpenSettings={openSettings}
+                          layout="circle"
+                          delayMs={reduced ? 0 : i * 130}
+                          size="clamp(74px, 21cqw, 130px)"
+                          highlight={b.id === activeBranch}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* المركز — لوجو Magicly، رجوع للرئيسية — ثابت مش بيلف */}
             <Link
               href="/"
               className="mw-center"
@@ -500,46 +536,10 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               aria-label="Magic — العودة للرئيسية"
             >
               <MagiclyGlyph className="h-10 w-12 text-[#FFB13B] drop-shadow-[0_0_12px_rgba(255,177,59,0.75)]" />
-              <span className="mt-1 font-mono text-[0.55rem] uppercase tracking-[0.22em] text-white/80">
+              <span className="mt-1 font-mono text-[0.62rem] font-bold uppercase tracking-[0.22em] text-white">
                 Magicly
               </span>
             </Link>
-
-            {/* الأفرع التسعة */}
-            <nav
-              aria-label="تنقل العجلة — عرض دائري"
-              className={reduced ? "contents" : "mw-orbit"}
-            >
-              {branches.map((b, i) => {
-                const a = ANGLES_DEG[i];
-                const r = 36;
-                const rad = ((a - 90) * Math.PI) / 180;
-                const cx = 50 + Math.sin(rad) * r;
-                const cy = 50 + Math.cos(rad) * r;
-                return (
-                  <div
-                    key={b.id}
-                    className="absolute h-0 w-0"
-                    style={{
-                      top: `${cy}%`,
-                      left: `${cx}%`,
-                      ["--mw-delay" as string]: `${i * 800}ms`,
-                    }}
-                  >
-                    <WheelBranch
-                      branch={b}
-                      color={colorFor(i)}
-                      badge={badgeFor(b.id)}
-                      onOpenSettings={openSettings}
-                      layout="circle"
-                      delayMs={reduced ? 0 : i * 130}
-                      size="clamp(66px, 19cqw, 118px)"
-                      highlight={b.id === activeBranch}
-                    />
-                  </div>
-                );
-              })}
-            </nav>
 
             {!reduced && (
               <div className="mw-shimmer" aria-hidden>
@@ -624,7 +624,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
         <section aria-label="ملخص النشاط" className="grid gap-3 md:grid-cols-2 md:gap-4">
           <div className="mw-chart-card">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold md:text-sm" style={{ color: "var(--text)" }}>
+              <h3 className="text-sm font-bold md:text-base" style={{ color: "var(--text)" }}>
                 نشاط المذاكرة
               </h3>
               {onChangeRange && (
@@ -635,7 +635,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
                       type="button"
                       onClick={() => onChangeRange(r)}
                       aria-pressed={analyticsRange === r}
-                      className="rounded-full px-2.5 py-1 text-[0.6rem] font-bold transition"
+                      className="rounded-full px-3 py-1.5 text-[0.68rem] font-bold transition"
                       style={
                         analyticsRange === r
                           ? { backgroundColor: "var(--accent)", color: "var(--on-marker, #fff)" }
@@ -652,7 +652,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
               <>
                 <WheelBarChart data={activeChartData} colors={colors} />
                 {weeklyFocusHoursLabel && (
-                  <p className="mt-2 font-mono text-[0.6rem]" style={{ color: "var(--muted)" }}>
+                  <p className="mt-2 font-mono text-[0.68rem]" style={{ color: "var(--muted)" }}>
                     الإجمالي: {weeklyFocusHoursLabel} — من جدول النشاط (activity_log)
                   </p>
                 )}
@@ -664,7 +664,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
 
           <div className="mw-chart-card">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold md:text-sm" style={{ color: "var(--text)" }}>
+              <h3 className="text-sm font-bold md:text-base" style={{ color: "var(--text)" }}>
                 توزيع المواد
               </h3>
               {coursesCount !== null && coursesCount !== undefined && (
@@ -680,7 +680,7 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
                   {subjectBreakdown.slice(0, 6).map((d, i) => {
                     const pct = d.value ? Math.round((d.completed / d.value) * 100) : 0;
                     return (
-                      <li key={d.name} className="flex items-center gap-2 text-[0.65rem] md:text-[0.7rem]">
+                      <li key={d.name} className="flex items-center gap-2 text-[0.72rem] md:text-[0.78rem]">
                         <span
                           className="h-2 w-2 shrink-0 rounded-full"
                           style={{ backgroundColor: BRANCH_COLORS[i % BRANCH_COLORS.length] }}
@@ -781,17 +781,17 @@ function StatTile({
   return (
     <div className="mw-tile" role="group" aria-label={`${label}: ${value}`}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[0.68rem] font-bold md:text-[0.72rem]" style={{ color: "var(--muted)" }}>
+        <span className="flex items-center gap-1.5 text-[0.78rem] font-bold md:text-[0.82rem]" style={{ color: "var(--text-muted)" }}>
           <span style={{ color: "var(--accent)" }} aria-hidden>{icon}</span>
           {label}
         </span>
         {action}
       </div>
-      <p className="text-base font-extrabold leading-none tabular-nums md:text-lg" style={{ color: "var(--text)" }}>
+      <p className="text-lg font-extrabold leading-none tabular-nums md:text-xl" style={{ color: "var(--text)" }}>
         {value}
       </p>
       {hint && (
-        <p className="mt-1.5 text-[0.58rem] leading-snug md:text-[0.62rem]" style={{ color: "var(--muted)" }}>
+        <p className="mt-1.5 text-[0.66rem] leading-snug md:text-[0.7rem]" style={{ color: "var(--text-muted)" }}>
           {hint}
         </p>
       )}

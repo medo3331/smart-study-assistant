@@ -298,7 +298,7 @@ export function NavRail({
           ) : (
             <span
               className={`mono text-[0.62rem] shrink-0 hidden xl:inline ${
-                isOn ? "text-ondanger/70" : "text-ink-soft/70"
+                isOn ? "text-ondanger" : "text-ink-soft/70"
               }`}
             >
               {item.latin}
@@ -332,7 +332,7 @@ export function NavRail({
       >
         <Search size={15} strokeWidth={1.8} className="shrink-0" aria-hidden />
         <span className="flex-1 min-w-0 text-xs font-bold">بحث سريع</span>
-        <kbd className="mono text-[0.58rem] text-ink-soft/60 border border-rule rounded px-1 py-0.5 hidden xl:inline">
+        <kbd className="mono text-[0.6rem] font-semibold text-ink-soft border border-rule rounded px-1 py-0.5 hidden xl:inline">
           Ctrl K
         </kbd>
       </button>
@@ -371,7 +371,7 @@ export function NavRail({
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${themeStyles.accentBg}`}
                 />
               )}
-              <span className="mono text-[0.58rem] text-ink-soft/60 hidden xl:inline truncate max-w-[5.5rem]">
+              <span className="mono text-[0.6rem] font-semibold text-ink-soft hidden xl:inline truncate max-w-[5.5rem]">
                 {group.latin}
               </span>
               <ChevronDown
@@ -511,7 +511,7 @@ export function NavRail({
         <BrandGlyph className="h-6 w-auto shrink-0 aspect-[56.87/45] text-[var(--hl-yellow-ink)]" />
         <span>
           <p className="font-display font-extrabold text-base text-ink leading-tight">{SITE_NAME}</p>
-          <p className="mono text-ink-soft/70 mt-0.5">{SITE_NAME_EN}</p>
+          <p className="mono text-ink-soft mt-0.5">{SITE_NAME_EN}</p>
         </span>
       </div>
     </div>
