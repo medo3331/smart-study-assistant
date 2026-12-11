@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import {
   attachmentProcessSecret,
   processConversationAttachment,
+  retryPartialAttachmentPages,
   verifyAttachmentToken,
 } from "@/lib/chat/attachment-processing";
 
@@ -34,17 +35,19 @@ export async function POST(request: NextRequest) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { attachmentId?: unknown; token?: unknown }
+    | { attachmentId?: unknown; token?: unknown; retry?: unknown }
     | null;
   const attachmentId = typeof body?.attachmentId === "string" ? body.attachmentId : "";
   const token = typeof body?.token === "string" ? body.token : "";
+  const retry = body?.retry === true;
   if (!attachmentId || !token) {
     return NextResponse.json(
       { error: { code: "BAD_REQUEST", message: "بيانات ناقصة." } },
       { status: 400 },
     );
   }
-  if (!verifyAttachmentToken(attachmentId, token, secret)) {
+  // نداء الاسترداد (retry) يتوقع نطاق توكن مستقل — توكن المعالجة الأولية لا يصلح له.
+  if (!verifyAttachmentToken(attachmentId, token, secret, retry ? "retry" : "")) {
     return NextResponse.json(
       { error: { code: "UNAUTHORIZED", message: "توكن غير صالح." } },
       { status: 401 },
@@ -53,7 +56,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const service = createServiceClient();
-    const result = await processConversationAttachment(service, attachmentId);
+    const result = retry
+      ? await retryPartialAttachmentPages(service, attachmentId)
+      : await processConversationAttachment(service, attachmentId);
     return NextResponse.json(result);
   } catch (e) {
     console.error("attachments/process:", (e as Error)?.message || String(e));

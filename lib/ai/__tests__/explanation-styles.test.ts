@@ -34,10 +34,33 @@ describe("detectDepthRequest", () => {
     expect(detectDepthRequest("ممكن باختصار شديد؟")).toBe("brief");
   });
 
+  it("«خطوة بخطوة» ⇒ steps", () => {
+    expect(detectDepthRequest("اشرحلي الـ pivot خطوة بخطوة")).toBe("steps");
+    expect(detectDepthRequest("عايز اعرف خطوات الحل بالخطوات")).toBe("steps");
+  });
+
+  it("«بمثال عملي» ⇒ example", () => {
+    expect(detectDepthRequest("اشرحلي بمثال عملي")).toBe("example");
+    expect(detectDepthRequest("جيب مثال واقعي للـ constraints")).toBe("example");
+    expect(detectDepthRequest("وريني بالأمثلة")).toBe("example");
+  });
+
+  it("«بتشبيه» ⇒ analogy", () => {
+    expect(detectDepthRequest("اشرحلي الـ objective function بتشبيه")).toBe("analogy");
+    expect(detectDepthRequest("شبهها بحاجة من الحياة")).toBe("analogy");
+  });
+
+  it("«بالإنجليزي» ⇒ english", () => {
+    expect(detectDepthRequest("اشرحلي الدرس بالإنجليزي")).toBe("english");
+    expect(detectDepthRequest("explain in english")).toBe("english");
+  });
+
   it("«مش فاهم» ⇒ simpler — استغاثة الفهم تتقدم على أي طلب شكل", () => {
     expect(detectDepthRequest("مش فاهم حاجة في الـ pivot")).toBe("simpler");
     // استغاثة فهم + طلب تفصيل في نفس الرسالة ⇒ simpler (الأولوية).
     expect(detectDepthRequest("مش فاهم، اشرحلي بالتفصيل")).toBe("simpler");
+    // استغاثة فهم تتقدم أيضًا على الأنماط الجديدة.
+    expect(detectDepthRequest("مش فاهم، اشرحلي خطوة بخطوة")).toBe("simpler");
   });
 
   it("رسالة عادية ⇒ null (لا توجيه مُقحم)", () => {
