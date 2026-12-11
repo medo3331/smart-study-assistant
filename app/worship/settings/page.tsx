@@ -314,6 +314,18 @@ function SettingsHome() {
             />
             <div className="space-y-4">
               <SettingToggle
+                label="الأذان الصوتي"
+                description="تشغيل الأذان وتنبيه «حان وقت الصلاة» عند دخول الوقت — في أي صفحة"
+                checked={settings.adhanEnabled}
+                onChange={(checked) => handleChange("adhanEnabled", checked)}
+              />
+              <SettingToggle
+                label="كتم صوت الأذان"
+                description="التنبيهات تفضل شغالة بدون صوت — التفعيل متاح من تنبيه الأذان نفسه كمان"
+                checked={settings.adhanMuted ?? false}
+                onChange={(checked) => handleChange("adhanMuted", checked)}
+              />
+              <SettingToggle
                 label="إشعارات الصلاة"
                 description="تلقي تنبيه عند دخول كل وقت صلاة"
                 checked={settings.prayerNotifications}

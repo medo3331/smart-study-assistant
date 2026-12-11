@@ -14,6 +14,7 @@ import { MagiclySplash } from '@/components/MagiclySplash';
 import { ReferralBootstrap } from "@/components/ReferralBootstrap";
 import { UnifiedNavbar } from '@/components/UnifiedNavbar';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
+import { WorshipReminders } from '@/components/worship/WorshipReminders';
 import { JsonLd } from '@/components/JsonLd';
 
 import {
@@ -254,6 +255,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {/* ودجتس عائمة (دعم/إشعارات/إعلانات/مساعد) — chunks منفصلة
                   بتتحمّل بعد الترطيب بدل ما تدخل الحزمة المشتركة لكل الصفحات. */}
               <DeferredOverlays />
+              {/* 🕌 مجدول تذكيرات الصلاة والأذان — على مستوى التطبيق كلها
+                  (كان جوه WorshipChrome: صفحات العبادات بس). التذكير بيظهر
+                  كتوست ظاهر في الداشبورد وأي صفحة + أذان صوتي قابل للكتم
+                  + إشعار متصفح وجرس المنصة. بيرندر null لو مفيش تنبيه. */}
+              <WorshipReminders />
               {/* لاقط تتبع الإحالات: ?ref= → localStorage → تسجيل أول دخول. null UI. */}
               <ReferralBootstrap />
             </AudioProvider>

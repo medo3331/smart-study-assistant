@@ -18,7 +18,8 @@ import { roundCoordinate } from "./live";
 
 const ALADHAN_API_BASE = process.env.ALADHAN_API_BASE_URL || "https://api.aladhan.com/v1";
 const DEFAULT_METHOD = parseInt(process.env.DEFAULT_CALCULATION_METHOD || "5", 10);
-const DEFAULT_MADHAB = parseInt(process.env.DEFAULT_MADHAB || "1", 10);
+// الافتراضي school=0 (شافعي) — القيمة "1" كانت معناها حنفي في AlAdhan وليست شافعي
+const DEFAULT_MADHAB = parseInt(process.env.DEFAULT_MADHAB || "0", 10);
 
 // In-memory cache (in production, use Redis or similar)
 interface CacheEntry {
@@ -108,8 +109,10 @@ const CALCULATION_METHOD_MAP: Record<CalculationMethodId, number> = {
 };
 
 const MADHAB_MAP: Record<MadhabId, number> = {
-  shafi: 1,
-  hanafi: 2,
+  // ⚠️ AlAdhan: school=0 → الشافعي (العصر الم mktime القياسي)، school=1 → الحنفي.
+  // كان معكوس (shafi:1) فالكل كان بياخد عصر الحنفي — الفرق ~40 دقيقة.
+  shafi: 0,
+  hanafi: 1,
 };
 
 const METHOD_NAMES: Record<number, string> = {

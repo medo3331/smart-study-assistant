@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, createContext, useContext } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/dashboard/Sidebar";
@@ -8,8 +8,10 @@ import { cn } from "@/lib/cn";
 // المشغّل العائم (QuranAudioPlayer) اتنقل لـ app/layout.tsx جوّه
 // QuranAudioProvider — عشان يفضل ظاهر وبيتحكّم في الصوت في كل التطبيق
 // مش صفحات العبادات بس.
-import { WorshipReminders } from "@/components/worship/WorshipReminders";
-import { RewardToast, useRewardToast, type RewardToastState } from "./RewardToast";
+// WorshipReminders اتنقل هو كمان لـ app/layout.tsx — التذكير والأذان
+// بيوصلك في أي صفحة في التطبيق مش صفحات العبادات بس.
+import { RewardToast, useRewardToast } from "./RewardToast";
+import { WorshipDataContext, WorshipRewardContext } from "./worship-context";
 import {
   useWorshipData,
   type RealProfile,
@@ -188,21 +190,14 @@ function WorshipSidebar({
 
 /* -------------------------------------------------------------------------- */
 /* مشاركة حالة المكافآت والبيانات بين الصفحات والأجزاء                         */
+/* الكونتكستات نفسها في worship-context.tsx (منفصلة عشان المكونات الخفيفة      */
+/* زي WorshipReminders تقراها من غير ما تسحب شِل الصفحات دي)                   */
 /* -------------------------------------------------------------------------- */
 
-interface WorshipRewardContextValue {
-  toast: RewardToastState | null;
-  showReward: (coins: number, label?: string) => void;
-  clearReward: () => void;
-}
-
-const WorshipRewardContext = createContext<WorshipRewardContextValue>({
-  toast: null,
-  showReward: () => {},
-  clearReward: () => {},
-});
-
-const WorshipDataContext = createContext<UseWorshipDataReturn | null>(null);
+export {
+  useWorshipReward,
+  useSharedWorshipData,
+} from "./worship-context";
 
 function WorshipDataProvider({
   data,
@@ -224,19 +219,8 @@ function WorshipDataProvider({
     <WorshipDataContext.Provider value={dataValue}>
       <WorshipRewardContext.Provider value={value}>
         <RewardToast reward={reward} onDone={clear} />
-        <WorshipReminders />
         {children}
       </WorshipRewardContext.Provider>
     </WorshipDataContext.Provider>
   );
-}
-
-/** حالة المكافأة المشتركة — للتوست بعد تأكيد السيرفر. */
-export function useWorshipReward(): WorshipRewardContextValue {
-  return useContext(WorshipRewardContext);
-}
-
-/** بيانات العبادة المشاركة — null خارج WorshipChrome. */
-export function useSharedWorshipData(): UseWorshipDataReturn | null {
-  return useContext(WorshipDataContext);
 }

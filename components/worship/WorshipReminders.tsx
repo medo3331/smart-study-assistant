@@ -1,8 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
-import { useSharedWorshipData } from "@/components/worship/WorshipChrome";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Bell, Mosque, VolumeX, X } from "lucide-react";
+import type { User } from "@supabase/supabase-js";
+import { createClient } from "@/lib/supabase/client";
+import { useSharedWorshipData } from "@/components/worship/worship-context";
 import { useTodayPrayerTimes } from "@/hooks/usePrayerTimes";
+import {
+  getQuranReadingPosition,
+  getTodayWorship,
+  loadSettings,
+  localWorshipDate,
+  saveSettings,
+  subscribeSettings,
+  type IslamicSettings,
+  type WorshipDayRecord,
+} from "@/lib/islamic/worship-progress";
+import { playAdhan, stopAdhan } from "@/lib/islamic/adhan-audio";
 import { todayUtc } from "@/lib/worship-data";
 import {
   getNotificationPermission,
@@ -26,19 +41,93 @@ const PRAYER_IDS = Object.keys(PRAYER_AR);
 /** فتحة السماح للتذكير المتأخر — لو الصفحة اتفتحت متأخر عن الموعد أكتر من كده بنسجّله صامت. */
 const FIRE_GRACE_MS = 3 * 60 * 1000;
 
+/** مدة بقاء التوست على الشاشة قبل الاختفاء التلقائي. */
+const TOAST_DURATION_MS: Record<ReminderToastState["kind"], number> = {
+  adhan: 90_000,
+  reminder: 30_000,
+};
+
+interface ReminderToastState {
+  key: string;
+  kind: "adhan" | "reminder";
+  title: string;
+  body: string;
+  href: string;
+}
+
 /**
- * مجدول تذكيرات مركز العبادات — بيتشغّل جوه WorshipChrome على كل الصفحات:
- * • تنبيه قبل كل صلاة (reminderMinutes) + إشعار أذان عند دخول الوقت
- * • تذكير أذكار الصباح (بعد الفجر) والمساء (بعد العصر) والنوم
- * • تذكير ورد القرآن لو لسه متصلّحش
+ * مجدول تذكيرات مركز العبادات — مركّب على مستوى التطبيق كلها (app/layout.tsx)
+ * فالتذكير بيوصلك وأنت في الداشبورد أو أي صفحة، مش صفحات العبادات بس:
+ * • تنبيه قبل كل صلاة (reminderMinutes) + أذان عند دخول الوقت
+ * • الأذان بقناتين: توست ظاهر على الشاشة + صوت فعلي (لو مش مكتوم)
+ *   + إشعار متصفح (لو الإذن granted) + إشعار جرس جوه المنصة
+ * • تذكير أذكار الصباح/المساء/النوم وورد القرآن
  * بيتخزّن المفتاح المُطلق لكل يوم في localStorage فمفيش تكرار.
- * كل تذكير فعلي بيوصّل قناتين: إشعار متصفح (لو الإذن granted)
- * + إشعار داخل المنصة في الجرس (للحساب الحقيقي — عبر /api/worship/reminders).
+ *
+ * مصادر البيانات: جوه صفحات العبادات بيقرا الـ context المشترك (صفر فتشات
+ * زيادة)، وبره بيقرا الإعدادات والتقدّم محليًا (localStorage) + جلسة خفيفة
+ * واحدة لإشعارات الجرس.
  */
 export function WorshipReminders() {
   const shared = useSharedWorshipData();
-  const settings = shared?.settings;
-  const progress = shared?.progress;
+
+  /* ── مصدر محلي مستقل (بره صفحات العبادات) ──────────────────────────── */
+  const [localSettings, setLocalSettings] = useState<IslamicSettings | null>(
+    null,
+  );
+  const [localProgress, setLocalProgress] = useState<WorshipDayRecord | null>(
+    null,
+  );
+  const [localUser, setLocalUser] = useState<User | null>(null);
+
+  useEffect(() => {
+    setLocalSettings(loadSettings());
+    const unsub = subscribeSettings(setLocalSettings);
+    const handler = () => setLocalSettings(loadSettings());
+    window.addEventListener("islamic-settings-change", handler);
+    return () => {
+      unsub();
+      window.removeEventListener("islamic-settings-change", handler);
+    };
+  }, []);
+
+  useEffect(() => {
+    const read = () => {
+      const settings = loadSettings();
+      const day = getTodayWorship(
+        localWorshipDate(new Date(), settings.timezone),
+      );
+      const position = getQuranReadingPosition();
+      setLocalProgress(
+        position ? { ...day, quran: { ...day.quran, ...position } } : day,
+      );
+    };
+    read();
+    window.addEventListener("worship-progress-change", read);
+    return () => window.removeEventListener("worship-progress-change", read);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const supabase = createClient();
+      void supabase.auth
+        .getUser()
+        .then(({ data }) => {
+          if (!cancelled) setLocalUser(data.user ?? null);
+        })
+        .catch(() => {});
+    } catch {
+      /* مفيش Supabase متاح (وضع زائر كامل) — الإشعارات المحلية تكفي */
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const settings = shared?.settings ?? localSettings;
+  const progress = shared?.progress ?? localProgress;
+  const user = shared?.user ?? localUser;
 
   const { data: prayerTimes } = useTodayPrayerTimes(
     settings?.latitude,
@@ -48,18 +137,42 @@ export function WorshipReminders() {
     settings?.madhab,
   );
 
+  /* ── التوست الظاهر + صوت الأذان ─────────────────────────────────────── */
+  const [toast, setToast] = useState<ReminderToastState | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
   const settingsRef = useRef(settings);
   const progressRef = useRef(progress);
+  const userRef = useRef(user);
   const prayerTimesRef = useRef(prayerTimes);
-  const userRef = useRef(shared?.user ?? null);
 
   // مزامنة الـ refs بعد كل رندر (مش أثناءه) — الـ tick بيقرأها خارج الرندر.
   useEffect(() => {
     settingsRef.current = settings;
     progressRef.current = progress;
+    userRef.current = user;
     prayerTimesRef.current = prayerTimes;
-    userRef.current = shared?.user ?? null;
   });
+
+  const dismissToast = useCallback(() => {
+    stopAdhan();
+    audioRef.current = null;
+    setToast(null);
+  }, []);
+
+  const muteAdhan = useCallback(() => {
+    const current = loadSettings();
+    saveSettings({ ...current, adhanMuted: true });
+    window.dispatchEvent(new Event("islamic-settings-change"));
+    dismissToast();
+  }, [dismissToast]);
+
+  // اختفاء تلقائي — الأذان بيفضل أطول لأن فيه صوت شغّال.
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(dismissToast, TOAST_DURATION_MS[toast.kind]);
+    return () => clearTimeout(timer);
+  }, [toast, dismissToast]);
 
   const tick = useCallback(() => {
     const currentSettings = settingsRef.current;
@@ -79,9 +192,9 @@ export function WorshipReminders() {
 
     // إذن الجهاز بيحدد إشعار المتصفح بس — إشعار المنصة (الجرس) بيوصل دايمًا.
     const permission = getNotificationPermission();
-    // المستخدم الزائر (is_anonymous) أو اللي من غير جلسة — إشعارات المنصة مش ليه (نفس شرط مكافآت العبادة).
-    const user = userRef.current;
-    const wantsInboxNotification = !!user && !user.is_anonymous;
+    // المستخدم الزائر (is_anonymous) أو اللي من غير جلسة — إشعارات المنصة مش ليه.
+    const currentUser = userRef.current;
+    const wantsInboxNotification = !!currentUser && !currentUser.is_anonymous;
 
     const fire = (
       key: string,
@@ -89,22 +202,27 @@ export function WorshipReminders() {
       title: string,
       body: string,
       link: string,
+      kind: ReminderToastState["kind"] = "reminder",
     ) => {
       if (fired.has(key) || now < dueAt) return;
       if (now - dueAt > FIRE_GRACE_MS) {
         markFiredKey(day, key);
         return;
       }
+      if (kind === "adhan" && !currentSettings.adhanMuted) {
+        audioRef.current = playAdhan();
+      }
       if (permission === "granted") sendWorshipNotification(title, body);
       if (wantsInboxNotification) {
         void insertWorshipReminderNotification({ title, body, link });
       }
+      setToast({ key, kind, title, body, href: link });
       markFiredKey(day, key);
     };
 
-    const times = prayerTimesRef.current?.times;
-    if (times && wantsPrayerAlerts) {
-      for (const prayer of times) {
+    const prayerTimes = prayerTimesRef.current?.times;
+    if (prayerTimes && wantsPrayerAlerts) {
+      for (const prayer of prayerTimes) {
         const id = prayer.name.toLowerCase();
         if (!PRAYER_IDS.includes(id)) continue;
         const arabicName = PRAYER_AR[id];
@@ -127,6 +245,7 @@ export function WorshipReminders() {
             `حان الآن أذان صلاة ${arabicName} 🕌`,
             "حيّ على الصلاة — حيّ على الفلاح.",
             "/worship/prayer-times",
+            "adhan",
           );
         }
       }
@@ -170,8 +289,8 @@ export function WorshipReminders() {
       if (!reminder.enabled || adhkarDone(reminder.category)) continue;
       const anchorPrayer =
         reminder.category === "morning"
-          ? times?.find((p) => p.name.toLowerCase() === "fajr")
-          : times?.find((p) => p.name.toLowerCase() === "asr");
+          ? prayerTimes?.find((p) => p.name.toLowerCase() === "fajr")
+          : prayerTimes?.find((p) => p.name.toLowerCase() === "asr");
       const dueAt = anchorPrayer
         ? anchorPrayer.timestamp + 45 * 60_000
         : dueAtWallClock(reminder.fallbackHour, reminder.fallbackMinute);
@@ -205,7 +324,68 @@ export function WorshipReminders() {
     return () => clearInterval(interval);
   }, [tick]);
 
-  return null;
+  return toast ? (
+    <div className="pointer-events-none fixed inset-x-0 top-16 z-[70] flex justify-center px-4">
+      <div
+        role="status"
+        className="pointer-events-auto w-full max-w-md rounded-2xl border border-[var(--success)]/30 bg-[var(--surface-1)]/95 p-4 shadow-2xl backdrop-blur-xl"
+      >
+        <div className="flex items-start gap-3">
+          <span
+            aria-hidden
+            className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-[var(--success)]/15 text-[var(--success-ink)]"
+          >
+            {toast.kind === "adhan" ? <Mosque size={20} /> : <Bell size={20} />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-[var(--white)]">{toast.title}</p>
+            <p className="mt-0.5 text-sm text-[var(--text-muted)]">
+              {toast.body}
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Link
+                href={toast.href}
+                onClick={dismissToast}
+                className="rounded-xl bg-[var(--success)]/15 px-3 py-1.5 text-xs font-bold text-[var(--success-ink)] transition-colors hover:bg-[var(--success)]/25"
+              >
+                افتح الصفحة
+              </Link>
+              {toast.kind === "adhan" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopAdhan();
+                      audioRef.current = null;
+                    }}
+                    className="rounded-xl border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                  >
+                    إيقاف الصوت
+                  </button>
+                  <button
+                    type="button"
+                    onClick={muteAdhan}
+                    className="flex items-center gap-1 rounded-xl border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                  >
+                    <VolumeX size={14} aria-hidden />
+                    كتم الأذان
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="إغلاق التنبيه"
+            className="flex-shrink-0 rounded-lg p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 }
 
 /** إيجاد timestamp لساعة/دقيقة محددة النهارده (بتوقيت الجهاز). */

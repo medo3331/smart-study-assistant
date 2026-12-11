@@ -434,6 +434,8 @@ export interface IslamicSettings {
   selectedReciterId: number | null;
   prayerNotifications: boolean;
   adhanEnabled: boolean;
+  /** كتم صوت الأذان — التوست والإشعارات يفضلوا شغالين، بس من غير صوت. */
+  adhanMuted: boolean;
   reminderMinutes: number;
   morningAdhkarReminder: boolean;
   eveningAdhkarReminder: boolean;
@@ -483,7 +485,9 @@ export const DEFAULT_ISLAMIC_SETTINGS: IslamicSettings = {
   quranWordAmount: 10,
   selectedReciterId: 1, // Al-Afasy
   prayerNotifications: false,
-  adhanEnabled: false,
+  // الأذان شغّال افتراضيًا (توست + صوت) — الكتم اختياري من التوست أو الإعدادات.
+  adhanEnabled: true,
+  adhanMuted: false,
   reminderMinutes: 10,
   morningAdhkarReminder: false,
   eveningAdhkarReminder: false,
