@@ -32,6 +32,8 @@ export interface AttachmentRegistrationInput {
   materialId?: string | null;
   fileId?: string | null;
   documentId?: string | null;
+  /** ملخص سريع من الاستخراج (fast path 0.5b) — يظهر قبل اكتمال الفهرسة. */
+  brief?: string | null;
   status?: "processing" | "ready" | "partial" | "failed";
 }
 
@@ -99,6 +101,7 @@ export async function registerConversationAttachment(
         file_id: input.fileId ?? null,
         document_id: input.documentId ?? null,
         status: input.status ?? "processing",
+        brief: input.brief ?? null,
         expires_at: expiresAt,
         last_used_at: now,
       })

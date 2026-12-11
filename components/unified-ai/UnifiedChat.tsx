@@ -31,6 +31,8 @@ import { PlanApproveCard } from "./PlanApproveCard";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
 const STYLE_CHIPS = [
   { id: "simpler", label: "🪄 أبسط" },
+  { id: "detailed", label: "📖 تفصيلي" },
+  { id: "brief", label: "⚡ مختصر" },
   { id: "example", label: "🧪 بمثال" },
   { id: "analogy", label: "🎯 بتشبيه" },
   { id: "steps", label: "🪜 خطوة بخطوة" },
@@ -223,6 +225,11 @@ export function UnifiedChat({
   const [continuing, setContinuing] = useState(false);
   const continueAbortRef = useRef(false);
 
+  // 📎 Phase 0.5c — حالة فهرسة المرفق الخلفية: الرد بيرجع فورًا، والفهرسة
+  //    بتخلص خلفيًا — الطالب يشوف الحالة ويعرف امتى يقدر يسأل عن أي صفحة.
+  const [fileIndexing, setFileIndexing] = useState<{ name: string } | null>(null);
+  const [fileIndexStatus, setFileIndexStatus] = useState<"processing" | "ready" | "partial" | "failed" | null>(null);
+
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>, kind: "file" | "image") => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -235,6 +242,41 @@ export function UnifiedChat({
     if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     setAttachment(null);
   }, [attachment]);
+
+  // 📎 polling حالة الفهرسة — كل 4 ثوانٍ حتى 40 محاولة (~2.5 دقيقة)،
+  //    ويتوقف أول ما الحالة تتغير عن processing (أو المحادثة تغير).
+  useEffect(() => {
+    if (!fileIndexing || !conversationId) return;
+    let cancelled = false;
+    let tries = 0;
+    const tick = async () => {
+      tries++;
+      try {
+        const res = await fetch(`/api/chat/attachments/status?conversationId=${encodeURIComponent(conversationId)}`);
+        if (res.ok) {
+          const data = (await res.json()) as { attachments?: Array<{ original_name?: string; status?: string }> };
+          const row = data.attachments?.find((a) => a.original_name === fileIndexing.name);
+          if (row?.status && row.status !== "processing") {
+            if (!cancelled) {
+              setFileIndexStatus(row.status as "ready" | "partial" | "failed");
+              // النجاح يختفي لوحده بعد قليل — الفشل يبقى ظاهرًا للطالب.
+              if (row.status !== "failed") {
+                setTimeout(() => { setFileIndexing(null); setFileIndexStatus(null); }, 15000);
+              }
+            }
+            return;
+          }
+        }
+      } catch { /* الشبكة ترجع — نكمل */ }
+      if (tries >= 40 || cancelled) {
+        if (!cancelled && tries >= 40) setFileIndexStatus("partial");
+        return;
+      }
+      setTimeout(() => { void tick(); }, 4000);
+    };
+    const t = setTimeout(() => { void tick(); }, 4000);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [fileIndexing, conversationId]);
 
   const loadConversations = useCallback(async () => {
     setLoadingConversations(true);
@@ -553,6 +595,11 @@ export function UnifiedChat({
         ]);
         removeAttachment();
         void loadChatUsage();
+        // 📎 0.5c — ملف (غير صورة) ⇒ تتبع فهرسته الخلفية للطالب.
+        if (attachment && attachment.kind !== "image") {
+          setFileIndexing({ name: attachment.file.name });
+          setFileIndexStatus("processing");
+        }
         // 📡 لو الجزء الأول لوّم بـ [[متابعة]] — نطلب الباقي تلقائيًا جزء جزء.
         if (data?.hasMore && typeof data.answer === "string" && data.answer) {
           await runContinuation(formData, data.answer);
@@ -1131,6 +1178,36 @@ export function UnifiedChat({
         ))}
       </div>
 
+      {/* 📎 0.5c — حالة فهرسة المرفق الخلفية — شفافية بدل صمت */}
+      {fileIndexing && fileIndexStatus && (
+        <div
+          role="status"
+          className={`text-xs px-3 py-2 rounded-xl border ${
+            fileIndexStatus === "processing"
+              ? "border-rule bg-paper text-ink-soft"
+              : fileIndexStatus === "failed"
+                ? "border-red-300 bg-red-50 text-red-700"
+                : "border-emerald-300 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {fileIndexStatus === "processing" && (
+            <span className="inline-flex items-center gap-2">
+              <LoaderCircle size={14} className="animate-spin" />
+              استلمت «{fileIndexing.name}» — جاري فهرسة المحتوى. تقدر تكمل شات عادي، وهتعرف تسأل عن أي صفحة فيه بعد لحظات.
+            </span>
+          )}
+          {(fileIndexStatus === "ready" || fileIndexStatus === "partial") && (
+            <span>
+              📎 «{fileIndexing.name}» جاهز — اسأل عن أي جزء أو صفحة منه وهيجيلك من الفهرس مباشرة
+              {fileIndexStatus === "partial" ? " (فيه صفحات قليلة ما اتقريتش — الباقي كامل)" : ""}.
+            </span>
+          )}
+          {fileIndexStatus === "failed" && (
+            <span>📎 تعذّرت فهرسة «{fileIndexing.name}» — جرّب تعيد رفعه، ولو استمرت المشكلة احفظه بصيغة PDF.</span>
+          )}
+        </div>
+      )}
+
       {/* Input bar */}
       <div className="flex items-end gap-2 bg-paper border border-rule rounded-2xl px-3 py-2 shadow-sm">
         <button
@@ -1164,7 +1241,7 @@ export function UnifiedChat({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.docx,.txt,.md,.csv,.json"
+          accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.txt,.md,.csv,.json"
           className="hidden"
           onChange={(e) => handleFilePick(e, "file")}
         />

@@ -31,6 +31,9 @@ const EXTENSION_TO_CATEGORY: Record<string, FileCategory> = {
   //    الامتداد وقت المعالجة فبيستخرج الشرائح صح.
   ppt: "word",
   pptx: "word",
+  // ⚙️ 0.5e — Excel بنفس منطق pptx: فئة «مستندات»، والنوع الفعلي من الامتداد.
+  xls: "word",
+  xlsx: "word",
   txt: "text",
   md: "text",
   csv: "text",

@@ -7,6 +7,11 @@ import {
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
 import { cleanupOrphanLectureUploads } from "@/lib/ai/upload-cleanup";
+import {
+  attachmentProcessSecret,
+  dispatchAttachmentProcess,
+} from "@/lib/chat/attachment-processing";
+import { sweepChatAttachments } from "@/lib/chat/attachment-sweep";
 
 /**
  * GET /api/cron/daily-maintenance — صيانة الكريدت اليومية (Phase B2.3)
@@ -39,6 +44,7 @@ type CronResult = {
   expired?: unknown;
   monthly_grants?: unknown;
   orphan_uploads?: unknown;
+  chat_attachments?: unknown;
   errors?: string[];
   error?: string;
 };
@@ -138,6 +144,37 @@ export async function GET(req: NextRequest) {
       const msg = error instanceof Error ? error.message : String(error);
       errors.push(`orphan_uploads: ${msg}`);
       results.orphan_uploads = { error: msg };
+    }
+
+    // ── ٤) 📎 Phase 0.5c — مرفقات الشات: تنظيف TTL + إعادة إطلاق المعلّق.
+    //    الروابط المنتهية وملفات origin='chat' المنتهية تُحذف (المستند
+    //    والفهرس يعيشان)، والمرفقات المتعطلة تُعاد معالجتها عبر dispatch
+    //    موقّع — ننتظر الإرسال فقط (المعالجة لها ميزانية 300s مستقلة).
+    try {
+      const origin = (() => {
+        try {
+          return new URL(req.url).origin;
+        } catch {
+          return "";
+        }
+      })();
+      const sweep = await sweepChatAttachments(supabase, (attachmentId) =>
+        dispatchAttachmentProcess(origin, attachmentId, attachmentProcessSecret()),
+      );
+      results.chat_attachments = {
+        links_deleted: sweep.linksDeleted,
+        files_deleted: sweep.filesDeleted,
+        redispatched: sweep.redispatched,
+        stuck_marked_failed: sweep.stuckMarkedFailed,
+      };
+      if (sweep.storageFailures > 0) {
+        errors.push(`chat_attachments: ${sweep.storageFailures} storage removals failed`);
+      }
+      for (const e of sweep.errors) errors.push(`chat_attachments: ${e}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`chat_attachments: ${msg}`);
+      results.chat_attachments = { error: msg };
     }
   } catch (error) {
     results.status = "error";
