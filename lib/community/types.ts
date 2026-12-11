@@ -89,6 +89,13 @@ export type CommunityCommentRow = {
   author_code: string | null;
   author_avatar: string | null;
   can_delete: boolean;
+  is_best_answer: boolean;
+};
+
+/** ملخّص تفاعلات الإيموجي لمنشور واحد (C33). */
+export type PostReactionsSummary = {
+  counts: Record<string, number>;
+  myReactions: string[];
 };
 
 /** أخطاء RPCs المنشورات بالعربي. */

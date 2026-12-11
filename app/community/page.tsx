@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine } from "lucide-react";
-import type { SocialProfileSummary, CommunityPostRow } from "@/lib/community/types";
+import type { SocialProfileSummary, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
 import CommunityComposer from "@/components/community/CommunityComposer";
@@ -87,6 +87,7 @@ export default function CommunityHubPage() {
 
   // feed
   const [feed, setFeed] = useState<CommunityPostRow[]>([]);
+  const [reactionsMap, setReactionsMap] = useState<Record<string, PostReactionsSummary>>({});
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedBefore, setFeedBefore] = useState<string | null>(null);
   const [feedDone, setFeedDone] = useState(false);
@@ -190,6 +191,22 @@ export default function CommunityHubPage() {
       setFeed((prev) => (append ? [...prev, ...posts] : posts));
       if (posts.length < 20) setFeedDone(true);
       else setFeedBefore(posts[posts.length - 1]?.created_at ?? null);
+      // C33 — عدّادات التفاعلات لدفعة المنشورات في طلب واحد
+      if (posts.length > 0) {
+        try {
+          const rres = await fetch("/api/community/reactions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ postIds: posts.map((p) => p.post_id) }),
+          });
+          const rdata = await rres.json().catch(() => null);
+          if (rres.ok && rdata?.success) {
+            setReactionsMap((prev) => ({ ...prev, ...(rdata.perPost ?? {}) }));
+          }
+        } catch {
+          // تجاهل — الكروت هتجلب تفاعلاتها لوحدها لو مفيش
+        }
+      }
     } catch {
       setFeed([]);
     } finally {
@@ -621,6 +638,7 @@ export default function CommunityHubPage() {
                   currentUserId={currentUserId}
                   onDeleted={(id) => setFeed((prev) => prev.filter((x) => x.post_id !== id))}
                   onQuoted={() => void loadFeed(null, false)}
+                  reactions={reactionsMap[p.post_id] ?? null}
                 />
               ))}
               {!feedDone && feedBefore && (
