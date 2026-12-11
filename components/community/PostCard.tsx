@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag } from "lucide-react";
+import { Heart, MessageCircle, Bookmark, Trash2, Send, Loader2, Repeat2, Quote, Flag, Share2, X } from "lucide-react";
 import type { CommunityCommentRow, CommunityPostRow } from "@/lib/community/types";
 import { postErrorAr, POST_KIND_AR } from "@/lib/community/types";
 import ReportPanel from "@/components/community/ReportPanel";
@@ -78,6 +78,10 @@ export default function PostCard({
   const [likeCount, setLikeCount] = useState(post.like_count);
   const [saved, setSaved] = useState(post.saved_by_me);
   const [busy, setBusy] = useState(false);
+  // C32 — تفاعل متقدم: مشاركة (نسخ الرابط) + لايت بوكس للصورة + دبل-كليك لايك
+  const [shareCopied, setShareCopied] = useState(false);
+  const [lightbox, setLightbox] = useState(false);
+  const [burst, setBurst] = useState(false);
 
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState<CommunityCommentRow[] | null>(null);
@@ -209,6 +213,26 @@ export default function PostCard({
     } finally {
       setBusy(false);
     }
+  };
+
+  // C32 — مشاركة المنشور: نسخ الرابط المباشر
+  const sharePost = async () => {
+    const url = `${window.location.origin}/community?post=${post.post_id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 1600);
+    } catch {
+      // المتصفح رفض الحقن — نفتحشارك النظام
+      if (navigator.share) void navigator.share({ url, title: "منشور من مجتمع Magicly" });
+    }
+  };
+
+  // C32 — دبل-كليك على الصورة = لايك + انفجار قلب
+  const imageDoubleClick = () => {
+    if (!liked) void toggleLike();
+    setBurst(true);
+    setTimeout(() => setBurst(false), 800);
   };
 
   const toggleSave = async () => {
@@ -374,9 +398,46 @@ export default function PostCard({
         </p>
       )}
       {post.image_url && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={post.image_url} alt="" className="mt-3 max-h-96 w-full rounded-xl object-cover" />
+        <div className="relative mt-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={post.image_url}
+            alt=""
+            className="mt-1 max-h-96 w-full cursor-zoom-in rounded-xl object-cover"
+            onClick={() => setLightbox(true)}
+            onDoubleClick={imageDoubleClick}
+          />
+          {burst ? (
+            <span aria-hidden className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <Heart className="h-24 w-24 fill-red-500 text-red-500 opacity-80 drop-shadow-lg transition-transform duration-300 scale-125" />
+            </span>
+          ) : null}
+          <span className="absolute bottom-2 left-2 rounded-full bg-black/40 px-2 py-0.5 text-[10px] text-white backdrop-blur">
+            دبل-كليك = ❤️
+          </span>
+        </div>
       )}
+
+      {/* C32 — لايت بوكس: عرض الصورة بالحجم الكامل */}
+      {lightbox && post.image_url ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصورة بالحجم الكامل"
+          onClick={() => setLightbox(false)}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={post.image_url} alt="" className="max-h-[90vh] max-w-full rounded-xl object-contain" />
+          <button
+            onClick={() => setLightbox(false)}
+            aria-label="إغلاق"
+            className="absolute top-4 left-4 rounded-full bg-white/10 p-2 text-white backdrop-blur transition hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      ) : null}
 
       {/* الأصل المقتبس/المعاد نشره — بيتجلب بخصوصية مفروضة سيرفر سايد */}
       {embeddedId && (
@@ -476,6 +537,17 @@ export default function PostCard({
         >
           <Repeat2 className="h-4 w-4" />
           {reposted ? "أُعيد النشر" : "إعادة نشر"}
+        </button>
+        {/* C32 — مشاركة: نسخ رابط المنشور */}
+        <button
+          onClick={() => void sharePost()}
+          className={`inline-flex items-center gap-1.5 text-sm font-medium transition ${
+            shareCopied ? "text-marker" : "text-ink-soft hover:text-marker"
+          }`}
+          aria-label="نسخ رابط المنشور"
+        >
+          <Share2 className="h-4 w-4" />
+          {shareCopied ? "اتنسخ الرابط ✅" : "مشاركة"}
         </button>
         <button
           onClick={() => setShowQuote((v) => !v)}

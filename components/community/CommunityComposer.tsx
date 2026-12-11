@@ -41,9 +41,12 @@ const MAX_LEN = 2000;
 export default function CommunityComposer({
   displayName,
   onPublished,
+  openSignal,
 }: {
   displayName?: string | null;
   onPublished?: () => void;
+  /** C32 — إشارة فتح من الزرار العائم (FAB): أي تغيير في القيمة يفتح الكومبوزر */
+  openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState("text");
@@ -67,6 +70,13 @@ export default function CommunityComposer({
       window.history.replaceState(null, "", window.location.pathname);
     }
   }, []);
+
+  // C32 — الزرار العائم (FAB) بيرفع الإشارة دي → نفتح الكومبوزر
+  useEffect(() => {
+    if (typeof openSignal === "number" && openSignal > 0) {
+      setOpen(true);
+    }
+  }, [openSignal]);
 
   // Magic AI
   const [aiOpen, setAiOpen] = useState(false);
