@@ -461,3 +461,123 @@ export function planProgress(plan: ExamPlan): number {
   const done = plan.days.filter((d) => d.isDone).length;
   return Math.round((done / plan.days.length) * 100);
 }
+
+/* ============================================================================
+   ⚡ زنقة الفاينل — الإتمام الحقيقي والتكييف عند التأخر
+   ----------------------------------------------------------------------------
+   1) الإتمام الحقيقي: اليوم مايتحسبش منجز لمجرد فتح المحاضرة — بيبقى
+      منجز لما الطالب ينجح في اختبارها (≥٦٠٪ في مساحة الدرس).
+   2) التكييف: الأيام المتأخرة (تاريخها فات وما اتعملتش) تتوزع من تاني
+      من النهاردة — بنفس ترتيبها ودورها — والامتحان تاريخه ثابت.
+   ============================================================================ */
+
+/**
+ * تعليم كل أيام الخطة اللي فيها هذه المحاضرة كمخلّصة (الإتمام الحقيقي).
+ * ملكية الصفوف مثبتة بـuser_id (RLS + فلتر صريح)، و`is_done=false` فقط —
+ * إعادة النجاح ما بترجّعش يوم مخلّص لأ.
+ */
+export async function completeExamDayByLecture(
+  supabase: SupabaseClient,
+  userId: string,
+  lectureId: string
+): Promise<Result<{ completedDays: number }>> {
+  try {
+    const { data, error } = await supabase
+      .from("exam_plan_days")
+      .update({ is_done: true, done_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("is_done", false)
+      .contains("lecture_ids", [lectureId])
+      .select("id");
+
+    if (error) return fail(error);
+    return ok({ completedDays: (data ?? []).length });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** نتيجة إعادة توزيع الأيام المتأخرة — pure وقابلة للاختبار. */
+export interface RescheduleResult {
+  changed: boolean;
+  /** الأيام بعد إعادة التوزيع (كل الأيام — المتأخرة بس اللي اتغيّر تاريخها). */
+  days: ExamPlanDay[];
+  /** رسالة مقروءة للعرض في الـUI. */
+  message: string | null;
+}
+
+/**
+ * إعادة توزيع الأيام المتأخرة (تاريخها فات وما اتعملتش) من `today` —
+ * بنفس ترتيبها ودورها (`kind`)، والدخول في مساحة الدرس زي ما هو.
+ *
+ * القواعد:
+ *   • يوم `quiz` مايتحركش أبدًا — تاريخه هو تاريخ الامتحان نفسه.
+ *   • الأيام المنجزة مايتحركش — الطالب خلّصها.
+ *   • الأيام المستحقة (النهاردة أو بعده) مايتلمسش — خطتها زي ما هي.
+ *   • مفيش مساحة ⇒ مفيش توزيع (`changed: false`) — ممنوع نكدس أيام
+ *     على تاريخ الامتحان نفسه.
+ *   • كل الأيام المتأخرة تتوزع بالتساوي على المساحة المتاحة بالترتيب،
+ *     والتكرار في اليوم الواحد مسموح لو المساحة أقل من العدد (ضغط صادق
+ *     بدل إنهاء وهمي).
+ */
+export function rescheduleOverdueDays(
+  days: ExamPlanDay[],
+  examDate: string,
+  today: string = todayISO()
+): RescheduleResult {
+  const overdue = days.filter(
+    (d) => !d.isDone && d.kind !== "quiz" && d.studyDate < today
+  );
+  if (overdue.length === 0) {
+    return { changed: false, days, message: null };
+  }
+
+  // المساحة: من النهاردة لليوم اللي قبل الامتحان (وإلا مفيش توزيع ممكن).
+  const slotsCount = diffDaysISO(today, examDate);
+  if (slotsCount < 1) {
+    return {
+      changed: false,
+      days,
+      message: "مفيش مساحة لإعادة التوزيع — الامتحان النهاردة أو فات.",
+    };
+  }
+
+  const slotDates: string[] = [];
+  for (let i = 0; i < slotsCount; i++) slotDates.push(addDaysISO(today, i));
+
+  const byId = new Map(days.map((d) => [d.id, d]));
+  overdue.forEach((day, k) => {
+    // توزيع متساوٍ بالترتيب — نفس معادلة distributeSourceRefs.
+    const slot = slotDates[Math.floor((k * slotDates.length) / overdue.length)];
+    byId.set(day.id, { ...day, studyDate: slot });
+  });
+
+  return {
+    changed: true,
+    days: days.map((d) => byId.get(d.id) ?? d),
+    message: `عدّلنا خطتك — ${overdue.length} ${overdue.length === 1 ? "يوم متأخر اتأجل" : "أيام متأخرة اتأجلت"} من النهاردة. الامتحان تاريخه ثابت.`,
+  };
+}
+
+/** تطبيق نتيجة rescheduleOverdueDays على قاعدة البيانات (بعد فحص الملكية). */
+export async function applyReschedule(
+  supabase: SupabaseClient,
+  userId: string,
+  planId: string,
+  days: ExamPlanDay[]
+): Promise<Result<true>> {
+  try {
+    for (const d of days) {
+      const { error } = await supabase
+        .from("exam_plan_days")
+        .update({ study_date: d.studyDate })
+        .eq("id", d.id)
+        .eq("user_id", userId)
+        .eq("plan_id", planId);
+      if (error) return fail(error);
+    }
+    return ok(true);
+  } catch (err) {
+    return fail(err);
+  }
+}

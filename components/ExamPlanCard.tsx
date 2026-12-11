@@ -43,6 +43,7 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
   const [plan, setPlan] = useState<ExamPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rescheduling, setRescheduling] = useState(false);
   const [expanded, setExpanded] = useState(false);
   /** عناوين مصادر الأيام (db/172) — id → title، لعرضها كروابط لمساحة الدرس. */
   const [sourceTitles, setSourceTitles] = useState<Record<string, string>>({});
@@ -159,6 +160,40 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
     onChanged?.();
   }
 
+  /** إعادة توزيع الأيام المتأخرة من النهاردة — نفس منطق rescheduleOverdueDays في السيرفر. */
+  async function handleReschedule() {
+    if (!plan || rescheduling) return;
+    setRescheduling(true);
+    setNotice(null);
+
+    try {
+      const res = await fetch("/api/exam-plans/reschedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: plan.id }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        changed?: boolean;
+        message?: string | null;
+        error?: { message?: string };
+      } | null;
+      if (!aliveRef.current) return;
+
+      if (!res.ok) {
+        // 409 = مفيش مساحة/مفيش متأخر — رسالة السيرفر الصادقة كفاية.
+        setNotice(data?.error?.message ?? data?.message ?? "حصل خطأ في إعادة التوزيع.");
+        return;
+      }
+      setNotice(data?.message ?? "اتأجلت الأيام المتأخرة من النهاردة.");
+      await load();
+      onChanged?.();
+    } catch {
+      if (aliveRef.current) setNotice("حصل خطأ في إعادة التوزيع.");
+    } finally {
+      if (aliveRef.current) setRescheduling(false);
+    }
+  }
+
   // مفيش خطة = مفيش كارت. مش بنعرض حالة فاضية — الداشبورد مليانة أصلاً.
   if (loading || !plan) return null;
 
@@ -212,6 +247,16 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
             <p className="text-[11px] text-ink-soft leading-relaxed pt-1">
               ده كان مطلوب {relativeDayLabel(currentDay.studyDate, today)} — لسه تقدر تلحّقه.
             </p>
+          )}
+          {isLate && (
+            <button
+              type="button"
+              onClick={handleReschedule}
+              disabled={rescheduling}
+              className="text-[11px] font-bold text-ink underline underline-offset-2 disabled:opacity-50"
+            >
+              {rescheduling ? "بيتأجل..." : "متأخر على الخطة؟ أعد توزيع الأيام من النهاردة"}
+            </button>
           )}
         </div>
       ) : (
