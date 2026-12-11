@@ -34,10 +34,11 @@ describe("know-you (ماجيك يعرفك)", () => {
     expect(d).toContain("متسألش عنه تاني"); // الهدف معروف — ميسألوش عنه
   });
 
-  it("الأسئلة الأربعة بنوع ذاكرة صحيح لكل واحدة", () => {
-    expect(KNOW_YOU_QUESTIONS).toHaveLength(4);
+  it("أسئلة التعارف بنوع ذاكرة صحيح لكل واحدة — شاملة الهدف والمواد", () => {
+    expect(KNOW_YOU_QUESTIONS).toHaveLength(5);
     const kinds = KNOW_YOU_QUESTIONS.map((q) => q.memoryKind);
     expect(kinds).toContain("goal");
+    expect(kinds).toContain("fact"); // المواد اللي بذاكرها
     expect(kinds).toContain("weak_topic");
     expect(kinds).toContain("preferred_style");
   });

@@ -108,7 +108,7 @@ import {
   detectExamRequestFromHistory,
   type ChatTurn,
 } from "@/lib/exam-request";
-import { todayISO } from "@/lib/exam-plans";
+import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
 import {
   formatStudentSnippets,
   getRecentQuestions,
@@ -134,6 +134,7 @@ import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
 import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
+import { buildMentorDirective } from "@/lib/magic/mentor";
 import {
   EXAM_ACTION_DIRECTIVE,
   extractAgentActions,
@@ -1107,8 +1108,10 @@ export async function POST(req: Request) {
         }
         // 📋 مهام الطالب الحالية (planner_goals) — Magic يتابعها معاه (السلوك
         //    المدربي موجود مرة واحدة في الهوية وتعليمات الأدوات).
+        let openTasksCountForMentor = 0;
         try {
           const pendingTasks = await makeAgentTasksPort(supabase, userId).listTasks();
+          openTasksCountForMentor = pendingTasks.length;
           if (pendingTasks.length > 0) {
             const today = todayISO();
             const taskLines = pendingTasks.map((t) => {
@@ -1127,6 +1130,35 @@ export async function POST(req: Request) {
           hasLearningGoal: Boolean(studentContext.learningGoal),
           hasWeaknesses: weakCount > 0,
         });
+        // 🎓 المرشد الأكاديمي — إرشاد المنصة وتطوير المستوى على مقاس حالته.
+        //    best-effort: الخطة وعدّاد الملفات قراءات رخيصة وفشلها = directive بمحتوى عام.
+        let mentorDirective: string | null = null;
+        try {
+          const [planForMentor, materialsCountForMentor, lecturesCountForMentor] = await Promise.all([
+            fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
+            supabase
+              .from("materials")
+              .select("id", { count: "exact", head: true })
+              .eq("user_id", userId)
+              .then((r: { count: number | null }) => r.count ?? 0)
+              .catch(() => 0),
+            supabase
+              .from("lectures")
+              .select("id", { count: "exact", head: true })
+              .eq("user_id", userId)
+              .then((r: { count: number | null }) => r.count ?? 0)
+              .catch(() => 0),
+          ]);
+          mentorDirective = buildMentorDirective({
+            hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
+            hasPlan: Boolean(planForMentor.data),
+            tasksCount: openTasksCountForMentor,
+            hasLearningGoal: Boolean(studentContext.learningGoal),
+            hasWeaknesses: weakCount > 0,
+          });
+        } catch (e) {
+          console.warn("[unified-ai] mentor directive failed (non-blocking):", e);
+        }
         // 🎯 Magic Agent: لما الرسالة طلب تخطيط مذاكرة، بيطلع خطة قابلة للاعتماد — المسودة في كتلة ```plan
         //    والطالب هو الوحيد اللي بينشئها فعليًا بزر «اعتمد الخطة» (حماية من الإنشاء التلقائي).
         const planToolDirective = isPlanningRequest(prompt)
@@ -1215,6 +1247,7 @@ export async function POST(req: Request) {
         //    تعليمات (هوية/استراتيجية/أسلوب/توجيهات مشروطة/أدوات) ثم Zone 2 بيانات.
         magiclySystemExtras.styleDirective = magicStyleDirective;
         magiclySystemExtras.knowYou = knowYou || null;
+        magiclySystemExtras.mentor = mentorDirective;
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;
         magiclySystemExtras.examRequestRules = containsExamSignal(prompt);

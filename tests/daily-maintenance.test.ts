@@ -32,6 +32,21 @@ vi.mock("@/lib/ai/upload-cleanup", () => ({
   cleanupOrphanLectureUploads: (...args: unknown[]) => cleanupOrphanLectureUploadsMock(...(args as [])),
 }));
 
+// ⚠️ Phase 0.5c — مرفقات الشات: نحاكي الوحدة كلها لأن الماسح يعتمد على
+//    استعلامات وطوابع توقيع حقيقية غير متاحة في بيئة الاختبار.
+const sweepChatAttachmentsMock = vi.fn(async () => ({
+  linksDeleted: 0,
+  filesDeleted: 0,
+  redispatched: 0,
+  stuckMarkedFailed: 0,
+  storageFailures: 0,
+  errors: [] as string[],
+}));
+
+vi.mock("@/lib/chat/attachment-sweep", () => ({
+  sweepChatAttachments: (...args: unknown[]) => sweepChatAttachmentsMock(...(args as [])),
+}));
+
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.CRON_SECRET = "test-secret";

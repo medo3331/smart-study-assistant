@@ -469,6 +469,8 @@ export interface MagiclySystemExtras {
   styleDirective?: string | null;
   /** توجيه حوار التعارف (buildKnowYouDirective) — تعليمات مشروطة. */
   knowYou?: string | null;
+  /** 🎓 توجيه المرشد الأكاديمي (buildMentorDirective) — إرشاد المنصة وتطوير المستوى. */
+  mentor?: string | null;
   /** توجيه أداة اعتماد الخطة (isPlanningRequest) — تعليمات مشروطة. */
   planToolDirective?: string | null;
   /** حقن تعليمات أدوات magic-action (المسار الذكي فقط — /api/chat بدون أدوات). */
@@ -563,6 +565,7 @@ export function buildMagiclySystemPrompt(
       styleDirective: extras.styleDirective || STYLE_GUIDE[context.learningStyle],
       extraInstructions: [
         extras.knowYou,
+        extras.mentor,
         extras.planToolDirective,
         ...(extras.extraInstructions ?? []),
       ].filter(
