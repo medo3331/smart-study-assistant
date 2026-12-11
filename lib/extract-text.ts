@@ -131,7 +131,7 @@ const THUMBNAIL_SCALE = 0.25;
 
 type OcrAttempt = { engine: 1 | 3 };
 
-export type FileKind = 'pdf' | 'pptx' | 'docx' | 'image' | 'text';
+export type FileKind = 'pdf' | 'pptx' | 'docx' | 'xlsx' | 'image' | 'text';
 
 /**
  * ⚠️ **نوع الوحدة اللي بنعدّ بيها** — بيختلف حسب نوع الملف:
@@ -207,6 +207,17 @@ export function detectFileKind(fileType: string, fileName: string): FileKind | n
     lower.endsWith('.docx')
   ) {
     return 'docx';
+  }
+
+  // ⚙️ XLSX/XLS — جداول: كل ورقة = وحدة فهرسة (Phase 0.5e).
+  if (
+    fileType ===
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    fileType === 'application/vnd.ms-excel' ||
+    lower.endsWith('.xlsx') ||
+    lower.endsWith('.xls')
+  ) {
+    return 'xlsx';
   }
 
   if (fileType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/.test(lower)) {
@@ -960,6 +971,46 @@ export async function extractDocument(
       empty: slide.text.trim() === '',
     }));
     text = pages.map((p) => p.text).join('\n\n');
+  } else if (kind === 'xlsx') {
+    // ⚙️ Phase 0.5e — جداول Excel: كل ورقة عمل = صفحة فهرسة مستقلة،
+    //    والصفوف نص أنظف للفهم من CSV خام (فواصل عمودية واضحة).
+    //    الصفوف فوق 500 لكل ورقة تُقتطع — الجداول الضخمة تتقسم وحدات بعدها
+    //    عادي، والمرجع الكامل يظل في الملف الأصلي.
+    try {
+      const XLSX = await import('xlsx');
+      const wb = XLSX.read(Buffer.from(buffer), { type: 'buffer' });
+      pages = wb.SheetNames.map((name, i) => {
+        const sheet = wb.Sheets[name];
+        const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+          header: 1,
+          blankrows: false,
+          defval: '',
+        });
+        const lines = rows
+          .slice(0, 500)
+          .map((row) =>
+            (row as unknown[])
+              .map((cell) => String(cell ?? '').trim())
+              .filter(Boolean)
+              .join(' | '),
+          )
+          .filter(Boolean);
+        const header = `## ورقة العمل: ${name}`;
+        const sheetText = [header, ...lines].join('\n');
+        return {
+          index: i,
+          number: i + 1,
+          text: sheetText,
+          kind: 'page' as const,
+          viaOcr: false,
+          empty: lines.length === 0,
+        };
+      });
+      text = pages.map((p) => p.text).join('\n\n');
+    } catch (err) {
+      console.error('XLSX parse failed:', err);
+      throw new ExtractError('مقدرتش أفتح ملف الـ Excel ده. جرّب تحفظه بصيغة xlsx تاني.', 422, 'XLSX_PARSE_FAILED');
+    }
   } else if (kind === 'docx') {
     try {
       // ⚠️ `convertToHtml` مش `extractRawText` — التفاصيل فوق عند

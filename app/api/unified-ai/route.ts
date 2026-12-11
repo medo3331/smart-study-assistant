@@ -147,13 +147,8 @@ import { awardCoins } from "@/lib/shop/shop-data";
 
 // 🎨 أساليب الشرح — chips الواجهة تحقن تعليمات تعليمية في الـ system
 // (المفتاح هنا تعليم تعليمي مش نص حر — منع الحقن بأي شيء حر من الكلاينت).
-const EXPLANATION_STYLES: Record<string, string> = {
-  simpler: "اشرح بأبسط لغة ممكنة — كأنك تشرح لطالب في السنة الأولى. تجنّب المصطلحات المعقّدة، ولو اضطررت لها فسّرها فورًا بجملة بسيطة.",
-  example: "اربط كل فكرة بمثال عملي واقعي قريب من حياة الطالب، وقدّم المثال قبل القاعدة.",
-  analogy: "استخدم تشبيهات من الحياة اليومية لتوضيح الأفكار الصعبة — كل فكرة صعبة لها تشبيه.",
-  steps: "اشرح خطوة بخطوة بترتيب مرقّم — قسّم الموضوع لخطوات صغيرة، وكل خطوة تتبنى على اللي قبلها.",
-  english: "اشرح بالإنجليزية أولًا، وبعد كل فكرة إنجليزية مهمة اكتب سطر شرح مبسّط بالعربية.",
-};
+// 🎨 أنماط الشرح — في lib/ai/explanation-styles.ts (قابلة للاختبار).
+import { EXPLANATION_STYLES, detectDepthRequest } from "@/lib/ai/explanation-styles";
 
 function serverRequestId(): string {
   try {
@@ -978,8 +973,15 @@ export async function POST(req: Request) {
     }
     const rawStyleEarly = (context as Record<string, unknown> | undefined)?.style;
     const styleKeyEarly = typeof rawStyleEarly === "string" ? rawStyleEarly.trim() : "";
-    if (styleKeyEarly && EXPLANATION_STYLES[styleKeyEarly]) {
-      lateDirectives.push(`--- أسلوب الشرح المطلوب ---\n${EXPLANATION_STYLES[styleKeyEarly]}`);
+    // 🧭 فهم المطلوب — chip صريح يفوز؛ بدونه نكتشف طلب العمق من نص الرسالة.
+    const resolvedStyleKey =
+      styleKeyEarly && EXPLANATION_STYLES[styleKeyEarly]
+        ? styleKeyEarly
+        : detectDepthRequest(userPromptForMemory ?? "");
+    if (resolvedStyleKey && EXPLANATION_STYLES[resolvedStyleKey]) {
+      lateDirectives.push(
+        `--- أسلوب الشرح المطلوب${styleKeyEarly ? "" : " (مستنتج من رسالتك)"} ---\n${EXPLANATION_STYLES[resolvedStyleKey]}`,
+      );
     }
     // 🎯 Phase 3.3 — الاستراتيجية المختارة تحدد temperature النداء الأساسي
     //    (0.25 للحساب/الكود). تُحسب في الفرعين تحت ويُستهلك قبل unifiedAI.
