@@ -200,4 +200,23 @@ describe("sweepChatAttachments", () => {
     expect(res.redispatched).toBe(0);
     expect(res.errors).toHaveLength(0);
   });
+
+  it("مرفق partial بصفحات متعذرة ⇒ dispatch بنطاق retry (استرداد OCR موجّه)", async () => {
+    const { client } = makeSweepClient({
+      conversation_attachments: [
+        { id: "a1" },
+        { id: "a2" },
+        { id: "a3", status: "partial", unread_pages: [2, 3] },
+      ],
+      files: [],
+    });
+    const retryCalls: string[] = [];
+    const res = await sweepChatAttachments(client, async (id, retry) => {
+      if (retry) retryCalls.push(id);
+      return true;
+    });
+    expect(retryCalls).toEqual(["a3"]);
+    expect(res.retriesDispatched).toBe(1);
+    expect(res.errors).toHaveLength(0);
+  });
 });

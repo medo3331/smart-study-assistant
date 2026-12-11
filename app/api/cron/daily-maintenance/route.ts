@@ -158,13 +158,14 @@ export async function GET(req: NextRequest) {
           return "";
         }
       })();
-      const sweep = await sweepChatAttachments(supabase, (attachmentId) =>
-        dispatchAttachmentProcess(origin, attachmentId, attachmentProcessSecret()),
+      const sweep = await sweepChatAttachments(supabase, (attachmentId, retry) =>
+        dispatchAttachmentProcess(origin, attachmentId, attachmentProcessSecret(), 2500, { retry }),
       );
       results.chat_attachments = {
         links_deleted: sweep.linksDeleted,
         files_deleted: sweep.filesDeleted,
         redispatched: sweep.redispatched,
+        retries_dispatched: sweep.retriesDispatched,
         stuck_marked_failed: sweep.stuckMarkedFailed,
       };
       if (sweep.storageFailures > 0) {

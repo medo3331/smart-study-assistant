@@ -22,6 +22,7 @@ export interface SweepResult {
   filesDeleted: number;
   storageFailures: number;
   redispatched: number;
+  retriesDispatched: number;
   stuckMarkedFailed: number;
   errors: string[];
 }
@@ -154,21 +155,59 @@ export async function redispatchStuckAttachments(
   }
 }
 
+/**
+ * إعادة محاولة المرفقات الجزئية (partial) ذات صفحات غير مقروءة — استرداد OCR
+ * الموجّه (شرط 4). dispatch بنداء retry — نطاق توكن مستقل عن المعالجة الأولية.
+ * دفعة صغيرة (3): الاسترداد أثقل من إعادة الإطلاق العادية، والحد اليومي كافٍ
+ * لاسترداد صفحات أي ملف عبر عدة دورات cron.
+ */
+export async function redispatchPartialRetries(
+  supabase: SupabaseClient,
+  dispatch: (attachmentId: string) => Promise<boolean>,
+  result: SweepResult,
+): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from("conversation_attachments")
+      .select("id, status, unread_pages")
+      .eq("status", "partial")
+      .lt("ingest_attempts", 3)
+      .order("updated_at", { ascending: true })
+      .limit(MAX_REDISPATCH);
+    if (error) {
+      result.errors.push(`partial_retry_select: ${error.message}`);
+      return;
+    }
+    // فلتر الصفحات المتعذرة في JS — unread_pages متغير مصفوفة ولا قيمة مقارنة SQL موثوقة له.
+    const targets = ((data ?? []) as Array<{ id: string; status: string; unread_pages: unknown }>)
+      .filter((r) => Array.isArray(r.unread_pages) && r.unread_pages.length > 0)
+      .slice(0, 3);
+    for (const target of targets) {
+      const dispatched = await dispatch(target.id);
+      if (dispatched) result.retriesDispatched++;
+    }
+  } catch (e) {
+    result.errors.push(`partial_retry: ${(e as Error)?.message ?? "exception"}`);
+  }
+}
+
 /** التنظيف الكامل — يُستدعى من daily-maintenance. */
 export async function sweepChatAttachments(
   supabase: SupabaseClient,
-  dispatch: (attachmentId: string) => Promise<boolean>,
+  dispatch: (attachmentId: string, retry?: boolean) => Promise<boolean>,
 ): Promise<SweepResult> {
   const result: SweepResult = {
     linksDeleted: 0,
     filesDeleted: 0,
     storageFailures: 0,
     redispatched: 0,
+    retriesDispatched: 0,
     stuckMarkedFailed: 0,
     errors: [],
   };
   await sweepExpiredLinks(supabase, result);
   await sweepExpiredChatFiles(supabase, result);
   await redispatchStuckAttachments(supabase, dispatch, result);
+  await redispatchPartialRetries(supabase, (id) => dispatch(id, true), result);
   return result;
 }

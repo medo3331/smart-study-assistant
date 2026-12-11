@@ -229,6 +229,10 @@ export function UnifiedChat({
   //    بتخلص خلفيًا — الطالب يشوف الحالة ويعرف امتى يقدر يسأل عن أي صفحة.
   const [fileIndexing, setFileIndexing] = useState<{ name: string } | null>(null);
   const [fileIndexStatus, setFileIndexStatus] = useState<"processing" | "ready" | "partial" | "failed" | null>(null);
+  // 🗂️ «من ملفاتي» — ربط ملف سبق فهرسته بمحادثة بدون إعادة رفع.
+  const [filesPickerOpen, setFilesPickerOpen] = useState(false);
+  const [libraryItems, setLibraryItems] = useState<Array<{ documentId: string; originalName: string; status: string }> | null>(null);
+  const [libraryLoading, setLibraryLoading] = useState(false);
 
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>, kind: "file" | "image") => {
     const f = e.target.files?.[0];
@@ -277,6 +281,53 @@ export function UnifiedChat({
     const t = setTimeout(() => { void tick(); }, 4000);
     return () => { cancelled = true; clearTimeout(t); };
   }, [fileIndexing, conversationId]);
+
+  // 🗂️ فتح مكتبة «من ملفاتي» — متاحة بعد أول رسالة (لازمنا conversationId).
+  const openLibrary = useCallback(async () => {
+    setFilesPickerOpen(true);
+    setLibraryLoading(true);
+    try {
+      const res = await fetch("/api/chat/attachments/library");
+      if (res.ok) {
+        const data = (await res.json()) as {
+          attachments?: Array<{ documentId: string; originalName: string; status: string }>;
+        };
+        setLibraryItems(data.attachments ?? []);
+      } else {
+        setLibraryItems([]);
+      }
+    } catch {
+      setLibraryItems([]);
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, []);
+
+  // 🔗 ربط ملف سابق بالمحادثة الحالية — صفر إعادة رفع ولا معالجة.
+  const linkFromLibrary = useCallback(async (documentId: string, name: string) => {
+    if (!conversationId) return;
+    try {
+      const res = await fetch("/api/chat/attachments/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId, documentId }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
+      if (res.ok && data?.ok) {
+        setFilesPickerOpen(false);
+        // نعرضه بشريط الحالة نفسه — الملف جاهز فورًا (الفهرس موجود).
+        setFileIndexing({ name });
+        setFileIndexStatus("ready");
+      } else {
+        setMessages((m) => [...m, {
+          role: "assistant",
+          content: `📎 ماقدرتش أربط «${name}»: ${data?.error?.message ?? "خطأ غير معروف"}.`,
+        }]);
+      }
+    } catch {
+      setMessages((m) => [...m, { role: "assistant", content: "📎 حصل خطأ في الربط — جرّب تاني." }]);
+    }
+  }, [conversationId]);
 
   const loadConversations = useCallback(async () => {
     setLoadingConversations(true);
@@ -1178,6 +1229,39 @@ export function UnifiedChat({
         ))}
       </div>
 
+      {/* 🗂️ مكتبة الملفات السابقة */}
+      {filesPickerOpen && (
+        <div className="border border-rule rounded-2xl bg-paper p-3 max-h-64 overflow-y-auto">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-bold text-ink-soft">ملفاتك المفهرسة — اضغط لربطه بهذه المحادثة</span>
+            <button
+              type="button"
+              onClick={() => setLibraryOpen(false)}
+              aria-label="إغلاق"
+              className="text-ink-soft hover:text-ink"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          {libraryLoading && <div className="text-xs text-ink-soft py-2">جاري التحميل…</div>}
+          {!libraryLoading && (libraryItems ?? []).length === 0 && (
+            <div className="text-xs text-ink-soft py-2">مفيش ملفات مفهرسة قبل كده — ارفع ملف أول وسيظهر هنا.</div>
+          )}
+          {!libraryLoading && (libraryItems ?? []).map((item) => (
+            <button
+              key={item.documentId}
+              type="button"
+              onClick={() => { void linkFromLibrary(item.documentId, item.originalName); }}
+              className="w-full text-right flex items-center gap-2 px-2 py-2 rounded-xl hover:bg-paper-3 transition text-sm"
+            >
+              <FileText size={16} className="shrink-0 text-ink-soft" />
+              <span className="truncate flex-1">{item.originalName}</span>
+              {item.status === "partial" && <span className="text-[10px] text-amber-600 shrink-0">جزئي</span>}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* 📎 0.5c — حالة فهرسة المرفق الخلفية — شفافية بدل صمت */}
       {fileIndexing && fileIndexStatus && (
         <div
@@ -1230,6 +1314,18 @@ export function UnifiedChat({
         >
           <Paperclip size={20} />
         </button>
+        {/* 🗂️ من ملفاتي — ربط ملف مفهرس سابقًا (متاح بعد أول رسالة) */}
+        {conversationId && (
+          <button
+            type="button"
+            onClick={() => { void openLibrary(); }}
+            aria-label="اختر من ملفاتي السابقة"
+            title="اختر من ملفاتك السابقة — بدون إعادة رفع"
+            className="p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-paper-3 text-ink-soft transition"
+          >
+            <FileText size={20} />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => imageInputRef.current?.click()}

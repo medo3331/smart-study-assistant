@@ -195,3 +195,180 @@ describe("orchestration — runAttachmentProcessing", () => {
     expect(calls.update[0]).toMatchObject({ status: "partial", unreadPages: [2, 3] });
   });
 });
+
+/* ─────────── استرداد الصفحات المتعذرة (retry جزئي — شرطا 1 و4) ─────────── */
+
+import {
+  runAttachmentRetry,
+  type AttachmentRetryDeps,
+  type AttachmentRetryRecord,
+} from "../attachment-processing";
+
+const RETRY_ROW: AttachmentRetryRecord = {
+  ...ROW,
+  document_id: "doc-9",
+  status: "partial",
+  ingest_attempts: 1,
+  unread_pages: [2, 3],
+};
+
+function makeRetryDeps(overrides: Partial<AttachmentRetryDeps> = {}) {
+  const calls: {
+    inserted: Record<string, unknown>[];
+    documentUpdates: Array<Record<string, unknown>>;
+    statusUpdates: Array<Record<string, unknown>>;
+    embedded: Array<{ id: string; content: string }>;
+  } = { inserted: [], documentUpdates: [], statusUpdates: [], embedded: [] };
+  const deps: AttachmentRetryDeps = {
+    getAttachment: async (id) => (id === "att-1" ? { ...RETRY_ROW } : null),
+    getStoragePath: async () => "u/att/file.pdf",
+    downloadBytes: async () => new Uint8Array([1, 2, 3]),
+    extract: async () => ({
+      kind: "pdf",
+      text: "صفحة 2 استُردت الآن بعد OCR ثانٍ",
+      pageCount: 3,
+      unread: [3],
+      pages: [
+        { number: 2, index: 1, text: "صفحة 2 استُردت الآن بعد OCR ثانٍ", empty: false },
+        { number: 3, index: 2, text: "", empty: true },
+      ],
+    } as unknown as Awaited<ReturnType<AttachmentRetryDeps["extract"]>>),
+    getDocument: async () => ({
+      title: "Cryptography_Sheet.pdf",
+      unread_pages: [2, 3],
+      subject: "أمن الحاسوب",
+    }),
+    getIndexedPages: async () => new Set(["1"]),
+    insertPageRows: async (rows) => {
+      calls.inserted.push(...rows);
+      return rows.map((r, i) => ({ id: `kb-${i}`, content: String(r.content) }));
+    },
+    embedRows: async (rows) => {
+      calls.embedded.push(...rows);
+      return { embedded: rows.length };
+    },
+    updateDocument: async (_documentId, patch) => {
+      calls.documentUpdates.push(patch as Record<string, unknown>);
+    },
+    updateStatus: async (_userId, _attachmentId, patch) => {
+      calls.statusUpdates.push(patch as Record<string, unknown>);
+      return true;
+    },
+    ...overrides,
+  };
+  return { deps, calls };
+}
+
+describe("runAttachmentRetry — الاسترداد الموجّه للصفحات المتعذرة", () => {
+  it("مسار سعيد: صفحة 2 استُردت ⇒ إدراج + تضمين + partial مع [3] متبقية", async () => {
+    const { deps, calls } = makeRetryDeps();
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe("partial");
+    expect(res.pagesIndexed).toBe(1);
+    expect(res.unreadPages).toEqual([3]);
+    // صف بنفس شكل pipeline — مرجع أصلي صحيح (source_id = المستند الموجود).
+    expect(calls.inserted[0]).toMatchObject({
+      source_id: "doc-9",
+      source_page: "2",
+      source_kind: "material",
+      subject: "أمن الحاسوب",
+    });
+    expect(calls.embedded).toHaveLength(1);
+    expect(calls.documentUpdates[0]).toMatchObject({ status: "partial" });
+    expect(calls.statusUpdates[0]).toMatchObject({ status: "partial", incrementAttempts: true });
+  });
+
+  it("كل الصفحات استُردت ⇒ ready على المستند والمرفق", async () => {
+    const { deps } = makeRetryDeps({
+      extract: async () =>
+        ({
+          kind: "pdf",
+          text: "صفحتان استُردتا",
+          pageCount: 3,
+          unread: [],
+          pages: [
+            { number: 2, index: 1, text: "صفحة 2 استُردت", empty: false },
+            { number: 3, index: 2, text: "صفحة 3 استُردت", empty: false },
+          ],
+        }) as unknown as Awaited<ReturnType<AttachmentRetryDeps["extract"]>>,
+    });
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(res.status).toBe("ready");
+    expect(res.unreadPages).toEqual([]);
+  });
+
+  it("لا صفحات استُردت (OCR فشل مجددًا) ⇒ partial يبقى صادقًا + محاولة تُحسب", async () => {
+    const { deps, calls } = makeRetryDeps({
+      extract: async () =>
+        ({
+          kind: "pdf",
+          text: "",
+          pageCount: 3,
+          unread: [2, 3],
+          pages: [
+            { number: 2, index: 1, text: "", empty: true },
+            { number: 3, index: 2, text: "", empty: true },
+          ],
+        }) as unknown as Awaited<ReturnType<AttachmentRetryDeps["extract"]>>,
+    });
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe("partial");
+    expect(res.reason).toBe("no_pages_recovered");
+    expect(calls.inserted).toHaveLength(0);
+    expect(calls.statusUpdates[0]).toMatchObject({ incrementAttempts: true });
+  });
+
+  it("idempotent: صفحة مفهرسة أصلًا تُتخطى — لا ازدواج إدراج (شرط 5)", async () => {
+    const { deps, calls } = makeRetryDeps({
+      getIndexedPages: async () => new Set(["1", "2"]),
+    });
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(calls.inserted).toHaveLength(0);
+    // لكن الحالة تتحدث: الصفحة 2 موجودة فعلًا ⇒ المتبقي [3].
+    expect(res.unreadPages).toEqual([3]);
+  });
+
+  it("حواجز: ليست partial / بلا document / فوق السقف / مفقود ⇒ بدون آثار", async () => {
+    const notPartial = makeRetryDeps({ getAttachment: async () => ({ ...RETRY_ROW, status: "ready" }) });
+    expect((await runAttachmentRetry(notPartial.deps, "att-1")).already).toBe(true);
+
+    const noDoc = makeRetryDeps({ getAttachment: async () => ({ ...RETRY_ROW, document_id: null }) });
+    expect((await runAttachmentRetry(noDoc.deps, "att-1")).reason).toBe("no_document");
+
+    const maxed = makeRetryDeps({
+      getAttachment: async () => ({ ...RETRY_ROW, ingest_attempts: MAX_INGEST_ATTEMPTS }),
+    });
+    expect((await runAttachmentRetry(maxed.deps, "att-1")).reason).toBe("max_attempts");
+
+    const missing = makeRetryDeps({ getAttachment: async () => null });
+    expect((await runAttachmentRetry(missing.deps, "att-1")).reason).toBe("not_found");
+  });
+
+  it("ملف أصلي غايب من Storage ⇒ skipped — partial يبقى (شرط 1: لا فقدان صمت)", async () => {
+    const { deps, calls } = makeRetryDeps({ downloadBytes: async () => null });
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(res.reason).toBe("download_failed");
+    expect(calls.inserted).toHaveLength(0);
+  });
+
+  it("unread فاضية في المصدرين ⇒ تحييد إلى ready بلا محاولة", async () => {
+    const { deps, calls } = makeRetryDeps({
+      getAttachment: async () => ({ ...RETRY_ROW, unread_pages: [] }),
+      getDocument: async () => ({ title: "t", unread_pages: [], subject: null }),
+    });
+    const res = await runAttachmentRetry(deps, "att-1");
+    expect(res.status).toBe("ready");
+    expect(calls.statusUpdates[0]).toEqual({ status: "ready", unreadPages: [] });
+  });
+
+  it("نطاق retry في التوكن مستقل عن نطاق المعالجة الأولية", () => {
+    const base = signAttachmentToken("att-1", SECRET);
+    const scoped = signAttachmentToken("att-1", SECRET, "retry");
+    expect(scoped).not.toBe(base);
+    expect(verifyAttachmentToken("att-1", base, SECRET, "retry")).toBe(false);
+    expect(verifyAttachmentToken("att-1", scoped, SECRET, "retry")).toBe(true);
+    expect(verifyAttachmentToken("att-1", scoped, SECRET)).toBe(false);
+  });
+});
