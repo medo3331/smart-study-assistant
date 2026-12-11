@@ -56,6 +56,7 @@ const BossFight = dynamic(() => import("@/components/BossFight").then((m) => m.B
 import { useAudio } from "@/components/audio/AudioProvider";
 import { QuranSection } from "./components/QuranSection";
 import { NavRail } from "./components/NavRail";
+import { CommandPalette } from "./components/CommandPalette";
 import { DashboardModeToggle } from "@/components/DashboardModeToggle";
 import { railAccountFromUser, takeNavIntent, type NavSignal } from "./components/nav-config";
 import { WeeklyProgress } from "./components/WeeklyProgress";
@@ -110,6 +111,12 @@ import { UniversityDashboard } from "@/components/dashboard/university/Universit
 // ✅ ملحوظة: نفس القيمة دي متعرّفة جوه StudySections.tsx كمان (بيستخدمها في عرض زرار البوس) -
 // لو غيّرت الرقم هنا لازم تغيّره هناك كمان عشان الاتنين يفضلوا متزامنين.
 const CHAPTER_SIZE = 5;
+
+/* 🎯 وضع التركيز — نفس مفتاح «وضع الطوارئ» القديم بس باسم أوضح: لما يكون
+   شغّال الداشبورد بتوريك المهم بس (الخطوة الحالية + خطة الامتحان + مهام
+   اليوم + المواد) وتخفي الجيميفيكيشن والأقسام الجانبية. بيفضل شغّال بعد
+   تحديث الصفحة — أيام الامتحانات مالهمش استكشاف. */
+const FOCUS_MODE_KEY = "magicly_focus_mode";
 
 export default function DashboardPage() {
   const [supabase] = useState(() => createClient());
@@ -242,6 +249,19 @@ export default function DashboardPage() {
   const [showShopModal, setShowShopModal] = useState(false);
   const [showParentReport, setShowParentReport] = useState(false);
   const [isEmergencyMode, setIsEmergencyMode] = useState(false);
+  /* تحدي واحد بس كل يوم — بالتبادل بين تحدي الـ AI والتحدي السريع.
+     نبدأ null ونحدد بعد الماونت عشان الـ SSR والكلاينت يتفقوا (التاريخ محلي). */
+  const [challengeVariant, setChallengeVariant] = useState<"ai" | "micro" | null>(null);
+  useEffect(() => {
+    setChallengeVariant(new Date().getDate() % 2 === 0 ? "ai" : "micro");
+  }, []);
+  /* وضع التركيز بيتقرأ بعد الماونت (مش أثناء الـrender) عشان الـSSR
+     والكلاينت يتفقوا على أول رسمة — نفس أسلوب DashboardSection. */
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(FOCUS_MODE_KEY) === "1") setIsEmergencyMode(true);
+    } catch {}
+  }, []);
 
   // 5. البومودورو والـ Flashcards
   const [showPomodoro, setShowPomodoro] = useState(false);
@@ -827,9 +847,15 @@ export default function DashboardPage() {
      آ«شغّل الطوارئآ» ماتتحولش لـ آ«اقفلهآ» بسبب تنقّل بينهم. */
   const handleNavSignal = (signal: NavSignal, opts?: { force?: boolean }) => {
     switch (signal) {
-      case "emergency":
-        setIsEmergencyMode((v) => (opts?.force ? true : !v));
+      case "emergency": {
+        /* وضع التركيز — بنحفظ الاختيار عشان يفضل شغّال بعد التحديث. */
+        const nextFocus = opts?.force ? true : !isEmergencyMode;
+        setIsEmergencyMode(nextFocus);
+        try {
+          localStorage.setItem(FOCUS_MODE_KEY, nextFocus ? "1" : "0");
+        } catch {}
         break;
+      }
       case "parentReport":
         setShowParentReport(true);
         break;
@@ -838,6 +864,19 @@ export default function DashboardPage() {
         break;
       case "xpShop":
         setShowShopModal(true);
+        break;
+      case "ai":
+        /* توحيد مداخل المساعد: الإشارة دي بتفتح الشات الموحد بسياق الخطة
+           الحالية — نفس اللي الزر العايم بيعمله بالظبط. */
+        handleOpenAiAssistant();
+        break;
+      case "tour":
+        // 🧭 الجولة التعريفية عايشة في الـ root layout — الحدث بس هو اللي بيشغّلها
+        window.dispatchEvent(new CustomEvent("magic-tour:start"));
+        break;
+      case "palette":
+        // 🔍 بحث سريع — من صفحة فرعية: النية بتتنفذ هنا بعد الوصول للداشبورد
+        window.dispatchEvent(new CustomEvent("magic-palette:open"));
         break;
     }
   };
@@ -1228,7 +1267,7 @@ export default function DashboardPage() {
     if (isEmergencyMode && currentTaskForCoach && !currentTaskForCoach.isCompleted) {
       return {
         key: "emergency",
-        eyebrow: "وضع الطوارئ",
+        eyebrow: "وضع التركيز",
         title: `كمّل ${uiText.stepPrefix} ${currentDayNumber.toLocaleString("ar-EG")}: ${currentTaskForCoach.topic}`,
         description: "الخطة شغّالة — خطوة النهارده أهم من أي إحصائية.",
         cta: "كمّل الخطوة",
@@ -1568,7 +1607,37 @@ export default function DashboardPage() {
         audioOn={isPlayingAudio}
       />
 
+      {/* 🔍 بحث سريع (Ctrl+K) — بيقرأ نفس قايمة التنقل وبينفّذ بنفس سلوكها */}
+      <CommandPalette onSignal={handleNavSignal} />
+
       
+      {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
+      {isEmergencyMode && (
+        <div
+          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          role="status"
+        >
+          <span aria-hidden>🎯</span>
+          <span className="flex-1">
+            وضع التركيز شغّال — بنوريك المهم بس: خطتك، مهام اليوم، وموادك.{" "}
+            <span className="text-ink-soft">الألعاب والإنجازات والإحصائيات متخفية لحد ما تقفله.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsEmergencyMode(false);
+              try {
+                localStorage.setItem(FOCUS_MODE_KEY, "0");
+              } catch {}
+            }}
+            className="btn btn-secondary"
+            style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}
+          >
+            اقفل وضع التركيز
+          </button>
+        </div>
+      )}
+
         <WelcomeCard
           initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
           name={displayName}
@@ -1585,6 +1654,8 @@ export default function DashboardPage() {
 
 
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+          {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
+          {!isEmergencyMode && (
           <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة">
               <div className="motion-safe:group-open:animate-[mw-spin-in_700ms_cubic-bezier(0.22,1,0.36,1)]">
               <MagicWheelDashboard
@@ -1608,6 +1679,7 @@ export default function DashboardPage() {
           />
             </div>
           </DashboardSection>
+          )}
 
         <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
           <NextBestAction
@@ -1707,35 +1779,33 @@ export default function DashboardPage() {
             />
           )}
 
-          {authUser && (
+          {authUser && !isEmergencyMode && (
             <Link
               href="/diagnostic"
               className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--card)] px-4 py-3 transition hover:opacity-90"
             >
               <span className="flex items-center gap-2">
-                <span aria-hidden>ًںژ¯</span>
+                <span aria-hidden>🎯</span>
                 <span className="font-semibold">اعمل تشخيص سريع</span>
               </span>
               <span className="min-w-0 truncate text-sm text-[var(--muted-foreground)]">
-                ١ظ  أسئلة آ· خطتك تتظبط على أساس النتيجة
+                ١٠ أسئلة · خطتك تتظبط على أساس النتيجة
               </span>
             </Link>
           )}
         </div>
 
         <div className="space-y-6 sm:space-y-10 dashboard-entrance" style={{ animationDelay: "40ms" }}>
-          <DashboardSection id="missions" title="مهام اليوم" defaultOpen>
+          <DashboardSection id="missions" title="مهام اليوم" hint="مهامك وتحدي واحد كل يوم" defaultOpen>
             <TodayMissionsCard streak={streak} />
-            <MagicLeague />
-            <MagicWeeklyReport />
-            <DailyAIChallenge />
-            <DailyMicroChallenge />
-            <ContextualNotification />
-            <MotivationNudge streak={streak} />
+            {/* تحدي واحد بس في اليوم (بالتبادل) — الاتنين مع بعض كانوا أكبر مصدر زحمة في القسم.
+                🎯 في وضع التركيز بنكتفي بكارت المهام نفسه. */}
+            {!isEmergencyMode && challengeVariant === "ai" && <DailyAIChallenge />}
+            {!isEmergencyMode && challengeVariant === "micro" && <DailyMicroChallenge />}
+            {!isEmergencyMode && <ContextualNotification />}
+            {!isEmergencyMode && <MotivationNudge streak={streak} />}
             {/* P1-B2.2 — Smart Notes Feature Discovery (تعريف سياقي، مش إجباري) */}
-            <SmartNotesDiscoveryCard />
-            {/* Phase 0.4 — Light Social Comparison (reuses weekly_quiz_leaderboard; no new DB) */}
-            <LightSocialComparison />
+            {!isEmergencyMode && <SmartNotesDiscoveryCard />}
           </DashboardSection>
 
           <DashboardSection id="materials" title="المواد الدراسية" hint={headerSubtitle} defaultOpen>
@@ -1780,11 +1850,14 @@ export default function DashboardPage() {
         />
           </DashboardSection>
 
+          {/* 🎯 الأقسام دي كلها بتتخفي في وضع التركيز — الطالب محتاج خطته
+              ومهامه ومواده بس، مش إحصائيات ولا متجر ولا جيميفيكيشن */}
+          {!isEmergencyMode && (
+          <>
           <DashboardSection id="progress" title="تقدمي وإنجازاتي" defaultOpen>
             <DashboardStats
               streak={streak}
               progressPct={days.length > 0 ? overallProgress : null}
-              notificationsCount={null}
               coursesCount={coursesCount}
             />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1824,6 +1897,13 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
+            {/* الدوري والتقرير الأسبوعي والمقارنة الاجتماعية — انتقلوا هنا من
+                «مهام اليوم» عشان قسم المهام يفضل مركز على المطلوب النهارده */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <MagicWeeklyReport />
+              <MagicLeague />
+              <LightSocialComparison />
+            </div>
           </DashboardSection>
 
           <DashboardSection id="assistant" title="المساعد الشخصي" defaultOpen>
@@ -1888,6 +1968,8 @@ export default function DashboardPage() {
             <MagIdCard />
             <CommunityInvite variant="banner" />
           </DashboardSection>
+          </>
+          )}
         </div>
           </>
         )}

@@ -22,7 +22,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Home, BookOpen, FolderOpen, Landmark, Sparkles,
-  ShoppingBag, BarChart3, Settings, GraduationCap, Bell, Flame,
+  ShoppingBag, BarChart3, Settings, GraduationCap, Bell,
   Volume2, VolumeX,
 } from "lucide-react";
 import { useReducedMotion } from "@/lib/useReducedMotion";
@@ -320,7 +320,7 @@ function BranchFace({
 export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
   const {
     currentDay, currentDayId, totalDays, subject, completedSteps, progressPct, currentChapter,
-    streak, coursesCount, subjectBreakdown,
+    coursesCount, subjectBreakdown,
     activeChartData, analyticsRange, onChangeRange, weeklyFocusHoursLabel,
     notificationsEnabled, activeBranch,
   } = props;
@@ -598,12 +598,8 @@ export default function MagicWheelDashboard(props: MagicWheelProps = {}) {
                 : "لما تختار مادة"
             }
           />
-          <StatTile
-            icon={<Flame size={14} strokeWidth={2.2} aria-hidden />}
-            label="الستريك"
-            value={streak !== undefined ? `${streak} يوم` : "—"}
-            hint="متتحدة من البروفايل"
-          />
+          {/* 💡 الستريك اتشال من هنا: بيظهر في سطر الترحيب فوق وكارت
+              «تقدمي وإنجازاتي» تحت — كان تالت مكرر في نفس الشاشة. */}
           <StatTile
             icon={<Bell size={14} strokeWidth={2.2} aria-hidden />}
             label="الإشعارات"

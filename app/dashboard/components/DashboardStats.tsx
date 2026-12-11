@@ -1,24 +1,25 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Flame, TrendingUp, Bell, BookOpen } from "lucide-react";
+import { Flame, TrendingUp, BookOpen } from "lucide-react";
 
 interface DashboardStatsProps {
   streak: number | null;
   progressPct: number | null; // 0-100 or null if no plan
-  notificationsCount: number | null; // null → honest —
   coursesCount: number | null;
 }
 
 /**
- * DashboardStats — 4 small equal cards per spec §5.
- *   Streak · Progress · Notifications · Courses
+ * DashboardStats — 3 small equal cards per spec §5.
+ *   Streak · Progress · Courses
  * Real data only: null renders "—" with aria-label, never fake 0/7/64.
+ * 💡 كارت «الإشعارات» اتشال: كان بيترندر «—» دايمًا (مفيش عدّاد حقيقي)،
+ *    وبيزوّد زحمة من غير معلومة. إدارة الإشعارات في صفحة الإعدادات.
  * Design: rounded-2xl, subtle border, card-primary bg, 40-48px icon container, mono numbers.
- * Responsive: 2×2 on mobile, 4 cols on desktop.
+ * Responsive: 2×2 on mobile, 3 cols on desktop.
  * Animation: subtle fade+translateY staggered 50ms, respects reduced-motion.
  */
-export function DashboardStats({ streak, progressPct, notificationsCount, coursesCount }: DashboardStatsProps) {
+export function DashboardStats({ streak, progressPct, coursesCount }: DashboardStatsProps) {
   const reduce = useReducedMotion();
 
   const items: Array<{
@@ -46,13 +47,6 @@ export function DashboardStats({ streak, progressPct, notificationsCount, course
       sublabel: "التقدم",
     },
     {
-      key: "notifications",
-      label: "الإشعارات",
-      icon: <Bell size={18} strokeWidth={2} aria-hidden />,
-      value: notificationsCount,
-      sublabel: "الإشعارات",
-    },
-    {
       key: "courses",
       label: "الكورسات",
       icon: <BookOpen size={18} strokeWidth={2} aria-hidden />,
@@ -62,7 +56,7 @@ export function DashboardStats({ streak, progressPct, notificationsCount, course
   ];
 
   return (
-    <section aria-label="إحصائيات سريعة" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+    <section aria-label="إحصائيات سريعة" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
       {items.map((it, idx) => (
         <motion.div
           key={it.key}

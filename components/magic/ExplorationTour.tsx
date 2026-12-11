@@ -9,7 +9,9 @@
 
    التشغيل:
    - زائر مجهول (is_anonymous) أول مرة بس → بيفتح تلقائي بعد ثانية ونص.
-   - أي حد يقدر يبدأها من حدث `magic-tour:start` (زرار بانر الزائر).
+   - مستخدم جديد مسجّل (حسابه أقل من ٣ أيام) → مرة واحدة على الداشبورد.
+   - أي حد يقدر يبدأها من حدث `magic-tour:start` (زرار بانر الزائر أو
+     بند «جولة مع ماجيك» في قايمة التنقل).
    - العلم `magic-tour-v1` في localStorage: بعد الإنهاء مبتفتحش تاني.
 
    ⚠️ مركّب في DeferredOverlays (root layout) عشان يفضل عايش مع التنقل —
@@ -188,12 +190,20 @@ export default function ExplorationTour() {
         const { data } = await supabase.auth.getUser();
         const user = data.user;
         /* زائر محتمل: يا إما مفيش جلسة خالص (أول زيارة — على اللاندينج بس
-           عشان ناخد فكرته وأنت هو في المود الحلو) يا إما جلسة زائر مجهولة. */
+           عشان ناخد فكرته وأنت هو في المود الحلو) يا إما جلسة زائر مجهولة.
+           🧭 ومستخدم جديد مسجّل (حسابه أقل من ٣ أيام): الجولة بتشاله على
+           الداشبورد مرة واحدة كمان — عشان يفهم المنصة من أول يوم. */
         const isFreshVisitor = !user;
         const isGuestSession = !!user?.is_anonymous;
-        if (!alive || (!isFreshVisitor && !isGuestSession)) return;
+        const isNewAccount =
+          !!user &&
+          !user.is_anonymous &&
+          !!user.created_at &&
+          Date.now() - new Date(user.created_at).getTime() < 3 * 24 * 60 * 60 * 1000;
+        if (!alive || (!isFreshVisitor && !isGuestSession && !isNewAccount)) return;
         const path = window.location.pathname;
         if (isFreshVisitor && path !== "/") return;
+        if (isNewAccount && !isGuestSession && path !== "/dashboard") return;
         if (BLOCKED_PREFIXES.some((p) => path.startsWith(p))) return;
         if (openedOnceRef.current) return;
         openedOnceRef.current = true;

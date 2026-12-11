@@ -56,7 +56,7 @@ export function StatsSection({
         {/* الطوارئ بقى مفتاح في القايمة، فالبادچ ده هو التأكيد الوحيد هنا
             إنه شغّال — من غيره الوضع كان هيبقى مخفي عن اللي في الصفحة. */}
         {isEmergencyMode && (
-          <span className="tag tag-box bg-red-950 text-red-400 shrink-0">وضع الطوارئ شغّال</span>
+          <span className="tag tag-box bg-red-950 text-red-400 shrink-0">وضع التركيز شغّال</span>
         )}
       </div>
 

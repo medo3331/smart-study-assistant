@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { BrandGlyph } from "@/components/BrandLogo";
 import { SITE_NAME, SITE_NAME_EN } from "@/lib/seo";
@@ -15,6 +15,7 @@ import {
   NAV_GROUPS,
   activeNavId,
   railAccountFromUser,
+  setNavIntent,
   type NavItemDef,
   type NavSignal,
   type RailAccount,
@@ -314,6 +315,27 @@ export function NavRail({
      (زي مؤشر الصوت) ما تتفكّش مع القفل والفتح. */
   const renderNavBody = (scope: "rail" | "drawer") => (
     <div className="p-3 space-y-1.5">
+      {/* 🔍 بحث سريع — بيبعت حدث يفتح الـ Command Palette (Ctrl+K / ⌘K).
+          الزرار هنا مش بند قايمة عادي لأنه مش تنقّل — مجرد مشغّل للـ Palette.
+          من صفحة فرعية بنكتب نية "palette" وننقل للداشبورد — هي بتشغّله. */}
+      <button
+        type="button"
+        onClick={() => {
+          if (pathname === "/dashboard") {
+            window.dispatchEvent(new CustomEvent("magic-palette:open"));
+          } else {
+            setNavIntent({ kind: "modal", target: "palette" });
+            router.push("/dashboard");
+          }
+        }}
+        className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-[var(--r-sm)] border border-dashed border-rule text-ink-soft hover:text-ink hover:bg-paper-3 transition-colors text-right"
+      >
+        <Search size={15} strokeWidth={1.8} className="shrink-0" aria-hidden />
+        <span className="flex-1 min-w-0 text-xs font-bold">بحث سريع</span>
+        <kbd className="mono text-[0.58rem] text-ink-soft/60 border border-rule rounded px-1 py-0.5 hidden xl:inline">
+          Ctrl K
+        </kbd>
+      </button>
       {NAV_GROUPS.map((group) => {
         // لوحة الأدمن ownerOnly — بتتشال من القايمة قبل ما تترسم.
         const items = group.items.filter((item) => !item.ownerOnly || isOwner);
@@ -547,7 +569,7 @@ export function NavRail({
                 aria-hidden
                 className={`w-2 h-2 rounded-full ${emergencyOn ? "bg-red-500" : "bg-emerald-500"}`}
               />
-              <span className="sr-only">{emergencyOn ? "وضع الطوارئ شغّال" : "فيه صوت شغّال"}</span>
+              <span className="sr-only">{emergencyOn ? "وضع التركيز شغّال" : "فيه صوت شغّال"}</span>
             </>
           )}
         </button>

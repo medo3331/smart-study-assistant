@@ -18,6 +18,8 @@ export const NAV_SIGNALS = [
   "parentReport",
   "leaderboard",
   "xpShop",
+  "tour",
+  "palette",
 ] as const;
 
 export type NavSignal = (typeof NAV_SIGNALS)[number];
@@ -71,6 +73,7 @@ export type NavIconName =
   | "career"
   | "report"
   | "support"
+  | "tour"
   | "messages"
   | "admin";
 
@@ -144,8 +147,10 @@ export const NAV_GROUPS: NavGroupDef[] = [
     latin: "AI Space",
     icon: "aiMentor",
     items: [
+      // 🤖 مدخل واحد للمساعد: «المعلم الشخصي» → /chat (الشات الموحد).
+      // بند «المساعد الذكي» القديم كان إشارة مكررة لنفس المكان — اتشال.
+      // إشارة "ai" لسه مدعومة في handleNavSignal لو أي مكان قديم بعتها.
       { id: "ai_chat", icon: "aiMentor", label: "المعلم الشخصي", latin: "AI Mentor", href: "/chat" },
-      { id: "ai", icon: "assistant", label: "المساعد الذكي", latin: "AI Assistant", signal: "ai" },
       { id: "create", icon: "create", label: "إنشاء خطة", latin: "Create", href: "/dashboard/create" },
     ],
   },
@@ -160,8 +165,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { id: "missions", icon: "missions", label: "المهام اليومية", latin: "Daily Missions", href: "/missions" },
       // 📓 النوتة — الصفحة الكاملة (/notes) لتحرير الملاحظات بخط اليد.
       { id: "notebook", icon: "notes", label: "النوتة", latin: "Notes", href: "/notes" },
-      // الطوارئ مفتاح مش صفحة: بيقلب شكل قايمة الأيام لخطة امتحان قريب.
-      { id: "emergency", icon: "emergency", label: "وضع الطوارئ", latin: "Emergency" },
+      // 🎯 وضع التركيز (الطوارئ سابقًا) مفتاح مش صفحة: بيقلب شكل قايمة الأيام
+      // لخطة امتحان قريب، وبخفي الأقسام الجانبية — الطالب شايف المهم بس.
+      { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode" },
       // 🗓️ ١٢ أغسطس: القرآن كان مدفون جوه درج الإعدادات — البند ده بينزّل
       // على كارت القرآن في الداشبورد، والكارت فيه زرار للمكتبة الكاملة.
       // 🎧 التريكز: المكتبة الصوتية (موسيقى + صوتيات المستخدم) + مؤقّت
@@ -232,6 +238,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
     latin: "Support & Admin",
     icon: "support",
     items: [
+      // 🧭 الجولة التعريفية — إشارة مش صفحة: بتشغّل ExplorationTour في أي وقت
+      // عشان المستخدم يرجع يفتكر مكان كل حاجة أو يعرّف زميله على المنصة.
+      { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
       { id: "support", icon: "support", label: "الدعم الفني", latin: "Support", href: "/dashboard/support" },
       // يظهر للـ Owner بس — الفلترة في NavRail عبر isOwner.
       { id: "admin", icon: "admin", label: "لوحة الأدمن", latin: "Admin", href: "/admin", ownerOnly: true },
