@@ -9,7 +9,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Globe } from "lucide-react";
+import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Globe, Mic, SlidersHorizontal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ExplanationView } from "@/components/unified-ai/ExplanationView";
@@ -153,11 +153,23 @@ export function UnifiedChat({
   // ⚡ البث الحقيقي — نص الرد وهو واصل لحظة بلحظة (delta) قبل رسالة نهائية.
   const [streamText, setStreamText] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Array<{ id: string; title: string; updated_at: string }>>([]);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  useEffect(() => {
-    if (compact) return;
-    if (typeof window !== "undefined" && window.innerWidth >= 768) setSidebarOpen(true);
-  }, [compact]);
+  // 🗂️ سجل المحادثات — ChatGPT style: مفتوح افتراضيًا على الديسكتوب، والحالة
+  //    بتحفظ على الجهاز. على الموبايل مقفول (overlay) والزر ☰ بيفتحه.
+  const [sidebarOpen, setSidebarOpenState] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      const saved = window.localStorage.getItem("chat-sidebar-open");
+      if (saved !== null) return saved === "1";
+    } catch { /* ignore */ }
+    return window.innerWidth >= 768;
+  });
+  const setSidebarOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+    setSidebarOpenState((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      try { window.localStorage.setItem("chat-sidebar-open", next ? "1" : "0"); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -234,6 +246,73 @@ export function UnifiedChat({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  // 🧰 منطقة الأدوات المطوية — أساليب الشرح والأوامر السريعة.
+  const [toolsOpen, setToolsOpen] = useState(false);
+  // 🎙️ التسجيل الصوتي — MediaRecorder + Whisper (نفس مسار الفقاعة العائمة):
+  //    التسجيل بيتبعت لـ /api/voice/transcribe والنص بيتكتب في الخانة ويتبعت.
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recorderRef = useRef<{ recorder: MediaRecorder; chunks: Blob[] } | null>(null);
+  const mediaSupported = typeof window !== "undefined" && typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
+
+  const stopRecording = async () => {
+    const media = recorderRef.current;
+    if (!media) return;
+    recorderRef.current = null;
+    try { media.recorder.stop(); } catch { /* ignore */ }
+    media.recorder.stream.getTracks().forEach((t) => t.stop());
+    media.recorder.ondataavailable = null;
+    setRecording(false);
+    setTranscribing(true);
+    try {
+      const blob = new Blob(media.chunks, { type: media.recorder.mimeType || "audio/webm" });
+      if (blob.size < 1000) {
+        setVoiceNote("التسجيل كان قصير أوي — دوس على المايك وقول سؤالك وبعدها دوس تاني.");
+        return;
+      }
+      const form = new FormData();
+      form.append("audio", new File([blob], "speech.webm", { type: blob.type || "audio/webm" }));
+      const res = await fetch("/api/voice/transcribe", { method: "POST", body: form });
+      const data = await res.json().catch(() => null);
+      const text = typeof data?.text === "string" ? data.text.trim() : "";
+      if (text) {
+        setVoiceNote(null);
+        await send(text); // 🗣️ اتكلم ← اتبعت على طول
+      } else {
+        setVoiceNote("معرفتش أفهم التسجيل — قرّب المايك واتكلم أوضح، أو اكتب سؤالك.");
+      }
+    } catch {
+      setVoiceNote("حصلت مشكلة في إرسال التسجيل — جرب تاني أو اكتب سؤالك.");
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  const toggleRecording = () => {
+    if (recording) {
+      void stopRecording();
+      return;
+    }
+    if (!window.isSecureContext) {
+      setVoiceNote("المايك بيشتغل بس على اتصال آمن (https) — افتح الموقع بـ https.");
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        setVoiceNote(null);
+        const recorder = new MediaRecorder(stream);
+        const chunks: Blob[] = [];
+        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+        recorderRef.current = { recorder, chunks };
+        recorder.start();
+        setRecording(true);
+      })
+      .catch(() => {
+        setVoiceNote("اتصال المايك متمنع — اسمح للمايك من أيقونة القفل 🔒 جنب رابط الموقع وبعدها جرب تاني.");
+      });
+  };
   // 📡 التوصيل التدريجي — الشرح الطويل بيتولّد على أجزاء متتالية وجزء جزء ورا بعض.
   const [continuing, setContinuing] = useState(false);
   const continueAbortRef = useRef(false);
@@ -882,7 +961,9 @@ export function UnifiedChat({
       {/* ⚠️ الـ aside على الموبايل `fixed` — لازم يبدأ **تحت** الشريط
           العلوي (`--nav-h`) وإلا غطّاه. وعلى الديسكتوب `md:static` فيصير
           جوّه الـ flex عادي. */}
-      <aside className={`${compact ? "hidden" : sidebarOpen ? "block translate-x-0" : "hidden -translate-x-full"} fixed md:static z-40 top-[var(--nav-h)] right-0 h-[calc(100%-var(--nav-h))] w-72 bg-[var(--card)] border-l border-[var(--border)] p-3 transition-transform flex flex-col`}>
+      {/* 🗂️ سجل المحادثات — على الشمال بنمط ChatGPT (dir rtl ⇒ left = البداية
+          البصرية المقصودة). على الموبايل overlay بينزلق من الشمال. */}
+      <aside className={`${compact ? "hidden" : sidebarOpen ? "block translate-x-0" : "hidden -translate-x-full"} fixed md:sticky md:top-0 z-40 left-0 top-[var(--nav-h)] h-[calc(100%-var(--nav-h))] md:h-full w-72 bg-[var(--card)] border-r border-[var(--border)] p-3 transition-transform flex flex-col shrink-0`}>
         <div className="flex items-center justify-between mb-3">
           <h2 className="font-bold text-sm">المحادثات المحفوظة</h2>
           <button onClick={() => setSidebarOpen(false)} className="md:hidden p-1" aria-label="إغلاق"><X size={14} /></button>
@@ -1232,6 +1313,45 @@ export function UnifiedChat({
         <p className="mb-2 text-[11px] text-rose-600" role="alert">🔇 {voiceNotice}</p>
       )}
 
+      {voiceNote && (
+        <p className="mb-2 text-[11px] text-rose-600" role="alert">🎙️ {voiceNote}</p>
+      )}
+      {recording && (
+        <p className="mb-2 inline-flex items-center gap-2 rounded-full border border-rose-300 bg-rose-50 px-3 py-1 text-[11px] font-bold text-rose-700" role="status">
+          <span className="h-2 w-2 rounded-full bg-rose-500 motion-safe:animate-pulse" aria-hidden />
+          بيسمعك… اتكلم ودوس على المايك تاني عشان يبعت
+        </p>
+      )}
+
+      {/* 🧰 الأدوات — مطوية افتراضيًا عشان الشات يفضل نضيف، بزر واحد تفتح:
+          أساليب الشرح + الأوامر السريعة. (الشخصية موحّدة — Magic Agent). */}
+      {(() => {
+        const activeCount = (styleModifier ? 1 : 0) + (webSearchOn ? 1 : 0);
+        return (
+          <div className="mb-2">
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              aria-expanded={toolsOpen}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+                toolsOpen || activeCount > 0
+                  ? "border-[var(--accent)]/40 bg-[var(--panel-tint)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:text-ink"
+              }`}
+            >
+              <SlidersHorizontal size={13} />
+              {toolsOpen ? "إخفاء الأدوات" : "أدوات"}
+              {activeCount > 0 && (
+                <span className="grid h-4 min-w-4 place-items-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-black text-[var(--on-marker)] tnum">
+                  {activeCount.toLocaleString("ar-EG")}
+                </span>
+              )}
+            </button>
+          </div>
+        );
+      })()}
+      {toolsOpen && (
+        <>
       {/* 🤖 Magic Agent — شخصية موحّدة واحدة، مفيش اختيار شخصيات. */}
       <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="الشخصية">
         <span
@@ -1275,6 +1395,8 @@ export function UnifiedChat({
           </button>
         ))}
       </div>
+        </>
+      )}
 
       {/* 🗂️ مكتبة الملفات السابقة */}
       {filesPickerOpen && (
@@ -1381,6 +1503,23 @@ export function UnifiedChat({
         >
           <ImagePlus size={20} />
         </button>
+        {/* 🎙️ تسجيل صوتي — اتكلم وبيتفهم وبيتبعت (Whisper، بيفهم العامية) */}
+        {mediaSupported && (
+          <button
+            type="button"
+            onClick={toggleRecording}
+            disabled={transcribing || loading}
+            aria-label={recording ? "إيقاف التسجيل وإرسال" : "تسجيل رسالة صوتية"}
+            title={recording ? "دوس تاني عشان يبعت" : "سجل صوتك — بيفهم العامية المصرية"}
+            className={`p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl transition disabled:opacity-40 ${
+              recording
+                ? "bg-rose-500 text-white motion-safe:animate-pulse"
+                : "hover:bg-paper-3 text-ink-soft"
+            }`}
+          >
+            {transcribing ? <LoaderCircle size={20} className="animate-spin" /> : <Mic size={20} />}
+          </button>
+        )}
         <input
           ref={fileInputRef}
           type="file"
