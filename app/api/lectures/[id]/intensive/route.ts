@@ -16,6 +16,8 @@ import {
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { runAiTask } from "@/lib/ai/tasks/runner";
 import { INTENSIVE_CHUNK_CHARS, MAX_INTENSIVE_CHUNKS } from "@/lib/ai/lecture-intensive-prompts";
+import { lectureExamPressure } from "@/lib/exam-pressure";
+import { todayISO } from "@/lib/exam-plans";
 
 /* ==========================================================================
    🧠 /api/lectures/[id]/intensive — الشرح المكثف مع المراجع الزمنية (Phase 5)
@@ -154,6 +156,10 @@ export async function POST(
       );
     }
 
+    // ── ⏳ ضغط الامتحان: أيام خطة زنقة الفاينل اللي فيها المحاضرة دي ──
+    // fail-open: مفيش خطة/فشل قراءة ⇒ الوضع العادي — الضغط تعزيز مش شرط.
+    const pressure = await lectureExamPressure(supabase, user.id, lecture.id, todayISO());
+
     // ── خطة الأجزاء (من المقاطع) ──
     const plan = planParts(segments, INTENSIVE_CHUNK_CHARS);
     if (plan.length > MAX_INTENSIVE_CHUNKS) {
@@ -253,6 +259,8 @@ export async function POST(
         // ⚠️ السياق لازم يعدّي — من غيره الاستهلاك مش هيتسجّل على
         //    العملية (operation_id / idempotency_key).
         usage,
+        // ⏳ وضع ضغط الامتحان — نفس مصدر المحاضرة، إطار مختلف حسب المتبقي.
+        pressureDirective: pressure.directive || undefined,
       });
 
       nextState = {
@@ -328,6 +336,8 @@ export async function POST(
       ready_parts: readyCount,
       // ⚠️ `next_pending` = الجزء اللي المفروض الطالب يضغط «التالي» بعده.
       next_pending: nextPending ? nextPending.index : null,
+      // ⏳ شارة الوضع — الواجهة تعرض «وضع الضغط/آخر لحظة» لما مفعّلة.
+      pressure: { mode: pressure.mode, label: pressure.label, message: pressure.message, daysLeft: pressure.daysLeft },
     });
   } catch (error) {
     if (error instanceof IntensiveError) {

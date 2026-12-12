@@ -159,8 +159,14 @@ export function buildIntensiveMessages(input: {
   chunk: TimedSegment[];
   chunkIndex: number;
   chunkCount: number;
+  /**
+   * ⏳ توجيه ضغط الامتحان (lib/exam-pressure.ts) — يُحقن في الـ system
+   * بعد القواعد الثابتة. فاضي/غائب = الوضع العادي زي ما هو (نفس
+   * البرومبت حرفيًا، فالكاش والتوليد الحالي ما بيتأثروش).
+   */
+  pressureDirective?: string | null;
 }): AiChatMessage[] {
-  const { chunk, chunkIndex, chunkCount } = input;
+  const { chunk, chunkIndex, chunkCount, pressureDirective } = input;
 
   const lines = chunk.map(
     (segment) => `[S${segment.index}] ${segment.text}`,
@@ -181,7 +187,12 @@ export function buildIntensiveMessages(input: {
   ].join("\n");
 
   return [
-    { role: "system", content: INTENSIVE_SYSTEM },
+    {
+      role: "system",
+      content: pressureDirective
+        ? `${INTENSIVE_SYSTEM}\n\n${pressureDirective}`
+        : INTENSIVE_SYSTEM,
+    },
     { role: "user", content: user },
   ];
 }
