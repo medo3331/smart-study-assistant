@@ -37,7 +37,7 @@ async function callApi<T>(res: Response): Promise<PurchaseApiResult<T>> {
 export async function createPurchaseRequest(
   input:
     | { kind: "credits"; packId: string }
-    | { kind: "plan"; planKey: string; durationDays?: number; viaSupport?: boolean }
+    | { kind: "plan"; planKey: string; period?: "weekly" | "monthly"; durationDays?: number; viaSupport?: boolean }
     | { kind: "coins"; packId: string }
 ): Promise<PurchaseApiResult<{ requestId: string; ticketId?: string | null; status: string }>> {
   const res = await fetch("/api/store/purchase-requests", {

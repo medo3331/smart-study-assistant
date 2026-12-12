@@ -4,7 +4,7 @@
  * GET  → طلبات المستخدم الحالي (الأحدث أولًا)
  * POST → إنشاء طلب جديد:
  *   { kind: "credits", packId: "<uuid>" }
- *   { kind: "plan", planKey: "pro" | "ultra", durationDays?: 30 }
+ *   { kind: "plan", planKey: "basic" | "pro" | "ultra", period?: "weekly" | "monthly" }
  *   { kind: "coins", packId: "<uuid من coin_packs>" }
  *
  * الحماية:
@@ -57,7 +57,6 @@ export async function POST(req: Request) {
   const kind = (body as { kind?: unknown }).kind;
   const packId = typeof (body as { packId?: unknown }).packId === "string" ? (body as { packId: string }).packId.trim() : "";
   const planKeyRaw = typeof (body as { planKey?: unknown }).planKey === "string" ? (body as { planKey: string }).planKey.trim().toLowerCase() : "";
-  const durationDaysRaw = Number((body as { durationDays?: unknown }).durationDays);
   const viaSupport = (body as { viaSupport?: unknown }).viaSupport === true;
 
   // ── منع الطلبات المكرّرة: طلب نشط واحد لنفس الهدف ──
@@ -146,8 +145,18 @@ export async function POST(req: Request) {
     if (!["basic", "pro", "ultra"].includes(planKeyRaw)) {
       return NextResponse.json({ ok: false, error: "اختر باقة صالحة للاشتراك.", code: "PLAN_INVALID" }, { status: 400 });
     }
-    // الباقات أسبوعية — المدة الافتراضية 7 أيام.
-    const durationDays = Number.isInteger(durationDaysRaw) && durationDaysRaw >= 1 && durationDaysRaw <= 365 ? durationDaysRaw : 7;
+    // الفترة: weekly (افتراضي) أو monthly — السعر والمدة من plan_prices.
+    const periodRaw = typeof (body as { period?: unknown }).period === "string" ? (body as { period: string }).period.trim().toLowerCase() : "";
+    const period = periodRaw === "monthly" ? "monthly" : "weekly";
+
+    // السعر والمدة من جدول الفترات (fallback: سعر الخطة الشهري).
+    const { data: priceRow } = await supabase
+      .from("plan_prices")
+      .select("price, duration_days")
+      .eq("plan_key", planKeyRaw)
+      .eq("period", period)
+      .eq("is_active", true)
+      .maybeSingle();
 
     const { data: plan, error: planError } = await supabase
       .from("subscription_plans")
@@ -159,7 +168,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "الباقة غير موجودة أو غير متاحة.", code: "PLAN_NOT_FOUND" }, { status: 404 });
     }
     const row = plan as { plan_key: string; display_name_ar: string | null; name: string | null; price_monthly: number | null; currency: string | null };
-    const amount = row.price_monthly && row.price_monthly > 0 ? row.price_monthly : 0;
+    const durationDays = priceRow?.duration_days ?? (period === "monthly" ? 30 : 7);
+    const price = priceRow ? Number(priceRow.price) : row.price_monthly ?? 0;
+    const amount = price > 0 ? price : 0;
     const { data: created, error: insertError } = await supabase
       .from("purchase_requests")
       .insert({

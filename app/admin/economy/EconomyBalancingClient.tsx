@@ -10,6 +10,7 @@ import {
   updateCoinSourceRule,
   updateExchangeSettings,
   updatePackPrice,
+  createPack,
   grantUserBalance,
   type BalancingActionResult,
 } from "@/app/admin/actions/economy-balancing";
@@ -83,9 +84,12 @@ export function EconomyBalancingClient({
 
       {/* الباقات */}
       <PacksForm title="باقات الكوينز (coin_packs)" packs={coinPacks} kind="coins" busy={pending}
-        onSave={(packId, price, isActive) => run(() => updatePackPrice({ kind: "coins", packId, price, isActive }))} />
+        onSave={(packId, price, isActive, offer) => run(() => updatePackPrice({ kind: "coins", packId, price, isActive, ...offer }))} />
       <PacksForm title="باقات الكريدت (credit_packs)" packs={creditPacks} kind="credits" busy={pending}
-        onSave={(packId, price, isActive) => run(() => updatePackPrice({ kind: "credits", packId, price, isActive }))} />
+        onSave={(packId, price, isActive, offer) => run(() => updatePackPrice({ kind: "credits", packId, price, isActive, ...offer }))} />
+
+      {/* إنشاء حزمة جديدة */}
+      <CreatePackForm busy={pending} onCreate={(input) => run(() => createPack(input))} />
 
       {/* إضافة رصيد يدوي لمستخدم */}
       <GrantBalanceForm busy={pending} onGrant={(input) => run(() => grantUserBalance(input))} />
@@ -261,12 +265,18 @@ function ExchangeForm({ exchange, busy, onSave }: {
   );
 }
 
+export interface PackOfferInput {
+  originalPrice?: number | null;
+  discountPercentage?: number | null;
+  badgeAr?: string | null;
+}
+
 function PacksForm({ title, packs, kind, busy, onSave }: {
   title: string;
   packs: PackRow[];
   kind: "coins" | "credits";
   busy: boolean;
-  onSave: (packId: string, price: number | undefined, isActive: boolean | undefined) => void;
+  onSave: (packId: string, price: number | undefined, isActive: boolean | undefined, offer: PackOfferInput) => void;
 }) {
   if (packs.length === 0) return null;
   return (
@@ -275,7 +285,7 @@ function PacksForm({ title, packs, kind, busy, onSave }: {
       <div className="space-y-2">
         {packs.map((p) => (
           <PackRow key={p.id} pack={p} unit={kind === "coins" ? "كوين" : "كريدت"} busy={busy}
-            onSave={(price, isActive) => onSave(p.id, price, isActive)} />
+            onSave={(price, isActive, offer) => onSave(p.id, price, isActive, offer)} />
         ))}
       </div>
     </section>
@@ -286,11 +296,24 @@ function PackRow({ pack, unit, busy, onSave }: {
   pack: PackRow;
   unit: string;
   busy: boolean;
-  onSave: (price: number | undefined, isActive: boolean | undefined) => void;
+  onSave: (price: number | undefined, isActive: boolean | undefined, offer: PackOfferInput) => void;
 }) {
   const [price, setPrice] = useState(String(Number(pack.price)));
+  const [originalPrice, setOriginalPrice] = useState(pack.original_price ? String(Number(pack.original_price)) : "");
+  const [discount, setDiscount] = useState(pack.discount_percentage ? String(Number(pack.discount_percentage)) : "");
+  const [badge, setBadge] = useState(pack.badge_ar ?? "");
   const [active, setActive] = useState(pack.is_active);
-  const dirty = Number(price) !== Number(pack.price) || active !== pack.is_active;
+  const dirty = Number(price) !== Number(pack.price)
+    || active !== pack.is_active
+    || (originalPrice.trim() === "" ? null : Number(originalPrice)) !== (pack.original_price ? Number(pack.original_price) : null)
+    || (discount.trim() === "" ? null : Number(discount)) !== (pack.discount_percentage ? Number(pack.discount_percentage) : null)
+    || badge.trim() !== (pack.badge_ar ?? "");
+
+  const offer: PackOfferInput = {
+    originalPrice: originalPrice.trim() === "" ? null : Number(originalPrice),
+    discountPercentage: discount.trim() === "" ? null : Number(discount),
+    badgeAr: badge.trim() === "" ? null : badge.trim(),
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-3 text-[12px] border border-slate-700/60 rounded p-2">
@@ -299,6 +322,18 @@ function PackRow({ pack, unit, busy, onSave }: {
       <label className="flex items-center gap-1 text-slate-300">
         السعر
         <input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" className="w-20 rounded bg-slate-800 border border-slate-700 p-1 text-xs" />
+      </label>
+      <label className="flex items-center gap-1 text-slate-300">
+        قبل الخصم
+        <input value={originalPrice} onChange={(e) => setOriginalPrice(e.target.value)} inputMode="decimal" placeholder="—" className="w-20 rounded bg-slate-800 border border-slate-700 p-1 text-xs" aria-label={`السعر قبل الخصم ${pack.title_ar}`} />
+      </label>
+      <label className="flex items-center gap-1 text-slate-300">
+        خصم %
+        <input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" placeholder="—" className="w-14 rounded bg-slate-800 border border-slate-700 p-1 text-xs" aria-label={`نسبة الخصم ${pack.title_ar}`} />
+      </label>
+      <label className="flex items-center gap-1 text-slate-300">
+        بادج
+        <input value={badge} onChange={(e) => setBadge(e.target.value)} placeholder="مثل: عرض" className="w-24 rounded bg-slate-800 border border-slate-700 p-1 text-xs" aria-label={`بادج ${pack.title_ar}`} />
       </label>
       <label className="flex items-center gap-1 text-slate-300">
         <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="accent-amber-500" />
@@ -310,11 +345,65 @@ function PackRow({ pack, unit, busy, onSave }: {
         onClick={() => onSave(
           Number(price) !== Number(pack.price) ? Number(price) : undefined,
           active !== pack.is_active ? active : undefined,
+          offer,
         )}
         className={btnCls}
       >
         حفظ
       </button>
     </div>
+  );
+}
+
+function CreatePackForm({ busy, onCreate }: {
+  busy: boolean;
+  onCreate: (input: Parameters<typeof createPack>[0]) => void;
+}) {
+  const [kind, setKind] = useState<"coins" | "credits">("credits");
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [price, setPrice] = useState("");
+
+  const amt = parseInt(amount, 10);
+  const pr = Number(price);
+  const valid = title.trim().length >= 2 && Number.isInteger(amt) && amt > 0 && amt <= 10000 && Number.isFinite(pr) && pr > 0;
+
+  return (
+    <section className="rounded-2xl border border-slate-700 p-4">
+      <h2 className="text-sm font-extrabold text-amber-300 mb-1">إنشاء حزمة جديدة</h2>
+      <p className="text-[10px] text-slate-400 mb-3">تُضاف للجدول مباشرة — عند تفعيلها تظهر في المتجر للطلاب.</p>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <label className="block text-[11px] text-slate-300">
+          النوع
+          <select value={kind} onChange={(e) => setKind(e.target.value as "coins" | "credits")} className={inputCls}>
+            <option value="credits">Magic Credits 💎</option>
+            <option value="coins">Magic Coins 🪙</option>
+          </select>
+        </label>
+        <label className="block text-[11px] text-slate-300">
+          الاسم
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={60} placeholder="مثال: حزمة انطلاقة" className={inputCls} />
+        </label>
+        <label className="block text-[11px] text-slate-300">
+          المبلغ
+          <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="numeric" placeholder="1 - 10000" className={inputCls} />
+        </label>
+        <label className="block text-[11px] text-slate-300">
+          السعر (EGP)
+          <input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" placeholder="مثال: 50" className={inputCls} />
+        </label>
+      </div>
+      <button
+        type="button"
+        disabled={busy || !valid}
+        onClick={() => {
+          onCreate({ kind, titleAr: title.trim(), amount: amt, price: pr });
+          setTitle(""); setAmount(""); setPrice("");
+        }}
+        className={`${btnCls} mt-3`}
+      >
+        إنشاء الحزمة
+      </button>
+    </section>
   );
 }

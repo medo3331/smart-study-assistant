@@ -165,12 +165,15 @@ export async function updateExchangeSettings(input: {
   }
 }
 
-/** تعديل سعر/تفعيل باقة (كوينز أو كريدت). */
+/** تعديل سعر/تفعيل/عرض باقة (كوينز أو كريدت). */
 export async function updatePackPrice(input: {
   kind: "coins" | "credits";
   packId: string;
   price?: number;
   isActive?: boolean;
+  originalPrice?: number | null;
+  discountPercentage?: number | null;
+  badgeAr?: string | null;
 }): Promise<BalancingActionResult> {
   let actor;
   try {
@@ -196,6 +199,25 @@ export async function updatePackPrice(input: {
     params.push(input.isActive);
     sets.push(`is_active = $${params.length}`);
   }
+  if (input.originalPrice !== undefined) {
+    if (input.originalPrice !== null && (!Number.isFinite(input.originalPrice) || input.originalPrice < 0 || input.originalPrice > 100000)) {
+      return { ok: false, message: "السعر قبل الخصم غير صالح." };
+    }
+    params.push(input.originalPrice);
+    sets.push(`original_price = $${params.length}`);
+  }
+  if (input.discountPercentage !== undefined) {
+    if (input.discountPercentage !== null && (!Number.isFinite(input.discountPercentage) || input.discountPercentage < 0 || input.discountPercentage > 95)) {
+      return { ok: false, message: "نسبة الخصم لازم بين 0 و 95." };
+    }
+    params.push(input.discountPercentage);
+    sets.push(`discount_percentage = $${params.length}`);
+  }
+  if (input.badgeAr !== undefined) {
+    const badge = (input.badgeAr ?? "").trim().slice(0, 40) || null;
+    params.push(badge);
+    sets.push(`badge_ar = $${params.length}`);
+  }
   if (sets.length === 0) return { ok: false, message: "مفيش تغييرات." };
 
   params.push(input.packId);
@@ -205,7 +227,7 @@ export async function updatePackPrice(input: {
     await recordAuditLog({
       actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
       resource_type: table, resource_id: input.packId,
-      details: { changes: { price: input.price, is_active: input.isActive } }, result: "PASS",
+      details: { changes: { price: input.price, is_active: input.isActive, original_price: input.originalPrice, discount_percentage: input.discountPercentage, badge_ar: input.badgeAr } }, result: "PASS",
     });
     revalidatePath("/admin/economy");
     return { ok: true, message: "تم تحديث الحزمة." };
@@ -216,6 +238,57 @@ export async function updatePackPrice(input: {
       details: { reason: e instanceof Error ? e.message : "unknown" }, result: "FAIL",
     });
     return { ok: false, message: "فشل التحديث — راجع سجل العمليات." };
+  }
+}
+
+/** إنشاء حزمة جديدة (كوينز أو كريدت) من /admin/economy — تظهر فورًا في المتجر عند تفعيلها. */
+export async function createPack(input: {
+  kind: "coins" | "credits";
+  titleAr: string;
+  amount: number;
+  price: number;
+  currency?: string;
+  sortOrder?: number;
+  isActive?: boolean;
+}): Promise<BalancingActionResult> {
+  let actor;
+  try {
+    ({ actor } = await requireAdminActor("rewards.manage"));
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "غير مصرح" };
+  }
+
+  const title = (input.titleAr ?? "").trim().slice(0, 60);
+  if (title.length < 2) return { ok: false, message: "اسم الحزمة قصير جدًا." };
+  if (!isPositiveInt(input.amount) || input.amount > MAX_AMOUNT) {
+    return { ok: false, message: `المبلغ لازم رقم من 1 إلى ${MAX_AMOUNT}.` };
+  }
+  if (!Number.isFinite(input.price) || input.price <= 0 || input.price > 100000) {
+    return { ok: false, message: "السعر لازم رقم أكبر من صفر." };
+  }
+  const currency = input.currency === "USD" ? "USD" : "EGP";
+  const table = input.kind === "coins" ? "coin_packs" : "credit_packs";
+
+  try {
+    const r = await pgQuery<{ id: string }>(
+      `INSERT INTO ${table} (title_ar, ${input.kind === "coins" ? "coins" : "credits"}, price, currency, is_active, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [title, input.amount, input.price, currency, input.isActive !== false, isPositiveInt(input.sortOrder) ? input.sortOrder : 99],
+    );
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: table, resource_id: r[0]?.id ?? "",
+      details: { created: { title, amount: input.amount, price: input.price, currency } }, result: "PASS",
+    });
+    revalidatePath("/admin/economy");
+    return { ok: true, message: `تم إنشاء حزمة «${title}».` };
+  } catch (e) {
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: table, resource_id: "",
+      details: { reason: e instanceof Error ? e.message : "unknown" }, result: "FAIL",
+    });
+    return { ok: false, message: "فشل إنشاء الحزمة — راجع سجل العمليات." };
   }
 }
 
