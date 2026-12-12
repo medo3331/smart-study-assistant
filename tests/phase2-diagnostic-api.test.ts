@@ -1062,8 +1062,10 @@ describe("PHASE 4.4-G: nothing live reads diagnostic_question_bank", () => {
   it("the diagnostic page drops the retired source-type allowlist", () => {
     // source_type only existed on the old table. Carrying the list forward
     // would be a rule about a column that no longer exists.
+    // يُمنع النص المقتبس «official» فقط (قيمة source_type القديمة) — أسماء
+    // المعرفات زي `officialRows` ليها علاقة بالجدول القديم ولا علاقة لها.
     expect(diagnosticPageCode).not.toContain("source_type");
-    expect(diagnosticPageCode).not.toContain("official");
+    expect(diagnosticPageCode).not.toMatch(/["']official["']/);
   });
 
   it("the legacy uniqueness guard is still in place", () => {
