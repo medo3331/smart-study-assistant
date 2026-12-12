@@ -27,8 +27,11 @@ import {
   diagnosticSignals,
   signalVerdict,
   RISK_LABEL,
+  normalizeSubjectKey,
   type SurvivalSubject,
 } from "@/lib/final-survival";
+import { academicRisk, examReadiness } from "@/lib/academic-risk";
+import { buildLectureMastery } from "@/lib/lecture-evidence";
 import { DaySourceChips } from "@/components/exams/DaySourceChips";
 import { DAY_KIND_LABEL } from "@/lib/exam-intent";
 
@@ -87,11 +90,13 @@ export default async function FinalSurvivalPage() {
   );
 
   // تقرير الجاهزية — قياسات التشخيص المكتملة (أحدث أولاً) جنب تقدم الخطة.
+  // تشخيص AI فقط — المحاكاة النهائية (final_sim) ليها مؤشرها المستقل تحت.
   const { data: diagRows } = await supabase
     .from("ai_diagnostic_sessions")
     .select("subject_name, score_percentage")
     .eq("user_id", user.id)
     .eq("status", "completed")
+    .eq("mode", "diagnostic")
     .order("completed_at", { ascending: false })
     .limit(200);
   const signals = diagnosticSignals(
@@ -104,6 +109,63 @@ export default async function FinalSurvivalPage() {
     overview.subjects.map((s) => s.plan.subject)
   );
   const signalsBySubject = new Map(signals.map((s) => [s.subject, s]));
+
+  // 🎬 آخر محاكاة نهائية مكتملة لكل مادة — مؤشر exam_performance في الجاهزية.
+  const { data: simRows } = await supabase
+    .from("ai_diagnostic_sessions")
+    .select("subject_name, score_percentage")
+    .eq("user_id", user.id)
+    .eq("status", "completed")
+    .eq("mode", "final_sim")
+    .order("completed_at", { ascending: false })
+    .limit(100);
+  const mockBySubject = new Map<string, number>();
+  for (const row of (simRows ?? []) as Array<{ subject_name: string; score_percentage: number | null }>) {
+    const key = normalizeSubjectKey(row.subject_name);
+    const score = typeof row.score_percentage === "number" ? Math.round(row.score_percentage) : null;
+    if (key && score !== null && !mockBySubject.has(key)) mockBySubject.set(key, score);
+  }
+
+  // 🚨 Phase 4 — محرك المخاطر + الجاهزية: نفس أدلة الإتقان لمسار التوزيع
+  // التكيفي (lib/lecture-evidence.ts) — فشل أي مادة ما يوقفش الباقي.
+  const riskPerSubject = new Map<string, ReturnType<typeof academicRisk>>();
+  const readinessPerSubject = new Map<string, ReturnType<typeof examReadiness>>();
+  const weakLectureIdsPerSubject = new Map<string, string[]>();
+  await Promise.all(
+    overview.subjects.map(async (s) => {
+      try {
+        const { mastery } = await buildLectureMastery(supabase, user.id, s.plan);
+        const overdueDays = s.plan.days.filter((d) => !d.isDone && d.studyDate < today).length;
+        const weakLectures = mastery.filter((m) => m.need === "extra_training");
+        const weakTitles = weakLectures.map((m) => titles[m.lectureId] ?? "محاضرة");
+        weakLectureIdsPerSubject.set(
+          s.plan.id,
+          weakLectures.slice(0, 2).map((m) => m.lectureId)
+        );
+        riskPerSubject.set(
+          s.plan.id,
+          academicRisk({
+            daysLeft: s.daysLeft,
+            progressPct: s.progress,
+            overdueDays,
+            mastery,
+            weakTitles,
+          })
+        );
+        readinessPerSubject.set(
+          s.plan.id,
+          examReadiness({
+            coveragePct: s.progress,
+            mastery,
+            mockScorePct: mockBySubject.get(normalizeSubjectKey(s.plan.subject)) ?? null,
+            weakTitles,
+          })
+        );
+      } catch (e) {
+        console.warn("final-survival: risk/readiness failed for subject (متجاهَل):", e);
+      }
+    })
+  );
 
   return (
     <PageShell
@@ -213,6 +275,84 @@ export default async function FinalSurvivalPage() {
                       >
                         قيس مستواك
                       </Link>
+                    </div>
+                  );
+                })()}
+
+                {/* 🚨 Phase 4 — محرك المخاطر: مستوى حقيقي + أسباب + إجراء محدد */}
+                {(() => {
+                  const risk = riskPerSubject.get(s.plan.id);
+                  if (!risk || risk.level === "stable") return null;
+                  const high = risk.level === "high";
+                  const weakIds = weakLectureIdsPerSubject.get(s.plan.id) ?? [];
+                  return (
+                    <div className={`rounded-[var(--r-sm)] border p-3 space-y-1.5 ${high ? "border-red-500/30 bg-red-500/5" : "border-amber-500/30 bg-amber-500/5"}`}>
+                      <p className={`mono text-[11px] font-bold ${high ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400"}`}>
+                        {high ? "🚨 خطر مرتفع" : "👀 يحتاج متابعة"}
+                      </p>
+                      {risk.reasons.length > 0 && (
+                        <ul className="m-0 list-none space-y-0.5 p-0">
+                          {risk.reasons.map((reason, i) => (
+                            <li key={i} className="text-xs text-ink-soft leading-relaxed">• {reason}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="text-xs font-bold text-ink leading-relaxed">{risk.action.message}</p>
+                      {risk.action.kind === "extra_training" && weakIds.length > 0 && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {weakIds.map((id) => (
+                            <Link
+                              key={id}
+                              href={`/workspace/lesson/${id}`}
+                              className="inline-flex items-center gap-1 rounded-full border border-rule bg-paper-2 px-2 py-0.5 mono text-[10px] text-ink-soft hover:text-ink hover:border-rule-strong transition-colors"
+                            >
+                              <span aria-hidden>🎯</span>
+                              <span className="max-w-36 truncate">{titles[id] ?? "المحاضرة الضعيفة"}</span>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* 📋 تقرير الجاهزية — كل مؤشر لمصدره، والناقص «—» مش رقم مخترع */}
+                {(() => {
+                  const readiness = readinessPerSubject.get(s.plan.id);
+                  if (!readiness) return null;
+                  const LEVEL_BADGE: Record<string, string> = {
+                    no_data: "bg-paper-2 text-ink-soft border-rule",
+                    needs_work: "bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30",
+                    on_track: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+                    ready: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+                  };
+                  const LEVEL_LABEL: Record<string, string> = {
+                    no_data: "مفيش قياسات",
+                    needs_work: "محتاجة شغل",
+                    on_track: "على الطريق",
+                    ready: "جاهز",
+                  };
+                  const CONF_LABEL: Record<string, string> = { low: "ثقة قليلة", medium: "ثقة متوسطة", high: "ثقة عالية" };
+                  return (
+                    <div className="rounded-[var(--r-sm)] border border-rule bg-paper-2/60 p-3 space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="m-0 mono text-[11px] font-bold text-ink">📋 جاهزية الامتحان</p>
+                        <span className={`rounded-full border px-2 py-0.5 mono text-[10px] ${LEVEL_BADGE[readiness.level]}`}>
+                          {LEVEL_LABEL[readiness.level]}
+                        </span>
+                        <span className="mono text-[10px] text-ink-soft">{CONF_LABEL[readiness.confidence]}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {readiness.indicators.map((ind) => (
+                          <div key={ind.key} title={ind.source}>
+                            <p className="m-0 mono text-[10px] text-ink-soft">{ind.label}</p>
+                            <p className={`m-0 font-display font-extrabold text-lg leading-tight ltr-num ${ind.value === null ? "text-ink-soft" : "text-ink"}`}>
+                              {ind.value === null ? "—" : `${toArabicNum(ind.value)}%`}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="m-0 text-xs text-ink-soft leading-relaxed">{readiness.summary}</p>
                     </div>
                   );
                 })()}
