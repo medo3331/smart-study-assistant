@@ -119,12 +119,20 @@ export default async function FinalSurvivalPage() {
           : "مهما كنت متأخر — Magicly هتساعدك تعرف تعمل إيه كل يوم، وتذاكر إزاي، وتختبر نفسك."
       }
       action={
-        <Link
-          href="/exams/prep"
-          className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
-        >
-          + زوّد مادة
-        </Link>
+        <>
+          <Link
+            href="/study-day"
+            className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
+          >
+            ⏱️ يوم مذاكرتي
+          </Link>
+          <Link
+            href="/exams/prep"
+            className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+          >
+            + زوّد مادة
+          </Link>
+        </>
       }
     >
       {overview.subjects.length === 0 ? (
