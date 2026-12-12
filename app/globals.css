@@ -7275,6 +7275,11 @@ html[data-splash="quick"] .magicly-splash-star {
   --wb-ink: #EFEAF7;
   --wb-muted: #B3ABC8;
   --wb-accent: #F5A623;
+  /* ألوان دلالية — شرايين/أوردة/نتايج/تحذيرات */
+  --wb-red: #F87171;
+  --wb-blue: #60A5FA;
+  --wb-green: #4ADE80;
+  --wb-amber: #FBBF24;
 }
 
 :root[data-mode="light"] {
@@ -7283,4 +7288,16 @@ html[data-splash="quick"] .magicly-splash-star {
   --wb-ink: #26203B;
   --wb-muted: #565F7D;
   --wb-accent: #C2410C;
+  --wb-red: #DC2626;
+  --wb-blue: #2563EB;
+  --wb-green: #15803D;
+  --wb-amber: #D97706;
+}
+
+/* تفاعل السبورة — العنصر تحت المؤشر يتركز (CSS بيتفوق على سمات الـ SVG). */
+.wb-el path {
+  transition: stroke-width 120ms ease;
+}
+.wb-el:hover path {
+  stroke-width: 4.6;
 }

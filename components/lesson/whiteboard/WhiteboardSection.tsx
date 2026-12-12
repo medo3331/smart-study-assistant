@@ -252,5 +252,13 @@ function kindName(kind: DrawElement["kind"]): string {
       return "خط";
     case "text":
       return "نص";
+    case "diamond":
+      return "معين قرار";
+    case "frame":
+      return "إطار تجميع";
+    case "curve":
+      return "سهم منحني";
+    case "icon":
+      return "رسمة توضيحية";
   }
 }

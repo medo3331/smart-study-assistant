@@ -478,6 +478,7 @@ function WhiteboardElement({
   return (
     <g
       onClick={handleClick}
+      className={interactive ? "wb-el" : undefined}
       style={{ cursor: interactive ? "pointer" : undefined, opacity: reveal < 1 ? Math.min(1, 0.35 + reveal) : 1 }}
     >
       {paths.map((path, i) => (
