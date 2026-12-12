@@ -28,7 +28,17 @@ import {
 
 export type GuardResult =
   | { ok: true; refId: string }
-  | { ok: false; response: Response };
+  | { ok: false, response: Response };
+
+/**
+ * الراوتات اللي بتبعت **اسم مهمة** بدل modelId للحارس (زي "chat") — بتتحول
+ * للموديل الأساسي الحر لنفس المهمة (نفس أول مرشح في routeCandidates).
+ * ⚠️ من غير التحويل ده: getModelAccessPolicy("chat") موديل مجهول ⇒ مقفل
+ * افتراضيًا ⇒ 403 MODEL_ACCESS_REQUIRED لكل مستخدم من غير صلاحية.
+ */
+const TASK_MODEL_ALIAS: Record<string, string> = {
+  chat: "openai/gpt-oss-20b",
+};
 
 function serverRequestId(): string {
   try {
@@ -100,7 +110,7 @@ export function interpretReserveResult(res: ReserveRpcResult, cost: number): Res
 export async function guardAiAccessAndReserve(
   supabase: SupabaseClient,
   userId: string | null,
-  modelId: string,
+  requestedModelId: string,
   opts?: {
     isVisionOrFile?: boolean;
     isAnonymous?: boolean;
@@ -133,6 +143,7 @@ export async function guardAiAccessAndReserve(
     refId?: string;
   },
 ): Promise<GuardResult> {
+  const modelId = TASK_MODEL_ALIAS[requestedModelId] ?? requestedModelId;
   const policy = getModelAccessPolicy(modelId);
   const isAnonymous = Boolean(opts?.isAnonymous);
   const cost = Math.max(1, Math.floor(Number(opts?.cost ?? 1)));

@@ -142,6 +142,16 @@ function slidesFromRow(row: Record<string, unknown> | null, topic: string): Whit
     }
   }
 
+  /* ٤) المادة الخام نفسها — الشرح النصي لسه متولدش (أو فشل) ⇒ السبورة
+     تتولد من وحدات المادة المرفوعة مباشرة بدل رفض الطلب (400). */
+  if (slides.length === 0) {
+    const material = readSourceMaterial(row?.source_material);
+    for (const unit of (material?.units ?? []).slice(0, 8)) {
+      if (!unit.text.trim()) continue;
+      slides.push({ title: unit.label, text: unit.text, source: "files" });
+    }
+  }
+
   return slides
     .slice(0, 8)
     .map((s) => ({ ...s, text: s.text.trim().slice(0, 500) }));
