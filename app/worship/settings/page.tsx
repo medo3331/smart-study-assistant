@@ -357,7 +357,7 @@ function SettingsHome() {
                   handleChange("sleepAdhkarReminder", checked)
                 }
               />
-              <NotificationPermissionRow />
+              <NotificationPermissionRow settings={settings} />
             </div>
           </GlassCard>
         </Reveal>
@@ -571,7 +571,11 @@ const PERMISSION_LABELS: Record<
   },
 };
 
-function NotificationPermissionRow() {
+function NotificationPermissionRow({
+  settings,
+}: {
+  settings: IslamicSettings;
+}) {
   const [permission, setPermission] = useState<NotificationPermissionState>("default");
   const [requesting, setRequesting] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -602,7 +606,19 @@ function NotificationPermissionRow() {
             disabled={requesting}
             onClick={async () => {
               setRequesting(true);
-              setPermission(await requestNotificationPermission());
+              const result = await requestNotificationPermission();
+              setPermission(result);
+              // 🔔 بعد منح الإذن: اشتراك Web Push فورًا — عشان تذكير الصلاة
+              // والأذان يوصلوا على الجهاز حتى لو الموقع مقفول (cron سيرفري).
+              if (result === "granted") {
+                try {
+                  const { subscribeToWebPush, pushSettingsFromIslamic } =
+                    await import("@/lib/messaging/push-client");
+                  await subscribeToWebPush(pushSettingsFromIslamic(settings));
+                } catch {
+                  /* الاشتراك تحسيني — الإشعارات المحلية شغالين برضه */
+                }
+              }
               setRequesting(false);
             }}
             className="flex-shrink-0 rounded-xl bg-[var(--success)] px-4 py-2 text-sm font-bold text-[var(--white)] transition-colors hover:bg-[var(--success-hover)] disabled:opacity-60"
