@@ -49,7 +49,6 @@ import {
   recordAdaptiveOutcome,
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
-import { getCreditCost } from "@/lib/ai/credit-pricing";
 import {
   consumeChatMessageSlot,
   refundChatMessageSlot,
@@ -401,6 +400,8 @@ async function updateConversationSummary(params: {
 
 export async function POST(req: Request) {
   let reserveRef: string | null = null;
+  // 💳 الكريدت المحجوز فعليًا (سعر الموديل المطلوب) — للتتبع اليومي والرد.
+  let creditCost = 1;
   // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
   let chatSlotRef: string | null = null;
   let userId: string | null = null;
@@ -794,6 +795,7 @@ export async function POST(req: Request) {
       // 💳 السعر حسب الموديل المطلوب (سُلّم 1/2/4 — lib/ai/chat-model-pricing).
       //    الزائر يبقى على 1 (تتبّع فقط). fallback لموديل أغلى لا يخصم زيادة.
       const reserveAmount = isTrackingGuest ? 1 : chatCreditCostForModel(modelToUse);
+      creditCost = reserveAmount;
       // ⚠️ P0-1: الدالة الحية `reserve_ai_credit` ترجع success=false بصمت عند
       //    نقص الرصيد وسقف الحجوزات — error=null ليس دليل نجاح؛ المفسّر هو الحكم.
       const agentForMeta = (() => {
@@ -906,7 +908,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "تعذر حجز AI Credit. حاول مرة أخرى.", code: "RESERVE_FAILED" }, { status: 500 });
       }
     }
-
     const input: UnifiedAIInput = {
       prompt,
       context,
@@ -2161,7 +2162,7 @@ export async function POST(req: Request) {
             if (conversationalTask && userId && supabase && !isAnonymous) {
               await bumpChatDailyUsage(supabase, userId, {
                 model: modelToUse,
-                creditsConsumed: getCreditCost("unified-ai"),
+                creditsConsumed: creditCost,
               });
             }
             send({
@@ -2169,7 +2170,7 @@ export async function POST(req: Request) {
               ok: true,
               answer: finalAnswer,
               hasMore: result.hasMore === true,
-              creditsUsed: getCreditCost("unified-ai"),
+              creditsUsed: creditCost,
               conversationId: savedConversationId || undefined,
               ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
               metadata: {
@@ -2358,14 +2359,14 @@ export async function POST(req: Request) {
     if (conversationalTask && userId && supabase && !isAnonymous) {
       await bumpChatDailyUsage(supabase, userId, {
         model: modelToUse,
-        creditsConsumed: getCreditCost("unified-ai"),
+        creditsConsumed: creditCost,
       });
     }
     const uiResponse = {
       ok: true,
       answer: finalAnswer,
       hasMore: result.hasMore === true,
-      creditsUsed: getCreditCost("unified-ai"),
+      creditsUsed: creditCost,
       sourceTitle: workspaceSourceTitle || undefined,
       // 🧭 Phase 1 — تتبع المصدر النشط client-side (إشارة فقط — مش تصريح).
       ...(workspaceSourceId && workspaceSourceFamily ? { sourceId: workspaceSourceId, sourceFamily: workspaceSourceFamily } : {}),

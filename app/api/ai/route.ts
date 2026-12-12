@@ -23,6 +23,7 @@ import {
   bumpChatDailyUsage,
 } from "@/lib/ai/chat-usage";
 import { CREDIT_COSTS, getCreditCost } from "@/lib/ai/credit-pricing";
+import { chatCreditCostForModel } from "@/lib/ai/chat-model-pricing";
 import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
 
 /**
@@ -337,9 +338,14 @@ export async function POST(req: Request) {
       }
       // \ud83e\udde1 C4-FINAL: \u0647\u0648\u064a\u0629 \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u0645\u0646\u0637\u0642\u064a \u2014 \u062a\u062a\u0643\u0631\u0631 \u0645\u0631\u0629 \u0648\u0627\u062d\u062f\u0629 \u0648\u0628\u062a\u0646\u0642\u0644 \u0644\u0643\u0644 \u0627\u0644\u0641\u0631\u0639\u064a\u0646.
     const usageContext = resolveUsageRequestContext(req, user.id, { feature: task });
+    // 💳 المحادثة بتتسعّر حسب الموديل المطلوب (سُلّم 1/2/4) — المهام التانية زي ما هي.
+    const streamCost = isConversationalTask
+      ? chatCreditCostForModel(accessible[0]?.model ?? "openai/gpt-oss-120b")
+      : undefined;
     const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
         // 💬 المحادثة تفرض حدها المنزلق المشترك (100/5h) قبل الحارس — لا تُحت مرتين.
         skipUserWindowLimit: isConversationalTask,
+        ...(streamCost !== undefined ? { cost: streamCost } : {}),
       });
       if (!guard.ok) {
         // فشل حجز المحفظة ⇒ سياسة الفشل: شغلة الرسالة تترجع فورًا (لا شغللة معلّقة).
@@ -361,7 +367,7 @@ export async function POST(req: Request) {
             // 💬 نجاح البث ⇒ تتبع يومي للمحادثة (تقارير فقط — التوكنز تُسجَّل
             //    أصلًا عبر usage-accounting داخل الـ stream).
             if (chatSlot) {
-              await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: getCreditCost("chat") });
+              await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: streamCost ?? getCreditCost("chat") });
             }
           } catch (error) {
             streamFailed = true;
@@ -376,7 +382,7 @@ export async function POST(req: Request) {
               if (!isConversationalTask) await refundSubscriptionQuota(user.id, "message", quotaInfo?.idempotencyKey);
               if (chatSlot) {
                 await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
-                await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: getCreditCost("chat") });
+                await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: streamCost ?? getCreditCost("chat") });
               }
             }
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -412,9 +418,14 @@ export async function POST(req: Request) {
     }
     // \ud83e\udde1 C4-FINAL: \u0647\u0648\u064a\u0629 \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u0645\u0646\u0637\u0642\u064a \u2014 \u062a\u062a\u0643\u0631\u0631 \u0645\u0631\u0629 \u0648\u0627\u062d\u062f\u0629 \u0648\u0628\u062a\u0646\u0642\u0644 \u0644\u0643\u0644 \u0627\u0644\u0641\u0631\u0639\u064a\u0646.
     const usageContext = resolveUsageRequestContext(req, user.id, { feature: task });
+    // 💳 المحادثة بتتسعّر حسب الموديل المطلوب (سُلّم 1/2/4) — المهام التانية زي ما هي.
+    const taskCost = isConversationalTask
+      ? chatCreditCostForModel(accessible[0]?.model ?? "openai/gpt-oss-120b")
+      : undefined;
     const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
         // 💬 المحادثة تفرض حدها المنزلق المشترك (100/5h) قبل الحارس — لا تُحت مرتين.
         skipUserWindowLimit: isConversationalTask,
+        ...(taskCost !== undefined ? { cost: taskCost } : {}),
       });
     if (!guard.ok) {
       // فشل حجز المحفظة ⇒ سياسة الفشل: شغلة الرسالة تترجع فورًا (لا شغللة معلّقة).
@@ -429,7 +440,7 @@ export async function POST(req: Request) {
       if (isConversationalTask && chatSlot) {
         await bumpChatDailyUsage(supabase, user.id, {
           model: result.model,
-          creditsConsumed: getCreditCost(task as string),
+          creditsConsumed: taskCost ?? getCreditCost(task as string),
           inputTokens: result.usage?.promptTokens ?? 0,
           outputTokens: result.usage?.completionTokens ?? 0,
         });
@@ -481,7 +492,7 @@ export async function POST(req: Request) {
       if (!isConversationalTask) await refundSubscriptionQuota(user.id, "message", quotaInfo?.idempotencyKey);
       if (chatSlot) {
         await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
-        await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: getCreditCost("chat") });
+        await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: taskCost ?? getCreditCost("chat") });
       }
       const publicError = toAiPublicError(error);
       void recordAiOperation(supabase, {
