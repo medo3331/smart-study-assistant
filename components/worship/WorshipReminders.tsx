@@ -18,6 +18,11 @@ import {
   type WorshipDayRecord,
 } from "@/lib/islamic/worship-progress";
 import { playAdhan, stopAdhan } from "@/lib/islamic/adhan-audio";
+import { prayerDedupeKey, type PrayerPushKind } from "@/lib/messaging/push-keys";
+import {
+  pushSettingsFromIslamic,
+  syncPushSettings,
+} from "@/lib/messaging/push-client";
 import { todayUtc } from "@/lib/worship-data";
 import {
   getNotificationPermission,
@@ -154,6 +159,27 @@ export function WorshipReminders() {
     prayerTimesRef.current = prayerTimes;
   });
 
+  // 🔔 مزامنة إعدادات التنبيهات مع السيرفر — عشان cron الـ Web Push (الموقع
+  // مقفول) يبعت حسب آخر إعدادات. fire-and-forget: لو المستخدم مشتركش Push
+  // الـ sync بيتجاهل بهدوء (بيتحقق من وجود اشتراك أولًا).
+  useEffect(() => {
+    if (!settings) return;
+    const timer = setTimeout(() => {
+      void syncPushSettings(pushSettingsFromIslamic(settings));
+    }, 2_000);
+    return () => clearTimeout(timer);
+  }, [
+    settings?.latitude,
+    settings?.longitude,
+    settings?.timezone,
+    settings?.calculationMethod,
+    settings?.madhab,
+    settings?.prayerNotifications,
+    settings?.adhanEnabled,
+    settings?.adhanMuted,
+    settings?.reminderMinutes,
+  ]);
+
   const dismissToast = useCallback(() => {
     stopAdhan();
     audioRef.current = null;
@@ -218,6 +244,26 @@ export function WorshipReminders() {
       }
       setToast({ key, kind, title, body, href: link });
       markFiredKey(day, key);
+
+      // 🔔 تسجيل مفتاح منع التكرار على السيرفر: الموقع مفتوح → الإشعار المحلي
+      // جه — cron الـ Web Push يتخطى نفس الصلاة (مفيش إشعار مزدوج).
+      // الأذان والتذكير بس ليهم قناة جهاز؛ أذكار/ورد محليين وجرس المنصة بس.
+      const pushPrayerId = PRAYER_IDS.includes(key.split("-")[0]) ? key.split("-")[0] : null;
+      if (pushPrayerId) {
+        const pushKind: PrayerPushKind = kind === "adhan" ? "adhan" : "reminder";
+        void fetch("/api/push/mark-sent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            key: prayerDedupeKey(
+              currentSettings.timezone,
+              pushPrayerId,
+              pushKind,
+              new Date(),
+            ),
+          }),
+        }).catch(() => {});
+      }
     };
 
     const prayerTimes = prayerTimesRef.current?.times;
