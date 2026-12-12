@@ -10,6 +10,8 @@ import {
   parseCitedExplanation,
   capSegmentsForPrompt,
   buildCitedMessages,
+  citedChunkHint,
+  planCitedChunks,
   MAX_PROMPT_SEGMENTS,
   type TimedSegment,
 } from "@/lib/lesson/citations";
@@ -220,5 +222,53 @@ describe("English transcript citations", () => {
     });
     expect(messages[1].role).toBe("user");
     expect(messages[1].content).toContain("LANGUAGE RULE: write in English");
+  });
+});
+
+describe("planCitedChunks — تقسيم التفريغ الطويل", () => {
+  it("تفريغ قصير ⇒ جزء واحد بدون تقسيم", () => {
+    const chunks = planCitedChunks(SEGMENTS);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toHaveLength(SEGMENTS.length);
+  });
+
+  it("تفريغ طويل ⇒ أجزاء كل واحدة تحت الحد ومقاطع كاملة بالترتيب", () => {
+    const long = makeSegments(80).map((s) => ({ ...s, text: s.text.repeat(6) })); // ~180 حرف/مقطع
+    const chunks = planCitedChunks(long);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      const chars = chunk.reduce((sum, s) => sum + s.text.length, 0);
+      // الجزء الواحد مالوش معنى يعدّي ضعف الحد (مقطع واحد كبير مسموح يعتلي الحد).
+      expect(chars).toBeLessThanOrEqual(4200 * 2);
+    }
+    // كل المقاطع موجودة مرة واحدة وبالترتيب.
+    const flat = chunks.flat().map((s) => s.index);
+    expect(flat).toEqual(long.map((s) => s.index));
+  });
+
+  it("الذيل الصغير بيتدمج في آخر جزء — مفيش جزء قزقزي", () => {
+    const long = makeSegments(40).map((s) => ({ ...s, text: s.text.repeat(6) })); // ~960 حرف/مقطع
+    const chunks = planCitedChunks(long);
+    const last = chunks[chunks.length - 1];
+    const lastChars = last.reduce((sum, s) => sum + s.text.length, 0);
+    expect(lastChars).toBeGreaterThan(4200 * 0.35);
+  });
+
+  it("تفريغ فاضي ⇒ مفيش أجزاء", () => {
+    expect(planCitedChunks([])).toHaveLength(0);
+  });
+});
+
+describe("citedChunkHint — تلميح الجزء للموديل", () => {
+  it("جزء واحد ⇒ مفيش تلميح", () => {
+    expect(citedChunkHint(0, 1)).toBe("");
+  });
+
+  it("الأجزاء بتوضّح موضعها وآخر جزء بيلخص الدرس كله", () => {
+    expect(citedChunkHint(0, 3)).toContain("الجزء الأول");
+    expect(citedChunkHint(1, 3)).toContain("2 من 3");
+    const last = citedChunkHint(2, 3);
+    expect(last).toContain("الأخير");
+    expect(last).toContain("الدرس كله");
   });
 });
