@@ -132,14 +132,21 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     setPlaying(false);
     try {
       const urls: (string | null)[] = [];
+      let firstAudioError: string | null = null;
       for (let i = 0; i < lesson.chapters.length; i++) {
         const info = await ensureChapterAudio(dayId, i);
-        urls.push(info?.url ?? null);
+        if (info.ok) urls.push(info.url);
+        else {
+          urls.push(null);
+          firstAudioError = firstAudioError ?? info.error;
+        }
       }
       const durations = await Promise.all(urls.map((u) => (u ? measureAudioDuration(u) : null)));
       const anyAudio = urls.some(Boolean);
       if (!anyAudio) {
-        setAudioMessage("الصوت مش متاح دلوقتي — هنكمل بشرح نصي متزامن.");
+        setAudioMessage(
+          `الصوت مش متاح دلوقتي (${firstAudioError ?? "سبب غير معروف"}) — هنكمل بشرح نصي متزامن.`
+        );
         setAudioMode(false);
         return;
       }
@@ -198,7 +205,10 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       } catch {
         /* ميتا لسه — المتصفح هيظبطها */
       }
-      audio.play().catch(() => setPlaying(false));
+      audio.play().catch(() => {
+        setPlaying(false);
+        setAudioMessage("المتصفح منع تشغيل الصوت تلقائيًا — دوس ▶ تاني.");
+      });
     };
     if (audio.readyState >= (audio.HAVE_METADATA ?? 1)) seekAndPlay();
     else audio.addEventListener("loadedmetadata", seekAndPlay, { once: true });
@@ -234,7 +244,10 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
               setT(nextChapter.start);
               audio.setAttribute("data-src", nextUrl);
               audio.src = nextUrl;
-              audio.play().catch(() => setPlaying(false));
+              audio.play().catch(() => {
+                setPlaying(false);
+                setAudioMessage("المتصفح منع تشغيل الصوت — دوس ▶ تاني.");
+              });
             } else {
               setPlaying(false);
               setT(timeline.total);
@@ -307,7 +320,7 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       onKeyDown={handleKey}
     >
       {/* البورد */}
-      <div className="relative w-full overflow-hidden rounded-xl border bg-[var(--wb-bg,#fafaf7)] dark:bg-[var(--wb-bg-dark,#1e293b)]">
+      <div className="relative w-full overflow-hidden rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)]">
         <svg
           viewBox={`0 0 ${WHITEBOARD_W} ${WHITEBOARD_H}`}
           className="block w-full"
@@ -477,8 +490,8 @@ function WhiteboardElement({
           y={labelPosition(draw)!.y}
           textAnchor="middle"
           dominantBaseline="central"
-          fontSize={22}
-          fontWeight={600}
+          fontSize={27}
+          fontWeight={700}
           fill={INK}
           opacity={reveal}
           style={{ direction: "rtl" }}
@@ -492,8 +505,8 @@ function WhiteboardElement({
           y={draw.y}
           textAnchor="middle"
           dominantBaseline="central"
-          fontSize={draw.size ?? 24}
-          fontWeight={600}
+          fontSize={draw.size ?? 30}
+          fontWeight={700}
           fill={INK}
           opacity={reveal}
           style={{ direction: "rtl" }}

@@ -13,18 +13,18 @@ export type PathInfo = { d: string; stroke: string; strokeWidth: number | undefi
 
 export type ColorScheme = { ink: string; accent: string; background: string };
 
-/** ألوان العرض — متغيرات الثيم مع fallback. */
+/** ألوان العرض — متغيرات الثيم مع fallback (الـ fallback بيطابق توكنز globals.css). */
 export const CSS_SCHEME: ColorScheme = {
-  ink: "var(--wb-ink, #334155)",
-  accent: "var(--wb-accent, #6366f1)",
-  background: "var(--wb-bg, #fafaf7)",
+  ink: "var(--wb-ink, #26203B)",
+  accent: "var(--wb-accent, #C2410C)",
+  background: "var(--wb-bg, #FBF7EE)",
 };
 
-/** ألوان التصدير — hex ثابتة عشان الـ SVG/PNG يطلع صح بره الصفحة. */
+/** ألوان التصدير — hex ثابتة عشان الـ SVG/PNG يطلع صح بره الصفحة (نهار). */
 export const PRINT_SCHEME: ColorScheme = {
-  ink: "#334155",
-  accent: "#6366f1",
-  background: "#fafaf7",
+  ink: "#26203B",
+  accent: "#C2410C",
+  background: "#FBF7EE",
 };
 
 const cache = new WeakMap<DrawElement, Map<string, PathInfo[]>>();
@@ -41,13 +41,13 @@ export function roughPathsFor(draw: DrawElement, index: number, scheme: ColorSch
 
   const gen = rough.generator();
   const seed = (index + 1) * 1013;
-  const options = { seed, roughness: 1.4, bowing: 1.2, stroke: scheme.ink, strokeWidth: 2.4 } as const;
+  const options = { seed, roughness: 1.1, bowing: 1.0, stroke: scheme.ink, strokeWidth: 3.2 } as const;
   const fillOptions = {
     ...options,
     fillStyle: "hachure",
     fill: scheme.accent,
-    fillWeight: 0.9,
-    hachureGap: 7,
+    fillWeight: 1.15,
+    hachureGap: 8,
   } as const;
 
   let drawable;
@@ -64,7 +64,7 @@ export function roughPathsFor(draw: DrawElement, index: number, scheme: ColorSch
           [draw.x1, draw.y1],
           [draw.x2, draw.y2],
         ],
-        { ...options, stroke: scheme.accent, strokeWidth: 2.6 }
+        { ...options, stroke: scheme.accent, strokeWidth: 3.4 }
       );
       break;
     case "line":

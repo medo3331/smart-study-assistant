@@ -37,7 +37,7 @@ describe("whiteboardSvgString — بناء SVG للتصدير", () => {
     const svg = whiteboardSvgString(lesson);
     expect(svg).toContain('viewBox="0 0 1000 600"');
     // الألوان hex — الـ SVG المستقل مش بيقرا CSS vars.
-    expect(svg).toContain('#334155');
+    expect(svg).toContain('#26203B');
     expect(svg).not.toContain("var(--");
     // label العربي موجود، والنص بمحارف خاصة مهرَّب صح.
     expect(svg).toContain("القلب");
