@@ -243,3 +243,76 @@ export function EconomyStrip() {
     </div>
   );
 }
+
+/* ==========================================================================
+   EconomyMiniStrip — شريط رفيع سطر واحد بدل القسم الكبير «الخط والرصيد».
+
+   بيوري: رصيد العملات 🪙 + رصيد الكريدت 💎 بس، والتفاصيل كاملة
+   (الباقة، الاستهلاك، الشحن) في صفحة /dashboard/balance.
+   ========================================================================== */
+export function EconomyMiniStrip() {
+  const [coins, setCoins] = useState<number | null>(null);
+  const [credits, setCredits] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const supabase = createClient();
+        const [bal, usage] = await Promise.allSettled([
+          fetchBalance(supabase),
+          fetch("/api/chat/usage", { cache: "no-store" }),
+        ]);
+        if (!alive) return;
+        if (bal.status === "fulfilled" && bal.value.data !== null) {
+          setCoins(bal.value.data);
+        }
+        if (usage.status === "fulfilled" && usage.value.ok) {
+          const j = (await usage.value.json()) as ChatUsageStatus;
+          if (typeof j.creditsBalance === "number") setCredits(j.creditsBalance);
+        }
+      } catch {}
+      if (alive) setLoading(false);
+    };
+    void load();
+
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load();
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener(CREDITS_CHANGED_EVENT, refresh);
+    const onCoins = () => void load();
+    window.addEventListener("foundation:coins", onCoins as EventListener);
+    window.addEventListener("shop:balance", onCoins as EventListener);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(CREDITS_CHANGED_EVENT, refresh);
+      window.removeEventListener("foundation:coins", onCoins as EventListener);
+      window.removeEventListener("shop:balance", onCoins as EventListener);
+    };
+  }, []);
+
+  return (
+    <Link
+      href="/dashboard/balance"
+      className="flex items-center gap-3 rounded-xl border px-4 py-2.5 transition hover:opacity-90"
+      style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)" }}
+      aria-label="الرصيد والكريديت — فتح صفحة التفاصيل"
+    >
+      <span className="text-base shrink-0" aria-hidden>🪙</span>
+      <span className="text-sm font-bold text-[var(--text)] tabular-nums" dir="ltr">
+        {loading && coins === null ? "—" : (coins?.toLocaleString("ar-EG") ?? "—")}
+      </span>
+      <span className="text-[var(--rule)]" aria-hidden>·</span>
+      <span className="text-base shrink-0" aria-hidden>💎</span>
+      <span className="text-sm font-bold text-[var(--text)] tabular-nums" dir="ltr">
+        {loading && credits === null ? "—" : (credits?.toLocaleString("ar-EG") ?? "—")}
+      </span>
+      <span className="mr-auto text-xs font-semibold text-[var(--accent)] shrink-0">
+        الرصيد والكريديت ←
+      </span>
+    </Link>
+  );
+}
