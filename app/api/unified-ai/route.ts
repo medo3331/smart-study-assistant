@@ -111,8 +111,6 @@ import {
 import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
 import { summarizeStudioPlan } from "@/lib/magic/studio-plan";
 import { isCasualChatMessage } from "@/lib/ai/casual-chat";
-import { buildFinalSurvivalBlock, computeSurvivalStatuses } from "@/lib/magic/final-survival-context";
-import { fetchSurvivalPlans } from "@/lib/exam-plans";
 import {
   formatStudentSnippets,
   getRecentQuestions,
@@ -911,7 +909,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "تعذر حجز AI Credit. حاول مرة أخرى.", code: "RESERVE_FAILED" }, { status: 500 });
       }
     }
-
     const input: UnifiedAIInput = {
       prompt,
       context,
@@ -1081,17 +1078,6 @@ export async function POST(req: Request) {
           dataBlocks.push(await buildStudentContextBlock(userId));
         } catch (e) {
           console.warn("[unified-ai] student profile data failed, continuing without it:", e);
-        }
-        // 🧭 Phase 5 — وضع زنقة الفاينل في Zone 2: الوكيل يعرف وضع الطالب
-        //    في خطط الامتحانات النشطة (تواريخ/إنجاز/تأخر/مهمة الحالية) ويرد
-        //    بصدق. best-effort — فشلها ما يوقفش الشات.
-        try {
-          dataBlocks.push({
-            label: "وضع زنقة الفاينل (خطط الامتحانات)",
-            content: await buildFinalSurvivalBlock(supabase, userId),
-          });
-        } catch (e) {
-          console.warn("[unified-ai] final survival context failed (non-blocking):", e);
         }
         const magiclySystemExtras: MagiclySystemExtras = { dataBlocks };
         // 🌐 Phase 4.1 (F5) — نتائج الويب Zone 2 (بيانات داخل الغلاف)، وتعليمة
@@ -1874,18 +1860,6 @@ export async function POST(req: Request) {
           case "exam_prep_created":
             lines.push(a.error ? `فشل إنشاء خطة استعداد «${a.subject}»: ${a.error}` : `⚡ مقترح خطة استعداد «${a.subject}» اتحفظ (${a.daysCount ?? "?"} يوم حتى الامتحان ${a.examDate}) — بانتظار مراجعة الطالب واعتماده في /exams/prep.`);
             break;
-          case "survival_status":
-            if (a.error) {
-              lines.push(`🧭 وضع زنقة الفاينل: ${a.error}`);
-            } else {
-              for (const s of a.subjects) {
-                lines.push(`🧭 وضع مادة «${s.subject}»: الامتحان بعد ${s.daysLeft} يوم — الإنجاز ${s.progressPct}%${s.overdueDays > 0 ? ` — متأخر ${s.overdueDays} يوم` : " — مستقر"}${s.nextTask ? ` — مهمة الحالية: «${s.nextTask}»` : ""}.`);
-              }
-            }
-            break;
-          case "study_day_opened":
-            lines.push(a.error ? `⏱️ يوم المذاكرة: ${a.error}` : `⏱️ الطالب اتوجّه لشاشة «يوم مذاكرتي»${a.nextTask ? ` — مهمة اليوم: «${a.nextTask}»` : ""}.`);
-            break;
         }
       }
       return lines.join("\n").slice(0, 8000);
@@ -1909,18 +1883,6 @@ export async function POST(req: Request) {
             ? ((prepUserId, prepDb) => ({
                 create: (input: { subject: string; examDate: string; targetGrade?: string; topics?: string }) =>
                   createAgentPrepProposal(prepDb, prepUserId, input),
-              }))(userId, supabase)
-            : undefined,
-        // 🧭 Phase 5 — منفذ وضع زنقة الفاينل: أداتا survival_status وstudy_day
-        //    بيقراو وضع الخطط النشطة عبر عميل الطالب (RLS) — زائر بلا port.
-        survival:
-          userId && supabase && !isAnonymous
-            ? ((survUserId, survDb) => ({
-                status: async () => {
-                  const plansResult = await fetchSurvivalPlans(survDb, survUserId);
-                  if (plansResult.error) throw new Error("فشل قراءة وضع زنقة الفاينل.");
-                  return computeSurvivalStatuses(plansResult.data);
-                },
               }))(userId, supabase)
             : undefined,
         // 💳 Phase 7 (V6) — منفذ الكريدت لأداة الصورة (runImage في action-runner):
