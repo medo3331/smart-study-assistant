@@ -72,7 +72,7 @@ export async function POST(req: Request) {
 
     // استئناف؟ جلسة نشطة لنفس اليوم بترجع زي ما هي.
     const { data: existing } = await supabase
-      .from("study_sessions")
+      .from("study_day_sessions")
       .select("id, day_id, status, active_seconds, last_active_at, started_at")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
@@ -89,13 +89,13 @@ export async function POST(req: Request) {
     // جلسة نشطة تانية للطالب؟ نسبها — جلسة واحدة نشطة في نفس الوقت
     // (الوقت الفعلي محفوظ، مفقودش حاجة).
     await supabase
-      .from("study_sessions")
+      .from("study_day_sessions")
       .update({ status: "abandoned" })
       .eq("user_id", user.id)
       .eq("status", "active");
 
     const { data: created, error: insertError } = await supabase
-      .from("study_sessions")
+      .from("study_day_sessions")
       .insert({ user_id: user.id, plan_id: dayRow.plan_id, day_id: dayId, status: "active" })
       .select("id, day_id, active_seconds")
       .single();
@@ -105,7 +105,7 @@ export async function POST(req: Request) {
       const code = (insertError as { code?: string } | null)?.code;
       if (code === "23505") {
         const { data: race } = await supabase
-          .from("study_sessions")
+          .from("study_day_sessions")
           .select("id, day_id, active_seconds")
           .eq("user_id", user.id)
           .eq("day_id", dayId)
@@ -137,7 +137,7 @@ export async function POST(req: Request) {
     }
 
     const { data: session, error: fetchError } = await supabase
-      .from("study_sessions")
+      .from("study_day_sessions")
       .select("id, status, active_seconds, last_active_at")
       .eq("id", sessionId)
       .eq("user_id", user.id)
@@ -168,7 +168,7 @@ export async function POST(req: Request) {
 
     if (action === "heartbeat") {
       const { error: hbError } = await supabase
-        .from("study_sessions")
+        .from("study_day_sessions")
         .update({ active_seconds: activeSeconds, last_active_at: new Date().toISOString() })
         .eq("id", sessionId)
         .eq("user_id", user.id)
@@ -182,7 +182,7 @@ export async function POST(req: Request) {
 
     // complete — تصفية نهائية.
     const { error: doneError } = await supabase
-      .from("study_sessions")
+      .from("study_day_sessions")
       .update({
         active_seconds: activeSeconds,
         last_active_at: new Date().toISOString(),

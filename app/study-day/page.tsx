@@ -93,7 +93,7 @@ export default async function StudyDayPage() {
   /* جلسات النهاردة + الجلسة النشطة — الجدول ناقص؟ منعطلش الصفحة. */
   let sessions: SessionRow[] = [];
   const { data: sessionRows, error: sessionError } = await sb
-    .from("study_sessions")
+    .from("study_day_sessions")
     .select("id, day_id, status, active_seconds, started_at")
     .eq("user_id", user.id)
     .order("started_at", { ascending: false })
@@ -101,7 +101,7 @@ export default async function StudyDayPage() {
 
   if (sessionError) {
     // 42P01/PGRST205 — migration db/176 مش متطبق: صفحة تظهر بلا جلسات.
-    console.warn("study_sessions unavailable:", sessionError.message);
+    console.warn("study_day_sessions unavailable:", sessionError.message);
   } else {
     sessions = ((sessionRows ?? []) as Array<{
       id: string;
