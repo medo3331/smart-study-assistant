@@ -128,3 +128,53 @@ describe("lessonQuizSignal", () => {
     expect(s.passRate).toBe(50);
   });
 });
+
+/* ── weakLecturesFromBreakdown — ربط التشخيص بالخطة ── */
+import {
+  weakLecturesFromBreakdown,
+  type AiQuestionRef,
+  type AiBreakdownRow,
+} from "../final-survival";
+
+describe("weakLecturesFromBreakdown", () => {
+  const questions: AiQuestionRef[] = [
+    { questionId: "q1", lectureId: "L1" },
+    { questionId: "q2", lectureId: "L1" },
+    { questionId: "q3", lectureId: "L2" },
+    { questionId: "q4", lectureId: "L2" },
+    { questionId: "q5", lectureId: null }, // بدون محاضرة — يتشال
+  ];
+
+  it("بيحسب الدقة لكل محاضرة ويرجّع الضعيفة بس مرتبة", () => {
+    const breakdown: AiBreakdownRow[] = [
+      { question_id: "q1", is_correct: true },
+      { question_id: "q2", is_correct: false }, // L1 = 50%
+      { question_id: "q3", is_correct: true },
+      { question_id: "q4", is_correct: true }, // L2 = 100%
+      { question_id: "q5", is_correct: false },
+    ];
+    const weak = weakLecturesFromBreakdown(questions, breakdown);
+    expect(weak).toHaveLength(1);
+    expect(weak[0]).toEqual({ lectureId: "L1", accuracy: 0.5 });
+  });
+
+  it("محاضرة من غير أي إجابة صحيحة = 0% وضعيفة", () => {
+    const breakdown: AiBreakdownRow[] = [
+      { question_id: "q1", is_correct: false },
+      { question_id: "q2", is_correct: false },
+    ];
+    const weak = weakLecturesFromBreakdown(questions, breakdown);
+    expect(weak[0]).toEqual({ lectureId: "L1", accuracy: 0 });
+  });
+
+  it("كل المحاضرات فوق العتبة ⇒ مفيش ضعف", () => {
+    const breakdown: AiBreakdownRow[] = [
+      { question_id: "q1", is_correct: true },
+      { question_id: "q2", is_correct: true },
+      { question_id: "q3", is_correct: true },
+      { question_id: "q4", is_correct: false }, // L2 = 50%? لأ — 1/2 = 50 < 60
+    ];
+    const weak = weakLecturesFromBreakdown(questions, breakdown);
+    expect(weak.map((w) => w.lectureId)).toEqual(["L2"]);
+  });
+});

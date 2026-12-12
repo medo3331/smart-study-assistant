@@ -1021,3 +1021,103 @@ describe("REGRESSION: day_number and study_date stay in sync", () => {
     }
   });
 });
+
+/* ============================================================================
+   🔗 reorderByWeakLectures — ربط تشخيص AI بالخطة
+   ========================================================================== */
+
+import { reorderByWeakLectures, type WeakLectureRef } from "../exam-plan-replanner";
+
+function aiDay(
+  id: string,
+  dayNumber: number,
+  studyDate: string,
+  lectureIds: string[],
+  isDone = false
+): ExamPlanDay {
+  return {
+    id,
+    dayNumber,
+    studyDate,
+    kind: "content",
+    title: `يوم ${dayNumber}`,
+    description: "",
+    isDone,
+    lectureIds,
+    documentIds: [],
+  };
+}
+
+const TODAY_AI = "2026-06-10";
+
+describe("reorderByWeakLectures", () => {
+  it("مفيش محاضرات ضعيفة ⇒ مفيش تغيير", () => {
+    const days = [aiDay("d1", 1, "2026-06-11", ["L1"])];
+    const res = reorderByWeakLectures({ days }, [], TODAY_AI);
+    expect(res.changed).toBe(false);
+    expect(res.days).toBe(days);
+  });
+
+  it("بيقدّم يوم المحاضرة الضعيفة للأمام ويعيد الترقيم بالتاريخ", () => {
+    const days = [
+      aiDay("d1", 1, "2026-06-11", ["L1"]), // سليمة
+      aiDay("d2", 2, "2026-06-12", ["L2"]), // ضعيفة 40%
+      aiDay("d3", 3, "2026-06-13", ["L3"]), // ضعيفة 20% — الأضعف
+    ];
+    const weak: WeakLectureRef[] = [
+      { lectureId: "L2", title: "محاضرة 2", accuracy: 0.4 },
+      { lectureId: "L3", title: "محاضرة 3", accuracy: 0.2 },
+    ];
+    const res = reorderByWeakLectures({ days }, weak, TODAY_AI);
+    expect(res.changed).toBe(true);
+    // الأضعف (L3) الأول، بعده L2، بعده السليم.
+    expect(res.days.map((d) => d.lectureIds[0])).toEqual(["L3", "L2", "L1"]);
+    // الترقيم والتاريخ بيتحركوا مع بعض.
+    expect(res.days.map((d) => d.dayNumber)).toEqual([1, 2, 3]);
+    expect(res.days.map((d) => d.studyDate)).toEqual([
+      "2026-06-10",
+      "2026-06-11",
+      "2026-06-12",
+    ]);
+    expect(res.reasons.some((r) => r.topic === "محاضرة 3")).toBe(true);
+  });
+
+  it("يوم خلص (isDone) مايتحركش أبدًا — والضعيف بيتقدم بين الحرة", () => {
+    const days = [
+      aiDay("d1", 1, "2026-06-09", ["L1"], true), // خلص — مقفول
+      aiDay("d2", 2, "2026-06-11", ["L2"]), // سليمة
+      aiDay("d3", 3, "2026-06-12", ["L3"]), // ضعيفة
+    ];
+    const weak: WeakLectureRef[] = [
+      { lectureId: "L3", title: "محاضرة 3", accuracy: 0.3 },
+    ];
+    const res = reorderByWeakLectures({ days }, weak, TODAY_AI);
+    expect(res.changed).toBe(true);
+    // المقفول ثابت مكانه بتاريخه ورقمه.
+    expect(res.days[0].id).toBe("d1");
+    expect(res.days[0].studyDate).toBe("2026-06-09");
+    // الضعيف اتحرك قبل السليم.
+    expect(res.days.map((d) => d.id)).toEqual(["d1", "d3", "d2"]);
+  });
+
+  it("الضعف على محاضرات مالهاش يوم ⇒ مفيش تغيير", () => {
+    const days = [aiDay("d1", 1, "2026-06-11", ["L1"])];
+    const weak: WeakLectureRef[] = [
+      { lectureId: "L9", title: "محاضرة برّه الخطة", accuracy: 0.1 },
+    ];
+    const res = reorderByWeakLectures({ days }, weak, TODAY_AI);
+    expect(res.changed).toBe(false);
+  });
+
+  it("الترتيب الأصلي بالفعل يقدّم الضعيف ⇒ مفيش تغيير", () => {
+    const days = [
+      aiDay("d1", 1, "2026-06-11", ["L2"]), // ضعيفة أصلاً في الأول
+      aiDay("d2", 2, "2026-06-12", ["L1"]),
+    ];
+    const weak: WeakLectureRef[] = [
+      { lectureId: "L2", title: "محاضرة 2", accuracy: 0.4 },
+    ];
+    const res = reorderByWeakLectures({ days }, weak, TODAY_AI);
+    expect(res.changed).toBe(false);
+  });
+});

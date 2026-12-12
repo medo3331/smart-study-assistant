@@ -373,3 +373,119 @@ function renumber(
     return { ...d, dayNumber: takeNextNumber(), studyDate: takeNextDate() };
   });
 }
+
+
+/* ============================================================================
+   🔗 ربط تشخيص AI بالخطة — تقديم أيام المحاضرات الضعيفة
+   ----------------------------------------------------------------------------
+   نفس روح replanExamPlan بس بالمطابقة **بالـids** مش بالنصوص: كل سؤال
+   تشخيص AI مربوط بمحاضرة مصدره، وكل يوم خطة شايل lectureIds — فالضعف
+   بيتطابق مباشرة بدون أي مطابقة نصية هشّة.
+   ========================================================================== */
+
+/** محاضرة ضعيفة من تشخيص AI — accuracy كسر 0..1، الأضعف الأول. */
+export interface WeakLectureRef {
+  lectureId: string;
+  title: string;
+  accuracy: number;
+}
+
+/**
+ * يعيد ترتيب أيام الخطة بحيث أيام المحاضرات الضعيفة (من تشخيص AI) تسبق
+ * الباقي. القواعد نفسها: يوم خلص أو فات مايتحركش، مفيش insert، ومفيش
+ * ضعف ⇒ ما نلمسش حاجة.
+ *
+ * ترتيب أيام الضعف بينهم: أدقّ محاضرة ضعيفة الأول (accuracy تصاعدي)،
+ * والتعادل بيرجع للترتيب الأصلي — ثابت وقابل للاختبار.
+ */
+export function reorderByWeakLectures(
+  plan: ReplannablePlan,
+  weakLectures: readonly WeakLectureRef[],
+  today: string
+): ReplanResult {
+  if (weakLectures.length === 0) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  const weakById = new Map(weakLectures.map((w) => [w.lectureId, w]));
+
+  const locked = plan.days.filter((d) => isLocked(d, today));
+  const movable = plan.days.filter((d) => !isLocked(d, today));
+  if (movable.length === 0) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  /** أدقّ محاضرة ضعيفة مشتركة بين اليوم والقائمة — null لو اليوم سليم. */
+  const hitOf = (d: ExamPlanDay): WeakLectureRef | null => {
+    let best: WeakLectureRef | null = null;
+    for (const id of d.lectureIds) {
+      const w = weakById.get(id);
+      if (w && (!best || w.accuracy < best.accuracy)) best = w;
+    }
+    return best;
+  };
+
+  const hitDays = movable
+    .map((d, i) => ({ d, i, hit: hitOf(d) }))
+    .filter((x): x is { d: ExamPlanDay; i: number; hit: WeakLectureRef } => x.hit !== null)
+    .sort((a, b) => a.hit.accuracy - b.hit.accuracy || a.i - b.i);
+  const otherDays = movable.filter((d) => hitOf(d) === null);
+
+  if (hitDays.length === 0) {
+    // الضعف على محاضرات مالهاش يوم في الخطة أصلاً — مفيش إيه يتحرك.
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  const reasons: ReplanReason[] = hitDays
+    .filter((x, i, arr) => arr.findIndex((y) => y.hit.lectureId === x.hit.lectureId) === i)
+    .map((x) => ({
+      topic: x.hit.title,
+      accuracy: x.hit.accuracy,
+      action: "reorder" as const,
+      message: `قدّمنا «${x.hit.title}» في خطتك — مستواك فيها ${Math.round(x.hit.accuracy * 100)}% في آخر تشخيص.`,
+    }));
+
+  const reorderedMovable = [...hitDays.map((x) => x.d), ...otherDays];
+  const didReorder = reorderedMovable.some((d, i) => d.id !== movable[i]?.id);
+
+  if (!didReorder) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  return {
+    changed: true,
+    days: renumber([...locked, ...reorderedMovable], plan.days, today),
+    reasons,
+    inserted: 0,
+    quarantined: [],
+    dropped: [],
+  };
+}

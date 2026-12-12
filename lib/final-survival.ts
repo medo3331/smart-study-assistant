@@ -207,3 +207,62 @@ export function lessonQuizSignal(
       matched.length > 0 ? Math.round((passed / matched.length) * 100) : null,
   };
 }
+
+/* ============================================================================
+   🎯 محاضرات ضعيفة من تشخيص AI — ربط التشخيص بالخطة التلقائية
+   ----------------------------------------------------------------------------
+   كل سؤال في جلسة تشخيص AI مربوط بمحاضرة مصدره (source_lecture_id)،
+   فالـbreakdown بيترجم لدقة لكل محاضرة. المحاضرة الضعيفة = دقتها تحت
+   العتبة — وهي اللي الخطة هتقدّم أيامها تلقائيًا بعد التشخيص.
+   ========================================================================== */
+
+/** سؤال جلسة تشخيص AI — lectureId من ai_diagnostic_questions (سيرفر فقط). */
+export interface AiQuestionRef {
+  questionId: string;
+  lectureId: string | null;
+}
+
+/** صف من breakdown التصحيح (أصلاً من submit_ai_diagnostic_answers). */
+export interface AiBreakdownRow {
+  question_id: string;
+  is_correct: boolean;
+}
+
+/** محاضرة ضعيفة — accuracy كسر 0..1، الترتيب تصاعدي (الأضعف الأول). */
+export interface WeakLecture {
+  lectureId: string;
+  accuracy: number;
+}
+
+/**
+ * يحسب المحاضرات الضعيفة من نتيجة تشخيص AI.
+ * أسئلة بدون محاضرة مصدر تتشال (مفيش إيه يتعلق بيها في الخطة).
+ * مفيش أسئلة على محاضرة = مش هتظهر خالص (مفيش قياس ⇒ مش ضعف مُثبت).
+ */
+export function weakLecturesFromBreakdown(
+  questions: AiQuestionRef[],
+  breakdown: AiBreakdownRow[],
+  thresholdPct: number = WEAK_THRESHOLD
+): WeakLecture[] {
+  const lectureByQuestion = new Map(
+    questions
+      .filter((q) => q.lectureId !== null)
+      .map((q) => [q.questionId, q.lectureId as string])
+  );
+  const correct = new Map<string, number>();
+  const total = new Map<string, number>();
+  for (const row of breakdown) {
+    const lectureId = lectureByQuestion.get(row.question_id);
+    if (!lectureId) continue;
+    total.set(lectureId, (total.get(lectureId) ?? 0) + 1);
+    if (row.is_correct) correct.set(lectureId, (correct.get(lectureId) ?? 0) + 1);
+  }
+  const out: WeakLecture[] = [];
+  for (const [lectureId, t] of total) {
+    const accuracy = t > 0 ? (correct.get(lectureId) ?? 0) / t : 0;
+    if (accuracy * 100 < thresholdPct) {
+      out.push({ lectureId, accuracy });
+    }
+  }
+  return out.sort((a, b) => a.accuracy - b.accuracy);
+}
