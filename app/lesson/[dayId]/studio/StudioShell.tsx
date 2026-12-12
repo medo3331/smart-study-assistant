@@ -14,6 +14,7 @@ import PracticeLabTab from "./tabs/PracticeLabTab";
 import FinishTab from "./tabs/FinishTab";
 import TutorPanel, { TutorChatHost } from "./tools/TutorPanel";
 import NotebookPanel from "./tools/NotebookPanel";
+import { WhiteboardSection } from "@/components/lesson/whiteboard/WhiteboardSection";
 import StudyToolsDock from "./tools/StudyToolsDock";
 import WelcomeTour from "./WelcomeTour";
 import MiniVideoPlayer from "./video/MiniVideoPlayer";
@@ -361,6 +362,9 @@ export default function StudioShell(props: StudioShellProps) {
                     onLearningStyleChange={props.onLearningStyleChange}
                     videoSectionOpen={studio.videoSectionOpen}
                   />
+                </div>
+                <div className={activeTab === "whiteboard" ? "" : "hidden"}>
+                  <WhiteboardSection dayId={props.dayId} topic={props.topic} />
                 </div>
                 <div className={activeTab === "notes" ? "" : "hidden"}>
                   <NotesTab />

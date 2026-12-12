@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
@@ -83,7 +84,10 @@ function buildSourceText(row: Record<string, unknown> | null, description: strin
   ]
     .filter((part) => typeof part === "string" && part.trim())
     .join("\n\n")
-    .slice(0, 20_000);
+    // ⚠️ 6k مش 20k: مولّد السبورة بيطلب maxTokens كبير (JSON الرسم) —
+    // ومزوّدات الخطة المجانية عندها حد TPM ضيق (Groq مجاني = 8k tokens/دقيقة
+    // للـ gpt-oss-20b). مصدر أقصر = طلب أخف بينجح بدل 429 دايمًا.
+    .slice(0, 6_000);
 }
 
 export async function GET(req: Request) {
@@ -186,7 +190,9 @@ export async function POST(req: Request) {
         { status: 403 }
       );
     }
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b");
+    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+      cost: getCreditCost("whiteboard"),
+    });
     if (!guard.ok) return guard.response;
 
     try {

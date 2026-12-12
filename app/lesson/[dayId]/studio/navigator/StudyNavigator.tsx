@@ -38,6 +38,7 @@ import { useLessonStudio, type StudioTab } from "../LessonStudioProvider";
 const TAB_LABELS: Record<StudioTab, string> = {
   start: "ابدأ الدرس",
   learn: "افهم",
+  whiteboard: "السبورة",
   video: "فيديو الدرس",
   notes: "سجّل ملاحظاتك",
   practice: "اختبر فهمك",
