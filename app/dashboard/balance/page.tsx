@@ -16,6 +16,7 @@ import { usePlanQuota } from "@/lib/upsell/use-plan-quota";
 
 const TIER_LABEL: Record<string, string> = {
   free: "المجانية",
+  basic: "الأساسية",
   pro: "برو",
   ultra: "ألترا",
 };
