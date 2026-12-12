@@ -14,7 +14,25 @@ import { requireAdminActor } from "@/lib/admin/action-guard";
 import { getTicketMessages } from "@/lib/admin/purchase-requests";
 import { appendTicketAdminReply, notifyUser } from "@/lib/store/purchase-requests";
 import { isUuid } from "@/lib/credits/grants";
+import { pgQuery } from "@/lib/admin/pg";
 import { periodFromDurationDays, stampSubscriptionPeriod } from "@/lib/admin/subscription-period";
+
+/** مكافأة الإحالة — أول شحن كريدت معتمد للمُحال (بالكريدت الموحد، source=bonus). */
+const REFERRAL_BONUS_CREDITS = 25;
+
+/** عدّاد استهلاك الكوبون — زيادة ذرّية محمية بالسقف. */
+async function bumpCouponUsage(code: string | null): Promise<void> {
+  if (!code) return;
+  try {
+    await pgQuery(
+      `UPDATE public.coupons SET times_used = times_used + 1
+       WHERE code = $1 AND (max_redemptions IS NULL OR times_used < max_redemptions)`,
+      [code],
+    );
+  } catch {
+    /* العدّاد غير حرج — لا يفشل الموافقة */
+  }
+}
 
 /** قراءة محادثة الدعم المرتبطة بطلب (للعرض في لوحة المراجعة). */
 export async function fetchPurchaseTicketMessages(requestId: string) {
@@ -34,14 +52,15 @@ async function loadRequest(requestId: string) {
   const db = createServiceClient();
   const { data, error } = await db
     .from("purchase_requests")
-    .select("id, user_id, kind, credits, coins, plan_key, plan_duration_days, amount, currency, status, ticket_id")
+    .select("id, user_id, kind, credits, coins, plan_key, plan_duration_days, amount, currency, status, ticket_id, bundle_id, coupon_code")
     .eq("id", requestId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   return data as {
-    id: string; user_id: string; kind: "credits" | "plan" | "coins";
+    id: string; user_id: string; kind: "credits" | "plan" | "coins" | "bundle";
     credits: number | null; coins: number | null; plan_key: string | null; plan_duration_days: number | null;
     amount: number | null; currency: string; status: string; ticket_id: string | null;
+    bundle_id: string | null; coupon_code: string | null;
   } | null;
 }
 
@@ -115,6 +134,100 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
       return { ok: false, message: `فشل منح الكريدت: ${grantError.message}`, error: "grant_failed" };
     }
     resultMessage = `تمت الموافقة وإضافة ${credits} كريدت للمستخدم.`;
+    // 💳 مكافأة الإحالة: أول شحن كريدت معتمد للمُحال ⇒ الداعي ياخد bonus
+    //    (claim عبر update شرطي status='signed_up' — idempotent حتى مع تزامن).
+    const { data: referral } = await db
+      .from("referrals")
+      .select("id, referrer_id")
+      .eq("referee_id", request.user_id)
+      .eq("status", "signed_up")
+      .maybeSingle();
+    if (referral?.id && referral.referrer_id) {
+      const { data: claimed } = await db
+        .from("referrals")
+        .update({ status: "rewarded" })
+        .eq("id", referral.id)
+        .eq("status", "signed_up")
+        .select("id");
+      if (claimed && claimed.length > 0) {
+        const { error: refGrantError } = await db.rpc("grant_credits", {
+          p_user_id: referral.referrer_id,
+          p_amount: REFERRAL_BONUS_CREDITS,
+          p_expires_at: defaultExpiry,
+          p_source: "bonus",
+          p_notes: `مكافأة إحالة — أول شحن للمُحال (طلب ${request.id.slice(0, 8)})`,
+        });
+        if (!refGrantError) {
+          await notifyUser(
+            referral.referrer_id,
+            "مكافأة إحالة 🎁",
+            `واحد سجّل من خلالك وشحن أول كريدت — خدت ${REFERRAL_BONUS_CREDITS} كريدت هدية.`,
+          );
+          await recordAuditLog({
+            actor: adminUserId, actor_email: actor.userEmail ?? null, action: "subscriptions.manage", resource_type: "referral_reward", resource_id: referral.id,
+            details: { referrer_id: referral.referrer_id, referee_id: request.user_id, amount: REFERRAL_BONUS_CREDITS }, result: "PASS",
+          });
+        }
+      }
+    }
+  } else if (request.kind === "bundle") {
+    const bundleId = request.bundle_id ?? "";
+    if (!isUuid(bundleId)) {
+      return { ok: false, message: "بيانات الحزمة المجمعة في الطلب غير صالحة.", error: "invalid_bundle" };
+    }
+    const { data: bundleRow, error: bundleError } = await db
+      .from("bundles")
+      .select("id, title_ar, plan_key, period, bonus_credits, is_active")
+      .eq("id", bundleId)
+      .maybeSingle();
+    if (bundleError || !bundleRow || bundleRow.is_active !== true) {
+      return { ok: false, message: "الحزمة المجمعة غير موجودة أو غير مفعّلة.", error: "bundle_not_found" };
+    }
+    const b = bundleRow as { title_ar: string; plan_key: string; period: string; bonus_credits: number };
+    const durationDays = b.period === "monthly" ? 30 : 7;
+    const { data: codeRow } = await db
+      .from("user_codes")
+      .select("code")
+      .eq("user_id", request.user_id)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const { data: activationRows, error: activationError } = await db.rpc("admin_activate_subscription", {
+      p_user_id: request.user_id,
+      p_user_code: codeRow?.code ?? null,
+      p_plan_key: b.plan_key,
+      p_duration_days: durationDays,
+      p_activated_by: adminUserId,
+      p_note: `حزمة مجمعة «${b.title_ar}» — طلب ${request.id.slice(0, 8)}`,
+    });
+    const activation = Array.isArray(activationRows) ? activationRows[0] : activationRows;
+    if (activationError || !activation?.activation_id) {
+      await recordAuditLog({
+        actor: adminUserId, actor_email: actor.userEmail ?? null, action: "subscriptions.manage", resource_type: "purchase_request", resource_id: requestId,
+        details: { request_id: requestId, reason: activationError?.message ?? "no activation" }, result: "FAIL",
+      });
+      return { ok: false, message: `فشل تفعيل الحزمة المجمعة: ${activationError?.message ?? "لا نتيجة"}`, error: "activation_failed" };
+    }
+    await stampSubscriptionPeriod(db, request.user_id, activation.activation_id, durationDays);
+    if (Number(b.bonus_credits) > 0) {
+      const bonusExpiry = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString();
+      const { error: bonusError } = await db.rpc("grant_credits", {
+        p_user_id: request.user_id,
+        p_amount: Number(b.bonus_credits),
+        p_expires_at: bonusExpiry,
+        p_source: "bonus",
+        p_notes: `كريدت هدية من الحزمة «${b.title_ar}» — طلب ${request.id.slice(0, 8)}`,
+      });
+      if (bonusError) {
+        // الاشتراك اتفعّل — فشل الهدية مايلغي الطلب، بس يظهر للمراجعة
+        await recordAuditLog({
+          actor: adminUserId, actor_email: actor.userEmail ?? null, action: "subscriptions.manage", resource_type: "purchase_request", resource_id: requestId,
+          details: { request_id: requestId, reason: `bonus grant failed: ${bonusError.message}` }, result: "FAIL",
+        });
+      }
+    }
+    resultMessage = `تمت الموافقة وتفعيل الحزمة «${b.title_ar}» (اشتراك ${b.plan_key} + ${b.bonus_credits} كريدت).`;
   } else if (request.kind === "plan") {
     const planKey = request.plan_key ?? "";
     const durationDays = Number(request.plan_duration_days ?? 7);
@@ -191,7 +304,10 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     return { ok: false, message: "الطلب تغيّر للتو (مراجعة أخرى أو إلغاء) — حدّث القائمة.", error: "race_condition" };
   }
 
-  const isPlan = request.kind === "plan";
+  // الكوبون اتستخدم فعليًا — عدّاد الاستهلاك (ذرّي، محمي بالسقف)
+  await bumpCouponUsage(request.coupon_code ?? null);
+
+  const isPlan = request.kind === "plan" || request.kind === "bundle";
   const isCoins = request.kind === "coins";
   await notifyUser(
     request.user_id,

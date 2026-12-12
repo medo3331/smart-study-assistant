@@ -52,6 +52,7 @@ export function CoinPacksPanel({
   const [requests, setRequests] = useState<PurchaseRequestClientRow[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyPackId, setBusyPackId] = useState<string | null>(null);
+  const [coupon, setCoupon] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refreshRequests = useCallback(async () => {
@@ -83,7 +84,7 @@ export function CoinPacksPanel({
   async function orderPack(packId: string) {
     setBusyPackId(packId);
     setMessage(null);
-    const result = await createPurchaseRequest({ kind: "coins", packId });
+    const result = await createPurchaseRequest({ kind: "coins", packId, couponCode: coupon.trim() || undefined });
     setBusyPackId(null);
     if (!result.ok) {
       setMessage({ ok: false, text: result.error });
@@ -136,6 +137,15 @@ export function CoinPacksPanel({
           {message.text}
         </p>
       )}
+
+      <input
+        value={coupon}
+        onChange={(e) => setCoupon(e.target.value)}
+        placeholder="كود خصم (اختياري)"
+        dir="ltr"
+        maxLength={30}
+        className="w-full rounded-[var(--r-md,12px)] border border-rule bg-paper-2 px-3 py-2 text-[12px] text-ink"
+      />
 
       <div className="shop-grid">
         {packs.map((pack) => {
