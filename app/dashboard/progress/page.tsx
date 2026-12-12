@@ -5,7 +5,29 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCourses, fetchActivityRange } from "@/lib/pages-data";
-import type { StudyDay } from "@/app/dashboard/components/types";
+import type { StudyDay, ThemeColor } from "@/app/dashboard/components/types";
+import { HEATMAP_COLORS } from "@/app/dashboard/components/theme-helpers";
+import dynamic from "next/dynamic";
+import {
+  buildWeeklyChartData,
+  buildMonthlyChartData,
+  buildHeatmapCells,
+  buildWeeklyFocusHoursLabel,
+  type AnalyticsActivityLog,
+  type ChartPoint,
+  type HeatmapCell,
+} from "@/lib/analytics/derive";
+
+/* ⚡ التحليلات (recharts) بتتحمّل كسول — مش محتاجينها في أول حزمة للصفحة */
+const AnalyticsSection = dynamic(
+  () => import("@/app/dashboard/components/AnalyticsSection").then((m) => m.AnalyticsSection),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 animate-pulse rounded-2xl" style={{ background: "var(--card-primary)", border: "1px solid var(--rule)" }} aria-hidden />
+    ),
+  },
+);
 
 /* ==========================================================================
    Progress Experience — /dashboard/progress
@@ -52,6 +74,14 @@ export default function ProgressExperiencePage() {
   const [state, setState] = useState<LoadState>("loading");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<ProgressData | null>(null);
+  // 📊 التحليلات — انتقلت هنا من الداشبورد (نفس الحسابات من lib/analytics/derive)
+  const [analyticsRange, setAnalyticsRange] = useState<"weekly" | "monthly">("weekly");
+  const [analytics, setAnalytics] = useState<{
+    weeklyData: ChartPoint[];
+    monthlyData: ChartPoint[];
+    heatmapCells: HeatmapCell[];
+  } | null>(null);
+  const [profileTheme, setProfileTheme] = useState<ThemeColor>("amber");
 
   const load = useCallback(async () => {
     setState("loading");
@@ -65,16 +95,20 @@ export default function ProgressExperiencePage() {
         return;
       }
 
-      // Profile (streak/xp) — same source as Dashboard
+      // Profile (streak/xp/theme) — same source as Dashboard
       const { data: profile, error: profErr } = await supabase
         .from("profiles")
-        .select("streak, xp, active_config_id")
+        .select("streak, xp, active_config_id, theme")
         .eq("id", user.id)
         .maybeSingle();
       if (profErr) throw profErr;
       const streak = (profile as { streak?: number | null } | null)?.streak ?? 1;
       const xp = (profile as { xp?: number | null } | null)?.xp ?? 0;
       const activeConfigId = (profile as { active_config_id?: string | null } | null)?.active_config_id ?? null;
+      const profTheme = (profile as { theme?: string | null } | null)?.theme;
+      if (profTheme === "amber" || profTheme === "emerald" || profTheme === "coral" || profTheme === "cyan") {
+        setProfileTheme(profTheme);
+      }
 
       // Active study config (same logic as dashboard/page.tsx)
       let configRow: { id: string; subject: string; days_count: number | null } | null = null;
@@ -151,10 +185,10 @@ export default function ProgressExperiencePage() {
       // Current task: first uncompleted, or null if all done
       const currentTask = days.find((d) => !d.isCompleted) ?? null;
 
-      // Activity for last 7 days (history + daysSinceLastActivity)
+      // Activity — بجيب 70 يوم عشان خريطة الحرارة والتحليلات، والأسبوعي آخر ٧ أيام منها
       const today = new Date();
       const from = new Date(today);
-      from.setDate(today.getDate() - 6);
+      from.setDate(today.getDate() - 69);
       const fromKey = from.toISOString().slice(0, 10);
       const toKey = today.toISOString().slice(0, 10);
 
@@ -168,8 +202,8 @@ export default function ProgressExperiencePage() {
           for (const a of res.data) map.set(a.date, { focusMinutes: a.focusMinutes, tasksCompleted: a.tasksCompleted });
         }
         weekly = Array.from({ length: 7 }, (_, idx) => {
-          const d = new Date(from);
-          d.setDate(from.getDate() + idx);
+          const d = new Date(today);
+          d.setDate(today.getDate() - (6 - idx));
           const key = d.toISOString().slice(0, 10);
           const entry = map.get(key);
           return {
@@ -179,6 +213,15 @@ export default function ProgressExperiencePage() {
             minutes: entry?.focusMinutes ?? 0,
             hasActivity: Boolean(entry && (entry.tasksCompleted > 0 || entry.focusMinutes > 0)),
           };
+        });
+
+        // 📊 اشتقاقات التحليلات من نفس البيانات (70 يوم) — نفس حسابات الداشبورد القديمة
+        const analyticsLog: AnalyticsActivityLog = {};
+        for (const [date, entry] of map) analyticsLog[date] = entry;
+        setAnalytics({
+          weeklyData: buildWeeklyChartData(analyticsLog, today),
+          monthlyData: buildMonthlyChartData(analyticsLog, today),
+          heatmapCells: buildHeatmapCells(analyticsLog, today),
         });
         // daysSinceLastActivity: from all activity (not just last 7) — query last date
         const { data: lastRows } = await supabase
@@ -417,6 +460,21 @@ export default function ProgressExperiencePage() {
               <BreakdownCard breakdown={data.breakdown} hasCourses={data.hasCourses} />
               <HistoryCard weekly={data.weekly} />
             </div>
+
+            {/* 📊 التحليلات الكاملة — انتقلت هنا من الداشبورد (نفس البيانات الحقيقية من activity_log) */}
+            {analytics && (
+              <AnalyticsSection
+                analyticsRange={analyticsRange}
+                onChangeRange={setAnalyticsRange}
+                weeklyFocusHoursLabel={buildWeeklyFocusHoursLabel(analytics.weeklyData)}
+                overallProgress={data.progressPct}
+                streak={data.streak}
+                activeChartData={analyticsRange === "weekly" ? analytics.weeklyData : analytics.monthlyData}
+                theme={profileTheme}
+                heatmapCells={analytics.heatmapCells}
+                heatmapColors={HEATMAP_COLORS[profileTheme]}
+              />
+            )}
 
             {/* Defensive note (only when completed > planned) */}
             {data.rawProgressPct > 100 && (
