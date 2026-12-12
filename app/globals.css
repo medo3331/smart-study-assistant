@@ -7067,6 +7067,77 @@ html {
   .mw-node:hover { transform: translate(-50%, -50%) scale(1.02); }
 }
 
+/* ═══ 🏛️ كرت المركز الموحد — شريط الصفحات المتحرك (marquee) ═══
+   الشريط صفّين متطابقين جنب بعض (نفس المحتوى مرتين) والتراك بيتحرك
+   -50% فاللوب يبقى سلس من غير قطيعة. بيقف عند الهوفر أو الفوكس،
+   وبيقف خالص مع prefers-reduced-motion وبيبقى قابل للسكرول. */
+.hub-marquee {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 6%, #000 94%, transparent);
+}
+
+.hub-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: hub-marquee 55s linear infinite;
+}
+
+.hub-marquee-seq {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.25rem;
+}
+
+.hub-marquee:hover .hub-marquee-track,
+.hub-marquee:focus-within .hub-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes hub-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(50%); }
+}
+
+.hub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+  border-radius: 9999px;
+  border: 1px solid var(--rule);
+  background: var(--card-secondary);
+  padding: 0.3rem 0.85rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.hub-chip:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card-secondary));
+}
+.hub-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--accent);
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-marquee {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .hub-marquee-track {
+    animation: none !important;
+  }
+}
+
 /* ═══ 🖨️ Export PDF (P2): عرض مخصص للطباعة — الشرح/الملخص فقط ═══ */
 /* الـ print root مخفي تمامًا في العرض العادي. */
 #lesson-print-root { display: none; }
