@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 import {
   isAuthorizedCronRequest,
-  isMonthlyGraceWindow,
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
 
@@ -93,22 +92,6 @@ describe("isAuthorizedCronRequest", () => {
   });
 });
 
-describe("isMonthlyGraceWindow", () => {
-  it("يقبل الأيام 1 و3", () => {
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 1))).toBe(true);
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 3))).toBe(true);
-  });
-
-  it("يرفض اليوم 4 وما بعده", () => {
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 4))).toBe(false);
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 28))).toBe(false);
-  });
-
-  it("يرفض تاريخًا غير صالح", () => {
-    expect(isMonthlyGraceWindow(new Date("nope"))).toBe(false);
-  });
-});
-
 describe("nextPageRange", () => {
   it("يحسب النطاقات", () => {
     expect(nextPageRange(0, 500)).toEqual([0, 499]);
@@ -161,9 +144,9 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(typeof payload.duration_ms).toBe("number");
   });
 
-  it("يتخطى المنح الشهري خارج النافذة", async () => {
+  it("يشغّل المنح كل يوم خارج نافذة الشهر (idempotent بمرجع الفترة)", async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 10, 15, 3, 0, 0)); // 15 نوفمبر
+    vi.setSystemTime(new Date(2026, 10, 15, 3, 0, 0)); // 15 نوفمبر — خارج 1..3
 
     const { GET } = await import("@/app/api/cron/daily-maintenance/route");
     const res = await GET(
@@ -174,8 +157,8 @@ describe("GET /api/cron/daily-maintenance", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.monthly_grants.skipped).toContain("outside grace window");
-    expect(rpcMock).not.toHaveBeenCalledWith("grant_monthly_credits", expect.anything());
+    // الباقات أسبوعية ⇒ المنح تُفحص يوميًا (المرجع الفريد يمنع التكرار).
+    expect(rpcMock).toHaveBeenCalledWith("grant_monthly_credits", { p_user_id: "u1" });
   });
 
   it("يعيد partial عند فشل expire مع نجاح باقي الخطوات", async () => {

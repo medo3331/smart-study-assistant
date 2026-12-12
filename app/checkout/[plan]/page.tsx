@@ -35,14 +35,14 @@ export default async function CheckoutPage({ params }: { params: Promise<{ plan:
  features.push(plan.video_audio_exclusive?"فيديو/صوت مسموح":"بدون فيديو/صوت");
  if(plan.trial_days&&plan.trial_days>0) features.push(`تجربة مجانية ${plan.trial_days} يوم`);
  const waBase=SITE_LINKS.whatsapp;
- const waMsg=`أهلاً، أريد الاشتراك في باقة ${plan.display_name_ar||plan.name||plan.plan_key} (${price}/شهر).`;
+ const waMsg=`أهلاً، أريد الاشتراك في باقة ${plan.display_name_ar||plan.name||plan.plan_key} (${price}/أسبوع).`;
  const waHref=`${waBase}${waBase.includes("?")?"&":"?"}text=${encodeURIComponent(waMsg)}`;
  return (<main dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)]"><div className="max-w-3xl mx-auto px-4 py-10">
  <Link href="/plans" className="text-sm text-[var(--text-muted)] hover:text-[var(--text)] mb-6 inline-block">← العودة للباقات</Link>
  <h1 className="text-3xl font-extrabold mb-2">صفحة الدفع</h1>
  <p className="text-[var(--text-muted)] mb-8">تفاصيل الباقة وطرق الدفع المتاحة. الدفع يدوي داخل المنصة — بعد التحويل أكّد الدفع وسيتراجع طلبك.</p>
  <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-6 mb-6">
-  <div className="flex items-center justify-between mb-4"><h2 className="text-2xl font-extrabold">{plan.display_name_ar||plan.name||plan.plan_key}</h2><span className="text-2xl font-extrabold text-[var(--interactive-ink)]">{price}<span className="text-sm text-[var(--text-muted)]">/شهر</span></span></div>
+  <div className="flex items-center justify-between mb-4"><h2 className="text-2xl font-extrabold">{plan.display_name_ar||plan.name||plan.plan_key}</h2><span className="text-2xl font-extrabold text-[var(--interactive-ink)]">{price}<span className="text-sm text-[var(--text-muted)]">/أسبوع</span></span></div>
   <ul className="space-y-2">{features.map(f=>(<li key={f} className="flex items-center gap-2 text-sm"><span className="text-[var(--success-ink)]">✓</span><span className="text-[var(--text)]">{f}</span></li>))}</ul>
  </section>
  <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-6 mb-6">

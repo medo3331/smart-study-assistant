@@ -22,7 +22,7 @@ import { ALL_AGENTS } from "@/lib/ai/agents/registry";
    هتقول للطلاب رقم والمنصة بتطبّق رقم تاني.
 
    ⚠️ الحالة الفعلية (بعد B1): الصفوف الحقيقية في `subscription_plans` هي
-   `free` / `pro` / `ultra` بأسعار EGP وكردت شهري. الأرقام المكتوبة أدناه
+   الخطط المدفوعة أسبوعية بأسعار EGP وكريدت أسبوعي. الأرقام المكتوبة أدناه
    fallback تسويقي يُلغيه أي صف من القاعدة عند نجاح القراءة (planMap)،
    والـ CTA يفتح /checkout/[plan] للباقات المتاحة.
 
@@ -135,7 +135,7 @@ export default async function PricingPage() {
       icon: Sparkles,
       tagline: "خطوة خفيفة فوق المجانية — للمستخدم اللي محتاج حدود أكبر شوية.",
       price: "99",
-      priceNote: "شهريًا",
+      priceNote: "أسبوعيًا",
       available: true,
       features: [
         `${FREE_TEXT_LIMIT * 2} رسالة ذكية كل ${FREE_TEXT_WINDOW_HOURS} ساعات`,
@@ -151,7 +151,7 @@ export default async function PricingPage() {
       icon: Zap,
       tagline: "للمذاكرة اليومية والتحضير للاختبارات — حدود أعلى بكتير.",
       price: "199",
-      priceNote: "شهريًا",
+      priceNote: "أسبوعيًا",
       available: true,
       popular: true,
       features: [
@@ -168,7 +168,7 @@ export default async function PricingPage() {
       icon: Crown,
       tagline: "بلا حدود، للطالب اللي بيستخدم المنصة طول اليوم.",
       price: "399",
-      priceNote: "شهريًا",
+      priceNote: "أسبوعيًا",
       available: true,
       features: [
         "كل مزايا Pro",

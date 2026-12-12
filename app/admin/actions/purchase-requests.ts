@@ -116,8 +116,8 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     resultMessage = `تمت الموافقة وإضافة ${credits} كريدت للمستخدم.`;
   } else if (request.kind === "plan") {
     const planKey = request.plan_key ?? "";
-    const durationDays = Number(request.plan_duration_days ?? 30);
-    if (!["pro", "ultra"].includes(planKey) || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365) {
+    const durationDays = Number(request.plan_duration_days ?? 7);
+    if (!["basic", "pro", "ultra"].includes(planKey) || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365) {
       return { ok: false, message: "بيانات الباقة في الطلب غير صالحة.", error: "invalid_plan" };
     }
     const { data: codeRow } = await db
@@ -199,7 +199,7 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     request.ticket_id,
     adminUserId,
     isPlan
-      ? `✅ تم قبول طلب الاشتراك وتفعيل باقة ${planLabel(request.plan_key)} لمدة ${request.plan_duration_days ?? 30} يوم.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
+      ? `✅ تم قبول طلب الاشتراك وتفعيل باقة ${planLabel(request.plan_key)} لمدة ${request.plan_duration_days ?? 7} يوم.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
       : isCoins
         ? `✅ تم قبول طلب شراء الكوينز وشحن ${request.coins} كوين لرصيدك.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
         : `✅ تم قبول طلب شراء الكريدت وشحن ${request.credits} كريدت لرصيدك.${note ? `\nملاحظة الإدارة: ${note}` : ""}`,
