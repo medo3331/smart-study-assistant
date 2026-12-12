@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { HubEmbedContext } from "../components/HubEmbedContext";
+import { HUB_LINK_GROUPS, type HubLinkGroup, type HubLinkItem } from "../components/hub-links";
 
 /* ==========================================================================
    🏛️ المركز الموحد — /dashboard/hub
@@ -21,22 +22,14 @@ import { HubEmbedContext } from "../components/HubEmbedContext";
 
 type HubLoader = () => Promise<ComponentType>;
 
-interface HubItem {
-  id: string;
-  label: string;
-  latin: string;
+interface HubItem extends HubLinkItem {
   /** تاب مدموج — مكوّن حقيقي بيتحمّل كسولًا */
   loader?: HubLoader;
-  /** تاب لينك — صفحة سيرفرة حقيقية بتتفتح كمسار مستقل */
-  href?: string;
   /** وصف قصير يظهر تحت اسم التاب النشط */
   hint?: string;
 }
 
-interface HubGroup {
-  id: string;
-  label: string;
-  latin: string;
+interface HubGroup extends HubLinkGroup {
   items: HubItem[];
 }
 
@@ -53,89 +46,41 @@ const lazy = (loader: HubLoader, label: string): ComponentType =>
   });
 
 /* ---------------------------------------------------------------------------
-   خريطة التابات — نفس بنود NAV_GROUPS القديمة مرتبة في مجموعات.
-   «ملفاتي» اندمجت في مساحة العمل (تاب الملفات جواها) — فمفيش تاب ليها.
+   لوادر مكوّنات التابات — البنية (المجموعات والبنود) من hub-links.ts
+   (المصدر الوحيد اللي كرت الداشبورد بيقراله كمان).
+   البنود اللي ليها href في hub-links بتبقى تاب لينك (صفحة سيرفرة).
 --------------------------------------------------------------------------- */
-const HUB_GROUPS: HubGroup[] = [
-  {
-    id: "learning",
-    label: "التعلّم",
-    latin: "Learning",
-    items: [
-      { id: "courses", label: "المواد", latin: "Subjects", loader: () => import("@/app/dashboard/courses/page").then((m) => m.default as ComponentType), hint: "موادك وخططك الدراسية" },
-      { id: "lessons", label: "الدروس", latin: "Lessons", loader: () => import("@/app/lessons/page").then((m) => m.default as ComponentType), hint: "دروسك ومحادثاتك المحفوظة" },
-      { id: "workspace", label: "مساحة العمل", latin: "Workspace", loader: () => import("@/app/dashboard/workspace/page").then((m) => m.default as ComponentType), hint: "مساحة العمل والملفات (ملفاتي مدموجة هنا)" },
-      { id: "exams", label: "بنك الامتحانات", latin: "Past Exams", href: "/exams", hint: "مولّد الامتحانات + البنك الرسمي" },
-      { id: "lectures", label: "التسجيلات الصوتية", latin: "Audio Lectures", href: "/lectures", hint: "محاضراتك وتفريغاتها" },
-      { id: "final-survival", label: "زنقة الفاينل", latin: "Final Survival", href: "/final-survival", hint: "خطة الإنقاذ قبل الامتحانات" },
-      { id: "slides", label: "العروض", latin: "Slides", loader: () => import("@/app/dashboard/slides/page").then((m) => m.default as ComponentType), hint: "عروض مولّدة بالذكاء الاصطناعي" },
-    ],
-  },
-  {
-    id: "ai",
-    label: "مساحة الذكاء",
-    latin: "AI Space",
-    items: [
-      { id: "ai_chat", label: "المعلم الشخصي", latin: "AI Mentor", loader: () => import("@/components/unified-ai/UnifiedChat").then((m) => m.UnifiedChat as ComponentType), hint: "الشات الموحد — اسأل عن أي حاجة في مذاكرتك" },
-      { id: "create", label: "استوديو ماجيكلي", latin: "Magic Studio", loader: () => import("@/components/ai/AiStudioTabs").then((m) => m.AiStudioTabs as ComponentType), hint: "خطط مذاكرة، ملخصات، فلاش كاردز" },
-    ],
-  },
-  {
-    id: "planning",
-    label: "التخطيط",
-    latin: "Planning",
-    items: [
-      { id: "planner", label: "المخطط", latin: "Planner", loader: () => import("@/app/dashboard/planner/page").then((m) => m.default as ComponentType), hint: "جدولك الأسبوعي" },
-      { id: "missions", label: "المهام اليومية", latin: "Daily Missions", loader: () => import("@/app/missions/page").then((m) => m.default as ComponentType), hint: "مهامك وتحدياتك" },
-      { id: "notebook", label: "النوتة", latin: "Notes", loader: () => import("@/components/notes/NotesLibrary").then((m) => m.default as ComponentType), hint: "نوتاتك بخط اليد — محفوظة على جهازك" },
-      { id: "tracks", label: "التريكز", latin: "Tracks", loader: () => import("@/app/dashboard/tracks/page").then((m) => m.default as ComponentType), hint: "المكتبة الصوتية ومؤقت المذاكرة" },
-      { id: "worship", label: "عباداتي", latin: "Worship Center", loader: () => import("@/app/worship/page").then((m) => m.default as ComponentType), hint: "مواقيت الصلاة والأذكار والقرآن" },
-    ],
-  },
-  {
-    id: "progress",
-    label: "تقدمي",
-    latin: "Progress",
-    items: [
-      { id: "progress", label: "التقدم", latin: "Progress", loader: () => import("@/app/dashboard/progress/page").then((m) => m.default as ComponentType), hint: "تقدمك وتحليلاتك بالتفصيل" },
-      { id: "achievements", label: "الإنجازات", latin: "Achievements", loader: () => import("@/app/dashboard/achievements/page").then((m) => m.default as ComponentType), hint: "أوسمتك وسجل إنجازاتك" },
-      { id: "inventory", label: "المخزن", latin: "Inventory", loader: () => import("@/app/inventory/page").then((m) => m.default as ComponentType), hint: "أغراضك وصناديقك" },
-    ],
-  },
-  {
-    id: "community",
-    label: "المجتمع",
-    latin: "Community",
-    items: [
-      { id: "community", label: "المجتمع", latin: "Community", loader: () => import("@/app/community/page").then((m) => m.default as ComponentType), hint: "زمايلك ومجموعاتك" },
-      { id: "inbox", label: "الرسائل", latin: "Inbox", loader: () => import("@/components/messaging/InboxClient").then((m) => m.default as ComponentType), hint: "دردشة + طلبات مراسلة + الدعم" },
-      { id: "referrals", label: "دعوات", latin: "Invites", loader: () => import("@/app/dashboard/referrals/page").then((m) => m.default as ComponentType), hint: "ادعو صديقك واكسب 10 كريديت" },
-      { id: "shop", label: "المتجر", latin: "Shop", loader: () => import("@/app/shop/page").then((m) => m.default as ComponentType), hint: "اشحن كوينز وكريدت" },
-      { id: "games", label: "الألعاب", latin: "Arcade", loader: () => import("@/app/games/page").then((m) => m.default as ComponentType), hint: "استراحة بين المذاكرة" },
-      { id: "rewards", label: "المكافآت", latin: "Rewards", loader: () => import("@/app/rewards/page").then((m) => m.default as ComponentType), hint: "سجل كوينزك" },
-    ],
-  },
-  {
-    id: "balance",
-    label: "الباقة والرصيد",
-    latin: "Balance",
-    items: [
-      { id: "balance", label: "الرصيد", latin: "Balance", loader: () => import("@/app/dashboard/balance/page").then((m) => m.default as ComponentType), hint: "كريدتك وباقتك واستهلاكك" },
-      { id: "pricing", label: "الباقات", latin: "Pricing", href: "/pricing", hint: "قارن الباقات واشترك" },
-      { id: "plans", label: "خطط التذاكر", latin: "Plans", href: "/plans", hint: "خطط الامتحانات" },
-    ],
-  },
-  {
-    id: "account",
-    label: "حسابي",
-    latin: "Account",
-    items: [
-      { id: "profile", label: "الملف الشخصي", latin: "Profile", loader: () => import("@/app/dashboard/profile/page").then((m) => m.default as ComponentType), hint: "بياناتك وهويتك وQR" },
-      { id: "settings", label: "الإعدادات", latin: "Settings", loader: () => import("@/app/dashboard/settings/page").then((m) => m.default as ComponentType), hint: "تخصيص المنصة" },
-      { id: "career", label: "المسار المهني", latin: "Career", loader: () => import("@/app/dashboard/career/page").then((m) => m.default as ComponentType), hint: "استكشف تخصصات الجامعات" },
-    ],
-  },
-];
+const LOADERS: Record<string, HubLoader> = {
+  courses: () => import("@/app/dashboard/courses/page").then((m) => m.default as ComponentType),
+  lessons: () => import("@/app/lessons/page").then((m) => m.default as ComponentType),
+  workspace: () => import("@/app/dashboard/workspace/page").then((m) => m.default as ComponentType),
+  slides: () => import("@/app/dashboard/slides/page").then((m) => m.default as ComponentType),
+  ai_chat: () => import("@/components/unified-ai/UnifiedChat").then((m) => m.UnifiedChat as ComponentType),
+  create: () => import("@/components/ai/AiStudioTabs").then((m) => m.AiStudioTabs as ComponentType),
+  planner: () => import("@/app/dashboard/planner/page").then((m) => m.default as ComponentType),
+  missions: () => import("@/app/missions/page").then((m) => m.default as ComponentType),
+  notebook: () => import("@/components/notes/NotesLibrary").then((m) => m.default as ComponentType),
+  tracks: () => import("@/app/dashboard/tracks/page").then((m) => m.default as ComponentType),
+  worship: () => import("@/app/worship/page").then((m) => m.default as ComponentType),
+  progress: () => import("@/app/dashboard/progress/page").then((m) => m.default as ComponentType),
+  achievements: () => import("@/app/dashboard/achievements/page").then((m) => m.default as ComponentType),
+  inventory: () => import("@/app/inventory/page").then((m) => m.default as ComponentType),
+  community: () => import("@/app/community/page").then((m) => m.default as ComponentType),
+  inbox: () => import("@/components/messaging/InboxClient").then((m) => m.default as ComponentType),
+  referrals: () => import("@/app/dashboard/referrals/page").then((m) => m.default as ComponentType),
+  shop: () => import("@/app/shop/page").then((m) => m.default as ComponentType),
+  games: () => import("@/app/games/page").then((m) => m.default as ComponentType),
+  rewards: () => import("@/app/rewards/page").then((m) => m.default as ComponentType),
+  balance: () => import("@/app/dashboard/balance/page").then((m) => m.default as ComponentType),
+  profile: () => import("@/app/dashboard/profile/page").then((m) => m.default as ComponentType),
+  settings: () => import("@/app/dashboard/settings/page").then((m) => m.default as ComponentType),
+  career: () => import("@/app/dashboard/career/page").then((m) => m.default as ComponentType),
+};
+
+const HUB_GROUPS: HubGroup[] = HUB_LINK_GROUPS.map((g) => ({
+  ...g,
+  items: g.items.map((i) => ({ ...i, loader: LOADERS[i.id] })),
+}));
 
 const DEFAULT_GROUP = "learning";
 
