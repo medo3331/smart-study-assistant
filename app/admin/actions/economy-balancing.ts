@@ -373,3 +373,195 @@ export async function grantUserBalance(input: {
     return { ok: false, message: e instanceof Error ? `فشل المنح: ${e.message}` : "فشل المنح — راجع سجل العمليات." };
   }
 }
+
+
+/** ── كوبونات الخصم ──────────────────────────────────────────────────────── */
+
+const COUPON_CODE_RE = /^[A-Z0-9_-]{3,30}$/;
+
+/** إنشاء كوبون خصم جديد. */
+export async function createCoupon(input: {
+  code: string;
+  kind: "all" | "plan" | "credits" | "coins";
+  planKey?: string;
+  discountPercentage: number;
+  maxRedemptions?: number | null;
+  expiresAt?: string | null;
+}): Promise<BalancingActionResult> {
+  let actor;
+  try {
+    ({ actor } = await requireAdminActor("rewards.manage"));
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "غير مصرح" };
+  }
+
+  const code = (input.code ?? "").trim().toUpperCase();
+  if (!COUPON_CODE_RE.test(code)) return { ok: false, message: "الكود لازم 3-30 حرف/رقم (لاتيني)." };
+  if (!Number.isFinite(input.discountPercentage) || input.discountPercentage <= 0 || input.discountPercentage > 95) {
+    return { ok: false, message: "نسبة الخصم لازم بين 1 و 95." };
+  }
+  const planKey = (input.planKey ?? "").trim().toLowerCase() || null;
+  if (input.kind === "plan" && planKey && !["basic", "pro", "ultra"].includes(planKey)) {
+    return { ok: false, message: "الباقة غير صالحة." };
+  }
+  const maxRedemptions = input.maxRedemptions ?? null;
+  if (maxRedemptions !== null && (!Number.isInteger(maxRedemptions) || maxRedemptions < 1)) {
+    return { ok: false, message: "سقف الاستخدام لازم رقم صحيح ≥ 1 أو فاضي." };
+  }
+  let expiresAt: string | null = null;
+  if (input.expiresAt && input.expiresAt.trim() !== "") {
+    const d = new Date(input.expiresAt);
+    if (Number.isNaN(d.getTime())) return { ok: false, message: "تاريخ الانتهاء غير صالح." };
+    expiresAt = d.toISOString();
+  }
+
+  try {
+    const r = await pgQuery<{ id: string }>(
+      `INSERT INTO public.coupons (code, kind, plan_key, discount_percentage, max_redemptions, expires_at, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [code, input.kind, planKey, input.discountPercentage, maxRedemptions, expiresAt, actor.userId],
+    );
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "coupon", resource_id: r[0]?.id ?? code,
+      details: { created: { code, kind: input.kind, plan_key: planKey, discount_percentage: input.discountPercentage, max_redemptions: maxRedemptions, expires_at: expiresAt } }, result: "PASS",
+    });
+    revalidatePath("/admin/economy");
+    return { ok: true, message: `تم إنشاء الكوبون «${code}» بخصم ${input.discountPercentage}%.` };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "unknown";
+    const duplicate = msg.includes("duplicate key");
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "coupon", resource_id: code, details: { reason: msg }, result: "FAIL",
+    });
+    return { ok: false, message: duplicate ? "الكود موجود بالفعل." : "فشل إنشاء الكوبون — راجع سجل العمليات." };
+  }
+}
+
+/** تفعيل/تعطيل كوبون أو حذفه نهائيًا. */
+export async function updateCoupon(input: { id: string; isActive?: boolean; delete?: boolean }): Promise<BalancingActionResult> {
+  let actor;
+  try {
+    ({ actor } = await requireAdminActor("rewards.manage"));
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "غير مصرح" };
+  }
+  if (!isUuid(input.id ?? "")) return { ok: false, message: "معرّف الكوبون غير صالح." };
+
+  try {
+    if (input.delete) {
+      await pgQuery(`DELETE FROM public.coupons WHERE id = $1`, [input.id]);
+    } else if (input.isActive !== undefined) {
+      await pgQuery(`UPDATE public.coupons SET is_active = $2 WHERE id = $1`, [input.id, input.isActive]);
+    } else {
+      return { ok: false, message: "مفيش تغييرات." };
+    }
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "coupon", resource_id: input.id,
+      details: { delete: input.delete === true, is_active: input.isActive }, result: "PASS",
+    });
+    revalidatePath("/admin/economy");
+    return { ok: true, message: input.delete ? "تم حذف الكوبون." : "تم تحديث الكوبون." };
+  } catch (e) {
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "coupon", resource_id: input.id,
+      details: { reason: e instanceof Error ? e.message : "unknown" }, result: "FAIL",
+    });
+    return { ok: false, message: "فشل التحديث — راجع سجل العمليات." };
+  }
+}
+
+/** ── الحزم المجمعة ──────────────────────────────────────────────────────── */
+
+/** إنشاء حزمة مجمعة (اشتراك + كريدت هدية) — تظهر في /plans عند تفعيلها. */
+export async function createBundle(input: {
+  titleAr: string;
+  planKey: string;
+  period: "weekly" | "monthly";
+  bonusCredits: number;
+  price: number;
+  originalPrice?: number | null;
+  badgeAr?: string | null;
+  sortOrder?: number;
+}): Promise<BalancingActionResult> {
+  let actor;
+  try {
+    ({ actor } = await requireAdminActor("rewards.manage"));
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "غير مصرح" };
+  }
+
+  const title = (input.titleAr ?? "").trim().slice(0, 60);
+  if (title.length < 2) return { ok: false, message: "اسم الحزمة قصير جدًا." };
+  if (!["basic", "pro", "ultra"].includes(input.planKey)) return { ok: false, message: "الباقة غير صالحة." };
+  if (input.period !== "weekly" && input.period !== "monthly") return { ok: false, message: "الفترة غير صالحة." };
+  if (!isPositiveInt(input.bonusCredits) || input.bonusCredits > MAX_AMOUNT) {
+    return { ok: false, message: `الكريدت الهدية لازم رقم من 0 إلى ${MAX_AMOUNT}.` };
+  }
+  if (!Number.isFinite(input.price) || input.price <= 0 || input.price > 100000) {
+    return { ok: false, message: "السعر لازم رقم أكبر من صفر." };
+  }
+  const badge = (input.badgeAr ?? "").trim().slice(0, 40) || null;
+  const originalPrice = input.originalPrice ?? null;
+  const sortOrder = isPositiveInt(input.sortOrder) ? input.sortOrder : 99;
+
+  try {
+    const r = await pgQuery<{ id: string }>(
+      `INSERT INTO public.bundles (title_ar, plan_key, period, bonus_credits, price, original_price, badge_ar, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [title, input.planKey, input.period, input.bonusCredits, input.price, originalPrice, badge, sortOrder],
+    );
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "bundle", resource_id: r[0]?.id ?? "",
+      details: { created: { title, plan_key: input.planKey, period: input.period, bonus_credits: input.bonusCredits, price: input.price } }, result: "PASS",
+    });
+    revalidatePath("/admin/economy");
+    return { ok: true, message: `تم إنشاء الحزمة «${title}».` };
+  } catch (e) {
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "bundle", resource_id: "",
+      details: { reason: e instanceof Error ? e.message : "unknown" }, result: "FAIL",
+    });
+    return { ok: false, message: "فشل إنشاء الحزمة — راجع سجل العمليات." };
+  }
+}
+
+/** تفعيل/تعطيل حزمة مجمعة أو حذفها. */
+export async function updateBundle(input: { id: string; isActive?: boolean; delete?: boolean }): Promise<BalancingActionResult> {
+  let actor;
+  try {
+    ({ actor } = await requireAdminActor("rewards.manage"));
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "غير مصرح" };
+  }
+  if (!isUuid(input.id ?? "")) return { ok: false, message: "معرّف الحزمة غير صالح." };
+
+  try {
+    if (input.delete) {
+      await pgQuery(`DELETE FROM public.bundles WHERE id = $1`, [input.id]);
+    } else if (input.isActive !== undefined) {
+      await pgQuery(`UPDATE public.bundles SET is_active = $2 WHERE id = $1`, [input.id, input.isActive]);
+    } else {
+      return { ok: false, message: "مفيش تغييرات." };
+    }
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "bundle", resource_id: input.id,
+      details: { delete: input.delete === true, is_active: input.isActive }, result: "PASS",
+    });
+    revalidatePath("/admin/economy");
+    return { ok: true, message: input.delete ? "تم حذف الحزمة." : "تم تحديث الحزمة." };
+  } catch (e) {
+    await recordAuditLog({
+      actor: actor.userId, actor_email: actor.userEmail ?? null, action: "rewards.manage",
+      resource_type: "bundle", resource_id: input.id,
+      details: { reason: e instanceof Error ? e.message : "unknown" }, result: "FAIL",
+    });
+    return { ok: false, message: "فشل التحديث — راجع سجل العمليات." };
+  }
+}

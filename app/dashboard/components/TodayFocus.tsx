@@ -22,9 +22,9 @@ interface TodayFocusProps {
  * TodayFocus — §12 of spec.
  * Single prominent card after Quick Navigation.
  * - If a real task exists (currentDay + subject), shows title, subject, progress bar with REAL pct, and CTA.
- * - If no real task, shows honest empty state: "لم تحدد هدفًا لليوم بعد. ابدأ التخطيط →" linking to /dashboard/create (existing route).
+ * - If no real task, shows honest empty state: "لم تحدد هدفًا لليوم بعد. ابدأ التخطيط →" linking to /ai-studio (existing route).
  * - No fake Task invented.
- * - Button goes to existing route (/lesson/[id] or /dashboard/create).
+ * - Button goes to existing route (/lesson/[id] or /ai-studio).
  * - Progress uses REAL overallProgress; never fake 72%.
  */
 export function TodayFocus({ currentDay, progressPct, totalSteps, completedSteps, subject, onContinue }: TodayFocusProps) {
@@ -33,7 +33,7 @@ export function TodayFocus({ currentDay, progressPct, totalSteps, completedSteps
   const pct = progressPct !== null ? Math.min(100, Math.max(0, progressPct)) : null;
 
   const title = hasTask ? currentDay!.title || currentDay!.topic || `خطوة في ${subject || "خطتك"}` : null;
-  const href = hasTask && (currentDay as unknown as { id?: string })?.id ? `/lesson/${(currentDay as unknown as { id: string }).id}` : "/dashboard/create";
+  const href = hasTask && (currentDay as unknown as { id?: string })?.id ? `/lesson/${(currentDay as unknown as { id: string }).id}` : "/ai-studio";
 
   return (
     <motion.section
@@ -138,7 +138,7 @@ export function TodayFocus({ currentDay, progressPct, totalSteps, completedSteps
           </div>
           <div className="mt-5">
             <Link
-              href="/dashboard/create"
+              href="/ai-studio"
               aria-label="الانتقال إلى إنشاء خطة"
               className="inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold transition active:scale-[0.97] hover:brightness-[1.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               style={{ backgroundColor: "var(--accent)", color: "var(--on-marker)" }}

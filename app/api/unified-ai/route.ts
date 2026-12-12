@@ -109,6 +109,7 @@ import {
   type ChatTurn,
 } from "@/lib/exam-request";
 import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
+import { summarizeStudioPlan } from "@/lib/magic/studio-plan";
 import { isCasualChatMessage } from "@/lib/ai/casual-chat";
 import {
   formatStudentSnippets,
@@ -1152,7 +1153,7 @@ export async function POST(req: Request) {
         //    best-effort: الخطة وعدّاد الملفات قراءات رخيصة وفشلها = directive بمحتوى عام.
         let mentorDirective: string | null = null;
         try {
-          const [planForMentor, materialsCountForMentor, lecturesCountForMentor] = await Promise.all([
+          const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
             fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
             supabase
               .from("materials")
@@ -1166,13 +1167,29 @@ export async function POST(req: Request) {
               .eq("user_id", userId)
               .then((r: { count: number | null }) => r.count ?? 0)
               .catch(() => 0),
+            // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
+            supabase
+              .from("ai_study_plans")
+              .select("title, plan_data")
+              .eq("is_archived", false)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+              .catch(() => null),
           ]);
+          const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
           mentorDirective = buildMentorDirective({
             hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
             hasPlan: Boolean(planForMentor.data),
             tasksCount: openTasksCountForMentor,
             hasLearningGoal: Boolean(studentContext.learningGoal),
             hasWeaknesses: weakCount > 0,
+            studioPlan: studioPlanSummary
+              ? {
+                  title: studioPlanSummary.title,
+                  todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
+                }
+              : null,
           });
         } catch (e) {
           console.warn("[unified-ai] mentor directive failed (non-blocking):", e);

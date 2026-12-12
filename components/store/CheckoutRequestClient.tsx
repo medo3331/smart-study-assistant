@@ -29,6 +29,7 @@ export default function CheckoutRequestClient({
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [coupon, setCoupon] = useState("");
   const checkedActive = useRef(false);
 
   // لو فيه طلب نشط لنفس الباقة، اعرضه بدل محاولة إنشاء مكرر (الـ API يرجع 409).
@@ -57,7 +58,7 @@ export default function CheckoutRequestClient({
   async function createRequest(viaSupport: boolean) {
     setError(null);
     setCreating(true);
-    const result = await createPurchaseRequest({ kind: "plan", planKey, period, durationDays, viaSupport });
+    const result = await createPurchaseRequest({ kind: "plan", planKey, period, durationDays, viaSupport, couponCode: coupon.trim() || undefined });
     setCreating(false);
     if (!result.ok) {
       setError(result.error);
@@ -153,6 +154,14 @@ export default function CheckoutRequestClient({
           {error}
         </div>
       )}
+      <input
+        value={coupon}
+        onChange={(e) => setCoupon(e.target.value)}
+        placeholder="كود خصم (اختياري)"
+        dir="ltr"
+        maxLength={30}
+        className="w-full rounded-xl border border-[var(--border-strong)] bg-[var(--surface-1)] px-3 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)]"
+      />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button
           type="button"

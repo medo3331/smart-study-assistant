@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
 import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
+import { BundlesPanel } from "@/components/plans/BundlesPanel";
 import PlansPaymentInfo from "@/components/plans/PaymentInfo";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
 
@@ -45,6 +46,7 @@ export default async function PlansPageServer() {
   const settings = await getPlanSettings();
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  const isAuthenticated = !!user && !user.is_anonymous;
 
   let userPlan: "free" | "premium" | "unknown" = "free";
   if (user && !user.is_anonymous) {
@@ -151,6 +153,8 @@ export default async function PlansPageServer() {
           })}
         </div>
 
+        {/* الحزم المجمعة — اشتراك + كريدت هدية (bundles) */}
+        <BundlesPanel isAuthenticated={isAuthenticated} />
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 mb-8">
           <h2 className="font-bold mb-3">تكلفة عمليات AI (credits)</h2>
           <ul className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">

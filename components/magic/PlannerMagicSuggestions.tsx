@@ -39,12 +39,17 @@ export function PlannerMagicSuggestions() {
         setUserId(uid);
         const plan = greetingRes?.plan as { subject?: string | null; todayTask?: string | null } | null;
         const openTasks = (greetingRes?.greeting?.tasks as string[] | undefined) ?? [];
+        const studioPlan = greetingRes?.studioPlan as
+          | { title: string; subject?: string | null; todayTasks: Array<{ topic: string; priority?: string | null }> }
+          | null
+          | undefined;
         setSuggestions(
           buildPlannerSuggestions({
             today: todayISO(),
             subject: plan?.subject ?? null,
             todayTask: plan?.todayTask ?? null,
             openTasks,
+            studioPlan: studioPlan ?? null,
           }),
         );
       } catch {

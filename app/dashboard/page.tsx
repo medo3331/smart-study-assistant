@@ -62,6 +62,7 @@ import { unlockStudyDay } from "./actions/unlock-day";
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
 import { CurrentStepCard } from "./components/CurrentStepCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
+import { HubWelcomeBanner } from "./components/HubWelcomeBanner";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
 import { EconomyMiniStrip } from "./components/EconomyVisibility";
@@ -1310,7 +1311,7 @@ export default function DashboardPage() {
 
   const handleNextBestAction = (key: string) => {
     if (key === "new-student") {
-      router.push("/dashboard/create");
+      router.push("/ai-studio");
       return;
     }
     if (key === "diagnostic") {
@@ -1615,6 +1616,9 @@ export default function DashboardPage() {
             context={personalAssistantContext}
             onStart={handleOpenAiAssistant}
           />
+
+          {/* 🏛️ تنبيه المركز الموحد — مرة واحدة عشان الطالب الجديد يعرف مكان كل الصفحات */}
+          <HubWelcomeBanner />
 
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (
