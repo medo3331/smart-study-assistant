@@ -18,6 +18,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
+import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
 import {
   ensureFileBucket,
   deleteObject,
@@ -159,9 +160,9 @@ export async function POST(req: Request) {
     let format: "mp3" | "wav";
     let provider: string;
 
-    /* ── ElevenLabs — الأساسي (مدفوع، حجز قبل النداء) ── */
-    const elevenApiKey = process.env.ELEVENLABS_API_KEY;
-    if (elevenApiKey) {
+    /* ── ElevenLabs — الأساسي (مدفوع، حجز قبل النداء) — تدوير على كل المفاتيح ── */
+    const elevenAttempts = elevenKeyAttempts();
+    if (elevenAttempts.length > 0) {
       const meterBase = `wb-tts:${user.id}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const guard = await guardAiAccessAndReserve(supabase, user.id, "eleven_multilingual_v2", {
         isAnonymous: Boolean(user.is_anonymous),
@@ -173,18 +174,13 @@ export async function POST(req: Request) {
       try {
         const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || "pNInz6obpgDQGcFmaJgB";
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
-        const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-          method: "POST",
-          headers: { "xi-api-key": elevenApiKey, "Content-Type": "application/json", Accept: "audio/mpeg" },
-          body: JSON.stringify({
-            text: narration,
-            model_id: modelId,
-            voice_settings: { stability: 0.45, similarity_boost: 0.8, speed: 1.1 },
-          }),
-          signal: AbortSignal.timeout(25_000),
+        const result = await postElevenTTS(voiceId, {
+          text: narration,
+          model_id: modelId,
+          voice_settings: { stability: 0.45, similarity_boost: 0.8, speed: 1.1 },
         });
-        if (res.ok) {
-          audioBuffer = Buffer.from(await res.arrayBuffer());
+        if (result.ok) {
+          audioBuffer = Buffer.from(await result.res.arrayBuffer());
           format = "mp3";
           provider = "elevenlabs";
           void recordShadowUsage({
@@ -198,7 +194,7 @@ export async function POST(req: Request) {
             status: "completed",
           });
         } else {
-          console.warn("lesson-whiteboard-audio: elevenlabs error", res.status, "— fallback لـGroq");
+          console.warn("lesson-whiteboard-audio: elevenlabs error", result.status, "— fallback لـGroq");
           void recordShadowUsage({
             ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
             feature: "tts",
@@ -208,7 +204,7 @@ export async function POST(req: Request) {
             provider: "elevenlabs",
             model: modelId,
             status: "error",
-            extraMetadata: { http_status: res.status, attempted_chars: narration.length },
+            extraMetadata: { http_status: result.status, attempted_chars: narration.length },
           });
           await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
           audioBuffer = await groqNarration(narration, {

@@ -6,27 +6,47 @@
  */
 
 export type ChapterAudioInfo = { url: string; format: string };
+export type ChapterAudioResult =
+  | { ok: true; url: string; format: string }
+  | { ok: false; error: string };
 
-/** توليد/جلب صوت فصل — null على أي فشل (الكلاينت يكمل صامت). */
+/** قراءة رسالة الخطأ من رد السيرفر ({ error: { message, code } }). */
+async function serverErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: { message?: unknown } };
+    const message = data.error?.message;
+    if (typeof message === "string" && message.trim()) return message;
+  } catch {
+    /* رد غير JSON — نرجع الرسالة الافتراضية */
+  }
+  return fallback;
+}
+
+/** توليد/جلب صوت فصل — بيرجع سبب الفشل صريحًا عشان الكلاينت يعرضه. */
 export async function ensureChapterAudio(
   dayId: string,
   chapterIndex: number
-): Promise<ChapterAudioInfo | null> {
+): Promise<ChapterAudioResult> {
   try {
     const res = await fetch("/api/lesson/whiteboard/audio", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dayId, chapterIndex }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      return { ok: false, error: await serverErrorMessage(res, "تعذر توليد صوت الفصل.") };
+    }
     const data = (await res.json()) as { url?: unknown; audio?: { format?: unknown } };
-    if (typeof data.url !== "string" || !data.url.startsWith("http")) return null;
+    if (typeof data.url !== "string" || !data.url.startsWith("http")) {
+      return { ok: false, error: "رابط الصوت غير صالح." };
+    }
     return {
+      ok: true,
       url: data.url,
       format: typeof data.audio?.format === "string" ? data.audio.format : "mp3",
     };
   } catch {
-    return null;
+    return { ok: false, error: "تعذر الاتصال بالسيرفر." };
   }
 }
 

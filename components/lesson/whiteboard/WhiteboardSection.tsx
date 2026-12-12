@@ -170,12 +170,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       </div>
 
       {state.kind === "error" && (
-        <p className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+        <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
           {state.message}
         </p>
       )}
       {exportError && (
-        <p className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+        <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
           {exportError}
         </p>
       )}
