@@ -160,11 +160,12 @@ export async function callGroqWithModel(
   if (!key) return { ok: false, error: "AI provider temporarily unavailable." };
 
   // ًںŒگ Language handling: honour the requested language instead of discarding it.
+  //    القسم العربي للسؤال الإنجليزي التعليمي فقط — الدردشة العادية ترد بلغتها مباشرة.
   const langDirective =
     _language === "ar"
-      ? "اللغة: اتبع لغة سؤال الطالب — سؤال عربي يُجاب بالعربية، وسؤال إنجليزي يُجاب بالإنجليزية أولاً ثم أضف في نهاية الرد قسم قصير بعنوان «الملخص بالعربية» يشرح نفس الفكرة بالعربية."
+      ? "اللغة: رد بنفس لغة رسالة الطالب. لو سأل بالعربية، رد بالعربية فقط بدون أي قسم إضافي. لو سأل بالإنجليزية سؤال تعليمي (شرح/حل/مفهوم)، جاوب بالإنجليزية أولاً ثم أضف في النهاية قسم قصير بعنوان «الملخص بالعربية». الدردشة العادية القصيرة (تحية/شكر/كلام اجتماعي) فرد بلغتها مباشرة بدون أي قسم ملخص أبدًا."
       : _language === "en"
-        ? "Respond in the student's language: an English question gets an English answer followed by a short Arabic summary section titled «الملخص بالعربية»."
+        ? "Respond in the student's language. Educational questions in English get an English answer followed by a short Arabic summary section titled «الملخص بالعربية». Casual short chat (greetings, thanks) is answered in its own language with no summary section."
         : "";
   const fullSystem = [langDirective, system]
     .filter((s) => typeof s === "string" && s.trim().length > 0)
