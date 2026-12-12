@@ -1,11 +1,12 @@
 /**
  * lib/ai/service-registry.ts — سجل خدمات الـ AI الجديدة (صور/مخططات/ملفات)
  *
- * تعريف كل خدمة + حدود الباقات (Free / Pro / Ultra) + عدّاد يومي
+ * تعريف كل خدمة + حدود الباقات (Free / Basic / Pro / Ultra) + عدّاد يومي
  * للاستهلاك. الباقة بتتحل من جدول entitlements الحالي:
  *   - plan:ultra                     → Ultra
  *   - plan:pro / plan:premium /
  *     feature:premium-ai             → Pro
+ *   - plan:basic                     → Basic
  *   - غير كده                        → Free
  *
  * العدّادات في الذاكرة (نفس أسلوب lib/api-guard.ts) — كافية للحجم الحالي،
@@ -15,7 +16,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ImageModel } from "./image-generator";
 
-export type ServiceTier = "free" | "pro" | "ultra";
+export type ServiceTier = "free" | "basic" | "pro" | "ultra";
 
 export type AiServiceId =
   | "image"
@@ -30,52 +31,53 @@ export type AiServiceId =
 export interface ServiceDefinition {
   id: AiServiceId;
   labelAr: string;
-  /** الحد اليومي لكل باقة — Infinity = غير محدود عمليًا. */
+  /** الحد اليومي لكل باقة. */
   dailyLimits: Record<ServiceTier, number>;
   /** رسائل مساعدة للواجهة. */
   upgradeHintAr?: string;
 }
 
-/** عمليًا "غير محدود" = سقف كبير يمنع إساءة الاستخدام. */
-const UNLIMITED = 1000;
-
+/**
+ * حدود الباقات — أرقام حقيقية معلنة (مفيش «غير محدود»):
+ * basic ≈ 2× free، pro مرجع الاشتراك، ultra ≈ 2.5× pro.
+ * تغيير أي رقم هنا لازم يتطابق مع أي عرض تسويقي بيبين للمستخدم.
+ */
 export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
   image: {
     id: "image",
     labelAr: "توليد الصور التعليمية",
-    // الصور متاحة فقط لمشتركي Premium (Pro/Ultra/plan:premium).
-    // الخطة المجانية لا تملك صلاحية توليد صور.
-    dailyLimits: { free: 0, pro: 5, ultra: UNLIMITED },
+    // الصور متاحة فقط لمشتركي الباقات المدفوعة — المجانية 0 عشان التكلفة.
+    dailyLimits: { free: 0, basic: 2, pro: 5, ultra: 15 },
     upgradeHintAr:
       "توليد الصور متاح فقط لمشتركي Premium. قم بالترقية لباقة Pro أو Ultra للوصول.",
   },
   diagram: {
     id: "diagram",
     labelAr: "توليد المخططات والخرائط الذهنية",
-    dailyLimits: { free: 3, pro: 20, ultra: UNLIMITED },
+    dailyLimits: { free: 3, basic: 8, pro: 20, ultra: 50 },
     upgradeHintAr: "ترقية الباقة تزود عدد المخططات المتاحة يوميًا.",
   },
   file_pdf: {
     id: "file_pdf",
     labelAr: "تحميل ملفات PDF",
-    dailyLimits: { free: 5, pro: 50, ultra: UNLIMITED },
+    dailyLimits: { free: 5, basic: 15, pro: 50, ultra: 120 },
   },
   file_docx: {
     id: "file_docx",
     labelAr: "تحميل ملفات Word",
-    dailyLimits: { free: 0, pro: 20, ultra: UNLIMITED },
+    dailyLimits: { free: 0, basic: 8, pro: 20, ultra: 50 },
     upgradeHintAr: "تصدير Word متاح في باقة Pro وباقة Ultra.",
   },
   file_xlsx: {
     id: "file_xlsx",
     labelAr: "تحميل ملفات Excel",
-    dailyLimits: { free: 0, pro: 20, ultra: UNLIMITED },
+    dailyLimits: { free: 0, basic: 8, pro: 20, ultra: 50 },
     upgradeHintAr: "تصدير Excel متاح في باقة Pro وباقة Ultra.",
   },
   file_pptx: {
     id: "file_pptx",
     labelAr: "تحميل عروض PowerPoint",
-    dailyLimits: { free: 0, pro: 10, ultra: UNLIMITED },
+    dailyLimits: { free: 0, basic: 4, pro: 10, ultra: 25 },
     upgradeHintAr: "تصدير PowerPoint متاح في باقة Pro وباقة Ultra.",
   },
   // ⚠️ **العرض التقديمي من مستند** — خدمة مستقلة عن `file_pptx`:
@@ -84,17 +86,18 @@ export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
   documents_slides: {
     id: "documents_slides",
     labelAr: "توليد عرض تقديمي من مستند",
-    dailyLimits: { free: 0, pro: 10, ultra: UNLIMITED },
+    dailyLimits: { free: 0, basic: 4, pro: 10, ultra: 25 },
     upgradeHintAr:
       "توليد العروض التقديمية من ملفاتك متاح في باقة Pro وباقة Ultra.",
   },
   // Magic Assistant — مشمول في الاشتراك (OPERATION_CATALOG.magic_assistant =
-  // SUBSCRIPTION_INCLUDED، بلا خصم Credits) بحد يومي 50 من الكاتالوج.
-  // free: 0 لأن الكاتالوج يعلن requiresPlan: true.
+  // SUBSCRIPTION_INCLUDED، بلا خصم Credits). free/basic: 0 لأن الكاتالوج
+  // يعلن requiresPlan: true — basic سلوكها زي السابق. السجل هنا هو
+  // المصدر للحارس اليومي: Pro 50 (زي الكاتالوج) وUltra 100.
   magic_assistant: {
     id: "magic_assistant",
     labelAr: "مساعد المنصة Magic Assistant",
-    dailyLimits: { free: 0, pro: 50, ultra: 50 },
+    dailyLimits: { free: 0, basic: 0, pro: 50, ultra: 100 },
     upgradeHintAr: "مساعد المنصة متاح لمشتركي Pro وUltra.",
   },
 };
@@ -114,6 +117,8 @@ export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
  */
 export const IMAGE_MODELS_BY_TIER: Record<ServiceTier, ImageModel[]> = {
   free: [],
+  // Basic نفس موديلات Pro بحد يومي أقل (2 بدل 5).
+  basic: ["openrouter-flux", "pollinations", "stable-diffusion-xl"],
   // ⚠️ **الترتيب مهم**: الراوت بياخد `allowedModels[0]` كـ default
   //    لما المستخدم ما يختارش موديل ⇒ فـ `openrouter-flux` (flux.2-pro)
   //    هو الافتراضي. وPollinations (مجاني) موجود في كل الباقات ⇒ شبكة
@@ -161,6 +166,7 @@ export async function resolveServiceTier(
     // توافق مع نظام الباقات الحالي (premium)
     if (await rpcHasEntitlement(supabase, userId, "plan", "premium")) return "pro";
     if (await rpcHasEntitlement(supabase, userId, "feature", "premium-ai")) return "pro";
+    if (await rpcHasEntitlement(supabase, userId, "plan", "basic")) return "basic";
   } catch (err) {
     // fail-open على باقة Free لو الـ DB واقع — لا نعطّل الخدمة
     console.warn("[Service Registry] tier resolution failed:", (err as Error).message);

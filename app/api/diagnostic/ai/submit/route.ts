@@ -9,6 +9,13 @@
 import { NextResponse } from "next/server";
 
 import { requireUser, checkRateLimit } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { fetchSurvivalPlans, todayISO } from "@/lib/exam-plans";
+import {
+  weakLecturesFromBreakdown,
+  normalizeSubjectKey,
+} from "@/lib/final-survival";
+import { reorderByWeakLectures } from "@/lib/exam-plan-replanner";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -67,7 +74,7 @@ export async function POST(req: Request) {
   // الإنفورسمنت لين: الوقت الزايد مابيرفضش التصحيح، بس بيبقى صادق في النتيجة.
   const { data: sessionRow } = await supabase
     .from("ai_diagnostic_sessions")
-    .select("mode, duration_seconds, started_at")
+    .select("mode, duration_seconds, started_at, subject_name")
     .eq("id", sessionId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -122,7 +129,88 @@ export async function POST(req: Request) {
     }
   }
 
-  return NextResponse.json({ success: true, data: { ...result, timeExceeded } });
+  // 🔗 ربط التشخيص بالخطة التلقائية: دقة كل محاضرة من الـbreakdown ⇒
+  // المحاضرات الضعيفة (<60%) ⇒ تقديم أيامها في خطة مادتها النشطة.
+  // الفشل هنا **مش بيفشل التصحيح** — النتيجة بتوصل مع warning صادق.
+  let planUpdated = false;
+  let planReasons: Array<{ topic: string; message: string }> = [];
+  let planWarning: string | null = null;
+
+  const subjectName = (sessionRow as { subject_name?: string | null } | null)?.subject_name;
+  if (typeof subjectName === "string" && subjectName.trim() && result.breakdown.length > 0) {
+    try {
+      // ١) مصدر كل سؤال — الجدول مغطى (مفيش RLS) فالقراءة بعميل الخدمة.
+      const admin = createServiceClient();
+      const { data: questionRows } = await admin
+        .from("ai_diagnostic_questions")
+        .select("id, source_lecture_id")
+        .eq("session_id", sessionId);
+      const questionRefs = ((questionRows ?? []) as Array<{
+        id: string;
+        source_lecture_id: string | null;
+      }>).map((q) => ({ questionId: q.id, lectureId: q.source_lecture_id }));
+
+      const weak = weakLecturesFromBreakdown(questionRefs, result.breakdown);
+      if (weak.length > 0) {
+        // ٢) خطة المادة النشطة — المطابقة بالمفتاح المطبّع (أسماء نص حر).
+        const today = todayISO();
+        const plansResult = await fetchSurvivalPlans(supabase, user.id, today);
+        const plan = plansResult.error
+          ? null
+          : plansResult.data.find(
+              (p) => normalizeSubjectKey(p.subject) === normalizeSubjectKey(subjectName)
+            );
+
+        if (plan && plan.days.length > 0) {
+          // ٣) عناوين المحاضرات الضعيفة للسبب المقروء.
+          const { data: lectureRows } = await supabase
+            .from("lectures")
+            .select("id, title")
+            .in("id", weak.map((w) => w.lectureId));
+          const titleByLecture = new Map(
+            ((lectureRows ?? []) as Array<{ id: string; title: string }>).map((l) => [l.id, l.title])
+          );
+          const weakLectureRefs = weak.map((w) => ({
+            lectureId: w.lectureId,
+            title: titleByLecture.get(w.lectureId) ?? "محاضرة",
+            accuracy: w.accuracy,
+          }));
+
+          // ٤) الـreplanner البحت ثم الكاتب الذري (نفس عقد الرسمي).
+          const replan = reorderByWeakLectures({ days: plan.days }, weakLectureRefs, today);
+          if (replan.changed) {
+            const existingIds = new Set(plan.days.map((d) => d.id));
+            const { error: applyError } = await supabase.rpc("apply_exam_plan_replan", {
+              p_plan_id: plan.id,
+              p_days: replan.days.map((d) => ({
+                id: existingIds.has(d.id) ? d.id : null,
+                day_number: d.dayNumber,
+                study_date: d.studyDate,
+                kind: d.kind,
+                title: d.title,
+                description: d.description,
+              })),
+            });
+            if (applyError) {
+              planWarning = "نتيجة التشخيص اتسجلت بس الخطة ماتحدّثتش. جرب تاني.";
+            } else {
+              planUpdated = true;
+              planReasons = replan.reasons.map((r) => ({ topic: r.topic, message: r.message }));
+            }
+          }
+        }
+      }
+    } catch (planErr) {
+      console.error("ai diagnostic plan linkage failed:", planErr);
+      planWarning = "نتيجة التشخيص اتسجلت بس تعديل الخطة اتعطّل.";
+    }
+  }
+
+  return NextResponse.json({
+    success: true,
+    data: { ...result, timeExceeded, plan_updated: planUpdated, plan_reasons: planReasons },
+    ...(planWarning ? { warning: planWarning } : {}),
+  });
 }
 
 export const runtime = "nodejs";

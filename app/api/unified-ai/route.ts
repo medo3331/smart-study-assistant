@@ -49,13 +49,13 @@ import {
   recordAdaptiveOutcome,
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
-import { getCreditCost } from "@/lib/ai/credit-pricing";
 import {
   consumeChatMessageSlot,
   refundChatMessageSlot,
   bumpChatDailyUsage,
 } from "@/lib/ai/chat-usage";
 import { interpretReserveResult } from "@/lib/ai/ai-credit-guard";
+import { chatCreditCostForModel } from "@/lib/ai/chat-model-pricing";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { registerAttachmentFromBytes, CHAT_ATTACHMENT_TTL_DAYS } from "@/lib/chat/attachments";
 import {
@@ -109,6 +109,7 @@ import {
   type ChatTurn,
 } from "@/lib/exam-request";
 import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
+import { isCasualChatMessage } from "@/lib/ai/casual-chat";
 import {
   formatStudentSnippets,
   getRecentQuestions,
@@ -399,6 +400,8 @@ async function updateConversationSummary(params: {
 
 export async function POST(req: Request) {
   let reserveRef: string | null = null;
+  // 💳 الكريدت المحجوز فعليًا (سعر الموديل المطلوب) — للتتبع اليومي والرد.
+  let creditCost = 1;
   // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
   let chatSlotRef: string | null = null;
   let userId: string | null = null;
@@ -789,6 +792,10 @@ export async function POST(req: Request) {
       const refId = `ai_req:${serverRequestId()}`;
       reserveRef = refId;
       const reserveKind = isVisionOrFile ? "vision" : "text";
+      // 💳 السعر حسب الموديل المطلوب (سُلّم 1/2/4 — lib/ai/chat-model-pricing).
+      //    الزائر يبقى على 1 (تتبّع فقط). fallback لموديل أغلى لا يخصم زيادة.
+      const reserveAmount = isTrackingGuest ? 1 : chatCreditCostForModel(modelToUse);
+      creditCost = reserveAmount;
       // ⚠️ P0-1: الدالة الحية `reserve_ai_credit` ترجع success=false بصمت عند
       //    نقص الرصيد وسقف الحجوزات — error=null ليس دليل نجاح؛ المفسّر هو الحكم.
       const agentForMeta = (() => {
@@ -803,6 +810,7 @@ export async function POST(req: Request) {
           res = await supabase.rpc("reserve_ai_credit", {
             p_user_id: userId,
             p_ref_id: refId,
+            p_amount: reserveAmount,
             p_kind: reserveKind,
             p_model: modelToUse,
             p_agent: agentForMeta,
@@ -813,6 +821,7 @@ export async function POST(req: Request) {
             res = await supabase.rpc("reserve_ai_credit", {
               p_user_id: userId,
               p_ref_id: refId,
+              p_amount: reserveAmount,
               p_kind: reserveKind,
             } as unknown as { p_user_id: string; p_ref_id: string });
             const msg0 = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
@@ -823,7 +832,7 @@ export async function POST(req: Request) {
               });
             }
           }
-          if (interpretReserveResult(res, 1).ok) {
+          if (interpretReserveResult(res, reserveAmount).ok) {
             try {
               if (agentForMeta || modelToUse) {
                 await supabase.rpc("update_ai_ledger_metadata" as unknown as string, {
@@ -857,7 +866,7 @@ export async function POST(req: Request) {
       } catch (e) {
         res = { error: e };
       }
-      const reserveOutcome = interpretReserveResult(res, 1);
+      const reserveOutcome = interpretReserveResult(res, reserveAmount);
       if (!reserveOutcome.ok) {
         // الحجز فشل قبل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع (idempotent).
         await refundChatSlot();
@@ -899,7 +908,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "تعذر حجز AI Credit. حاول مرة أخرى.", code: "RESERVE_FAILED" }, { status: 500 });
       }
     }
-
     const input: UnifiedAIInput = {
       prompt,
       context,
@@ -1004,9 +1012,12 @@ export async function POST(req: Request) {
     //    بمعرّف داخلي ثابت — context.agentId من العميل لا يدخل هنا إطلاقًا.
     const contextWeb = (context as Record<string, unknown> | undefined)?.web === true;
     const explicitWeb = contextWeb || EXPLICIT_WEB_RE.test(userPromptForMemory);
+    // ⚡ المسار السريع — تحية/شكر/دردشة خفيفة: بدون بحث ولا كتل بيانات ولا أدوات.
+    //    الهدف: «هاي» ترد في أسرع وقت (برومبت صغير = توليد أسرع).
+    const casualChat = isCasualChatMessage(prompt) && !imageInput && !fileInput;
     let webBlock: string | null = null;
     let webUnavailableNotice: string | null = null;
-    if (continuationPart === 0 && shouldWebSearch(userPromptForMemory, { explicitWeb, intent: intentResult.intent, kbHit: null })) {
+    if (continuationPart === 0 && !casualChat && shouldWebSearch(userPromptForMemory, { explicitWeb, intent: intentResult.intent, kbHit: null })) {
       const research = await runWebResearchGated(
         {
           supabase,
@@ -1039,7 +1050,7 @@ export async function POST(req: Request) {
         webUnavailableNotice = "🌐 خدمة البحث في الإنترنت غير متاحة حاليًا — أخبر الطالب بذلك بصراحة وأجب من معرفتك مع التنويه أن المعلومة قد تكون قديمة.";
       }
     }
-    if (userId && supabase && !isAnonymous) {
+    if (userId && supabase && !isAnonymous && !casualChat) {
       try {
         const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
         const selectedMode = parseMode(rawMode, prompt, intentResult.intent);
@@ -1527,6 +1538,28 @@ export async function POST(req: Request) {
           taskHint: intentResult.taskHint ?? null,
           isReExplain: intentResult.isReExplain,
           fallback: "teaching",
+        },
+      );
+    }
+
+    // ⚡ المسار السريع للدردشة الخفيفة — برومبت مصغّر بدون أدوات: الترحيب/الشكر
+    //    يرد فورًا بجملة لطيفة، من غير ما يفكر في بيانات أو بحث أو ملخصات.
+    if (casualChat) {
+      input.system = assemblePromptV2(
+        {
+          persona: { mode: typeof rawMode === "string" ? rawMode : null },
+          tools: "none",
+          extraInstructions: [
+            "⚡ رسالة دردشة خفيفة (تحية/شكر/تأكيد) — رد قصير جدًا (سطر أو اتنين) باللهجة المصرية الدافئة، بدون أي قسم ملخصات وبدون أدوات وبدون بحث، ولو مناسب اسأله سؤال واحد محدد يساعده يبدأ.",
+          ],
+          dataBlocks: [],
+          segmentationDirective: null,
+          domainDirective: null,
+        },
+        {
+          taskHint: null,
+          isReExplain: false,
+          fallback: "direct_answer",
         },
       );
     }
@@ -2129,7 +2162,7 @@ export async function POST(req: Request) {
             if (conversationalTask && userId && supabase && !isAnonymous) {
               await bumpChatDailyUsage(supabase, userId, {
                 model: modelToUse,
-                creditsConsumed: getCreditCost("unified-ai"),
+                creditsConsumed: creditCost,
               });
             }
             send({
@@ -2137,7 +2170,7 @@ export async function POST(req: Request) {
               ok: true,
               answer: finalAnswer,
               hasMore: result.hasMore === true,
-              creditsUsed: getCreditCost("unified-ai"),
+              creditsUsed: creditCost,
               conversationId: savedConversationId || undefined,
               ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
               metadata: {
@@ -2326,14 +2359,14 @@ export async function POST(req: Request) {
     if (conversationalTask && userId && supabase && !isAnonymous) {
       await bumpChatDailyUsage(supabase, userId, {
         model: modelToUse,
-        creditsConsumed: getCreditCost("unified-ai"),
+        creditsConsumed: creditCost,
       });
     }
     const uiResponse = {
       ok: true,
       answer: finalAnswer,
       hasMore: result.hasMore === true,
-      creditsUsed: getCreditCost("unified-ai"),
+      creditsUsed: creditCost,
       sourceTitle: workspaceSourceTitle || undefined,
       // 🧭 Phase 1 — تتبع المصدر النشط client-side (إشارة فقط — مش تصريح).
       ...(workspaceSourceId && workspaceSourceFamily ? { sourceId: workspaceSourceId, sourceFamily: workspaceSourceFamily } : {}),

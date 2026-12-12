@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import {
   isAuthorizedCronRequest,
-  isMonthlyGraceWindow,
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
 import { cleanupOrphanLectureUploads } from "@/lib/ai/upload-cleanup";
@@ -18,8 +17,10 @@ import { sweepChatAttachments } from "@/lib/chat/attachment-sweep";
  *
  * ١) `expire_old_grants()` دائمًا: تُصفّر المنح المنتهية وتكتب صفوف `expire`
  *    سالبة في `ai_credit_ledger` (تنفيذ الدالة نفسها، لا نلمسها هنا).
- * ٢) `grant_monthly_credits(user)` مرة واحدة شهريًا، **فقط** في نافذة 1..3
- *    لتغطية فشل التشغيل الأول. الدالة idempotent عبر `monthly:<user>:<YYYY-MM>`.
+ * ٢) `grant_monthly_credits(user)` **كل يوم** — idempotent بمرجع الفترة:
+ *    free منحة شهرية (`monthly:<user>:<YYYY-MM>`)، والباقات المدفوعة
+ *    أسبوعية (`weekly:<user>:<IYYY-Www>`). مافيش بوابة أيام — المرجع
+ *    الفريد في credit_grants بيمنع التكرار.
  * ٣) كل تشغيل يُسجَّل في `cron_runs` بحالته ومدّته.
  *
  * ⚠️ **لماذا نمرّ على `profiles` لا على `entitlements`:**
@@ -71,9 +72,11 @@ export async function GET(req: NextRequest) {
       results.expired = expireData;
     }
 
-    // ── ٢) المنح الشهرية — ضمن النافذة فقط
-    const now = new Date();
-    if (isMonthlyGraceWindow(now)) {
+    // ── ٢) منح الكريدت — كل يوم (idempotent بمرجع الفترة):
+    //    free → مرجع شهري `monthly:<user>:<YYYY-MM>`، والباقات المدفوعة
+    //    أسبوعية → مرجع `weekly:<user>:<IYYY-Www>`. تشغيل يومي آمن لأن
+    //    المنحة تُنشأ مرة واحدة لكل مرجع (ON CONFLICT DO NOTHING).
+    {
       let scanned = 0;
       let grantedCount = 0;
       let skippedCount = 0;
@@ -123,10 +126,6 @@ export async function GET(req: NextRequest) {
         failed_count: failedCount,
       };
       if (failedCount > 0) errors.push(`grant_monthly_credits failed for ${failedCount} users`);
-    } else {
-      results.monthly_grants = {
-        skipped: `day ${now.getDate()} outside grace window 1-3`,
-      };
     }
 
     // ── ٣) تنظيف ملفات المحاضرات اليتيمة — كل يوم.

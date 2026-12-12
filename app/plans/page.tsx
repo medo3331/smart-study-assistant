@@ -71,6 +71,17 @@ export default async function PlansPageServer() {
 
   const displayPlans = plansData as PlanRow[];
 
+  // أسعار الفترتين من plan_prices — الأسبوعي أساسي والشهري خيار.
+  const { data: priceRows } = await supabase
+    .from("plan_prices")
+    .select("plan_key, period, price, is_active")
+    .eq("is_active", true);
+  const priceMap = new Map(
+    ((priceRows ?? []) as Array<{ plan_key: string; period: string; price: number }>).map((r) => [`${r.plan_key}:${r.period}`, Number(r.price)]),
+  );
+  const weeklyPrice = (key: string, fallback: number | null): number | null => priceMap.get(`${key}:weekly`) ?? fallback;
+  const monthlyPrice = (key: string): number | null => priceMap.get(`${key}:monthly`) ?? null;
+
   return (
     <div dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 sm:px-6 md:px-10 py-10 md:py-16">
       <div className="max-w-6xl mx-auto">
@@ -105,7 +116,13 @@ export default async function PlansPageServer() {
                   </h2>
                   {isCurrent && <span className="text-xs font-bold bg-[var(--success)]/20 text-[var(--success-ink)] px-2.5 py-1 rounded-full">الحالي</span>}
                 </div>
-                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/شهر` : "مجاني"}</p>
+                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{weeklyPrice(p.plan_key, p.price_monthly) && (weeklyPrice(p.plan_key, p.price_monthly) as number) > 0 ? `${(weeklyPrice(p.plan_key, p.price_monthly) as number).toFixed(2)} ${p.currency || "EGP"}/أسبوع` : "مجاني"}</p>
+                {monthlyPrice(p.plan_key) ? (
+                  <p className="text-[13px] text-[var(--text-muted)] mb-2">
+                    أو <b className="text-[var(--text)] ltr-num">{(monthlyPrice(p.plan_key) as number).toFixed(2)} {p.currency || "EGP"}</b> شهريًا —{" "}
+                    <a href={`/checkout/${p.plan_key}?period=monthly`} className="text-[var(--interactive-ink)] underline underline-offset-4">اشترك شهريًا</a>
+                  </p>
+                ) : null}
                 <p className="text-[var(--text-muted)] text-sm mb-6">
                   {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "كل مزايا المنصة — AI غير محدود — دعم مباشر — ميزات متقدمة." : "أقصى أداء وحدود أعلى للاستخدام 집중."}
                 </p>

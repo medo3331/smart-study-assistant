@@ -4,6 +4,9 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { UserQrCard } from "@/app/dashboard/components/UserQrCard";
+import MagIdCard from "@/components/MagIdCard";
+import { CommunityInvite } from "@/components/CommunityInvite";
 import {
   nextUpgrade,
   findPlanPrice,
@@ -370,6 +373,14 @@ export default function ProfilePage() {
       {msg && (
         <p className="text-sm text-[var(--color-text-muted)] text-center">{msg}</p>
       )}
+
+      {/* 🪪 الهوية والمجتمع — انتقلوا هنا من الداشبورد لتخفيف الزحمة */}
+      <section className="space-y-4">
+        <h2 className="font-semibold text-lg px-1">هويتي ومجتمعي</h2>
+        <UserQrCard />
+        <MagIdCard />
+        <CommunityInvite variant="banner" />
+      </section>
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { requireAdminActor } from "@/lib/admin/action-guard";
 import { getTicketMessages } from "@/lib/admin/purchase-requests";
 import { appendTicketAdminReply, notifyUser } from "@/lib/store/purchase-requests";
 import { isUuid } from "@/lib/credits/grants";
+import { periodFromDurationDays, stampSubscriptionPeriod } from "@/lib/admin/subscription-period";
 
 /** قراءة محادثة الدعم المرتبطة بطلب (للعرض في لوحة المراجعة). */
 export async function fetchPurchaseTicketMessages(requestId: string) {
@@ -116,8 +117,8 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     resultMessage = `تمت الموافقة وإضافة ${credits} كريدت للمستخدم.`;
   } else if (request.kind === "plan") {
     const planKey = request.plan_key ?? "";
-    const durationDays = Number(request.plan_duration_days ?? 30);
-    if (!["pro", "ultra"].includes(planKey) || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365) {
+    const durationDays = Number(request.plan_duration_days ?? 7);
+    if (!["basic", "pro", "ultra"].includes(planKey) || !Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365) {
       return { ok: false, message: "بيانات الباقة في الطلب غير صالحة.", error: "invalid_plan" };
     }
     const { data: codeRow } = await db
@@ -145,6 +146,12 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
       return { ok: false, message: `فشل تفعيل الاشتراك: ${activationError?.message ?? "لا نتيجة"}`, error: "activation_failed" };
     }
     resultMessage = `تمت الموافقة وتفعيل اشتراك ${planKey} لمدة ${durationDays} يوم.`;
+    // ختم الفترة (weekly/monthly) في metadata الاشتراك — منح الكريدت الدورية تقرأه.
+    const periodStamped = await stampSubscriptionPeriod(db, request.user_id, activation.activation_id, durationDays);
+    await recordAuditLog({
+      actor: adminUserId, actor_email: actor.userEmail ?? null, action: "subscriptions.manage", resource_type: "subscription_period", resource_id: activation.activation_id,
+      details: { user_id: request.user_id, duration_days: durationDays, period: periodFromDurationDays(durationDays), stamped: periodStamped }, result: periodStamped ? "PASS" : "FAIL",
+    });
   } else if (request.kind === "coins") {
     // D-M-09: شحن كوينز بعد التحقق من إثبات الدفع — عبر المسار المركزي فقط.
     const coins = Number(request.coins);
@@ -199,7 +206,7 @@ export async function approvePurchaseRequest(requestId: string, adminNote?: stri
     request.ticket_id,
     adminUserId,
     isPlan
-      ? `✅ تم قبول طلب الاشتراك وتفعيل باقة ${planLabel(request.plan_key)} لمدة ${request.plan_duration_days ?? 30} يوم.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
+      ? `✅ تم قبول طلب الاشتراك وتفعيل باقة ${planLabel(request.plan_key)} لمدة ${request.plan_duration_days ?? 7} يوم.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
       : isCoins
         ? `✅ تم قبول طلب شراء الكوينز وشحن ${request.coins} كوين لرصيدك.${note ? `\nملاحظة الإدارة: ${note}` : ""}`
         : `✅ تم قبول طلب شراء الكريدت وشحن ${request.credits} كريدت لرصيدك.${note ? `\nملاحظة الإدارة: ${note}` : ""}`,

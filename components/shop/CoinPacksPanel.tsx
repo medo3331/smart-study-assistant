@@ -30,6 +30,9 @@ type CoinPack = {
   coins: number;
   price: number;
   currency: string;
+  original_price: number | null;
+  discount_percentage: number | null;
+  badge_ar: string | null;
 };
 
 const ACTIVE_STATUSES = ["awaiting_payment", "payment_submitted"] as const;
@@ -66,7 +69,7 @@ export function CoinPacksPanel({
     let alive = true;
     void supabase
       .from("coin_packs")
-      .select("id, title_ar, coins, price, currency")
+      .select("id, title_ar, coins, price, currency, original_price, discount_percentage, badge_ar")
       .eq("is_active", true)
       .order("sort_order")
       .then(({ data }) => {
@@ -140,13 +143,24 @@ export function CoinPacksPanel({
             (r) => r.coin_pack_id === pack.id && ACTIVE_STATUSES.includes(r.status as typeof ACTIVE_STATUSES[number]),
           );
           return (
-            <div key={pack.id} className="shop-card">
+            <div key={pack.id} className="shop-card relative">
+              {pack.badge_ar && (
+                <span className="absolute -top-2 left-2 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold px-2 py-0.5">
+                  {pack.badge_ar}
+                </span>
+              )}
               <p className="font-display font-extrabold text-[13px] text-ink leading-tight">{pack.title_ar}</p>
               <p className="text-[12px] text-ink-soft">
                 <b className="text-ink ltr-num tnum text-[16px]">{pack.coins}</b> كوين
               </p>
               <p className="text-[13px] font-extrabold text-ink ltr-num tnum">
                 {Number(pack.price).toFixed(0)} {pack.currency}
+                {pack.original_price && Number(pack.original_price) > Number(pack.price) && (
+                  <s className="text-ink-soft font-normal text-[11px] mr-2 ltr-num tnum">{Number(pack.original_price).toFixed(0)}</s>
+                )}
+                {pack.discount_percentage && Number(pack.discount_percentage) > 0 && (
+                  <span className="text-emerald-600 text-[10px] font-extrabold mr-1">-{Number(pack.discount_percentage).toFixed(0)}%</span>
+                )}
               </p>
               <button
                 type="button"

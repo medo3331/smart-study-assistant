@@ -10,13 +10,16 @@ import { createPurchaseRequest } from "@/lib/store/purchase-client";
  */
 export default function CheckoutRequestClient({
   planKey,
+  period,
   durationDays,
   isAuthenticated,
   paymentsEnabled,
   waHref,
 }: {
   planKey: string;
-  durationDays: number;
+  /** فترة الاشتراك — weekly (افتراضي) أو monthly. */
+  period?: "weekly" | "monthly";
+  durationDays?: number;
   isAuthenticated: boolean;
   paymentsEnabled: boolean;
   waHref?: string;
@@ -54,7 +57,7 @@ export default function CheckoutRequestClient({
   async function createRequest(viaSupport: boolean) {
     setError(null);
     setCreating(true);
-    const result = await createPurchaseRequest({ kind: "plan", planKey, durationDays, viaSupport });
+    const result = await createPurchaseRequest({ kind: "plan", planKey, period, durationDays, viaSupport });
     setCreating(false);
     if (!result.ok) {
       setError(result.error);

@@ -34,6 +34,9 @@ export interface PackRow {
   price: string;
   currency: string;
   is_active: boolean;
+  original_price: string | null;
+  discount_percentage: string | null;
+  badge_ar: string | null;
 }
 
 export interface EconomyBalancing {
@@ -80,8 +83,8 @@ export async function getEconomyBalancing(): Promise<{ data: EconomyBalancing | 
         ),
         pgQuery<CoinSourceRuleRow>(`SELECT id, amount, daily_cap, is_live, is_variable FROM coin_source_rules ORDER BY id`),
         pgQuery<ExchangeSettingsRow>(`SELECT * FROM economy_exchange_settings WHERE id = 1`),
-        pgQuery<PackRow>(`SELECT id, title_ar, coins as amount, price::text as price, currency, is_active FROM coin_packs ORDER BY sort_order`),
-        pgQuery<PackRow>(`SELECT id, title_ar, credits as amount, price::text as price, currency, is_active FROM credit_packs ORDER BY sort_order`),
+        pgQuery<PackRow>(`SELECT id, title_ar, coins as amount, price::text as price, currency, is_active, original_price::text as original_price, discount_percentage::text as discount_percentage, badge_ar FROM coin_packs ORDER BY sort_order`),
+        pgQuery<PackRow>(`SELECT id, title_ar, credits as amount, price::text as price, currency, is_active, original_price::text as original_price, discount_percentage::text as discount_percentage, badge_ar FROM credit_packs ORDER BY sort_order`),
       ]);
 
     return {

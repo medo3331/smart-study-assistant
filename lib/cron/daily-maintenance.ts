@@ -6,21 +6,6 @@ import { timingSafeEqual } from "node:crypto";
  * ⚠️ لا يستورد Supabase ولا Next: الراوت يستهلكه، والاختبارات تختبره مباشرة.
  */
 
-/** نافذة منح الكريدت الشهري: أول 3 أيام من الشهر (فرصة لتعويض فشل اليوم الأول). */
-export const GRACE_WINDOW_START = 1;
-export const GRACE_WINDOW_END = 3;
-
-/** هل اليوم الحالي داخل نافذة المنح الشهري؟ (1..3) */
-export function isMonthlyGraceWindow(
-  date: Date,
-  start: number = GRACE_WINDOW_START,
-  end: number = GRACE_WINDOW_END
-): boolean {
-  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
-  const day = date.getDate();
-  return day >= start && day <= end;
-}
-
 /**
  * مقارنة آمنة زمنيًا لترويسة Authorization مع `Bearer <secret>`.
  *

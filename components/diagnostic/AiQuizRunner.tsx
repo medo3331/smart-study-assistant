@@ -25,6 +25,9 @@ export interface QuizResult {
   wrong_count: number;
   timeExceeded?: boolean;
   breakdown: Array<{ question_id: string; selected_option_index: number; is_correct: boolean }>;
+  /** 🔗 ربط التشخيص بالخطة — أسباب تعديل الخطة التلقائي (لو حصل). */
+  plan_updated?: boolean;
+  plan_reasons?: Array<{ topic: string; message: string }>;
 }
 
 type RunnerStage = "quiz" | "submitting" | "result";
@@ -137,6 +140,24 @@ export function AiQuizRunner({
             </p>
           )}
         </div>
+
+        {result.plan_updated && (result.plan_reasons?.length ?? 0) > 0 && (
+          <div
+            role="status"
+            className="rounded-2xl border-2 border-emerald-500/50 bg-emerald-500/10 px-5 py-4 text-base"
+          >
+            <p className="font-bold text-emerald-700 dark:text-emerald-400">
+              🔗 عدّلنا خطتك تلقائيًا بناءً على التشخيص
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {result.plan_reasons!.map((r) => (
+                <li key={r.topic} className="leading-relaxed opacity-90">
+                  • {r.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <ol className="space-y-1.5">
           {questions.map((q, i) => {

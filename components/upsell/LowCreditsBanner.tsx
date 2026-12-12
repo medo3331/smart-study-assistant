@@ -63,7 +63,7 @@ export function LowCreditsBanner() {
             باقي {status.credits_remaining} كريدت فقط ({status.credits_percent}%)
           </p>
           <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            ترقّي إلى {status.next_plan.toUpperCase()} ورصيد شهري أكبر.
+            ترقّي إلى {status.next_plan.toUpperCase()} ورصيد أكبر.
           </p>
         </div>
         <Link
