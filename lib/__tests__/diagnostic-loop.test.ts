@@ -1121,3 +1121,98 @@ describe("reorderByWeakLectures", () => {
     expect(res.changed).toBe(false);
   });
 });
+
+/* ============================================================================
+   🧠 adaptiveReschedule — إعادة التوزيع بالدرجات الفعلية
+   ========================================================================== */
+
+import {
+  adaptiveReschedule,
+  type AdaptiveRescheduleResult,
+} from "../exam-plan-replanner";
+import type { LectureMastery } from "../final-survival";
+
+function rescheduleMastery(lectureId: string, latest: number, failedAttempts: number): LectureMastery {
+  const status =
+    latest < 60 ? "weak" : latest < 80 ? "shaky" : "solid";
+  return {
+    lectureId,
+    latest,
+    average: latest,
+    attempts: failedAttempts + 1,
+    failedAttempts,
+    status,
+    need:
+      failedAttempts >= 2 || status === "weak"
+        ? "extra_training"
+        : status === "shaky"
+          ? "review"
+          : "none",
+  };
+}
+
+describe("adaptiveReschedule", () => {
+  it("مفيش أيام متأخرة ⇒ مفيش تغيير", () => {
+    const days = [aiDay("d1", 1, "2026-06-11", ["L1"])];
+    const res: AdaptiveRescheduleResult = adaptiveReschedule(
+      days, "2026-06-20", "2026-06-10", []
+    );
+    expect(res.changed).toBe(false);
+  });
+
+  it("🔑 الأيام المتأخرة بتتوزع بالدرجات: الفاشلة مرتين الأول، والمتقنة آخراً", () => {
+    // 3 أيام متأخرة: المحاضرة المتقنة، الضعيفة، والناجحة بعد فشلين.
+    const days = [
+      aiDay("d1", 1, "2026-06-08", ["L-solid"]),  // متقنة 90%
+      aiDay("d2", 2, "2026-06-09", ["L-weak"]),   // فاشلة 40%
+      aiDay("d3", 3, "2026-06-09", ["L-repeat"]), // نجح 61% بعد فشلين
+      aiDay("d4", 4, "2026-06-12", ["L4"]),       // مستحقة — مايتلمسش
+    ];
+    const mastery = [
+      rescheduleMastery("L-solid", 90, 0),
+      rescheduleMastery("L-weak", 40, 1),
+      rescheduleMastery("L-repeat", 61, 2),
+    ];
+    const res = adaptiveReschedule(days, "2026-06-20", "2026-06-10", mastery,
+      new Map([["L-weak", "تشفير"], ["L-repeat", "شبكات"], ["L-solid", "معماريات"]]));
+
+    expect(res.changed).toBe(true);
+    // الفاشلة مرتين/ضعيفة الأول — والمتقنة في آخر أيامها (توزيع متساوٍ على
+    // المساحة كاملة: 3 أيام على 10 فتحات ← فتحات 0 و3 و6).
+    const byId = new Map(res.days.map((d) => [d.id, d]));
+    expect(byId.get("d1")!.studyDate).toBe("2026-06-16"); // المتقنة — الأخيرة
+    expect(byId.get("d2")!.studyDate).toBe("2026-06-10"); // الضعيفة — الأولى
+    expect(byId.get("d3")!.studyDate).toBe("2026-06-13"); // فشل متكرر — تالت أيامها
+    // اليوم المستحق (المستقبلي) مايتحركش أبدًا.
+    expect(byId.get("d4")!.studyDate).toBe("2026-06-12");
+    // أسباب مقروءة بالعناوين.
+    expect(res.reasons.some((r) => r.topic === "تشفير")).toBe(true);
+    expect(res.reasons.some((r) => r.topic === "شبكات" && r.message.includes("فشلت قبل كده 2"))).toBe(true);
+  });
+
+  it("يوم المنجز والـquiz مايتحركش حتى لو متأخر", () => {
+    const days = [
+      aiDay("d-done", 1, "2026-06-05", ["L1"], true), // خلص
+      { ...aiDay("d-quiz", 2, "2026-06-06", ["L2"]), kind: "quiz" as const }, // امتحان اليوم
+      aiDay("d3", 3, "2026-06-07", ["L3"]),           // متأخرة ضعيفة
+    ];
+    const mastery = [rescheduleMastery("L3", 30, 1)];
+    const res = adaptiveReschedule(days, "2026-06-20", "2026-06-10", mastery);
+    expect(res.changed).toBe(true);
+    const byId = new Map(res.days.map((d) => [d.id, d]));
+    expect(byId.get("d-done")!.studyDate).toBe("2026-06-05");
+    expect(byId.get("d-quiz")!.studyDate).toBe("2026-06-06");
+    expect(byId.get("d3")!.studyDate).toBe("2026-06-10");
+  });
+
+  it("مفيش إتقان خالص ⇒ نفس سلوك التوزيع الأصلي (بنفس ترتيبها)", () => {
+    const days = [
+      aiDay("d1", 1, "2026-06-08", ["L1"]),
+      aiDay("d2", 2, "2026-06-09", ["L2"]),
+    ];
+    const res = adaptiveReschedule(days, "2026-06-20", "2026-06-10", []);
+    expect(res.changed).toBe(true);
+    expect(res.reasons).toEqual([]);
+    expect(res.message).toContain("بنفس ترتيبها");
+  });
+});
