@@ -29,6 +29,7 @@ import {
   buildWhiteboardMessages,
   parseWhiteboardGeneration,
 } from "@/lib/lesson/whiteboard/generate";
+import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 
 export const maxDuration = 60;
@@ -339,7 +340,7 @@ export async function POST(req: Request) {
         );
       }
 
-      const lesson: WhiteboardLesson = parsed.lesson;
+      const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
 

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
+import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
 import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
@@ -54,7 +55,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       .then((data: { whiteboard?: unknown }) => {
         if (!alive) return;
         const lesson = readWhiteboardLesson(data?.whiteboard);
-        setState(lesson ? { kind: "ready", lesson } : { kind: "none" });
+        setState(lesson ? { kind: "ready", lesson: layoutWhiteboardLesson(lesson) } : { kind: "none" });
       })
       .catch(() => {
         if (alive) setState({ kind: "none" }); // فشل القراءة ⇒ يقدر يولّد عادي
@@ -79,7 +80,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           | null;
         const lesson = readWhiteboardLesson(data?.whiteboard);
         if (res.ok && lesson) {
-          setState({ kind: "ready", lesson });
+          setState({ kind: "ready", lesson: layoutWhiteboardLesson(lesson) });
           setExpanded(true);
         } else {
           setState({
