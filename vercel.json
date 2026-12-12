@@ -2,10 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     {
-      "path": "/api/cron/prayer-push",
-      "schedule": "* * * * *"
-    },
-    {
       "path": "/api/cron/daily-maintenance",
       "schedule": "0 22 * * *"
     },
