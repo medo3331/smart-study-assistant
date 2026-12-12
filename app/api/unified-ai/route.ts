@@ -49,7 +49,6 @@ import {
   recordAdaptiveOutcome,
 } from "@/lib/ai/understanding";
 import { extractJson } from "@/lib/ai/structured";
-import { getCreditCost } from "@/lib/ai/credit-pricing";
 import {
   consumeChatMessageSlot,
   refundChatMessageSlot,
@@ -110,6 +109,7 @@ import {
   type ChatTurn,
 } from "@/lib/exam-request";
 import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
+import { summarizeStudioPlan } from "@/lib/magic/studio-plan";
 import { isCasualChatMessage } from "@/lib/ai/casual-chat";
 import { buildFinalSurvivalBlock, computeSurvivalStatuses } from "@/lib/magic/final-survival-context";
 import { fetchSurvivalPlans } from "@/lib/exam-plans";
@@ -403,6 +403,8 @@ async function updateConversationSummary(params: {
 
 export async function POST(req: Request) {
   let reserveRef: string | null = null;
+  // 💳 الكريدت المحجوز فعليًا (سعر الموديل المطلوب) — للتتبع اليومي والرد.
+  let creditCost = 1;
   // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
   let chatSlotRef: string | null = null;
   let userId: string | null = null;
@@ -796,6 +798,7 @@ export async function POST(req: Request) {
       // 💳 السعر حسب الموديل المطلوب (سُلّم 1/2/4 — lib/ai/chat-model-pricing).
       //    الزائر يبقى على 1 (تتبّع فقط). fallback لموديل أغلى لا يخصم زيادة.
       const reserveAmount = isTrackingGuest ? 1 : chatCreditCostForModel(modelToUse);
+      creditCost = reserveAmount;
       // ⚠️ P0-1: الدالة الحية `reserve_ai_credit` ترجع success=false بصمت عند
       //    نقص الرصيد وسقف الحجوزات — error=null ليس دليل نجاح؛ المفسّر هو الحكم.
       const agentForMeta = (() => {
@@ -1164,7 +1167,7 @@ export async function POST(req: Request) {
         //    best-effort: الخطة وعدّاد الملفات قراءات رخيصة وفشلها = directive بمحتوى عام.
         let mentorDirective: string | null = null;
         try {
-          const [planForMentor, materialsCountForMentor, lecturesCountForMentor] = await Promise.all([
+          const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
             fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
             supabase
               .from("materials")
@@ -1178,13 +1181,29 @@ export async function POST(req: Request) {
               .eq("user_id", userId)
               .then((r: { count: number | null }) => r.count ?? 0)
               .catch(() => 0),
+            // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
+            supabase
+              .from("ai_study_plans")
+              .select("title, plan_data")
+              .eq("is_archived", false)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+              .catch(() => null),
           ]);
+          const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
           mentorDirective = buildMentorDirective({
             hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
             hasPlan: Boolean(planForMentor.data),
             tasksCount: openTasksCountForMentor,
             hasLearningGoal: Boolean(studentContext.learningGoal),
             hasWeaknesses: weakCount > 0,
+            studioPlan: studioPlanSummary
+              ? {
+                  title: studioPlanSummary.title,
+                  todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
+                }
+              : null,
           });
         } catch (e) {
           console.warn("[unified-ai] mentor directive failed (non-blocking):", e);
@@ -2198,7 +2217,7 @@ export async function POST(req: Request) {
             if (conversationalTask && userId && supabase && !isAnonymous) {
               await bumpChatDailyUsage(supabase, userId, {
                 model: modelToUse,
-                creditsConsumed: getCreditCost("unified-ai"),
+                creditsConsumed: creditCost,
               });
             }
             send({
@@ -2206,7 +2225,7 @@ export async function POST(req: Request) {
               ok: true,
               answer: finalAnswer,
               hasMore: result.hasMore === true,
-              creditsUsed: getCreditCost("unified-ai"),
+              creditsUsed: creditCost,
               conversationId: savedConversationId || undefined,
               ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
               metadata: {
@@ -2395,14 +2414,14 @@ export async function POST(req: Request) {
     if (conversationalTask && userId && supabase && !isAnonymous) {
       await bumpChatDailyUsage(supabase, userId, {
         model: modelToUse,
-        creditsConsumed: getCreditCost("unified-ai"),
+        creditsConsumed: creditCost,
       });
     }
     const uiResponse = {
       ok: true,
       answer: finalAnswer,
       hasMore: result.hasMore === true,
-      creditsUsed: getCreditCost("unified-ai"),
+      creditsUsed: creditCost,
       sourceTitle: workspaceSourceTitle || undefined,
       // 🧭 Phase 1 — تتبع المصدر النشط client-side (إشارة فقط — مش تصريح).
       ...(workspaceSourceId && workspaceSourceFamily ? { sourceId: workspaceSourceId, sourceFamily: workspaceSourceFamily } : {}),
