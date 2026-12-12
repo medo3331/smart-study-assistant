@@ -72,6 +72,15 @@ function normalizeSettings(raw: unknown): PushSettings | null {
 }
 
 export async function GET(req: NextRequest) {
+  return runPrayerPush(req);
+}
+
+/** pg_net (Supabase pg_cron) بيستخدم POST — نفس المنطق بالظبط. */
+export async function POST(req: NextRequest) {
+  return runPrayerPush(req);
+}
+
+async function runPrayerPush(req: NextRequest) {
   if (!isAuthorizedCronRequest(req.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
