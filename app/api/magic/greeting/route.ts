@@ -8,6 +8,7 @@ import { buildWeeklyBadge } from "@/lib/magic/badges";
 import { levelFromXp } from "@/lib/shop/economy";
 import { daysSinceStudy } from "@/lib/magic/greeting";
 import { normalizeMagicStyleId } from "@/lib/magic/magic-styles";
+import { summarizeStudioPlan } from "@/lib/magic/studio-plan";
 import type { StudentGender } from "@/lib/magic/greeting-variants";
 
 /* ==========================================================================
@@ -35,7 +36,7 @@ export async function GET() {
       workspaceFiles: 0,
     });
 
-    const [planResult, materialsCount, lecturesCount, profileResult, goalsResult, tasksDoneCount, weekDoneCount] = await Promise.all([
+    const [planResult, materialsCount, lecturesCount, profileResult, goalsResult, tasksDoneCount, weekDoneCount, studioPlanRow] = await Promise.all([
       fetchActiveExamPlan(supabase, user.id).catch(() => ({ data: null, error: { kind: "GENERIC" as const, message: "" } })),
       supabase
         .from("materials")
@@ -74,10 +75,26 @@ export async function GET() {
         .gte("done_at", new Date(Date.now() - 6 * 86_400_000).toISOString())
         .then((r: { count: number | null }) => r.count ?? 0)
         .catch(() => 0),
+      // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — عشان ماجيك يعرف الطالب عايز إيه.
+      supabase
+        .from("ai_study_plans")
+        .select("title, subject, plan_data")
+        .eq("is_archived", false)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+        .catch(() => null),
     ]);
 
     const plan = planResult.data;
     const today = plan ? todaysDay(plan) : null;
+
+    // 🗓️ خطة الاستوديو — مهام النهاردة منها (best-effort: فشلها = بدونها).
+    const todayIso = todayISO();
+    const studioPlan = summarizeStudioPlan(studioPlanRow, todayIso);
+    const studioTodayTask = studioPlan?.todayTasks[0]?.topic ?? null;
+    // المادة: من خطة الامتحان، أو من خطة الاستوديو.
+    const effectiveSubject = plan?.subject ?? studioPlan?.subject ?? null;
     const profile = profileResult as {
       display_name?: string | null;
       xp?: number | null;
@@ -89,7 +106,6 @@ export async function GET() {
 
     // 🏅 المستوى والسلسلة + 📋 مهام المخطط المفتوحة (المهمّة الأول ثم الأقرب ميعادًا).
     const goals = goalsResult.data ?? [];
-    const todayIso = todayISO();
     const openGoals = goals
       .filter((g) => !g.isDone)
       .sort(
@@ -112,8 +128,8 @@ export async function GET() {
         const missions = buildDailyMissions({
           today: todayIso,
           seed: user.id,
-          subject: plan?.subject ?? null,
-          planTodayTask: today && !today.isDone ? today.title : null,
+          subject: effectiveSubject,
+          planTodayTask: (today && !today.isDone ? today.title : null) ?? studioTodayTask,
           openTaskTitles: openTasks,
           level,
           missedDays,
@@ -161,8 +177,8 @@ export async function GET() {
       dailyMissions: buildDailyMissions({
         today: todayIso,
         seed: user.id,
-        subject: plan?.subject ?? null,
-        planTodayTask: today && !today.isDone ? today.title : null,
+        subject: effectiveSubject,
+        planTodayTask: (today && !today.isDone ? today.title : null) ?? studioTodayTask,
         openTaskTitles: openTasks,
         level: levelFromXp(profile?.xp ?? 0),
         missedDays,
@@ -171,9 +187,13 @@ export async function GET() {
       weekly: buildWeeklyBadge(weekDoneCount ?? 0),
       // 🎯 سياق الخطة النشطة — لاقتراحات صفحة المخطط (بالعناوين الخام).
       plan: plan ? { subject: plan.subject, todayTask: today && !today.isDone ? today.title : null } : null,
+      // 🗓️ خطة استوديو ماجيكلي — مهام النهاردة منها، لنفس الاقتراحات.
+      studioPlan: studioPlan
+        ? { title: studioPlan.title, subject: studioPlan.subject, todayTasks: studioPlan.todayTasks.map((t) => ({ topic: t.topic, priority: t.priority })) }
+        : null,
       // 🧭 خطوات «ابدأ صح» — من بيانات حقيقية، بتتقابل في الواجهة مع الخطوات اللي بضغطة.
       onboarding: {
-        hasPlan: Boolean(plan),
+        hasPlan: Boolean(plan || studioPlan),
         hasAnyTasks: goals.length > 0 || (tasksDoneCount ?? 0) > 0,
         studiedToday: profile?.last_study_day === todayIso,
         streak: profile?.streak ?? 0,

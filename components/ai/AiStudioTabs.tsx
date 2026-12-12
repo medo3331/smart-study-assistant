@@ -2,25 +2,29 @@
 /**
  * AiStudioTabs — استوديو ماجيكلي لإنتاج المحتوى التعليمي
  *
- * ثلاث أدوات:
+ * أربع أدوات:
+ *   🗓️ الخطط    → PlanStudio (خطط مذاكرة محفوظة + تصدير + مخططات/صور من الخطة)
  *   🖼️ الصور     → ImageGenerator  (DALL-E 3 / Flux / SDXL)
  *   📊 المخططات  → DiagramGenerator (Mermaid — مجاني)
  *   📁 الملفات   → توليد محتوى منظم + تصدير (PDF / Word / Excel / PPT)
  */
 import React, { useState } from "react";
 import {
+  CalendarDays,
   Image as ImageIcon,
   Network,
   FolderDown,
   LoaderCircle,
   AlertTriangle,
 } from "lucide-react";
+import { PlanStudio } from "./PlanStudio";
 import { ImageGenerator } from "./ImageGenerator";
 import { DiagramGenerator } from "./DiagramGenerator";
 
-type Tab = "image" | "diagram" | "file";
+type Tab = "plan" | "image" | "diagram" | "file";
 
 const TABS: Array<{ id: Tab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: "plan", label: "خطط المذاكرة", icon: CalendarDays },
   { id: "image", label: "الصور التعليمية", icon: ImageIcon },
   { id: "diagram", label: "المخططات والخرائط", icon: Network },
   { id: "file", label: "الملفات القابلة للتحميل", icon: FolderDown },
@@ -192,7 +196,7 @@ function FileStudio() {
 }
 
 export function AiStudioTabs() {
-  const [tab, setTab] = useState<Tab>("image");
+  const [tab, setTab] = useState<Tab>("plan");
 
   return (
     <div className="mx-auto max-w-3xl space-y-6" dir="rtl">
@@ -220,6 +224,7 @@ export function AiStudioTabs() {
       </div>
 
       {/* المحتوى */}
+      {tab === "plan" && <PlanStudio />}
       {tab === "image" && <ImageGenerator />}
       {tab === "diagram" && <DiagramGenerator />}
       {tab === "file" && <FileStudio />}

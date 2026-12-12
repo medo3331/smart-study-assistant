@@ -1310,7 +1310,7 @@ export default function DashboardPage() {
 
   const handleNextBestAction = (key: string) => {
     if (key === "new-student") {
-      router.push("/dashboard/create");
+      router.push("/ai-studio");
       return;
     }
     if (key === "diagnostic") {

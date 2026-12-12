@@ -154,8 +154,8 @@ export function buildWheelBranches(opts: { currentDay?: number | null; currentDa
       icon: <GraduationCap size={20} strokeWidth={2} aria-hidden />,
       kind: "link",
       // FIX: link uses UUID (currentDayId) not display number (currentDay)
-      href: currentDayId ? `/lesson/${currentDayId}` : (currentDay ? "/lesson/" + String(currentDay) : "/dashboard/create"),
-      note: currentDay ? `يوم ${currentDay}` + (currentDayId ? ` (UUID: ${currentDayId.slice(0,8)}...)` : ``) : "مفيش خطة بعد → /dashboard/create",
+      href: currentDayId ? `/lesson/${currentDayId}` : (currentDay ? "/lesson/" + String(currentDay) : "/ai-studio"),
+      note: currentDay ? `يوم ${currentDay}` + (currentDayId ? ` (UUID: ${currentDayId.slice(0,8)}...)` : ``) : "مفيش خطة بعد → /ai-studio",
     },
     { id: "workspace", label: "مساحة العمل", latin: "Workspace", icon: <FolderOpen size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/dashboard/workspace", note: "الملفات والمذاكرة" },
     { id: "worship", label: "عباداتي", latin: "Worship", icon: <Landmark size={20} strokeWidth={2} aria-hidden />, kind: "link", href: "/worship", note: "الصلوات + الأذكار + القرآن" },
