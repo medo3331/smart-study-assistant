@@ -18,7 +18,7 @@ import { pgQuery } from "@/lib/admin/pg";
 import { periodFromDurationDays, stampSubscriptionPeriod } from "@/lib/admin/subscription-period";
 
 /** مكافأة الإحالة — أول شحن كريدت معتمد للمُحال (بالكريدت الموحد، source=bonus). */
-const REFERRAL_BONUS_CREDITS = 25;
+const REFERRAL_BONUS_CREDITS = 10;
 
 /** عدّاد استهلاك الكوبون — زيادة ذرّية محمية بالسقف. */
 async function bumpCouponUsage(code: string | null): Promise<void> {

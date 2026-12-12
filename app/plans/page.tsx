@@ -4,7 +4,6 @@ import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
 import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
 import { BundlesPanel } from "@/components/plans/BundlesPanel";
-import { createClient as createBrowserSupabase } from "@/lib/supabase/client";
 import PlansPaymentInfo from "@/components/plans/PaymentInfo";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
 
@@ -155,7 +154,7 @@ export default async function PlansPageServer() {
         </div>
 
         {/* الحزم المجمعة — اشتراك + كريدت هدية (bundles) */}
-        <BundlesPanel supabase={createBrowserSupabase()} isAuthenticated={isAuthenticated} />
+        <BundlesPanel isAuthenticated={isAuthenticated} />
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 mb-8">
           <h2 className="font-bold mb-3">تكلفة عمليات AI (credits)</h2>
           <ul className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">

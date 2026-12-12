@@ -7,8 +7,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import PaymentConfirmForm from "@/components/store/PaymentConfirmForm";
+import { createClient } from "@/lib/supabase/client";
 import {
   cancelPurchaseRequest,
   createPurchaseRequest,
@@ -33,7 +33,7 @@ const ACTIVE_STATUSES = ["awaiting_payment", "payment_submitted"] as const;
 
 const PLAN_LABELS: Record<string, string> = { basic: "Basic", pro: "Pro", ultra: "Ultra" };
 
-export function BundlesPanel({ supabase, isAuthenticated }: { supabase: SupabaseClient | null; isAuthenticated: boolean }) {
+export function BundlesPanel({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [bundles, setBundles] = useState<Bundle[] | null>(null);
   const [requests, setRequests] = useState<PurchaseRequestClientRow[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -46,7 +46,9 @@ export function BundlesPanel({ supabase, isAuthenticated }: { supabase: Supabase
   }, []);
 
   useEffect(() => {
-    if (!supabase) return;
+    // العميل يُنشأ جوّه الـeffect فقط — تمريره كـprop من Server Component
+    // كان بيفسّر الـprerender (استدعاء ذاتي في تسلسل الـprops الدائرية).
+    const supabase = createClient();
     let alive = true;
     void supabase
       .from("bundles")
@@ -59,7 +61,7 @@ export function BundlesPanel({ supabase, isAuthenticated }: { supabase: Supabase
     // eslint-disable-next-line react-hooks/set-state-in-effect -- refreshRequests جزء من دورة الطلب
     void refreshRequests();
     return () => { alive = false; };
-  }, [supabase, refreshRequests]);
+  }, [refreshRequests]);
 
   async function orderBundle(bundleId: string) {
     setBusyId(bundleId);
