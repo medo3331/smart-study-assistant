@@ -20,7 +20,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import rough from "roughjs/bin/rough";
 import {
   WHITEBOARD_H,
   WHITEBOARD_W,
@@ -33,55 +32,13 @@ import {
   type TimedDraw,
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
+import { CSS_SCHEME, labelPosition, roughPathsFor } from "@/lib/lesson/whiteboard/rough-paths";
 import {
   ensureChapterAudio,
   measureAudioDuration,
 } from "./useWhiteboardAudio";
 
-/** ألوان الطباشير — باردة وقابلة للقراءة على خلفية فاتحة وغامقة. */
-const INK = "var(--wb-ink, #334155)";
-const ACCENT = "var(--wb-accent, #6366f1)";
-
-type PathInfo = { d: string; stroke: string; strokeWidth: number | undefined; fill?: string };
-
-/** كاش paths لكل عنصر — الـ seed ثابت لكل عنصر فالرسم مستقر بين الفريمات. */
-const pathsCache = new WeakMap<DrawElement, PathInfo[]>();
-
-function roughPathsFor(draw: DrawElement, index: number): PathInfo[] {
-  const cached = pathsCache.get(draw);
-  if (cached) return cached;
-  const gen = rough.generator();
-  const seed = (index + 1) * 1013;
-  const options = { seed, roughness: 1.4, bowing: 1.2, stroke: INK, strokeWidth: 2.4 } as const;
-  const fillOptions = { ...options, fillStyle: "hachure", fill: ACCENT, fillWeight: 0.9, hachureGap: 7 } as const;
-
-  let drawable;
-  switch (draw.kind) {
-    case "rect":
-      drawable = gen.rectangle(draw.x, draw.y, draw.w, draw.h, draw.label ? fillOptions : options);
-      break;
-    case "ellipse":
-      drawable = gen.ellipse(draw.cx, draw.cy, draw.rx * 2, draw.ry * 2, draw.label ? fillOptions : options);
-      break;
-    case "arrow":
-      drawable = gen.linearPath(
-        [
-          [draw.x1, draw.y1],
-          [draw.x2, draw.y2],
-        ],
-        { ...options, stroke: ACCENT, strokeWidth: 2.6 }
-      );
-      break;
-    case "line":
-      drawable = gen.line(draw.x1, draw.y1, draw.x2, draw.y2, options);
-      break;
-    case "text":
-      return [];
-  }
-  const paths = drawable ? (gen.toPaths(drawable) as PathInfo[]) : [];
-  pathsCache.set(draw, paths);
-  return paths;
-}
+const INK = CSS_SCHEME.ink;
 
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -112,6 +69,12 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   const [playing, setPlaying] = useState(false);
   const lastFrameRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
+  /** آخر موضع محفوظ — لزر «أكمل من حيث وقفت» (localStorage لكل درس). */
+  const [resumeAt, setResumeAt] = useState<number | null>(null);
+  const tRef = useRef(0);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const timeline: WhiteboardTimeline = useMemo(
     () =>
@@ -122,6 +85,44 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   );
 
   const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
+
+  /* ── الاستكمال من آخر نقطة (localStorage لكل درس) ──
+     قراءة التخزين المحلي بعد الماونت مزامنة مقصودة مع نظام خارجي —
+     نفس نمط LessonWorkspace (تفضيل المشغّل). */
+  useEffect(() => {
+    if (!dayId) return;
+    try {
+      const saved = Number(localStorage.getItem(`magicly:lesson:whiteboard:t:${dayId}`));
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- مزامنة مع نظام خارجي (localStorage) بعد الماونت
+      if (Number.isFinite(saved) && saved > 3) setResumeAt(saved);
+    } catch {
+      /* التخزين المحلي غير متاح — من غير استكمال */
+    }
+  }, [dayId]);
+
+  useEffect(() => {
+    if (!dayId) return;
+    const key = `magicly:lesson:whiteboard:t:${dayId}`;
+    const save = () => {
+      try {
+        const value = tRef.current;
+        // موضع مفيد فقط — بداية ونهاية الدرس مالهمش معنى استكمال.
+        if (value > 2 && value < timeline.total - 1) localStorage.setItem(key, String(Math.round(value * 10) / 10));
+        else localStorage.removeItem(key);
+      } catch {
+        /* صامت */
+      }
+    };
+    if (!playing) {
+      save();
+      return;
+    }
+    const interval = window.setInterval(save, 5_000);
+    return () => {
+      window.clearInterval(interval);
+      save(); // الإيقاف/التفكيك بيحفظ آخر موضع
+    };
+  }, [playing, dayId, timeline.total]);
 
   /* ── تحضير الصوت: توليد/جلب كل الفصول + قياس مددها الفعلية ── */
   const enableAudio = useCallback(async () => {
@@ -148,15 +149,17 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       );
       setAudioUrls(urls);
       setAudioDurations(durations);
-      chapterCursorRef.current = 0;
+      // الوضع الصوتي بيكمل من نفس الموضع الحالي — مش من الصفر.
+      let index = timeline.chapters.findIndex((c) => tRef.current < c.end + 0.0001);
+      if (index === -1) index = 0;
+      chapterCursorRef.current = index;
       setAudioMode(true);
-      setT(0);
       setSeekNonce((n) => n + 1);
       setPlaying(true);
     } finally {
       setAudioPreparing(false);
     }
-  }, [dayId, audioPreparing, lesson.chapters.length]);
+  }, [dayId, audioPreparing, lesson.chapters.length, timeline.chapters]);
 
   /* ── العنصر الصوتي الواحد — ينظف مع التفكيك ── */
   useEffect(() => {
@@ -366,6 +369,19 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
             🔊 صوت
           </button>
         )}
+        {resumeAt !== null && t < 1 && !playing && (
+          <button
+            type="button"
+            onClick={() => {
+              seek(resumeAt);
+              setPlaying(true);
+            }}
+            className="rounded-lg border px-3 py-1.5 text-sm"
+            title="آخر موضع اتوقفت عنده"
+          >
+            ↩️ أكمل من {formatTime(resumeAt)}
+          </button>
+        )}
         <input
           type="range"
           min={0}
@@ -423,7 +439,7 @@ function WhiteboardElement({
   const { draw } = timed;
   // نسبة اكتمال الرسم — محسوبة من t مش CSS، فالـ Seek بيستنسخ الإطار بالظبط.
   const reveal = Math.min(1, Math.max(0, (t - timed.start) / Math.max(0.1, timed.drawnAt - timed.start)));
-  const paths = roughPathsFor(draw, index);
+  const paths = roughPathsFor(draw, index, CSS_SCHEME);
 
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
@@ -455,10 +471,10 @@ function WhiteboardElement({
         .map((path, i) => (
           <path key={`f${i}`} d={path.d} fill="none" stroke={path.fill} strokeWidth={1} opacity={reveal < 1 ? 0 : 1} />
         ))}
-      {draw.kind !== "text" && draw.label && (
+      {draw.kind !== "text" && draw.label && labelPosition(draw) && (
         <text
-          x={labelX(draw)}
-          y={labelY(draw)}
+          x={labelPosition(draw)!.x}
+          y={labelPosition(draw)!.y}
           textAnchor="middle"
           dominantBaseline="central"
           fontSize={22}
@@ -487,26 +503,4 @@ function WhiteboardElement({
       )}
     </g>
   );
-}
-
-function labelX(draw: DrawElement): number {
-  switch (draw.kind) {
-    case "rect":
-      return draw.x + draw.w / 2;
-    case "ellipse":
-      return draw.cx;
-    default:
-      return 0;
-  }
-}
-
-function labelY(draw: DrawElement): number {
-  switch (draw.kind) {
-    case "rect":
-      return draw.y + draw.h / 2;
-    case "ellipse":
-      return draw.cy;
-    default:
-      return 0;
-  }
 }

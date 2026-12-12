@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
+import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { useLessonStudio } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
 
 type LoadState =
@@ -24,7 +25,26 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [generating, setGenerating] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [exporting, setExporting] = useState<"png" | "pdf" | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const { sendTutorPrompt, openDock } = useLessonStudio();
+
+  const runExport = useCallback(
+    async (kind: "png" | "pdf", lesson: WhiteboardLesson) => {
+      if (exporting) return;
+      setExporting(kind);
+      setExportError(null);
+      try {
+        if (kind === "png") await exportWhiteboardPng(lesson);
+        else await exportWhiteboardPdf(lesson);
+      } catch {
+        setExportError("التصدير ماقدرش يكمل — جرّب تاني.");
+      } finally {
+        setExporting(null);
+      }
+    },
+    [exporting]
+  );
 
   useEffect(() => {
     let alive = true;
@@ -116,15 +136,35 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         <span className="text-[11px] text-ink-soft">شرح مرسوم خطوة بخطوة — بالصوت والتفاعل.</span>
         <div className="ms-auto flex items-center gap-1.5">
           {lesson && (
-            <button
-              type="button"
-              onClick={() => void generate(true)}
-              disabled={generating}
-              className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
-              title="توليد رسمة جديدة — بتحل مكان الحالية"
-            >
-              ♻️ أعد الرسم
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void runExport("png", lesson)}
+                disabled={exporting !== null}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="تنزيل البورد كامل كصورة"
+              >
+                {exporting === "png" ? "…" : "🖼️ PNG"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runExport("pdf", lesson)}
+                disabled={exporting !== null}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="PDF — صفحة لكل فصل"
+              >
+                {exporting === "pdf" ? "…" : "📄 PDF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void generate(true)}
+                disabled={generating}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="توليد رسمة جديدة — بتحل مكان الحالية"
+              >
+                ♻️ أعد الرسم
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -132,6 +172,11 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       {state.kind === "error" && (
         <p className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
           {state.message}
+        </p>
+      )}
+      {exportError && (
+        <p className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
+          {exportError}
         </p>
       )}
 
