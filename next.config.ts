@@ -88,6 +88,91 @@ const nextConfig: NextConfig = {
     //    ⇒ بتبقى external ويترجع Node يحلّها من node_modules.
     '@napi-rs/canvas',
   ],
+  async redirects() {
+    return [
+      {
+        // صفحة الإنشاء القديمة ادمجت في استوديو ماجيكلي (تبويب «خطط المذاكرة»)
+        source: '/dashboard/create',
+        destination: '/ai-studio',
+        permanent: false,
+      },
+      {
+        // التقويم بقى عرض جوه صفحة المخطط (تبويب «📅 التقويم»)
+        source: '/dashboard/calendar',
+        destination: '/dashboard/planner',
+        permanent: false,
+      },
+      // 🏛️ المركز الموحد — الصفحات دي بقت تابات في /dashboard/hub.
+      // ⚠️ الصفحات اللي بتستقبل query params أو anchors (chat، missions،
+      // notes، inbox، shop#credits...) سايبينها زي ما هي عشان اللينكات
+      // القديمة بسياقها تشتغل من غير ما الـ params تضيع.
+      {
+        source: '/dashboard/courses',
+        destination: '/dashboard/hub?g=learning&t=courses',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/slides',
+        destination: '/dashboard/hub?g=learning&t=slides',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/planner',
+        destination: '/dashboard/hub?g=planning&t=planner',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/tracks',
+        destination: '/dashboard/hub?g=planning&t=tracks',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/progress',
+        destination: '/dashboard/hub?g=progress&t=progress',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/achievements',
+        destination: '/dashboard/hub?g=progress&t=achievements',
+        permanent: false,
+      },
+      {
+        source: '/inventory',
+        destination: '/dashboard/hub?g=progress&t=inventory',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/referrals',
+        destination: '/dashboard/hub?g=community&t=referrals',
+        permanent: false,
+      },
+      {
+        source: '/rewards',
+        destination: '/dashboard/hub?g=community&t=rewards',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/balance',
+        destination: '/dashboard/hub?g=balance&t=balance',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/profile',
+        destination: '/dashboard/hub?g=account&t=profile',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/settings',
+        destination: '/dashboard/hub?g=account&t=settings',
+        permanent: false,
+      },
+      {
+        source: '/dashboard/career',
+        destination: '/dashboard/hub?g=account&t=career',
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {
