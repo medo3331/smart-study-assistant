@@ -8,7 +8,7 @@ const OPEN_NAV_EVENT = "magicly:open-nav";
 
 const DESTINATIONS = [
   { href: "/dashboard", label: "الرئيسية", icon: LayoutDashboard, match: (p: string) => p === "/dashboard" },
-  { href: "/dashboard/courses", label: "المواد", icon: BookOpen, match: (p: string) => p.startsWith("/dashboard/courses") },
+  { href: "/dashboard/hub?g=learning&t=courses", label: "المواد", icon: BookOpen, match: (p: string) => p.startsWith("/dashboard/courses") || p.startsWith("/dashboard/hub") },
   { href: "/chat", label: "المعلم الذكي", icon: Sparkles, match: (p: string) => p.startsWith("/chat") },
 ] as const;
 
