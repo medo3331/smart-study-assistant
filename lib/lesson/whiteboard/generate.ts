@@ -1,0 +1,95 @@
+/**
+ * توليد الدرس المرئي — بناء البرومبت وتحقق المخرجات (سيرفر فقط).
+ *
+ * المبدأ الاقتصادي: توليد واحد للدرس كله (JSON واحد) — الرسم والتشغيل
+ * كله محلي في المتصفح من غير أي استدعاء AI إضافي.
+ *
+ * الـ cues هي جوهر التزامن: كل عنصر رسم لازم cue بتاعته تكون عبارة
+ * **حرفية** جوه narration المقطع — التوقيت بيتحسب من موضعها في النص
+ * (timeline.ts) مش من تخمين الموديل.
+ */
+
+import { validateStructured } from "@/lib/ai/structured";
+import {
+  parseWhiteboardLesson,
+  MAX_CHAPTERS,
+  MAX_DRAWS_PER_SEGMENT,
+  MAX_SEGMENTS_PER_CHAPTER,
+  type WhiteboardLesson,
+} from "./types";
+
+const SCHEMA_HINT = `{
+  "topic": "عنوان الدرس",
+  "lang": "ar",
+  "chapters": [
+    {
+      "title": "عنوان الفصل",
+      "segments": [
+        {
+          "narration": "جملة أو جملتين من التعليق الصوتي (عربي واضح)",
+          "draws": [
+            { "kind": "rect", "x": 100, "y": 80, "w": 220, "h": 90, "label": "نص", "cue": "عبارة من الـ narration" },
+            { "kind": "ellipse", "cx": 600, "cy": 150, "rx": 110, "ry": 65, "label": "نص", "cue": "..." },
+            { "kind": "text", "x": 500, "y": 320, "text": "نص", "cue": "..." },
+            { "kind": "arrow", "x1": 320, "y1": 170, "x2": 490, "y2": 150, "cue": "..." },
+            { "kind": "line", "x1": 100, "y1": 400, "x2": 400, "y2": 400, "cue": "..." }
+          ]
+        }
+      ]
+    }
+  ]
+}`;
+
+const SYSTEM_PROMPT =
+  "أنت مُعلّم خبير بيشرح على سبورة بيضاء بالرسم اليدوي. " +
+  "المصطلحات التقنية والعلمية تُكتب بالإنجليزية داخل النصوص العربية. " +
+  "أعد **JSON فقط** بدون أي نص خارج الـ JSON أو code fences.";
+
+export const WHITEBOARD_GENERATION_INSTRUCTION = `حوّل مادة الدرس الآتية إلى درس شرح مرئي على سبورة (whiteboard lesson) بصيغة JSON بالمخطط الآتي بالظبط:
+
+${SCHEMA_HINT}
+
+قواعد إلزامية:
+1. ${MAX_CHAPTERS} فصول كأقصى حد — كل فصل يغطي فكرة واحدة أساسية بترتيب منطقي (من التعريف للتطبيق).
+2. كل فصل ${MAX_SEGMENTS_PER_CHAPTER} مقاطع كأقصى حد، وكل مقطع narration من جملة لجملتين (عربي فصيح مبسّط مناسب لطالب).
+3. كل مقطع من 1 إلى ${MAX_DRAWS_PER_SEGMENT} عناصر رسم على بورد 1000×600 بكسل — الأشكال متوزعة على البورد كله من غير تراكم فوق بعض، والأبعاد معقولة (أصغر rect‏ 140×70 تقريبًا).
+4. **cue** لكل عنصر رسم: عبارة قصيرة (كلمتين لخمس) موجودة **حرفيًا حرف بحرف** داخل narration نفس المقطع — العنصر بيظهر بالظبط لما الكلام بيوصله.
+5. label النصوص قصيرة (كلمة لثلاث كلمات) — النص العربي يظهر من اليمين، فضع نص العناوين في منتصف الأشكال (x مركزي).
+6. استخدم arrow للعلاقات والاتجاهات، line للفصل بين المناطق، ellipse للأجسام/الدوائر، rect للصناديق والمفاهيم، text للعناوين والقيم.
+7. الرسم لازم يكون شرح فعلي للمادة — خطوات، تدفقات، علاقات، مقارنات — مش زخرفة.
+8. لا تخترع معلومات غير موجودة في المادة.`;
+
+export type WhiteboardSourceContext = {
+  topic: string;
+  subject: string;
+  /** نص الشرح المخزَّن أو مقتطفات المادة/الملف. */
+  sourceText: string;
+  lang: "ar" | "en";
+};
+
+export function buildWhiteboardMessages(context: WhiteboardSourceContext) {
+  const source = context.sourceText.slice(0, 12_000);
+  return [
+    { role: "system" as const, content: SYSTEM_PROMPT },
+    {
+      role: "user" as const,
+      content: [
+        WHITEBOARD_GENERATION_INSTRUCTION,
+        `مادة الدرس — موضوع: «${context.topic}»${context.subject ? ` — مادة: ${context.subject}` : ""}:`,
+        "<<<",
+        source,
+        ">>>",
+      ].join("\n"),
+    },
+  ];
+}
+
+export type ParsedWhiteboardGeneration =
+  | { ok: true; lesson: WhiteboardLesson }
+  | { ok: false; error: string };
+
+/** تحقق رد الموديل — البوابة الوحيدة بين نص الموديل ودرس السبورة. */
+export function parseWhiteboardGeneration(modelText: string): ParsedWhiteboardGeneration {
+  const result = validateStructured(modelText, parseWhiteboardLesson);
+  return result.ok ? { ok: true, lesson: result.value } : result;
+}
