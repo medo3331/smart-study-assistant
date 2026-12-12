@@ -143,10 +143,11 @@ export async function POST(req: Request) {
 
   // ── الباقات: السعر من القاعدة فقط ──
   if (kind === "plan") {
-    if (!["pro", "ultra"].includes(planKeyRaw)) {
+    if (!["basic", "pro", "ultra"].includes(planKeyRaw)) {
       return NextResponse.json({ ok: false, error: "اختر باقة صالحة للاشتراك.", code: "PLAN_INVALID" }, { status: 400 });
     }
-    const durationDays = Number.isInteger(durationDaysRaw) && durationDaysRaw >= 1 && durationDaysRaw <= 365 ? durationDaysRaw : 30;
+    // الباقات أسبوعية — المدة الافتراضية 7 أيام.
+    const durationDays = Number.isInteger(durationDaysRaw) && durationDaysRaw >= 1 && durationDaysRaw <= 365 ? durationDaysRaw : 7;
 
     const { data: plan, error: planError } = await supabase
       .from("subscription_plans")

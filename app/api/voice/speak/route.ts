@@ -5,6 +5,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
+import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
 import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic-styles";
 
 // Phase 3: Text-to-Speech — ElevenLabs الأساسي (صوت بشري طبيعي بينطق المصري)
@@ -78,9 +79,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: { message: "نص فارغ." } }, { status: 400 });
   }
 
-  // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) ----
-  const elevenApiKey = process.env.ELEVENLABS_API_KEY;
-  if (!elevenApiKey) return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: `tts-groq:${user.id}:${crypto.randomUUID()}` });
+  // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) — تدوير على كل المفاتيح ----
+  const elevenAttempts = elevenKeyAttempts();
+  if (elevenAttempts.length === 0) return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: `tts-groq:${user.id}:${crypto.randomUUID()}` });
 
   // 🎭 صوت الطالب هو اللي بيتكلم — الأولوية: صوت من الطلب (allowlist) ←
   //    صوت الطالب المحفوظ في profiles ← صوت طباعه المحفوظة ← الافتراضي.
@@ -123,24 +124,16 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
 
   try {
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`, {
-      method: "POST",
-      headers: {
-        "xi-api-key": elevenApiKey,
-        "Content-Type": "application/json",
-        Accept: "audio/mpeg",
-      },
-      body: JSON.stringify({
-        text,
-        model_id: modelId,
-        voice_settings: { stability: 0.45, similarity_boost: 0.8, speed },
-      }),
-      signal: AbortSignal.timeout(25000),
+    // 🔑 التدوير جوه postElevenTTS: كل نداء بيبدأ من مفتاح مختلف،
+    //    و429 بيعاد مرة على نفس المفتاح وبعدها يتدوّر على الباقي.
+    const result = await postElevenTTS(elevenVoiceId, {
+      text,
+      model_id: modelId,
+      voice_settings: { stability: 0.45, similarity_boost: 0.8, speed },
     });
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      console.warn("[tts] elevenlabs error", res.status, errText.slice(0, 200));
+    if (!result.ok) {
+      console.warn("[tts] elevenlabs error", result.status);
       // 🧾 Shadow metering: المحاولة الفاشلة تُسجّل (قياس فقط — لا خصم).
       // ⚠️ Phase A.1: الفشل = no-evidence — units=0 (لا دليل على فوترة)،
       //   والحروف المُحاولة تُحفظ كدليل تشخيصي فقط لا كتكلفة.
@@ -153,48 +146,19 @@ export async function POST(req: Request) {
         provider: "elevenlabs",
         model: modelId,
         status: "error",
-        extraMetadata: { http_status: res.status, attempted_chars: text.length },
+        extraMetadata: {
+          http_status: result.status,
+          attempted_chars: text.length,
+          keys_tried: elevenAttempts.length,
+        },
       });
-      // 🔁 429 = حد الدقيقة في الخطة المجانية — إعادة محاولة واحدة سريعة
-      //    بتنقذ أغلب الحالات من النزول للـfallback (صوت مختلف عن الطباع).
-      if (res.status === 429) {
-        await new Promise((r) => setTimeout(r, 1200));
-        try {
-          const retry = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${elevenVoiceId}`, {
-            method: "POST",
-            headers: {
-              "xi-api-key": elevenApiKey,
-              "Content-Type": "application/json",
-              Accept: "audio/mpeg",
-            },
-            body: JSON.stringify({
-              text,
-              model_id: modelId,
-              voice_settings: { stability: 0.45, similarity_boost: 0.8, speed },
-            }),
-            signal: AbortSignal.timeout(25000),
-          });
-          if (retry.ok) {
-            const retryBuf = Buffer.from(await retry.arrayBuffer());
-            ttsCacheSet(cacheKey, { kind: "bytes", buf: retryBuf });
-            console.warn("[tts] elevenlabs 429 → retry succeeded");
-            return new Response(new Uint8Array(retryBuf), {
-              status: 200,
-              headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-TTS-Provider": "elevenlabs-retry" },
-            });
-          }
-          console.warn("[tts] elevenlabs retry failed", retry.status);
-        } catch (e) {
-          console.warn("[tts] elevenlabs retry errored:", (e as Error).message);
-        }
-      }
-      // مفتاح موجود بس فاشل/خلص رصيده — نجرّب Groq بدل ما نكسر الزر.
+      // كل المفاتيح فشلت/خلص رصيدها — نجرّب Groq بدل ما نكسر الزر.
       // Groq مجاني ⇒ نسترجع حجز Credits قبل الـfallback.
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: meterBase });
     }
 
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = Buffer.from(await result.res.arrayBuffer());
     // 🧾 Shadow metering: نجاح ElevenLabs — الحروف الفعلية المُحاسَبة.
     void recordShadowUsage({
       ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },

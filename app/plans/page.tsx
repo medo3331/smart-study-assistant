@@ -105,7 +105,7 @@ export default async function PlansPageServer() {
                   </h2>
                   {isCurrent && <span className="text-xs font-bold bg-[var(--success)]/20 text-[var(--success-ink)] px-2.5 py-1 rounded-full">الحالي</span>}
                 </div>
-                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/شهر` : "مجاني"}</p>
+                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/أسبوع` : "مجاني"}</p>
                 <p className="text-[var(--text-muted)] text-sm mb-6">
                   {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "كل مزايا المنصة — AI غير محدود — دعم مباشر — ميزات متقدمة." : "أقصى أداء وحدود أعلى للاستخدام 집중."}
                 </p>

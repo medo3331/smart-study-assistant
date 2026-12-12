@@ -23,7 +23,7 @@ import {
   CHAT_ROLLING_LIMIT,
   CHAT_ROLLING_WINDOW_HOURS,
 } from "@/lib/ai/chat-usage";
-import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { chatCreditCostForModel } from "@/lib/ai/chat-model-pricing";
 import { PROVIDER_COST_RATES } from "@/lib/ai/pricing-config";
 import type { AiProviderName } from "@/lib/ai/types";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
@@ -388,10 +388,13 @@ export async function POST(req: Request) {
     }
 
     // 💳 الدفع من المحفظة الموحدة — الكريدتس هي مصدر الحقيقة الوحيد.
+    //    السعر حسب الموديل المطلوب (سُلّم 1/2/4 — lib/ai/chat-model-pricing).
     //    skipUserWindowLimit: الشات يفرض حده المنزلق الخاص (100/5h) فوق —
     //    مافيش داعي لحد النافذة العام (30 نص/2h) على نفس المسار.
+    const chatCost = chatCreditCostForModel(accessible[0]?.model ?? CURRENT_AI_MODEL);
     const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? CURRENT_AI_MODEL, {
       skipUserWindowLimit: true,
+      cost: chatCost,
     });
     if (!guard.ok) {
       // الرصيد/الحدود رفضت قبل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع (مقبولة؟ لا).
@@ -424,7 +427,7 @@ export async function POST(req: Request) {
       await bumpChatDailyUsage(supabase, user.id, {
         model: accessible[0]?.model ?? CURRENT_AI_MODEL,
         creditsConsumed: 0,
-        creditsRefunded: getCreditCost("chat"),
+        creditsRefunded: chatCost,
       });
       if (!(error instanceof AiProviderError)) throw error;
       // 🔎 أخطاء مميّزة: السبب الحقيقي يوصل للواجهة كما هو (لا ترجمة لـ«اشترك»).
@@ -459,10 +462,9 @@ export async function POST(req: Request) {
     void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
     // 💳 تسوية المحفظة (سياسة السجل الحالي: الحجز = الخصم النهائي لكل رسالة —
-    //    CREDIT_COSTS.chat) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).
+    //    بسعر الموديل المطلوب) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).
     //    تكلفة المزوّد تُحسب من الأسعار الموثقة فقط — غير المعروفة تبقى
     //    غير معروفة (null) ولا تُختلق أبدًا.
-    const chatCost = getCreditCost("chat");
     const inputTokens = Math.max(0, Math.floor(completion.usage?.promptTokens ?? 0));
     const outputTokens = Math.max(0, Math.floor(completion.usage?.completionTokens ?? 0));
     const rates = PROVIDER_COST_RATES[completion.provider as AiProviderName];

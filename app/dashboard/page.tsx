@@ -31,23 +31,17 @@ import type {
   ThemeColor,
 } from "./components/types";
 
-import MagIdCard from "@/components/MagIdCard";
-import SubscriptionQuotaCard from "./components/SubscriptionQuotaCard";
 import { StudySections } from "./components/StudySections";
 
 /* ⚡ الأداء — تقسيم الحزمة (bundle):
-   التحليلات (recharts) والمودالات الأربعة والبوس كانت بتتصدّر مع أول
+   المودالات الأربعة والبوس كانت بتتصدّر مع أول
    حزمة للداشبورد رغم إنها تحتاج تفاعل المستخدم عشان تظهر:
-     • AnalyticsSection — جوه <details> مقفول افتراضيًا → بتترندر لما يتفتح بس.
      • Leaderboard/Shop/ParentReport/WeeklySummary — كلهم `if (!isOpen) return null`
        فمفيش فقدان أنيميشن عند التحميل الكسول؛ بنركّبهم عند أول فتح ونسيبهم
        مركّبين بعد كده عشان الفتح/الغلق التاني يبقى فوري.
      • BossFight — بيتفتح بعد تحدي فصل كامل.
-   كلهم `ssr: false` لأنهم واجهات تفاعلية بحتة (مفيش محتوى للـ SEO جوّاهم). */
-const AnalyticsSection = dynamic(() => import("./components/AnalyticsSection").then((m) => m.AnalyticsSection), {
-  ssr: false,
-  loading: () => <div className="h-64 animate-pulse rounded-[var(--r-sm)] border border-rule bg-paper-3" aria-hidden />,
-});
+   كلهم `ssr: false` لأنهم واجهات تفاعلية بحتة (مفيش محتوى للـ SEO جوّاهم).
+   (AnalyticsSection انتقل لصفحة التقدم — /dashboard/progress.) */
 const LeaderboardModal = dynamic(() => import("./components/Models/LeaderboardModal").then((m) => m.LeaderboardModal), { ssr: false, loading: () => null });
 const ShopModal = dynamic(() => import("./components/Models/ShopModal").then((m) => m.ShopModal), { ssr: false, loading: () => null });
 const ParentReportModal = dynamic(() => import("./components/Models/ParentReportModal").then((m) => m.ParentReportModal), { ssr: false, loading: () => null });
@@ -61,18 +55,21 @@ import { DashboardModeToggle } from "@/components/DashboardModeToggle";
 import { railAccountFromUser, takeNavIntent, type NavSignal } from "./components/nav-config";
 import { WeeklyProgress } from "./components/WeeklyProgress";
 import { AchievementsStrip } from "./components/AchievementsStrip";
-import { THEME_STYLES, HEATMAP_COLORS } from "./components/theme-helpers";
+import { THEME_STYLES } from "./components/theme-helpers";
 import { fetchUnlockedDayIds } from "@/lib/pages-data";
 import { unlockStudyDay } from "./actions/unlock-day";
 // ًںژ´ إعادة تصميم الداشبورد (نظام موحّد): هيرو + كروت أرقام + الخطوة الحالية.
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
-import { UserQrCard } from "./components/UserQrCard";
 import { CurrentStepCard } from "./components/CurrentStepCard";
-import { PersonalAssistant } from "./components/PersonalAssistant";
+import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
-import { PlanQuotaCard } from "@/components/PlanQuotaCard";
-import { EconomyStrip } from "./components/EconomyVisibility";
+import { EconomyMiniStrip } from "./components/EconomyVisibility";
+import {
+  buildWeeklyChartData,
+  buildMonthlyChartData,
+  buildWeeklyFocusHoursLabel,
+} from "@/lib/analytics/derive";
 import { DailyMicroChallenge } from "@/components/DailyMicroChallenge";
 import { DailyAIChallenge } from "@/components/DailyAIChallenge";
 import { ContextualNotification } from "@/components/ContextualNotification";
@@ -93,7 +90,6 @@ import type { Persona } from "@/lib/user-persona";
 // ًںڑ¨ خطة الطوارئ + الرأي + الجروب — كومبوننتات عامة بره مجلد الداشبورد
 import { ExamPlanCard } from "@/components/ExamPlanCard";
 import { FeedbackWidget } from "@/components/FeedbackWidget";
-import { CommunityInvite } from "@/components/CommunityInvite";
 // ًںگ£ الرفيق: الكمبوننت موجود من الأول، والمتجر بيغيّر إيموجيه بس
 import { StudyPet } from "@/components/StudyPet";
 
@@ -1348,55 +1344,15 @@ export default function DashboardPage() {
     : null;
   const showLagWarning = daysSinceLastActivity !== null && daysSinceLastActivity >= 2 && overallProgress < 100;
 
-  const ARABIC_WEEKDAYS = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
 
-  const weeklyChartData = Array.from({ length: 7 }, (_, idx) => {
-    const daysAgo = 6 - idx;
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    const key = date.toISOString().slice(0, 10);
-    const entry = activityLog[key];
-    return { label: ARABIC_WEEKDAYS[date.getDay()], minutes: entry?.focusMinutes || 0, tasks: entry?.tasksCompleted || 0 };
-  });
+  const weeklyChartData = buildWeeklyChartData(activityLog);
 
-  const monthlyChartData = Array.from({ length: 4 }, (_, idx) => {
-    const weeksAgo = 3 - idx;
-    let minutes = 0;
-    let tasks = 0;
-    for (let d = 0; d < 7; d++) {
-      const daysAgo = weeksAgo * 7 + d;
-      const date = new Date();
-      date.setDate(date.getDate() - daysAgo);
-      const key = date.toISOString().slice(0, 10);
-      const entry = activityLog[key];
-      if (entry) {
-        minutes += entry.focusMinutes;
-        tasks += entry.tasksCompleted;
-      }
-    }
-    return { label: weeksAgo === 0 ? "هذا الأسبوع" : `قبل ${weeksAgo} أسبوع`, minutes, tasks };
-  });
+  const monthlyChartData = buildMonthlyChartData(activityLog);
 
   const activeChartData = analyticsRange === "weekly" ? weeklyChartData : monthlyChartData;
-  const weeklyFocusMinutesTotal = weeklyChartData.reduce((sum, d) => sum + d.minutes, 0);
-  const weeklyFocusHoursLabel = `${Math.floor(weeklyFocusMinutesTotal / 60)}س ${weeklyFocusMinutesTotal % 60}د`;
+  const weeklyFocusHoursLabel = buildWeeklyFocusHoursLabel(weeklyChartData);
 
-  const heatmapCells = Array.from({ length: 70 }, (_, idx) => {
-    const daysAgo = 69 - idx;
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    const key = date.toISOString().slice(0, 10);
-    const entry = activityLog[key];
-    const score = (entry?.focusMinutes || 0) + (entry?.tasksCompleted || 0) * 15;
-    let level = 0;
-    if (score > 0) level = 1;
-    if (score >= 20) level = 2;
-    if (score >= 45) level = 3;
-    if (score >= 70) level = 4;
-    return { key, level, minutes: entry?.focusMinutes || 0, tasks: entry?.tasksCompleted || 0, dateLabel: date.toLocaleDateString("ar-EG", { day: "numeric", month: "short" }) };
-  });
 
-  const heatmapColors = HEATMAP_COLORS[theme];
 
   // Primary experience check — DISABLED: unified design for all stages
   const isPrimary = false;
@@ -1654,6 +1610,12 @@ export default function DashboardPage() {
 
 
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+          {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
+          <AssistantGreetingBanner
+            context={personalAssistantContext}
+            onStart={handleOpenAiAssistant}
+          />
+
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (
           <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة">
@@ -1906,40 +1868,10 @@ export default function DashboardPage() {
             </div>
           </DashboardSection>
 
-          <DashboardSection id="assistant" title="المساعد الشخصي" defaultOpen>
-            <PersonalAssistant context={personalAssistantContext} />
-          </DashboardSection>
+          {/* 📊 التحليلات انتقلت لصفحة التقدم (/dashboard/progress) — تخفيف الزحمة */}
 
-          <DashboardSection
-            id="analytics"
-            title="التحليلات"
-            hint="ملخص التقدم والرسوم البيانية"
-            defaultOpen={false}
-            domId="analytics"
-          >
-            <AnalyticsSection
-              analyticsRange={analyticsRange}
-              onChangeRange={setAnalyticsRange}
-              weeklyFocusHoursLabel={weeklyFocusHoursLabel}
-              overallProgress={overallProgress}
-              streak={streak}
-              activeChartData={activeChartData}
-              theme={theme}
-              heatmapCells={heatmapCells}
-              heatmapColors={heatmapColors}
-            />
-          </DashboardSection>
-
-          <DashboardSection
-            id="economy"
-            title="الخط والرصيد"
-            hint="Magic Coins وMagic Credits والاشتراك"
-            defaultOpen={false}
-          >
-            <EconomyStrip />
-            <PlanQuotaCard />
-            <SubscriptionQuotaCard />
-          </DashboardSection>
+          {/* 💰 شريط رفيع بدل قسم «الخط والرصيد» الكبير — التفاصيل في /dashboard/balance */}
+          <EconomyMiniStrip />
 
           <DashboardSection id="worship" title="عباداتي" defaultOpen={false}>
             <Link href="/worship" className="block">
@@ -1961,12 +1893,6 @@ export default function DashboardPage() {
               themeStyles={themeStyles}
               onOpenLibrary={() => router.push("/worship/quran")}
             />
-          </DashboardSection>
-
-          <DashboardSection id="identity" title="هويتي ومجتمعي" defaultOpen={false}>
-            <UserQrCard />
-            <MagIdCard />
-            <CommunityInvite variant="banner" />
           </DashboardSection>
           </>
           )}
