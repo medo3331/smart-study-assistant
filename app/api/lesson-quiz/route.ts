@@ -8,6 +8,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { buildQuizSourceText, QUIZ_SOURCE_FENCE } from "@/lib/lesson/quiz-source";
+import { applyQuizCountMultiplier, learningStrategy } from "@/lib/adaptive-learning";
 
 export type LessonQuizQuestion = {
   question: string;
@@ -180,12 +181,38 @@ export async function POST(req: Request) {
     const subject = typeof (body as { subject?: unknown }).subject === "string" ? (body as { subject: string }).subject.trim() : "";
     const description = typeof (body as { description?: unknown }).description === "string" ? (body as { description: string }).description.trim() : "";
     const dayId = typeof (body as { dayId?: unknown }).dayId === "string" ? (body as { dayId: string }).dayId.trim() : "";
-    const count = Math.min(Math.max(Number((body as { count?: unknown }).count ?? 4) || 4, 1), 10);
+    const baseCount = Math.min(Math.max(Number((body as { count?: unknown }).count ?? 4) || 4, 1), 10);
 
     if (!topic) {
       return NextResponse.json({ error: { message: "الموضوع مطلوب." } }, { status: 400 });
     }
 
+    // ── 🧠 Phase 3 — الاستراتيجية التكيّفية: قياسات الطالب السابقة على نفس
+    // اليوم (lesson_quiz_attempts المكتملة — مصححة سيرفر-سايد) هي اللي تحدد
+    // نمط الاختبار وعدد أسئلته. فشل القراءة ⇒ مسار قياسي زي ما هو —
+    // التكيّف تعزيز مش شرط تشغيل.
+    let strategy = learningStrategy([]);
+    if (dayId) {
+      try {
+        const { data: pastAttempts } = await supabase
+          .from("lesson_quiz_attempts")
+          .select("score, total")
+          .eq("user_id", user.id)
+          .eq("day_id", dayId)
+          .in("status", ["passed", "failed"])
+          .order("completed_at", { ascending: false })
+          .limit(10);
+        const pastScores = ((pastAttempts ?? []) as Array<{ score: number | null; total: number | null }>)
+          .filter((a) => typeof a.score === "number" && typeof a.total === "number" && a.total > 0)
+          .map((a) => Math.round(((a.score as number) / (a.total as number)) * 100));
+        strategy = learningStrategy(pastScores);
+      } catch (e) {
+        console.warn("lesson-quiz strategy read failed (متجاهَل):", e);
+      }
+    }
+    const count = applyQuizCountMultiplier(baseCount, strategy.quizCountMultiplier);
+
+    const strategyInfo = { mode: strategy.mode, message: strategy.message };
     const userPrompt = "موضوع الدرس: \"" + topic + "\"" + (subject ? " (مادة: " + subject + ")" : "") + (description ? " — وصف: " + description : "") + ".\nأنتج " + count + " أسئلة اختيار من متعدد (4 خيارات لكل سؤال) لاختبار فهم الطالب. أرجع JSON فقط.";
 
     // ── G7: قراية الكاش الأول (لو فينا day_id — مفتاح الكاش الفريد بيحتاجه) ──
@@ -211,7 +238,12 @@ export async function POST(req: Request) {
         console.warn("lesson-quiz source read failed (متجاهَل):", e);
       }
 
-      const contentHash = buildContentHash(topic, subject, description, count, contextHash);
+      // الشرح متاح ⇒ الأسئلة منه حصريًا (نفس البرومبت + كتلة المحتوى محكومة بفواصل).
+      // توجيه الاستراتيجية التكيفية يُحقن هنا — ووضعها داخل مفتاح الكاش عشان
+      // الاختبارات المولّدة بأساليب مختلفة ما تتشاركش رد واحد.
+      const strategyHint = strategy.promptHint ? `\n\nتوجيه تكيّفي: ${strategy.promptHint}` : "";
+      const cacheContext = `${strategy.mode}|${contextHash}`;
+      const contentHash = buildContentHash(topic, subject, description, count, cacheContext);
       try {
         const { data: cached } = await supabase
           .from("lesson_quiz_cache")
@@ -229,7 +261,7 @@ export async function POST(req: Request) {
         if (cachedQuestions) {
           // hit: الرد من الكاش — من غير حجز كريدت ولا نداء AI ولا صف في ai_operations.
           const attemptId = await createAttempt(supabase, user.id, cachedQuestions);
-          return NextResponse.json({ questions: cachedQuestions, attemptId, cached: true });
+          return NextResponse.json({ questions: cachedQuestions, attemptId, cached: true, strategy: strategyInfo });
         }
       } catch (e) {
         // فشل قراية الكاش ⇒ تكملة التوليد العادي زي ما هي.
@@ -238,14 +270,14 @@ export async function POST(req: Request) {
 
       // الشرح متاح ⇒ الأسئلة منه حصريًا (نفس البرومبت + كتلة المحتوى محكومة بفواصل).
       const promptWithContext = quizSource
-        ? `${userPrompt}\n\nشرح الدرس الفعلي — كل الأسئلة من المحتوى الآتي حصريًا، وغطّي أجزاء مختلفة منه:\n${QUIZ_SOURCE_FENCE}\n${quizSource}\n${QUIZ_SOURCE_FENCE}`
-        : userPrompt;
+        ? `${userPrompt}${strategyHint}\n\nشرح الدرس الفعلي — كل الأسئلة من المحتوى الآتي حصريًا، وغطّي أجزاء مختلفة منه:\n${QUIZ_SOURCE_FENCE}\n${quizSource}\n${QUIZ_SOURCE_FENCE}`
+        : `${userPrompt}${strategyHint}`;
 
       const response = await generateAndRespond(supabase, user.id, promptWithContext);
 
       // كتابة الكاش best-effort بعد توليد ناجح — فشلها ما يكسر الرد.
       if (response.status === 200) {
-        const payload = (await response.clone().json().catch(() => null)) as { questions?: LessonQuizQuestion[] } | null;
+        const payload = (await response.clone().json().catch(() => null)) as { questions?: LessonQuizQuestion[]; attemptId?: string | null } | null;
         if (payload?.questions) {
           try {
             const { error: cacheWriteError } = await supabase.from("lesson_quiz_cache").upsert(
@@ -266,6 +298,7 @@ export async function POST(req: Request) {
           } catch (e) {
             console.warn("lesson-quiz cache write failed (متجاهَل):", e);
           }
+          return NextResponse.json({ questions: payload.questions, attemptId: payload.attemptId ?? null, strategy: strategyInfo });
         }
       }
 

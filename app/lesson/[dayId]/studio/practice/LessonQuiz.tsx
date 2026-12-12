@@ -74,6 +74,8 @@ export default function LessonQuiz({
   // إثبات سيرفري (D-M-04): معرّف المحاولة من التوليد — التسليم بيتصحّح في
   // /api/lesson-quiz/submit والمكافأة منه، مش من الدرجة المحلية.
   const [quizAttemptId, setQuizAttemptId] = useState<string | null>(null);
+  // 🧠 استراتيجية التعلم التكيفية — رسالة السيرفر اللي بتشرح ليه الاختبار اتظبط كده.
+  const [strategyMessage, setStrategyMessage] = useState<string>("");
   const [completing, setCompleting] = useState(false);
   const [justCompleted, setJustCompleted] = useState(false);
 
@@ -98,6 +100,7 @@ export default function LessonQuiz({
     setQuizSubmitted(false);
     setQuizScore(0);
     setQuizAttemptId(null);
+    setStrategyMessage("");
     setSelectedAnswers([]);
     setRemainingSeconds(timerSeconds);
 
@@ -123,6 +126,7 @@ export default function LessonQuiz({
       if (!Array.isArray(parsed) || parsed.length === 0) throw new Error("empty");
       setQuizQuestions(parsed);
       setQuizAttemptId(typeof data?.attemptId === "string" ? data.attemptId : null);
+      setStrategyMessage(typeof data?.strategy?.message === "string" ? data.strategy.message : "");
       setSelectedAnswers(new Array(parsed.length).fill(-1));
       setQuizStarted(true);
     } catch {
@@ -324,6 +328,11 @@ export default function LessonQuiz({
 
           {quizStarted && (practiceOnly || !isCompleted) && !justCompleted && (
             <div className="space-y-4">
+              {strategyMessage && (
+                <p className="text-sm font-bold text-ink bg-amber-100/70 border border-amber-300 rounded-lg px-3 py-2">
+                  {strategyMessage}
+                </p>
+              )}
               <div>
                 <p className="eyebrow eyebrow-flush mb-1.5">اختبار</p>
                 <h2 className="h3">
