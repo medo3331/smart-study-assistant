@@ -123,6 +123,15 @@ function parseDraw(value: unknown): DrawElement | null {
 
 /* ───────────────────────── الدرس ───────────────────────── */
 
+/** صوت فصل مُولَّد ومخزَّن في study-files — العارض بيقيس المدة من الملف نفسه. */
+export type ChapterAudio = {
+  /** مسار داخل الـ bucket — دايمًا بيبدأ بـ whiteboard/. */
+  path: string;
+  format: "mp3" | "wav";
+  provider: string;
+  generatedAt: string;
+};
+
 export type WhiteboardSegment = {
   /** التعليق — cues العناصر لازم تكون جواه حرفيًا. */
   narration: string;
@@ -132,6 +141,7 @@ export type WhiteboardSegment = {
 export type WhiteboardChapter = {
   title: string;
   segments: WhiteboardSegment[];
+  audio?: ChapterAudio;
 };
 
 export type WhiteboardLesson = {
@@ -175,7 +185,23 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
       segments.push({ narration, draws });
     }
     if (segments.length > 0) {
-      chapters.push({ title, segments });
+      const chapter: WhiteboardChapter = { title, segments };
+      // صوت مخزَّن (اختياري) — شكل تالف ⇒ نتجاهله، الفصل يشتغل صامت.
+      const audioRaw = chapterObj.audio;
+      if (audioRaw && typeof audioRaw === "object" && !Array.isArray(audioRaw)) {
+        const audio = audioRaw as Record<string, unknown>;
+        const path = typeof audio.path === "string" ? audio.path : "";
+        const format = audio.format === "wav" ? "wav" : audio.format === "mp3" ? "mp3" : null;
+        if (path.startsWith("whiteboard/") && path.length <= 400 && format) {
+          chapter.audio = {
+            path,
+            format,
+            provider: clampChars(typeof audio.provider === "string" ? audio.provider : "unknown", 20),
+            generatedAt: clampChars(typeof audio.generatedAt === "string" ? audio.generatedAt : "", 40),
+          };
+        }
+      }
+      chapters.push(chapter);
     }
   }
 

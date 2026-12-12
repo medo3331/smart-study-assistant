@@ -7,6 +7,12 @@
  * كل مرة، فالـ Play/Pause/Seek/Restart كلهم مجرد تغيير t — من غير
  * أنيميشن بيتبني فوق بعض ومفيش حالة بصرية ممكن تبوظ.
  *
+ * الوضعان:
+ *   • نصي (افتراضي) — الساعة تقدير قراءة من طول النص.
+ *   • صوتي (dayId موجود + زر 🔊) — صوت لكل فصل عبر
+ *     /api/lesson/whiteboard/audio، وt بيتزامن مع audio.currentTime،
+ *     والـ timeline بيبني بالمدد الفعلية المقيسة من الملفات.
+ *
  * الرسم اليدوي عبر roughjs (generator → toPaths ⇒ بيانات paths عادية
  * تترندر في React مباشرة — من غير DOM imperative).
  * أنيميشن الرسم التدريجي: pathLength normalization + stroke-dashoffset
@@ -27,6 +33,10 @@ import {
   type TimedDraw,
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
+import {
+  ensureChapterAudio,
+  measureAudioDuration,
+} from "./useWhiteboardAudio";
 
 /** ألوان الطباشير — باردة وقابلة للقراءة على خلفية فاتحة وغامقة. */
 const INK = "var(--wb-ink, #334155)";
@@ -82,33 +92,165 @@ export type WhiteboardProps = {
   lesson: WhiteboardLesson;
   /** الضغط على عنصر مرسوم — للسؤال عنه (دمج UnifiedChat في مرحلة لاحقة). */
   onElementClick?: (draw: DrawElement) => void;
+  /** لما يتوفر، زر 🔊 بيشغّل الوضع الصوتي (صوت لكل فصل عبر الـ API). */
+  dayId?: string;
 };
 
-export function Whiteboard({ lesson, onElementClick }: WhiteboardProps) {
-  const timeline: WhiteboardTimeline = useMemo(() => buildWhiteboardTimeline(lesson), [lesson]);
+export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
+  /* ── الصوت ── */
+  const [audioMode, setAudioMode] = useState(false);
+  const [audioPreparing, setAudioPreparing] = useState(false);
+  const [audioUrls, setAudioUrls] = useState<(string | null)[] | null>(null);
+  const [audioDurations, setAudioDurations] = useState<(number | null)[] | null>(null);
+  const [audioMessage, setAudioMessage] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const chapterCursorRef = useRef(0);
+  /** nonce — كل seek بيغيّره عشان تأثير بدء الصوت يعيد الضبط. */
+  const [seekNonce, setSeekNonce] = useState(0);
 
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
 
-  // حلقة التشغيل — rAF بيحدّث t والرسم كله بيتحسب منه.
+  const timeline: WhiteboardTimeline = useMemo(
+    () =>
+      buildWhiteboardTimeline(lesson, {
+        audioDurations: audioDurations ?? undefined,
+      }),
+    [lesson, audioDurations]
+  );
+
+  const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
+
+  /* ── تحضير الصوت: توليد/جلب كل الفصول + قياس مددها الفعلية ── */
+  const enableAudio = useCallback(async () => {
+    if (!dayId || audioPreparing) return;
+    setAudioPreparing(true);
+    setAudioMessage(null);
+    setPlaying(false);
+    try {
+      const urls: (string | null)[] = [];
+      for (let i = 0; i < lesson.chapters.length; i++) {
+        const info = await ensureChapterAudio(dayId, i);
+        urls.push(info?.url ?? null);
+      }
+      const durations = await Promise.all(urls.map((u) => (u ? measureAudioDuration(u) : null)));
+      const anyAudio = urls.some(Boolean);
+      if (!anyAudio) {
+        setAudioMessage("الصوت مش متاح دلوقتي — هنكمل بشرح نصي متزامن.");
+        setAudioMode(false);
+        return;
+      }
+      const failed = urls.filter((u, i) => !u || !durations[i]).length;
+      setAudioMessage(
+        failed > 0 ? `${failed} فصل هيتشغل من غير صوت — باقي الفصول بالصوت.` : null
+      );
+      setAudioUrls(urls);
+      setAudioDurations(durations);
+      chapterCursorRef.current = 0;
+      setAudioMode(true);
+      setT(0);
+      setSeekNonce((n) => n + 1);
+      setPlaying(true);
+    } finally {
+      setAudioPreparing(false);
+    }
+  }, [dayId, audioPreparing, lesson.chapters.length]);
+
+  /* ── العنصر الصوتي الواحد — ينظف مع التفكيك ── */
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = "auto";
+    audioRef.current = audio;
+    return () => {
+      audio.pause();
+      audio.removeAttribute("src");
+      audioRef.current = null;
+    };
+  }, []);
+
+  /* ── بدء/استئناف صوت الفصل الحالي (audio mode) ── */
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!playing || !audioMode || !audioUrls || !audio) return;
+    const index = chapterCursorRef.current;
+    const chapter = timeline.chapters[index];
+    const url = audioUrls[index];
+    if (!chapter || !url) {
+      setPlaying(false);
+      return;
+    }
+    const offset = Math.min(
+      Math.max(0, t - chapter.start),
+      Math.max(0.05, chapter.end - chapter.start - 0.05)
+    );
+    if (audio.getAttribute("data-src") !== url) {
+      audio.setAttribute("data-src", url);
+      audio.src = url;
+    }
+    const seekAndPlay = () => {
+      try {
+        audio.currentTime = offset;
+      } catch {
+        /* ميتا لسه — المتصفح هيظبطها */
+      }
+      audio.play().catch(() => setPlaying(false));
+    };
+    if (audio.readyState >= (audio.HAVE_METADATA ?? 1)) seekAndPlay();
+    else audio.addEventListener("loadedmetadata", seekAndPlay, { once: true });
+    return () => audio.removeEventListener("loadedmetadata", seekAndPlay);
+    // t مقصود مش في الـ deps — الضبط بيحصل عند بدء الفصل/الـ seek (seekNonce) بس.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, audioMode, audioUrls, timeline, seekNonce]);
+
+  /* ── الساعة: audio mode بيتزامن مع audio.currentTime / نصي بالـ delta ── */
   useEffect(() => {
     if (!playing) {
       lastFrameRef.current = null;
+      audioRef.current?.pause();
       return;
     }
+    const audio = audioRef.current;
+    const audioActive = audioMode && audioUrls && audio;
+
     const tick = (now: number) => {
-      const last = lastFrameRef.current ?? now;
-      lastFrameRef.current = now;
-      setT((prev) => {
-        const next = prev + (now - last) / 1000;
-        if (next >= timeline.total) {
-          setPlaying(false);
-          return timeline.total;
+      if (audioActive && audio) {
+        const index = chapterCursorRef.current;
+        const chapter = timeline.chapters[index];
+        if (chapter) {
+          setT(chapter.start + audio.currentTime);
+          const chapterDuration = audioDurations?.[index];
+          const ended = audio.ended || (typeof chapterDuration === "number" && audio.currentTime >= chapterDuration - 0.03);
+          if (ended) {
+            const nextIndex = index + 1;
+            const nextChapter = timeline.chapters[nextIndex];
+            const nextUrl = audioUrls[nextIndex] ?? null;
+            if (nextChapter && nextUrl) {
+              chapterCursorRef.current = nextIndex;
+              setT(nextChapter.start);
+              audio.setAttribute("data-src", nextUrl);
+              audio.src = nextUrl;
+              audio.play().catch(() => setPlaying(false));
+            } else {
+              setPlaying(false);
+              setT(timeline.total);
+              return;
+            }
+          }
         }
-        return next;
-      });
+      } else {
+        const last = lastFrameRef.current ?? now;
+        lastFrameRef.current = now;
+        setT((prev) => {
+          const next = prev + (now - last) / 1000;
+          if (next >= timeline.total) {
+            setPlaying(false);
+            return timeline.total;
+          }
+          return next;
+        });
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -116,24 +258,30 @@ export function Whiteboard({ lesson, onElementClick }: WhiteboardProps) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [playing, timeline.total]);
+  }, [playing, audioMode, audioUrls, audioDurations, timeline]);
 
-  const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
-
+  /* ── Seek — نصي: تغيير t مباشر / صوتي: تغيير الفصل + nonce ── */
   const seek = useCallback(
     (value: number) => {
-      setT(Math.min(timeline.total, Math.max(0, value)));
+      const target = Math.min(timeline.total, Math.max(0, value));
+      if (audioMode && audioUrls) {
+        let index = timeline.chapters.findIndex((c) => target < c.end + 0.0001);
+        if (index === -1) index = timeline.chapters.length - 1;
+        chapterCursorRef.current = index;
+        setT(target);
+        setSeekNonce((n) => n + 1);
+      } else {
+        setT(target);
+      }
     },
-    [timeline.total]
+    [timeline, audioMode, audioUrls]
   );
 
   const restart = useCallback(() => {
+    chapterCursorRef.current = 0;
     seek(0);
     setPlaying(true);
   }, [seek]);
-
-  // عنصر بيتكلم عنه الكلام *دلوقتي* — بس بلا تقدم الرسم (عشان لا تكرر).
-  const narration = state.narration;
 
   const handleKey = useCallback(
     (event: React.KeyboardEvent) => {
@@ -179,8 +327,15 @@ export function Whiteboard({ lesson, onElementClick }: WhiteboardProps) {
         aria-live="polite"
         className="min-h-[2.5rem] rounded-lg bg-muted px-4 py-2 text-sm leading-relaxed text-foreground/90"
       >
-        {narration ?? "—"}
+        {state.narration ?? "—"}
       </p>
+
+      {/* رسائل الصوت */}
+      {(audioPreparing || audioMessage) && (
+        <p className="rounded-lg border border-dashed px-3 py-1.5 text-xs text-muted-foreground" aria-live="polite">
+          {audioPreparing ? "🎤 بنجهز صوت الشرح…" : audioMessage}
+        </p>
+      )}
 
       {/* التحكم */}
       <div className="flex flex-wrap items-center gap-2">
@@ -200,6 +355,17 @@ export function Whiteboard({ lesson, onElementClick }: WhiteboardProps) {
         >
           ↻
         </button>
+        {dayId && !audioMode && (
+          <button
+            type="button"
+            onClick={enableAudio}
+            disabled={audioPreparing}
+            className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+            aria-label="تشغيل بالصوت"
+          >
+            🔊 صوت
+          </button>
+        )}
         <input
           type="range"
           min={0}
@@ -231,6 +397,7 @@ export function Whiteboard({ lesson, onElementClick }: WhiteboardProps) {
                   : "border text-muted-foreground hover:bg-muted"
               }`}
             >
+              {audioUrls?.[i] ? "🔊 " : ""}
               {i + 1}. {chapter.title}
             </button>
           ))}

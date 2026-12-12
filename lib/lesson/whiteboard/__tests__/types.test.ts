@@ -85,4 +85,26 @@ describe("parseWhiteboardLesson — بوابة مخرجات الموديل", () 
     expect(readWhiteboardLesson({ broken: true })).toBeNull();
     expect(readWhiteboardLesson(null)).toBeNull();
   });
+
+  it("audio metadata المخزَّنة بتتعدي، والشكل الغلط بينساه", () => {
+    const withAudio = {
+      ...valid,
+      chapters: [
+        {
+          title: "فصل",
+          segments: valid.chapters[0].segments,
+          audio: { path: "whiteboard/u1/d1/ch0.mp3", format: "mp3", provider: "groq", generatedAt: "2026-01-01" },
+        },
+      ],
+    };
+    const lesson = readWhiteboardLesson(withAudio);
+    expect(lesson?.chapters[0].audio?.path).toBe("whiteboard/u1/d1/ch0.mp3");
+
+    // مسار بره whiteboard/ ⇒ يتجاهل — الفصل يشتغل صامت.
+    const badPath = readWhiteboardLesson({
+      ...withAudio,
+      chapters: [{ ...withAudio.chapters[0], audio: { ...withAudio.chapters[0].audio, path: "etc/passwd" } }],
+    });
+    expect(badPath?.chapters[0].audio).toBeUndefined();
+  });
 });
