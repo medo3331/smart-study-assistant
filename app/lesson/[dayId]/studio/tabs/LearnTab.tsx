@@ -35,6 +35,7 @@ import { splitMarkdownSections } from "@/lib/lesson/outline";
 import type { LessonSourceMaterial } from "@/lib/lesson/source-material";
 import type { UnitStatusMap } from "@/lib/lesson/unit-explanations";
 import UnitSlideExplorer from "../tools/UnitSlideExplorer";
+import { WhiteboardSection } from "@/components/lesson/whiteboard/WhiteboardSection";
 import VideoCenterTab from "./VideoCenterTab";
 import type { StoredCheckpoint } from "@/lib/lesson/checkpoints";
 import CheckpointCard from "../practice/CheckpointCard";
@@ -1553,6 +1554,10 @@ function SmartContentViewer({
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* ── 🎨 السبورة التعليمية — شرح مرئي متزامن مولَّد من نفس مادة الدرس؛
+          الضغط على أي رسم يفتح سؤال جاهز في لوحة Magic. ── */}
+      <WhiteboardSection dayId={dayId} topic={topic} />
 
       {/* ─── زون 3 — شريط الشرائح أسفل: اشرح جنب كل شريحة · فهمتها · اشرح الكل · تقدم
           + لوحة PDF الـ split جنب الشرح (لما ملف المادة يتبقى موجود — fileId). ─── */}
