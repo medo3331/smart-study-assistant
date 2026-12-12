@@ -142,13 +142,20 @@ export type WhiteboardChapter = {
   title: string;
   segments: WhiteboardSegment[];
   audio?: ChapterAudio;
+  /** مصدر الفصل — التوليد بيقسم الشرح نصين: من المحاضرة ومن ملفات الطالب. */
+  source?: ChapterSource;
 };
+
+export const CHAPTER_SOURCES = ["lecture", "files"] as const;
+export type ChapterSource = (typeof CHAPTER_SOURCES)[number];
 
 export type WhiteboardLesson = {
   version: 1;
   topic: string;
   lang: "ar" | "en";
   chapters: WhiteboardChapter[];
+  /** عنوان المحاضرة المربوطة — موجود لو الشرح من محاضرة مساحة العمل. */
+  lectureTitle?: string;
 };
 
 export type ParsedWhiteboard =
@@ -186,6 +193,13 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     }
     if (segments.length > 0) {
       const chapter: WhiteboardChapter = { title, segments };
+      // مصدر الفصل (اختياري) — قيمة غلط ⇒ نتجاهلها (درس قديم بدون مصدر يشتغل عادي).
+      if (
+        typeof chapterObj.source === "string" &&
+        (CHAPTER_SOURCES as readonly string[]).includes(chapterObj.source)
+      ) {
+        chapter.source = chapterObj.source as ChapterSource;
+      }
       // صوت مخزَّن (اختياري) — شكل تالف ⇒ نتجاهله، الفصل يشتغل صامت.
       const audioRaw = chapterObj.audio;
       if (audioRaw && typeof audioRaw === "object" && !Array.isArray(audioRaw)) {
@@ -209,7 +223,13 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     throw new AiStructuredOutputError("Whiteboard lesson has no usable chapters");
   }
 
-  return { version: 1, topic, lang, chapters };
+  return {
+    version: 1,
+    topic,
+    lang,
+    chapters,
+    lectureTitle: optionalString(root, "lectureTitle", 200),
+  };
 }
 
 /** فحص خفيف قبل الاستقبال من الكلاينت (الشكل المخزَّن أو المولَّد). */

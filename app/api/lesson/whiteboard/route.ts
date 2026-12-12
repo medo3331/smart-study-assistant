@@ -24,6 +24,7 @@ import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { extractSegments } from "@/lib/lesson/citations";
 import { readSourceMaterial } from "@/lib/lesson/source-material";
+import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
   buildWhiteboardMessages,
   parseWhiteboardGeneration,
@@ -55,39 +56,106 @@ async function loadSubject(supabase: SupabaseClient, configId: string): Promise<
   return typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
 }
 
-/** أطول نص شرح مخزَّن — أي وضع موجود بيكفي (الشرح المرئي مش مربوط بوضع معين). */
-function storedExplanationText(explanation: unknown): string {
-  if (!explanation || typeof explanation !== "object" || Array.isArray(explanation)) return "";
-  const longest = Object.values(explanation as Record<string, unknown>)
-    .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-    .sort((a, b) => b.length - a.length)[0];
-  return longest ?? "";
+/**
+ * سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد).
+ * الترتيب: شرح الوحدات (مادة مرفوعة، 📎) ← الشرح الم citied (محاضرة، 🎙️)
+ * ← الشرح النصي markdown (تقسيم بالعناوين، 📎). كل سلايد ≈ 500 حرف.
+ */
+type WhiteboardSourceSlide = { title: string; text: string; source: "lecture" | "files" };
+
+function slidesFromRow(row: Record<string, unknown> | null, topic: string): WhiteboardSourceSlide[] {
+  const slides: WhiteboardSourceSlide[] = [];
+
+  /* ١) شرح الوحدات — unit_explanations: { [unit]: { [mode]: stored } } (📎) */
+  const unitStore = row?.unit_explanations;
+  if (unitStore && typeof unitStore === "object" && !Array.isArray(unitStore)) {
+    const material = readSourceMaterial(row?.source_material);
+    const labelByNumber = new Map<number, string>(
+      (material?.units ?? []).map((u) => [u.number, u.label])
+    );
+    const numbers = Object.keys(unitStore as Record<string, unknown>)
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    for (const number of numbers) {
+      const modes = (unitStore as Record<string, Record<string, unknown>>)[String(number)];
+      const stored = modes ? Object.values(modes).find(Boolean) : null;
+      if (!stored || typeof stored !== "object") continue;
+      const rec = stored as Record<string, unknown>;
+      const cited = rec.cited as { sections?: { claims?: { text?: unknown }[] }[] } | null;
+      const text =
+        (Array.isArray(cited?.sections)
+          ? cited.sections
+              .map((s) => (Array.isArray(s.claims) ? s.claims.map((c) => String(c.text ?? "")).join(" ") : ""))
+              .join(" ")
+          : "") ||
+        (typeof rec.text === "string" ? rec.text : "") ||
+        (typeof rec.summaryLine === "string" ? rec.summaryLine : "");
+      if (!text.trim()) continue;
+      slides.push({
+        title: labelByNumber.get(number) ?? `الوحدة ${number}`,
+        text,
+        source: "files",
+      });
+    }
+  }
+
+  /* ٢) الشرح الم citied للمحاضرة المربوطة (🎙️) */
+  if (slides.length === 0) {
+    const cited = row?.cited_explanation as { sections?: { heading?: unknown; claims?: { text?: unknown }[] }[] } | null;
+    if (cited && typeof cited === "object" && Array.isArray(cited.sections)) {
+      for (const section of cited.sections) {
+        const text = Array.isArray(section.claims)
+          ? section.claims.map((c) => String(c.text ?? "")).join(" ")
+          : "";
+        if (!text.trim()) continue;
+        slides.push({
+          title: typeof section.heading === "string" && section.heading.trim() ? section.heading : topic,
+          text,
+          source: "lecture",
+        });
+      }
+    }
+  }
+
+  /* ٣) الشرح النصي markdown — تقسيم بالعناوين ## (📎) */
+  if (slides.length === 0 && typeof row?.explanation === "string") {
+    const sections = splitMarkdownSections(row.explanation);
+    if (sections.length > 0) {
+      for (const section of sections) {
+        if (!section.text.trim()) continue;
+        slides.push({ title: section.heading ?? topic, text: section.text, source: "files" });
+      }
+    } else if (row.explanation.trim()) {
+      // مفيش عناوين — نقسّم بالفقرات لنصّين-تلاتة منظّمين بدل نص واحد عمودي.
+      const paragraphs = row.explanation.split(/\n{2,}/).filter((p) => p.trim());
+      const chunkCount = Math.min(3, paragraphs.length);
+      const chunkSize = Math.max(1, Math.ceil(paragraphs.length / Math.max(1, chunkCount)));
+      for (let i = 0; i < paragraphs.length; i += chunkSize) {
+        slides.push({
+          title: i === 0 ? topic : `${topic} — تكملة ${Math.floor(i / chunkSize) + 1}`,
+          text: paragraphs.slice(i, i + chunkSize).join("\n\n"),
+          source: "files",
+        });
+      }
+    }
+  }
+
+  return slides
+    .slice(0, 8)
+    .map((s) => ({ ...s, text: s.text.trim().slice(0, 500) }));
 }
 
-/** نص مصدر الدرس: الشرح المخزَّن → مادة الملف المرفوع → التفريغ → الوصف → الموضوع. */
-function buildSourceText(row: Record<string, unknown> | null, description: string, topic: string): string {
-  const material = readSourceMaterial(row?.source_material);
-  const materialText = (material?.units ?? [])
-    .map((u) => u.text)
-    .filter(Boolean)
+/** السلايدات كنص مُنسَّق للبرومبت — المصدر معلَّم على كل سلايد. */
+function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
+  return slides
+    .map((slide, i) =>
+      [
+        `سلايد ${i + 1} (مصدره: ${slide.source === "lecture" ? "🎙️ محاضرة" : "📎 ملفات"}): «${slide.title}»`,
+        slide.text,
+      ].join("\n")
+    )
     .join("\n\n");
-  const transcriptText = extractSegments(row?.transcript)
-    .slice(0, 80)
-    .map((s) => s.text)
-    .join(" ");
-  return [
-    storedExplanationText(row?.explanation),
-    materialText,
-    transcriptText,
-    description,
-    topic,
-  ]
-    .filter((part) => typeof part === "string" && part.trim())
-    .join("\n\n")
-    // ⚠️ 6k مش 20k: مولّد السبورة بيطلب maxTokens كبير (JSON الرسم) —
-    // ومزوّدات الخطة المجانية عندها حد TPM ضيق (Groq مجاني = 8k tokens/دقيقة
-    // للـ gpt-oss-20b). مصدر أقصر = طلب أخف بينجح بدل 429 دايمًا.
-    .slice(0, 6_000);
 }
 
 export async function GET(req: Request) {
@@ -158,18 +226,40 @@ export async function POST(req: Request) {
     // مصدر الشرح لازم يكون موجود — مفيش شرح مرئي من الهوا.
     const { data: row } = await supabase
       .from("lesson_content")
-      .select("explanation, transcript, source_material")
+      .select("explanation, cited_explanation, unit_explanations, transcript, source_material, source_lecture_id")
       .eq("user_id", user.id)
       .eq("day_id", dayId)
       .maybeSingle();
-    const sourceText = buildSourceText(
-      (row ?? null) as Record<string, unknown> | null,
-      typeof day.description === "string" ? day.description : "",
-      topic
-    );
-    if (sourceText.trim().length < 60) {
+
+    /* ── سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد) ── */
+    const slides = slidesFromRow((row ?? null) as Record<string, unknown> | null, topic);
+
+    /* ── تفريغ المحاضرة: من الصف — ولو فاضي والدرس مربوط بمحاضرة، من مساحة العمل ── */
+    let lectureTitle: string | null = null;
+    let transcriptText = extractSegments(row?.transcript)
+      .slice(0, 80)
+      .map((s) => s.text)
+      .join(" ");
+    const lectureId = typeof row?.source_lecture_id === "string" ? row.source_lecture_id : "";
+    if (!transcriptText && lectureId) {
+      const { data: lecture } = await supabase
+        .from("lectures")
+        .select("title, transcript_data")
+        .eq("id", lectureId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (lecture) {
+        lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
+        transcriptText = extractSegments(lecture.transcript_data)
+          .slice(0, 80)
+          .map((s) => s.text)
+          .join(" ");
+      }
+    }
+
+    if (slides.length === 0 && transcriptText.trim().length < 60) {
       return badRequest(
-        "الدرس لسه مالوش محتوى كافي للشرح المرئي — ولّد الشرح النصي الأول أو ارفع مادة للدرس.",
+        "الدرس لسه مالوش محتوى كافي للشرح المرئي — ولّد الشرح النصي الأول أو اربط الدرس بمحاضرة ليها تفريغ.",
         "NO_SOURCE"
       );
     }
@@ -196,7 +286,13 @@ export async function POST(req: Request) {
     if (!guard.ok) return guard.response;
 
     try {
-      const baseMessages = buildWhiteboardMessages({ topic, subject, sourceText, lang: "ar" });
+      const baseMessages = buildWhiteboardMessages({
+        topic,
+        subject,
+        slidesText: slidesToPromptText(slides),
+        contextText: transcriptText,
+        lang: "ar",
+      });
 
       const completion = await aiRouter.completeChat("chat", {
         messages: baseMessages,
@@ -244,6 +340,8 @@ export async function POST(req: Request) {
       }
 
       const lesson: WhiteboardLesson = parsed.lesson;
+      // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
+      if (lectureTitle) lesson.lectureTitle = lectureTitle;
 
       void recordAiOperation(supabase, {
         userId: user.id,

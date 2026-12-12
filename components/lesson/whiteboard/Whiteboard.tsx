@@ -427,10 +427,14 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
               }`}
             >
               {audioUrls?.[i] ? "🔊 " : ""}
+              {chapter.source === "lecture" ? "🎙️ " : chapter.source === "files" ? "📎 " : ""}
               {i + 1}. {chapter.title}
             </button>
           ))}
         </div>
+      )}
+      {timeline.chapters.some((c) => c.source) && (
+        <p className="text-[11px] text-muted-foreground">🎙️ من المحاضرة · 📎 من ملفاتك</p>
       )}
     </div>
   );
@@ -456,6 +460,15 @@ function WhiteboardElement({
 
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
+
+  /* ✍️ الكلام بيتكتب بالقلم — clip rect بييكشف النص تدريجيًا من اليمين
+     (اتجاه العربي) بدل ظهوره فجأة. محسوب من t نفسه فالـ Seek بيستنسخه. */
+  const fontSize = draw.kind === "text" ? draw.size ?? 30 : 27;
+  const revealText = draw.kind === "text" ? draw.text : draw.label ?? "";
+  const textWidth = Math.min(WHITEBOARD_W - 20, revealText.length * fontSize * 0.62 + 16);
+  const center = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
+  const clipId = `wb-pen-${index}`;
+  const clipX = center ? center.x + textWidth / 2 - textWidth * reveal : 0;
 
   const dashProps =
     reveal < 1
@@ -484,35 +497,49 @@ function WhiteboardElement({
         .map((path, i) => (
           <path key={`f${i}`} d={path.d} fill="none" stroke={path.fill} strokeWidth={1} opacity={reveal < 1 ? 0 : 1} />
         ))}
-      {draw.kind !== "text" && draw.label && labelPosition(draw) && (
-        <text
-          x={labelPosition(draw)!.x}
-          y={labelPosition(draw)!.y}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={27}
-          fontWeight={700}
-          fill={INK}
-          opacity={reveal}
-          style={{ direction: "rtl" }}
-        >
-          {draw.label}
-        </text>
+      {draw.kind !== "text" && draw.label && center && (
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={clipX} y={center.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
+            </clipPath>
+          </defs>
+          <text
+            x={center.x}
+            y={center.y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={fontSize}
+            fontWeight={700}
+            fill={INK}
+            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
+            style={{ direction: "rtl" }}
+          >
+            {draw.label}
+          </text>
+        </>
       )}
       {draw.kind === "text" && (
-        <text
-          x={draw.x}
-          y={draw.y}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={draw.size ?? 30}
-          fontWeight={700}
-          fill={INK}
-          opacity={reveal}
-          style={{ direction: "rtl" }}
-        >
-          {draw.text}
-        </text>
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={clipX} y={draw.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
+            </clipPath>
+          </defs>
+          <text
+            x={draw.x}
+            y={draw.y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={fontSize}
+            fontWeight={700}
+            fill={INK}
+            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
+            style={{ direction: "rtl" }}
+          >
+            {draw.text}
+          </text>
+        </>
       )}
     </g>
   );

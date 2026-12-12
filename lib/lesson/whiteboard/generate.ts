@@ -57,18 +57,31 @@ ${SCHEMA_HINT}
 5. label النصوص قصيرة (كلمة لثلاث كلمات) — النص العربي يظهر من اليمين، فضع نص العناوين في منتصف الأشكال (x مركزي).
 6. استخدم arrow للعلاقات والاتجاهات، line للفصل بين المناطق، ellipse للأجسام/الدوائر، rect للصناديق والمفاهيم، text للعناوين والقيم.
 7. الرسم لازم يكون شرح فعلي للمادة — خطوات، تدفقات، علاقات، مقارنات — مش زخرفة.
-8. لا تخترع معلومات غير موجودة في المادة.`;
+8. لا تخترع معلومات غير موجودة في المادة.
+9. **الفصول تتبع سلايدات الشرح المنظمة الواردة في المادة**: فصل واحد لكل سلايد **بنفس الترتيب ونفس العنوان** (chapter.title = عنوان السلايد من غير كلمة «سلايد») — وchapter.source حسب أصل السلايد المكتوب عنده (🎙️ ⇒ "lecture"، 📎 ⇒ "files"). لو السلايدات أكثر من ${MAX_CHAPTERS} ادمج المتتالية المتقاربة. لو مفيش سلايدات، رتّب فصول منطقية وعلّم كل فصل بالمصدر المناسب.`;
 
 export type WhiteboardSourceContext = {
   topic: string;
   subject: string;
-  /** نص الشرح المخزَّن أو مقتطفات المادة/الملف. */
-  sourceText: string;
+  /**
+   * سلايدات الشرح المنظمة (نص منسّق: رقم + مصدر + عنوان + نقاط) —
+   * الفصول بتتبعها 1:1. مصدر التوليد الفعلي للتنظيم.
+   */
+  slidesText: string;
+  /** تفريغ المحاضرة — سياق إضافي (مش أساس التقسيم). */
+  contextText: string;
   lang: "ar" | "en";
 };
 
+/** سقوف النص — داخل حد TPM للمزوّدات المجانية (Groq مجاني = 8k tokens/دقيقة). */
+const SLIDES_MAX_CHARS = 6_000;
+const CONTEXT_MAX_CHARS = 2_000;
+
 export function buildWhiteboardMessages(context: WhiteboardSourceContext) {
-  const source = context.sourceText.slice(0, 12_000);
+  const slides = context.slidesText.trim() || "غير متوفرة — رتّب فصول منطقية من السياق.";
+  const contextBlock = context.contextText.trim()
+    ? ["", "【تفريغ المحاضرة — للسياق والتفاصيل الإضافية】", "<<<", context.contextText.slice(0, CONTEXT_MAX_CHARS), ">>>"].join("\n")
+    : "";
   return [
     { role: "system" as const, content: SYSTEM_PROMPT },
     {
@@ -76,9 +89,11 @@ export function buildWhiteboardMessages(context: WhiteboardSourceContext) {
       content: [
         WHITEBOARD_GENERATION_INSTRUCTION,
         `مادة الدرس — موضوع: «${context.topic}»${context.subject ? ` — مادة: ${context.subject}` : ""}:`,
+        "【سلايدات الشرح المنظمة — الفصول تتبعها بنفس الترتيب】",
         "<<<",
-        source,
+        slides.slice(0, SLIDES_MAX_CHARS),
         ">>>",
+        contextBlock,
       ].join("\n"),
     },
   ];

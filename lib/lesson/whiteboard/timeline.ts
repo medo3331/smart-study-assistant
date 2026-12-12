@@ -19,6 +19,7 @@ import {
   WHITEBOARD_H,
   WHITEBOARD_W,
   type DrawElement,
+  type WhiteboardChapter,
   type WhiteboardLesson,
 } from "./types";
 
@@ -51,6 +52,8 @@ export type TimedChapter = {
   start: number;
   end: number;
   segments: TimedSegment[];
+  /** مصدر الفصل — شارة عرض فقط (🎙️ محاضرة / 📎 ملفات). */
+  source?: WhiteboardChapter["source"];
 };
 
 export type WhiteboardTimeline = {
@@ -157,7 +160,7 @@ export function buildWhiteboardTimeline(
     });
 
     const end = t;
-    chapters.push({ title: chapter.title, start: chapterStart, end, segments });
+    chapters.push({ title: chapter.title, start: chapterStart, end, segments, source: chapter.source });
     t = end + (chapterIndex < lesson.chapters.length - 1 ? CHAPTER_GAP_SECONDS : 0);
   });
 

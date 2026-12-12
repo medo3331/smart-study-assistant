@@ -107,4 +107,23 @@ describe("parseWhiteboardLesson — بوابة مخرجات الموديل", () 
     });
     expect(badPath?.chapters[0].audio).toBeUndefined();
   });
+
+  it("مصدر الفصل (lecture/files) بيتعدي، والقيمة الغلط بتتجاهل", () => {
+    const withSource = readWhiteboardLesson({
+      ...valid,
+      chapters: [
+        { ...valid.chapters[0], source: "lecture" },
+      ],
+    });
+    expect(withSource?.chapters[0].source).toBe("lecture");
+
+    const badSource = readWhiteboardLesson({
+      ...valid,
+      chapters: [{ ...valid.chapters[0], source: "youtube" }],
+    });
+    expect(badSource?.chapters[0].source).toBeUndefined();
+
+    // درس قديم من غير source — شغال عادي.
+    expect(readWhiteboardLesson(valid)?.chapters[0].source).toBeUndefined();
+  });
 });

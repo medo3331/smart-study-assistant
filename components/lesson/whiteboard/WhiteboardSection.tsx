@@ -13,7 +13,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
-import { useLessonStudio } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
+import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
+import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
 
 type LoadState =
   | { kind: "loading" }
@@ -95,9 +96,23 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     [dayId, generating]
   );
 
+  /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
+  const whiteboardNoteDraft = useCallback((): NotebookDraft | null => {
+    if (state.kind !== "ready") return null;
+    const current = state.lesson;
+    const body = current.chapters
+      .map((ch, i) => {
+        const narration = ch.segments.map((s) => s.narration).join(" ");
+        const src = ch.source === "lecture" ? " 🎙️ من المحاضرة" : ch.source === "files" ? " 📎 من الملفات" : "";
+        return `${i + 1}. ${ch.title}${src}\n${narration}`;
+      })
+      .join("\n\n")
+      .slice(0, 8_000);
+    return { title: `🎨 السبورة: ${current.topic}`, body, source: "السبورة التعليمية" };
+  }, [state]);
+
   /** الضغط على عنصر مرسوم ⇒ سؤال جاهز في لوحة الـ Tutor (القناة الموجودة). */
-  const askAboutElement = useCallback(
-    (draw: DrawElement) => {
+  const askAboutElement = useCallback(    (draw: DrawElement) => {
       const name = draw.label ?? (draw.kind === "text" ? draw.text : null);
       if (name && name.trim()) {
         sendTutorPrompt(
@@ -133,6 +148,9 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             {expanded ? "▾" : "◂"}
           </span>
         </button>
+        {lesson?.lectureTitle && (
+          <span className="tag tag-quiet text-[10.5px]">🎙️ من محاضرة: {lesson.lectureTitle}</span>
+        )}
         <span className="text-[11px] text-ink-soft">شرح مرسوم خطوة بخطوة — بالصوت والتفاعل.</span>
         <div className="ms-auto flex items-center gap-1.5">
           {lesson && (
@@ -183,9 +201,18 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       {expanded && lesson && (
         <div className="mt-3">
           <Whiteboard lesson={lesson} dayId={dayId} onElementClick={askAboutElement} />
-          <p className="mt-2 text-[11px] text-ink-soft">
-            💡 دوس على أي عنصر مرسوم يسأل Magic عنه — ولو مكتوب عليه اسم، هيسأل عنه بالاسم.
-          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="flex-1 text-[11px] text-ink-soft">
+              💡 دوس على أي عنصر مرسوم يسأل Magic عنه — ولو مكتوب عليه اسم، هيسأل عنه بالاسم.
+            </p>
+            <AddToNotebookMenu
+              buildDraft={whiteboardNoteDraft}
+              convertSource={() => whiteboardNoteDraft()?.body ?? null}
+              dayId={dayId}
+              label="أضف شرح السبورة للنوتة"
+              className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+            />
+          </div>
         </div>
       )}
 

@@ -9,6 +9,7 @@ import { setSlidesSeed } from "@/app/dashboard/components/nav-config";
 import { LessonModeTabs } from "../../components/LessonModeTabs";
 import { LectureLinkModal, type LinkLectureOption, type LinkSuggestion } from "@/components/lesson/LectureLinkModal";
 import { LessonCitedExplanationView } from "@/components/lesson/LessonCitations";
+import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
 import type { LessonCitedExplanation, TimedSegment } from "@/lib/lesson/citations";
 import { LectureCitationProvider, useLectureCitation } from "@/components/lectures/lecture-citation-context";
 import { LectureAudioPlayer } from "@/components/lectures/LectureAudioPlayer";
@@ -65,7 +66,14 @@ function LinkedCitedView({
   summary: string | null;
 }) {
   const { seekTo } = useLectureCitation();
-  return <LessonCitedExplanationView cited={cited} lectureId={lectureId} summary={summary} onSeek={seekTo} />;
+  // سلايد سلايد — كل قسم سلايد مستقل (نفس مكوّن العرض، تنظيم صفحة صفحة).
+  const slides = cited.sections.map((section, sectionIndex) => (
+    <LessonCitedExplanationView key={sectionIndex} cited={{ sections: [section] }} lectureId={lectureId} onSeek={seekTo} />
+  ));
+  if (summary) {
+    slides.push(<LessonCitedExplanationView key="summary" cited={{ sections: [] }} summary={summary} onSeek={seekTo} />);
+  }
+  return <ExplanationSlidePager slides={slides} />;
 }
 
 // ✅ عارض Markdown بسيط - بيحوّل **نص عريض** وقوائم النقاط (- / *) والعناوين (##)
@@ -661,12 +669,13 @@ function SmartContentViewer({
   /**
    * عرض markdown مقسوم بالأقسام — سؤال القسم يتحقن **بعد كل قسم**.
    * نفس معرّفات العناوين (`sec-<index>-`) لأن العدّاد بيكمّل عبر الأجزاء.
+   * العرض سلايد سلايد — كل قسم = سلايد (نفس المحتوى، تنظيم صفحة صفحة).
    */
   const renderMarkdownWithCheckpoints = (text: string): React.ReactNode => {
     const chunks = splitMarkdownSections(text);
     if (chunks.length === 0) return null;
     let offset = 0;
-    return chunks.map((chunk, i) => {
+    const slides = chunks.map((chunk, i) => {
       const startIndex = offset;
       offset += (chunk.text.match(/^##\s/gm) || []).length;
       const cp = checkpointForHeading(chunk.heading);
@@ -685,6 +694,28 @@ function SmartContentViewer({
         </div>
       );
     });
+    return <ExplanationSlidePager slides={slides} />;
+  };
+
+  /**
+   * الشرح الم citied سلايد سلايد — كل قسم (heading + claims) سلايد مستقل،
+   * والملخص سلايد أخير. نفس مكوّن العرض بالظبط، بس قسم قسم.
+   */
+  const citedSlides = (citedValue: LessonCitedExplanation, summaryText: string | null): React.ReactNode[] => {
+    const slides = citedValue.sections.map((section, sectionIndex) => (
+      <LessonCitedExplanationView
+        key={sectionIndex}
+        cited={{ sections: [section] }}
+        lectureId={link?.lectureId ?? null}
+        renderAfterSection={() => renderCheckpointAfterSection(sectionIndex, section.heading)}
+      />
+    ));
+    if (summaryText) {
+      slides.push(
+        <LessonCitedExplanationView key="summary" cited={{ sections: [] }} summary={summaryText} />
+      );
+    }
+    return slides;
   };
 
   // أول فتح للدرس: نجيب حالة الربط + المحتوى المحفوظ (مرة واحدة)، وبعدها
@@ -1425,12 +1456,7 @@ function SmartContentViewer({
                       </div>
                     </LectureCitationProvider>
                   ) : (
-                    <LessonCitedExplanationView
-                      cited={linkedPayload.cited}
-                      lectureId={link?.lectureId ?? null}
-                      summary={null}
-                      renderAfterSection={renderCheckpointAfterSection}
-                    />
+                    <ExplanationSlidePager slides={citedSlides(linkedPayload.cited, null)} />
                   )
                 ) : (
                   <div ref={sectionTrackRef} className="text-[12.5px] text-ink leading-relaxed">
@@ -1450,12 +1476,7 @@ function SmartContentViewer({
                     </div>
                   </LectureCitationProvider>
                 ) : (
-                  <LessonCitedExplanationView
-                    cited={displayCited}
-                    lectureId={link?.lectureId ?? null}
-                    summary={summary}
-                    renderAfterSection={renderCheckpointAfterSection}
-                  />
+                  <ExplanationSlidePager slides={citedSlides(displayCited, summary)} />
                 )
               ) : contentError ? (
                 <div className="py-6 text-center space-y-3">
