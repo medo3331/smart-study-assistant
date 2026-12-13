@@ -11,7 +11,8 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 
 const freezeMigration = read("db/132-streak-freeze.sql");
 const freezeRoute = read("app/api/shop/streak-freeze/route.ts");
-const shopModal = read("app/dashboard/components/Models/ShopModal.tsx");
+// كارت التجميد اتنقل من ShopModal إلى XpSpendPanel (refactor المتجر)
+const shopCard = read("components/shop/XpSpendPanel.tsx");
 const handlers = read("lib/community/handlers.ts");
 const messageRoute = read("app/api/conversations/[id]/message/route.ts");
 const digestRoute = read("app/api/cron/weekly-digest/route.ts");
@@ -33,8 +34,8 @@ describe("C29 — streak freeze + social push + weekly digest", () => {
     expect(freezeRoute).toContain("requireUser");
     expect(freezeRoute).toContain('"_streak_freeze_buy"');
     expect(freezeRoute).toContain("cap reached");
-    expect(shopModal).toContain("/api/shop/streak-freeze");
-    expect(shopModal).toContain("تجميد السلسلة");
+    expect(shopCard).toContain("/api/shop/streak-freeze");
+    expect(shopCard).toContain("تجميد السلسلة");
   });
 
   it("social push: default push in socialNotify, message route opts out (own mute+dedupe rules)", () => {

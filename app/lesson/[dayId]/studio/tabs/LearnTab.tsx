@@ -9,6 +9,7 @@ import { setSlidesSeed } from "@/app/dashboard/components/nav-config";
 import { LessonModeTabs } from "../../components/LessonModeTabs";
 import { LectureLinkModal, type LinkLectureOption, type LinkSuggestion } from "@/components/lesson/LectureLinkModal";
 import { LessonCitedExplanationView } from "@/components/lesson/LessonCitations";
+import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
 import type { LessonCitedExplanation, TimedSegment } from "@/lib/lesson/citations";
 import { LectureCitationProvider, useLectureCitation } from "@/components/lectures/lecture-citation-context";
 import { LectureAudioPlayer } from "@/components/lectures/LectureAudioPlayer";
@@ -65,7 +66,14 @@ function LinkedCitedView({
   summary: string | null;
 }) {
   const { seekTo } = useLectureCitation();
-  return <LessonCitedExplanationView cited={cited} lectureId={lectureId} summary={summary} onSeek={seekTo} />;
+  // سلايد سلايد — كل قسم سلايد مستقل (نفس مكوّن العرض، تنظيم صفحة صفحة).
+  const slides = cited.sections.map((section, sectionIndex) => (
+    <LessonCitedExplanationView key={sectionIndex} cited={{ sections: [section] }} lectureId={lectureId} onSeek={seekTo} />
+  ));
+  if (summary) {
+    slides.push(<LessonCitedExplanationView key="summary" cited={{ sections: [] }} summary={summary} onSeek={seekTo} />);
+  }
+  return <ExplanationSlidePager slides={slides} />;
 }
 
 // ✅ عارض Markdown بسيط - بيحوّل **نص عريض** وقوائم النقاط (- / *) والعناوين (##)
@@ -205,6 +213,10 @@ function SmartContentViewer({
   const [materialBusy, setMaterialBusy] = useState(false);
   const [materialError, setMaterialError] = useState<string | null>(null);
   const [pasteText, setPasteText] = useState("");
+  /* ── تقدّم التوليد المقسّم (التفريغ الطويل / المادة الكبيرة):
+        الأجزاء بتتعرض فورًا بالترتيب مع شريط تقدم بدل الانتظار الصامت. ── */
+  const [genProgress, setGenProgress] = useState<{ done: number; total: number } | null>(null);
+  const [genNotice, setGenNotice] = useState<string | null>(null);
   const [showPasteInput, setShowPasteInput] = useState(false);
   // ✅ أسئلة الأقسام الاختيارية (Checkpoints).
   const [checkpoints, setCheckpoints] = useState<StoredCheckpoint[]>([]);
@@ -298,7 +310,84 @@ function SmartContentViewer({
     }
   };
 
-  /** توليد الشرح المبني على التفريغ + الملخص (لما الدرس يكون مربوط). */
+  /** نداء lesson-content مع إعادة محاولة تلقائية على 429/503 (حد المزوّد المجاني) —
+   *  الرسالة بتظهر للمستخدم عشان الانتظار ميبقاش صامت. */
+  const postLessonContent = async (
+    payload: Record<string, unknown>,
+    opts?: { retries?: number; onWait?: (message: string) => void }
+  ): Promise<{ res: Response | null; data: Record<string, unknown> | null }> => {
+    const maxRetries = opts?.retries ?? 4;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const res = await fetch("/api/lesson-content", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        opts?.onWait?.("الخدمة مشغولة — بنكمل تلقائي بعد 30 ثانية…");
+        await new Promise((resolve) => setTimeout(resolve, 30_000));
+        continue;
+      }
+      return { res, data: (await res.json().catch(() => null)) as Record<string, unknown> | null };
+    }
+    return { res: null, data: null };
+  };
+
+  /** تشغيل الأجزاء المتتابعة للتفريغ الطويل (explain_cited_chunk) —
+   *  كل جزء بيتعرض فورًا بالترتيب مع شريط تقدم ورسالة تجهيز. */
+  const runChunkedCited = async (
+    mode: "base" | "general" | "detailed",
+    totalChunks: number
+  ) => {
+    setGenProgress({ done: 0, total: totalChunks });
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        setGenNotice(`بيتم تجهيز الشرح — الجزء ${i + 1} من ${totalChunks}`);
+        const { res, data } = await postLessonContent({
+          dayId,
+          action: "explain_cited_chunk",
+          chunkIndex: i,
+          mode: mode === "base" ? undefined : mode,
+        });
+        if (!res || !res.ok || !data?.ok) {
+          const message =
+            typeof (data?.error as Record<string, unknown> | undefined)?.message === "string"
+              ? ((data!.error as Record<string, unknown>).message as string)
+              : "تعذر توليد جزء من الشرح — حاول تاني.";
+          throw new Error(message);
+        }
+        const citedFull = data.cited as LessonCitedExplanation | undefined;
+        if (mode === "base") {
+          if (citedFull?.sections) setCited(citedFull);
+          if (typeof data.summary === "string") setSummary(data.summary);
+        } else if (citedFull?.sections) {
+          setLinkedModes((prev) => ({
+            ...prev,
+            [mode]: { kind: "cited", cited: citedFull, version: null, previousVersions: [] },
+          }));
+        }
+        setGenProgress({ done: i + 1, total: totalChunks });
+      }
+    } finally {
+      setGenProgress(null);
+      setGenNotice(null);
+    }
+  };
+
+  /** هل الرد هو طلب تقسيم (CITED_CHUNKS_REQUIRED) — بيرجّع عدد الأجزاء والوضع. */
+  const chunksRequiredOf = (
+    data: Record<string, unknown> | null
+  ): { totalChunks: number; mode: "base" | "general" | "detailed" } | null => {
+    const error = data?.error as Record<string, unknown> | undefined;
+    if (!error || error.code !== "CITED_CHUNKS_REQUIRED") return null;
+    const totalChunks = typeof error.totalChunks === "number" ? error.totalChunks : 0;
+    if (totalChunks < 2) return null;
+    const mode = error.mode === "general" || error.mode === "detailed" ? error.mode : "base";
+    return { totalChunks, mode };
+  };
+
+  /** توليد الشرح المبني على التفريغ + الملخص (لما الدرس يكون مربوط).
+   *  التفريغ الطويل بيتولّد جزء جزء بالترتيب — بدون خطأ الـ 429. */
   const generateCited = async (force = false) => {
     setContentError(null);
     setLoading(true);
@@ -310,6 +399,11 @@ function SmartContentViewer({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.ok) {
+        const chunks = chunksRequiredOf(data);
+        if (chunks) {
+          await runChunkedCited(chunks.mode, chunks.totalChunks);
+          return;
+        }
         throw new Error(data?.error?.message || "لم نتمكن من توليد الشرح، حاول تاني.");
       }
       if (data.linked && data.cited) {
@@ -327,8 +421,55 @@ function SmartContentViewer({
     }
   };
 
+  /** 📚 شرح مادة الطالب المرفوعة — وحدة وحدة بالترتيب مع شريط تقدم:
+   *  كل وحدة نداء صغير (داخل حد TPM)، وشرحها بيتعرض فورًا في الشرائح،
+   *  والوحدات المتخزنة بترجع فورًا من الكاش بلا أي تكلفة. */
+  const generateMaterialExplanation = async (force = false) => {
+    if (!sourceMaterial) return;
+    setContentError(null);
+    setLoading(true);
+    setGenProgress({ done: 0, total: sourceMaterial.units.length });
+    const acc: LessonCitedExplanation["sections"] = [];
+    const failed: number[] = [];
+    try {
+      for (let i = 0; i < sourceMaterial.units.length; i++) {
+        const unit = sourceMaterial.units[i];
+        setGenNotice(`بيتم تجهيز الشرح من مادتك — الجزء ${i + 1} من ${sourceMaterial.units.length}`);
+        const { res, data } = await postLessonContent({
+          dayId,
+          action: "explain_unit",
+          unitNumber: unit.number,
+          mode: "general",
+          force,
+        });
+        setGenProgress({ done: i + 1, total: sourceMaterial.units.length });
+        if (!res || !res.ok || !data?.ok) {
+          failed.push(unit.number);
+          continue; // وحدة فاشلة ما توقّفش السلسلة
+        }
+        const unitCited = data.cited as LessonCitedExplanation | undefined;
+        if (unitCited?.sections?.length) {
+          acc.push(...unitCited.sections);
+          setCited({ sections: [...acc] }); // عرض تدريجي بالترتيب
+        }
+      }
+      if (acc.length === 0 && failed.length > 0) {
+        setContentError("تعذر توليد الشرح من المادة — حاول تاني.");
+      } else if (failed.length > 0) {
+        setContentError(`اتشرح ${sourceMaterial.units.length - failed.length} من ${sourceMaterial.units.length} — أعد المحاولة للباقي.`);
+      } else {
+        setContentError(null);
+      }
+    } finally {
+      setLoading(false);
+      setGenProgress(null);
+      setGenNotice(null);
+    }
+  };
+
   /** وضع من الأوضاع الثلاثة فوق التفريغ (الدرس المربوط) — الراوت بيرجّع cited
-   *  (عام/تفصيلي) أو نص م derivé من التفريغ (تلخيصي). force=true = «أعد الشرح». */
+   *  (عام/تفصيلي) أو نص م derivé من التفريغ (تلخيصي). force=true = «أعد الشرح».
+   *  التفريغ الطويل بيتولّد جزء جزء بالترتيب (runChunkedCited) — بدون 429. */
   const fetchLinkedMode = async (mode: ExplanationMode, opts?: { force?: boolean }) => {
     setActiveMode(mode);
     setContentError(null);
@@ -341,6 +482,11 @@ function SmartContentViewer({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.ok) {
+        const chunks = chunksRequiredOf(data);
+        if (chunks) {
+          await runChunkedCited(chunks.mode, chunks.totalChunks);
+          return;
+        }
         throw new Error(data?.error?.message || "لم نتمكن من توليد الشرح، حاول تاني.");
       }
       const version = typeof data?.version === "number" ? data.version : null;
@@ -430,9 +576,9 @@ function SmartContentViewer({
       setSummary(null);
       setLinkedModes({});
       setLinkModalOpen(false);
-      // مادة الدرس موجودة؟ الشرح يتولّد منها — وإلا نرجع لمسار الأوضاع.
+      // مادة الدرس موجودة؟ الشرح يتولّد منها وحدة وحدة — وإلا نرجع لمسار الأوضاع.
       if (sourceMaterial) {
-        void generateCited();
+        void generateMaterialExplanation();
       } else if (modeContent.simple) {
         setActiveMode("simple");
         setContentError(null);
@@ -451,6 +597,13 @@ function SmartContentViewer({
     if (link || sourceMaterial) {
       if (isExplanationMode(mode)) {
         if (linkedModes[mode]) {
+          setActiveMode(mode);
+          setContentError(null);
+          return;
+        }
+        // مادة بدون محاضرة: الوضع بيتطبق على مستوى الوحدات في المستكشف —
+        // مفيش توليد كلي (النداء الكلي على المادة بيرجع MATERIAL_PER_UNIT).
+        if (sourceMaterial && !link) {
           setActiveMode(mode);
           setContentError(null);
           return;
@@ -474,7 +627,8 @@ function SmartContentViewer({
   /** ♻️ أعد الشرح — صياغة جديدة بنفس الوضع الحالي (مربوط/مادة: فوق المصدر، غير مربوط: المخزّن). */
   const regenerate = () => {
     if (!activeMode || !isExplanationMode(activeMode)) return;
-    if (link || sourceMaterial) void fetchLinkedMode(activeMode, { force: true });
+    if (link) void fetchLinkedMode(activeMode, { force: true });
+    else if (sourceMaterial) void generateMaterialExplanation(true);
     else void fetchContent(activeMode, { force: true });
   };
 
@@ -489,6 +643,9 @@ function SmartContentViewer({
     if (link) {
       if (activeMode && isExplanationMode(activeMode)) void fetchLinkedMode(activeMode, { force: true });
       else void generateCited(true);
+    } else if (sourceMaterial) {
+      // مادة بدون محاضرة — الشرح بيتولد وحدة وحدة باللغة الجديدة (مع progress).
+      void generateMaterialExplanation(true);
     } else {
       void fetchContent(activeMode && isExplanationMode(activeMode) ? activeMode : "simple", { force: true });
     }
@@ -515,8 +672,8 @@ function SmartContentViewer({
     // اعتماد مصدر من الجيت ⇒ الجيت يقفل (التحفظ ضمني: source_material = مسار المادة).
     setSourceGateOpen(false);
     setGateNoStoredExplanation(false);
-    // أول اعتماد: توليد فوري للشرح من المادة (زي الربط بمحاضرة).
-    void generateCited();
+    // أول اعتماد: توليد فوري للشرح من المادة (وحدة وحدة بالترتيب مع progress).
+    void generateMaterialExplanation();
   };
 
   /** رفع ملف (تذكرة → PUT مباشر → إقرار — نفس مسار /api/files) ثم اعتماده كمادة الدرس. */
@@ -576,7 +733,7 @@ function SmartContentViewer({
       setSourceMaterial(data.sourceMaterial as LessonSourceMaterial);
       setSourceGateOpen(false);
       setGateNoStoredExplanation(false);
-      void generateCited();
+      void generateMaterialExplanation();
     } catch (error) {
       setMaterialError(error instanceof Error ? error.message : "حصل خطأ أثناء اعتماد النص. حاول تاني.");
     } finally {
@@ -661,12 +818,13 @@ function SmartContentViewer({
   /**
    * عرض markdown مقسوم بالأقسام — سؤال القسم يتحقن **بعد كل قسم**.
    * نفس معرّفات العناوين (`sec-<index>-`) لأن العدّاد بيكمّل عبر الأجزاء.
+   * العرض سلايد سلايد — كل قسم = سلايد (نفس المحتوى، تنظيم صفحة صفحة).
    */
   const renderMarkdownWithCheckpoints = (text: string): React.ReactNode => {
     const chunks = splitMarkdownSections(text);
     if (chunks.length === 0) return null;
     let offset = 0;
-    return chunks.map((chunk, i) => {
+    const slides = chunks.map((chunk, i) => {
       const startIndex = offset;
       offset += (chunk.text.match(/^##\s/gm) || []).length;
       const cp = checkpointForHeading(chunk.heading);
@@ -685,6 +843,28 @@ function SmartContentViewer({
         </div>
       );
     });
+    return <ExplanationSlidePager slides={slides} />;
+  };
+
+  /**
+   * الشرح الم citied سلايد سلايد — كل قسم (heading + claims) سلايد مستقل،
+   * والملخص سلايد أخير. نفس مكوّن العرض بالظبط، بس قسم قسم.
+   */
+  const citedSlides = (citedValue: LessonCitedExplanation, summaryText: string | null): React.ReactNode[] => {
+    const slides = citedValue.sections.map((section, sectionIndex) => (
+      <LessonCitedExplanationView
+        key={sectionIndex}
+        cited={{ sections: [section] }}
+        lectureId={link?.lectureId ?? null}
+        renderAfterSection={() => renderCheckpointAfterSection(sectionIndex, section.heading)}
+      />
+    ));
+    if (summaryText) {
+      slides.push(
+        <LessonCitedExplanationView key="summary" cited={{ sections: [] }} summary={summaryText} />
+      );
+    }
+    return slides;
   };
 
   // أول فتح للدرس: نجيب حالة الربط + المحتوى المحفوظ (مرة واحدة)، وبعدها
@@ -1259,7 +1439,7 @@ function SmartContentViewer({
             {sourceMaterial && (
               <>
                 <button
-                  onClick={() => void generateCited(true)}
+                  onClick={() => void generateMaterialExplanation(true)}
                   disabled={loading || materialBusy}
                   className="btn btn-quiet text-[11px] px-2.5 py-1 shrink-0"
                 >
@@ -1405,10 +1585,35 @@ function SmartContentViewer({
             </div>
             <AskSelection>
             {loading ? (
-              <div className="py-8 text-center flex flex-col items-center gap-2.5">
-                <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
-                <p className="tag justify-center">{hasCitedSource ? "بيجهّز الشرح من المصدر الأساسي" : "بيجهّز الشرح"}</p>
-              </div>
+              genProgress ? (
+                /* 📊 التوليد المقسّم: شريط تقدم حي + رسالة تجهيز — بدل الانتظار الصامت */
+                <div className="py-6 space-y-2.5" aria-live="polite">
+                  <div className="flex items-center justify-center gap-2">
+                    <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
+                    <p className="tag justify-center">{genNotice ?? "بيتم تجهيز الشرح…"}</p>
+                  </div>
+                  <div
+                    className="h-2 rounded-full bg-paper-3 overflow-hidden"
+                    role="progressbar"
+                    aria-valuenow={Math.round((genProgress.done / Math.max(1, genProgress.total)) * 100)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className="h-full bg-[var(--accent)] transition-all duration-500"
+                      style={{ width: `${Math.round((genProgress.done / Math.max(1, genProgress.total)) * 100)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10.5px] text-center text-ink-soft">
+                    {genProgress.done} من {genProgress.total} جزء — الشرح بيظهر هنا أول بأول بالترتيب
+                  </p>
+                </div>
+              ) : (
+                <div className="py-8 text-center flex flex-col items-center gap-2.5">
+                  <span className="w-4 h-4 border-2 border-rule border-t-redpen rounded-full animate-spin" />
+                  <p className="tag justify-center">{hasCitedSource ? "بيجهّز الشرح من المصدر الأساسي" : "بيجهّز الشرح"}</p>
+                </div>
+              )
             ) : hasCitedSource ? (
               linkedPayload ? (
                 /* 🎚️ وضع من الأوضاع الثلاثة فوق المصدر الأساسي — المراجع متحقَّقة منه برضه */
@@ -1425,12 +1630,7 @@ function SmartContentViewer({
                       </div>
                     </LectureCitationProvider>
                   ) : (
-                    <LessonCitedExplanationView
-                      cited={linkedPayload.cited}
-                      lectureId={link?.lectureId ?? null}
-                      summary={null}
-                      renderAfterSection={renderCheckpointAfterSection}
-                    />
+                    <ExplanationSlidePager slides={citedSlides(linkedPayload.cited, null)} />
                   )
                 ) : (
                   <div ref={sectionTrackRef} className="text-[12.5px] text-ink leading-relaxed">
@@ -1450,12 +1650,7 @@ function SmartContentViewer({
                     </div>
                   </LectureCitationProvider>
                 ) : (
-                  <LessonCitedExplanationView
-                    cited={displayCited}
-                    lectureId={link?.lectureId ?? null}
-                    summary={summary}
-                    renderAfterSection={renderCheckpointAfterSection}
-                  />
+                  <ExplanationSlidePager slides={citedSlides(displayCited, summary)} />
                 )
               ) : contentError ? (
                 <div className="py-6 text-center space-y-3">

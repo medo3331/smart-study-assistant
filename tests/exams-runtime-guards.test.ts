@@ -262,7 +262,8 @@ describe("مولّد الامتحانات — مصادر المحاضرات وا
 
 describe("التسميات — فصل الصوتيات عن المستندات", () => {
   it("النافبار: «التسجيلات الصوتية» مش «محاضراتي»", () => {
-    const nav = read("app/dashboard/components/nav-config.ts");
+    // روابط الداشبورد انتقلت إلى المركز الموحد (hub-links) — نفس العقد هناك.
+    const nav = read("app/dashboard/components/hub-links.ts");
     expect(nav).toContain('label: "التسجيلات الصوتية"');
     expect(nav).toContain('href: "/lectures"');
   });

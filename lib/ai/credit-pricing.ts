@@ -14,6 +14,13 @@ export const CREDIT_COSTS = {
   "add-day": 2,
   diagram: 2,
   mindmap: 2,
+  /**
+   * السبورة التعليمية (Visual Whiteboard Tutor) — توليد الدرس المرئي
+   * JSON كامل (فصول + عناصر رسم + cues) = أغلى من شرح نصي عادي.
+   * التشغيل والصوت بعدها: التشغيل مجاني (محلي)، وصوت الفصول بيتحاسب
+   * منفصل عبر ttsCreditCost (لكل 500 حرف) في /api/lesson/whiteboard/audio.
+   */
+  whiteboard: 3,
   "image-gen": 1,
   "image-gen-sd": 3,
   "image-gen-premium": 5,

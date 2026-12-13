@@ -15,6 +15,7 @@ import { suggestJourneyStep, type JourneyStepId } from "@/lib/lesson/lesson-prog
 export const JOURNEY_STEPS: { id: StudioTab; step: JourneyStepId; label: string; icon: string }[] = [
   { id: "start", step: "start", label: "ابدأ الدرس", icon: "🚀" },
   { id: "learn", step: "learn", label: "افهم", icon: "📖" },
+  { id: "whiteboard", step: "learn", label: "السبورة", icon: "🎨" },
   { id: "notes", step: "notes", label: "سجّل ملاحظاتك", icon: "📝" },
   { id: "practice", step: "practice", label: "اختبر فهمك", icon: "🧪" },
   { id: "finish", step: "finish", label: "أنهِ الدرس", icon: "🏁" },
@@ -23,7 +24,8 @@ export const JOURNEY_STEPS: { id: StudioTab; step: JourneyStepId; label: string;
 /** خريطة الخطوة النشطة (من activeTab — بما فيها "video" التاريخي → "learn"). */
 function activeJourneyStep(activeTab: StudioTab): JourneyStepId {
   if (activeTab === "start") return "start";
-  if (activeTab === "learn" || activeTab === "video" || activeTab === "tutor") return "learn";
+  // السبورة ميزة مستقلة يختارها الطالب — بس في الرحلة بتعدّ على «افهم».
+  if (activeTab === "learn" || activeTab === "whiteboard" || activeTab === "video" || activeTab === "tutor") return "learn";
   if (activeTab === "notes") return "notes";
   if (activeTab === "practice") return "practice";
   return "finish";

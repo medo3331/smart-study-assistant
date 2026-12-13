@@ -1,0 +1,345 @@
+"use client";
+
+/**
+ * WhiteboardSection — قسم «الشرح المرئي على السبورة» جوه تاب افهم.
+ *
+ * - جلب الدرس المرئي المحفوظ (GET) — أو توليده مرة واحدة (POST) بزر.
+ * - الضغط على أي عنصر مرسوم ⇒ برومبت جاهز للـ Tutor عبر القناة الموجودة
+ *   (sendTutorPrompt + openDock("tutor")) — من غير أي منطق شات جديد.
+ * - التوليد والعرض والصوت كله في Whiteboard — القسم ده ربط بس.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import { Whiteboard } from "./Whiteboard";
+import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
+import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
+import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
+import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
+
+type LoadState =
+  | { kind: "loading" }
+  | { kind: "none" } // مفيش درس محفوظ — زر التوليد
+  | { kind: "ready"; lesson: WhiteboardLesson }
+  | { kind: "error"; message: string };
+
+/** رسالة تفاصيل العملية — التكلفة والباقة بيرجعوا من السيرفر نفسه. */
+type OperationNotice = { text: string; tone: "ok" | "warn" };
+
+const WB_COST = getCreditCost("whiteboard");
+
+export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: string }) {
+  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const [generating, setGenerating] = useState(false);
+  /** لوحة تأكيد قبل أي استهلاك — force = إعادة رسم فوق درس موجود. */
+  const [pending, setPending] = useState<{ force: boolean } | null>(null);
+  const [notice, setNotice] = useState<OperationNotice | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [exporting, setExporting] = useState<"png" | "pdf" | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const { sendTutorPrompt, openDock } = useLessonStudio();
+
+  const runExport = useCallback(
+    async (kind: "png" | "pdf", lesson: WhiteboardLesson) => {
+      if (exporting) return;
+      setExporting(kind);
+      setExportError(null);
+      try {
+        if (kind === "png") await exportWhiteboardPng(lesson);
+        else await exportWhiteboardPdf(lesson);
+      } catch {
+        setExportError("التصدير ماقدرش يكمل — جرّب تاني.");
+      } finally {
+        setExporting(null);
+      }
+    },
+    [exporting]
+  );
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/lesson/whiteboard?dayId=${encodeURIComponent(dayId)}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((data: { whiteboard?: unknown }) => {
+        if (!alive) return;
+        const lesson = readWhiteboardLesson(data?.whiteboard);
+        setState(lesson ? { kind: "ready", lesson: layoutWhiteboardLesson(lesson) } : { kind: "none" });
+      })
+      .catch(() => {
+        if (alive) setState({ kind: "none" }); // فشل القراءة ⇒ يقدر يولّد عادي
+      });
+    return () => {
+      alive = false;
+    };
+  }, [dayId]);
+
+  const generate = useCallback(
+    async (force: boolean) => {
+      if (generating) return;
+      setGenerating(true);
+      setPending(null);
+      setNotice(null);
+      try {
+        const res = await fetch("/api/lesson/whiteboard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dayId, force }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; error?: { message?: string } }
+          | null;
+        const lesson = readWhiteboardLesson(data?.whiteboard);
+        if (res.ok && lesson) {
+          setState({ kind: "ready", lesson: layoutWhiteboardLesson(lesson) });
+          setExpanded(true);
+          const cost = typeof data?.cost === "number" ? data.cost : WB_COST;
+          const tier = typeof data?.tier === "string" ? data.tier : null;
+          const saved = data?.saved !== false;
+          setNotice({
+            text:
+              `✅ الشرح المرئي اتولّد — اتحسب ${cost} ${cost === 1 ? "كريدت" : "كريدت"}` +
+              (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
+              (saved ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح."),
+            tone: saved ? "ok" : "warn",
+          });
+        } else {
+          setState({
+            kind: "error",
+            message: data?.error?.message ?? "الشرح المرئي ماتولّدش — جرّب تاني.",
+          });
+          setNotice({ text: "↩️ ماتحسبش أي كريدت — التوليد فشل والاسترجاع تلقائي.", tone: "warn" });
+        }
+      } catch {
+        setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });
+      } finally {
+        setGenerating(false);
+      }
+    },
+    [dayId, generating]
+  );
+
+  /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
+  const whiteboardNoteDraft = useCallback((): NotebookDraft | null => {
+    if (state.kind !== "ready") return null;
+    const current = state.lesson;
+    const body = current.chapters
+      .map((ch, i) => {
+        const narration = ch.segments.map((s) => s.narration).join(" ");
+        const src = ch.source === "lecture" ? " 🎙️ من المحاضرة" : ch.source === "files" ? " 📎 من الملفات" : "";
+        return `${i + 1}. ${ch.title}${src}\n${narration}`;
+      })
+      .join("\n\n")
+      .slice(0, 8_000);
+    return { title: `🎨 السبورة: ${current.topic}`, body, source: "السبورة التعليمية" };
+  }, [state]);
+
+  /** الضغط على عنصر مرسوم ⇒ سؤال جاهز في لوحة الـ Tutor (القناة الموجودة). */
+  const askAboutElement = useCallback(    (draw: DrawElement) => {
+      const name = draw.label ?? (draw.kind === "text" ? draw.text : null);
+      if (name && name.trim()) {
+        sendTutorPrompt(
+          `على سبورة الشرح المرئي لدرس «${topic}» فيه عنصر مرسوم باسم «${name.trim()}» — اشرحلي إيه هو وعلاقته بباقي الرسمة.`
+        );
+      } else {
+        sendTutorPrompt(
+          `على سبورة الشرح المرئي لدرس «${topic}» فيه ${kindName(draw.kind)} — اشرحلي هو بيمثل إيه في الدرس.`
+        );
+      }
+      openDock("tutor");
+    },
+    [sendTutorPrompt, openDock, topic]
+  );
+
+  const lesson = state.kind === "ready" ? state.lesson : null;
+
+  return (
+    <section
+      dir="rtl"
+      aria-label="الشرح المرئي على السبورة"
+      className="mt-4 rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)] p-4"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex items-center gap-1.5 text-[13px] font-extrabold text-ink"
+        >
+          🎨 السبورة التعليمية
+          <span aria-hidden className="text-[11px] text-ink-soft">
+            {expanded ? "▾" : "◂"}
+          </span>
+        </button>
+        {lesson?.lectureTitle && (
+          <span className="tag tag-quiet text-[10.5px]">🎙️ من محاضرة: {lesson.lectureTitle}</span>
+        )}
+        <span className="text-[11px] text-ink-soft">شرح مرسوم خطوة بخطوة — بالصوت والتفاعل.</span>
+        <div className="ms-auto flex items-center gap-1.5">
+          {lesson && (
+            <>
+              <button
+                type="button"
+                onClick={() => void runExport("png", lesson)}
+                disabled={exporting !== null}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="تنزيل البورد كامل كصورة"
+              >
+                {exporting === "png" ? "…" : "🖼️ PNG"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runExport("pdf", lesson)}
+                disabled={exporting !== null}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="PDF — صفحة لكل فصل"
+              >
+                {exporting === "pdf" ? "…" : "📄 PDF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPending({ force: true })}
+                disabled={generating}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="توليد رسمة جديدة — بتحل مكان الحالية"
+              >
+                ♻️ أعد الرسم
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {state.kind === "error" && (
+        <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
+          {state.message}
+        </p>
+      )}
+      {exportError && (
+        <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
+          {exportError}
+        </p>
+      )}
+
+      {expanded && lesson && (
+        <div className="mt-3">
+          <Whiteboard lesson={lesson} dayId={dayId} onElementClick={askAboutElement} />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p className="flex-1 text-[11px] text-ink-soft">
+              💡 دوس على أي عنصر مرسوم يسأل Magic عنه — ولو مكتوب عليه اسم، هيسأل عنه بالاسم.
+            </p>
+            <AddToNotebookMenu
+              buildDraft={whiteboardNoteDraft}
+              convertSource={() => whiteboardNoteDraft()?.body ?? null}
+              dayId={dayId}
+              label="أضف شرح السبورة للنوتة"
+              className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+            />
+          </div>
+        </div>
+      )}
+
+      {!expanded && (state.kind === "none" || state.kind === "ready") && (
+        <p className="mt-2 text-[11.5px] text-ink-soft">
+          {state.kind === "ready"
+            ? "الدرس المرئي محفوظ — افتح القسم وشغّله."
+            : "ولّد شرح مرئي مرسوم على سبورة — من نفس مادة الدرس."}
+        </p>
+      )}
+
+      {notice && (
+        <p
+          className={`mt-2 rounded-lg border px-3 py-2 text-[12px] ${
+            notice.tone === "ok"
+              ? "border-[var(--rule)] bg-muted text-ink-soft"
+              : "border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] text-[var(--danger-ink)]"
+          }`}
+          aria-live="polite"
+        >
+          {notice.text}
+        </p>
+      )}
+
+      {/* ⚠️ لوحة التأكيد — تفاصيل كل عملية وتحذير الاستهلاك قبل التنفيذ */}
+      {pending && !generating && (
+        <div
+          role="dialog"
+          aria-label="تأكيد توليد الشرح المرئي"
+          className="mt-2 rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)] p-3"
+          dir="rtl"
+        >
+          <p className="text-[13px] font-extrabold text-[var(--wb-ink)]">
+            {pending.force ? "♻️ إعادة رسم الشرح المرئي" : "🎨 توليد الشرح المرئي"}
+          </p>
+          <ul className="mt-1.5 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
+            <li>💳 التوليد: <b>{WB_COST} كريدت</b> — مرة واحدة، مهما طال الشرح.</li>
+            <li>🔊 الصوت (اختياري): كريدت لكل 500 حرف لكل فصل — أول تشغيل بس، وبعدها مجاني للأبد.</li>
+            <li>▶️ التشغيل والرسم والتصدير PNG/PDF: مجاني تمامًا.</li>
+            <li>↩️ لو التوليد فشل، الكريدت بيرجع تلقائيًا.</li>
+          </ul>
+          <p className="mt-1.5 rounded-lg bg-[color-mix(in_srgb,var(--wb-amber,#D97706)_12%,transparent)] px-2.5 py-1.5 text-[11.5px] text-[var(--wb-ink)]">
+            ⚠️ تحذير: الميزة متاحة لكل الباقات — الباقات المدفوعة (basic/pro/ultra) مسموحة دايمًا، والباقة المجانية بتستهلك من رصيد الكريدت.
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void generate(pending.force)}
+              className="btn btn-marker text-[12px] px-4 py-2"
+            >
+              ✅ أكّد وولّد ({WB_COST} كريدت)
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="btn btn-quiet text-[12px] px-3 py-2"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+
+      {generating && (
+        <p className="mt-2 rounded-lg border border-dashed px-3 py-2 text-[12px] text-ink-soft" aria-live="polite">
+          🎨 بنرسم الشرح… (بتحسب {WB_COST} كريدت — لو فشل بيرجع لوحده)
+        </p>
+      )}
+
+      {state.kind !== "ready" && !pending && !generating && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setPending({ force: false })}
+            disabled={state.kind === "loading"}
+            className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
+          >
+            {state.kind === "loading" ? "…" : "🎨 ولّد الشرح المرئي"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function kindName(kind: DrawElement["kind"]): string {
+  switch (kind) {
+    case "rect":
+      return "صندوق";
+    case "ellipse":
+      return "شكل دائري";
+    case "arrow":
+      return "سهم";
+    case "line":
+      return "خط";
+    case "text":
+      return "نص";
+    case "diamond":
+      return "معين قرار";
+    case "frame":
+      return "إطار تجميع";
+    case "curve":
+      return "سهم منحني";
+    case "icon":
+      return "رسمة توضيحية";
+  }
+}
