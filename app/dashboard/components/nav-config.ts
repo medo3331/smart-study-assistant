@@ -119,15 +119,37 @@ export const NAV_GROUPS: NavGroupDef[] = [
     ],
   },
   {
-    // 🏛️ المركز الموحد — كل صفحات المنصة في صفحة واحدة بتابات
-    // (/dashboard/hub). المجموعات القديمة (التعلّم، مساحة الذكاء،
-    // التخطيط، تقدمي، المجتمع، الباقة، حسابي، الرسائل) بقت تابات جواه.
+    // 🏛️ المركز الموحد — صفحات الدراسة والخدمات الأساسية في صفحة واحدة
+    // بتابات وفلتر تصنيف حسب الخدمة (/dashboard/hub).
     id: "hub",
     title: "المركز الموحد",
     latin: "Hub",
     icon: "dashboard",
     items: [
       { id: "hub", icon: "dashboard", label: "المركز الموحد", latin: "Hub", href: "/dashboard/hub" },
+    ],
+  },
+  {
+    // 🎮 المجتمع والترفيه — مفصول عن المركز الموحد: تاباته في
+    // /dashboard/lounge (مجتمع، رسائل، إحالات، ألعاب، مكافآت، متجر).
+    id: "lounge",
+    title: "المجتمع والترفيه",
+    latin: "Community & Fun",
+    icon: "community",
+    items: [
+      { id: "lounge", icon: "community", label: "المجتمع والترفيه", latin: "Lounge", href: "/dashboard/lounge" },
+    ],
+  },
+  {
+    // 💎 الباقة والرصيد — جزء مستقل: لينكات مباشرة من غير تابات.
+    id: "billing",
+    title: "الباقة والرصيد",
+    latin: "Balance",
+    icon: "balance",
+    items: [
+      { id: "balance", icon: "balance", label: "الرصيد والكريدت", latin: "Balance", href: "/dashboard/balance" },
+      { id: "pricing", icon: "pricing", label: "الباقات والاشتراكات", latin: "Pricing", href: "/pricing" },
+      { id: "plans", icon: "plans", label: "خطط التذاكر", latin: "Exam Plans", href: "/plans" },
     ],
   },
   {
@@ -174,6 +196,8 @@ export const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items);
 /** المجموعات اللي بتظهر كقوائم منسدلة جنب بعض في الشريط العلوي. */
 export const NAVBAR_GROUP_IDS = [
   "hub",
+  "lounge",
+  "billing",
   "tools",
   "support",
 ] as const;

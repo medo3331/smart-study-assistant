@@ -3,17 +3,48 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { LayoutGrid, X } from "lucide-react";
-import { HUB_LINK_GROUPS, hubTabHref } from "./hub-links";
+import { HUB_CORE_GROUPS, HUB_LOUNGE_GROUPS, BILLING_LINKS, hubTabHref } from "./hub-links";
 
 /* ==========================================================================
    كرت المركز الموحد — ثابت في الداشبورد
 
-   كرت دايمي بيورّي كل صفحات المنصة في شريط بيتحرك (marquee) — الضغطة
-   على أي صفحة بتفتحها كتاب في المركز /dashboard/hub. الكارت يقبل
-   الإخفاء (X → localStorage) وبيرجع بزر صغير عشان يبقى اختياري مش نهائي.
+   كرت دايمي مصنّف بالفئة: شريط بيتحرك بصفحات الدراسة (المركز الموحد)،
+   وشريط تاني بالترفيه والمجتمع (الجزء المنفصل /dashboard/lounge)،
+   ولينكات الباقة والرصيد. الضغطة على أي صفحة بتفتحها في مكانها.
+   الكارت يقبل الإخفاء (X → localStorage) وبرجع بزر صغير.
    ========================================================================== */
 
 const HIDE_KEY = "magicly_hub_card_hidden";
+
+interface Chip {
+  key: string;
+  label: string;
+  href: string;
+}
+
+function marqueeRow(chips: Chip[], ariaLabel: string) {
+  return (
+    <div className="hub-marquee relative" role="group" aria-label={ariaLabel}>
+      <div className="hub-marquee-track">
+        {[0, 1].map((copy) => (
+          <div key={copy} className="hub-marquee-seq" aria-hidden={copy === 1}>
+            {chips.map((c) => (
+              <Link
+                key={`${copy}-${c.key}`}
+                href={c.href}
+                tabIndex={copy === 1 ? -1 : undefined}
+                className="hub-chip"
+              >
+                <span className="hub-chip-dot" aria-hidden />
+                {c.label}
+              </Link>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function HubCard() {
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -57,14 +88,27 @@ export function HubCard() {
     );
   }
 
-  // كل بنود المركز في صف واحد متكرر مرتين عشان اللوب يبقى سلس
-  const chips = HUB_LINK_GROUPS.flatMap((g) =>
-    g.items.map((i) => ({ groupId: g.id, groupLabel: g.label, id: i.id, label: i.label, href: i.href })),
+  /* 📚 صفحات الدراسة — المركز الموحد */
+  const studyChips: Chip[] = HUB_CORE_GROUPS.flatMap((g) =>
+    g.items.map((i) => ({
+      key: `${g.id}:${i.id}`,
+      label: i.label,
+      href: i.href ?? hubTabHref("/dashboard/hub", g.id, i.id),
+    })),
+  );
+
+  /* 🎮 المجتمع والترفيه — الجزء المنفصل */
+  const funChips: Chip[] = HUB_LOUNGE_GROUPS.flatMap((g) =>
+    g.items.map((i) => ({
+      key: `${g.id}:${i.id}`,
+      label: i.label,
+      href: i.href ?? hubTabHref("/dashboard/lounge", g.id, i.id),
+    })),
   );
 
   return (
     <section
-      aria-label="المركز الموحد — كل صفحات المنصة"
+      aria-label="المركز الموحد — كل صفحات المنصة مصنّفة"
       className="rounded-2xl border overflow-hidden"
       style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 4px 18px var(--shade)" }}
     >
@@ -80,15 +124,9 @@ export function HubCard() {
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-black text-[var(--text)] leading-snug">المركز الموحد</h2>
           <p className="text-xs text-[var(--text-muted)] leading-snug">
-            كل صفحات المنصة في صفحة واحدة بتابات — افتح أي صفحة من الشريط تحت
+            كل صفحاتك مصنّفة حسب الفئة — افتح أي صفحة من الشريط
           </p>
         </div>
-        <Link
-          href="/dashboard/hub"
-          className="shrink-0 rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
-        >
-          افتح المركز
-        </Link>
         <button
           type="button"
           onClick={hide}
@@ -100,26 +138,45 @@ export function HubCard() {
         </button>
       </div>
 
-      {/* شريط الصفحات المتحرك — بيقف لما الماوس يقف عليه */}
-      <div className="hub-marquee relative border-t" style={{ borderColor: "var(--rule)" }}>
-        <div className="hub-marquee-track">
-          {[0, 1].map((copy) => (
-            <div key={copy} className="hub-marquee-seq" aria-hidden={copy === 1}>
-              {chips.map((c) => (
-                <Link
-                  key={`${copy}-${c.groupId}-${c.id}`}
-                  href={c.href ?? hubTabHref(c.groupId, c.id)}
-                  tabIndex={copy === 1 ? -1 : undefined}
-                  className="hub-chip"
-                  title={`${c.label} — ${c.groupLabel}`}
-                >
-                  <span className="hub-chip-dot" aria-hidden />
-                  {c.label}
-                </Link>
-              ))}
-            </div>
-          ))}
+      {/* 📚 الدراسة — المركز الموحد */}
+      <div className="border-t" style={{ borderColor: "var(--rule)" }}>
+        <div className="flex items-center justify-between gap-2 px-4 pt-2">
+          <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>📚 دراستك وخدماتك</p>
+          <Link href="/dashboard/hub" className="text-[11px] font-bold shrink-0" style={{ color: "var(--accent)" }}>
+            كل الصفحات ←
+          </Link>
         </div>
+        {marqueeRow(studyChips, "صفحات الدراسة والخدمات")}
+      </div>
+
+      {/* 🎮 المجتمع والترفيه — الجزء المنفصل */}
+      <div className="border-t" style={{ borderColor: "var(--rule)" }}>
+        <div className="flex items-center justify-between gap-2 px-4 pt-2">
+          <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>🎮 المجتمع والترفيه</p>
+          <Link href="/dashboard/lounge" className="text-[11px] font-bold shrink-0" style={{ color: "var(--accent)" }}>
+            الجزء كامل ←
+          </Link>
+        </div>
+        {marqueeRow(funChips, "صفحات المجتمع والترفيه")}
+      </div>
+
+      {/* 💎 الباقة والرصيد — لينكات مباشرة */}
+      <div
+        className="flex items-center gap-2 flex-wrap px-4 py-2.5 border-t"
+        style={{ borderColor: "var(--rule)", background: "color-mix(in srgb, var(--accent) 5%, var(--card-primary))" }}
+        role="group"
+        aria-label="الباقة والرصيد"
+      >
+        <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>💎 الباقة والرصيد</p>
+        {BILLING_LINKS.map((b) => (
+          <Link
+            key={b.id}
+            href={b.href ?? "/dashboard/balance"}
+            className="hub-chip"
+          >
+            {b.label}
+          </Link>
+        ))}
       </div>
     </section>
   );
