@@ -72,6 +72,13 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   const [autoAudioTried, setAutoAudioTried] = useState(false);
   /** nonce — كل seek بيغيّره عشان تأثير بدء الصوت يعيد الضبط. */
   const [seekNonce, setSeekNonce] = useState(0);
+  /**
+   * 🗣️ صوت المتصفح (Web Speech) — آخر احتياطي لو فشل الـAPI تمامًا.
+   * الفصل بيتنطق محليًا والتوقيت نصي (تقدير القراءة) — مزامنة تقريبية
+   * بس الصوت دايمًا موجود. ref للتزامن مع ساعة التشغيل.
+   */
+  const browserSpeechRef = useRef(false);
+  const spokenChapterRef = useRef<number>(-1);
 
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -140,6 +147,10 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     async (dayIdLocal: string, index: number): Promise<{ url: string | null; duration: number | null }> => {
       const info = await ensureChapterAudio(dayIdLocal, index);
       if (!info.ok) return { url: null, duration: null };
+      // شفافية التكلفة: كل فصل بيتولد بيعرض اتحسب كام كريدت (المخزَّن = مجاني).
+      if (info.cost > 0) {
+        setAudioMessage(`🔊 صوت الفصل ${index + 1} جهز — اتحسب ${info.cost} كريدت (${info.provider}).`);
+      }
       const duration = await measureAudioDuration(info.url);
       // مراجع فورًا (التأثيرات بتقرأها) + حالة (إعادة بناء الـ timeline والواجهة).
       audioUrlsRef.current = audioUrlsRef.current ?? new Array(lesson.chapters.length).fill(null);
@@ -166,8 +177,11 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     try {
       const first = await prepareChapter(dayId, 0);
       if (!first.url || !first.duration) {
-        setAudioMessage("الصوت مش متاح دلوقتي — هنكمل بشرح نصي متزامن. تقدر تجرب 🔊 تاني.");
-        setPlaying(true); // نصي — من غير حظر
+        // فشل الـAPI تمامًا ⇒ صوت المتصفح محليًا — التعليق بيتنطق مع الرسم.
+        browserSpeechRef.current = true;
+        spokenChapterRef.current = -1;
+        setAudioMessage("صوت السيرفر مش متاح — بنكمل بصوت المتصفح. 🔊 تاني هيجرب السيرفر.");
+        setPlaying(true); // نصي مع نطق محلي — من غير حظر
         return;
       }
       // الوضع الصوتي بيكمل من الموضع الحالي — مش من الصفر.
@@ -175,6 +189,7 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       if (index === -1) index = 0;
       chapterCursorRef.current = index;
       pendingOffsetRef.current = null;
+      browserSpeechRef.current = false;
       setAudioMode(true);
       setPlaying(true);
       /* ── تحضير باقي الفصول في الخلفية (متتابع — يسبق التشغيل غالبًا) ── */
@@ -197,6 +212,7 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       audio.pause();
       audio.removeAttribute("src");
       audioRef.current = null;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     };
   }, []);
 
@@ -303,6 +319,29 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     };
   }, [playing, audioMode, audioDurations, timeline]);
 
+  /* ── 🗣️ نطق المتصفح (وضع الاحتياطي) — كل فصل بيتنطق أول ما التشغيل يدخل عليه،
+     والتوقيت نصي تقديري — مزامنة تقريبية بس الصوت دايمًا متاح. ── */
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (!playing || !browserSpeechRef.current) {
+      window.speechSynthesis.cancel();
+      return;
+    }
+    const index = chapterCursorRef.current;
+    if (spokenChapterRef.current === index) return;
+    spokenChapterRef.current = index;
+    const chapter = timeline.chapters[index];
+    if (!chapter) return;
+    const text = chapter.segments.map((s) => s.narration).join(" ");
+    if (!text.trim()) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = "ar-EG";
+    utter.rate = 1.05;
+    window.speechSynthesis.speak(utter);
+    // seekNonce: الرجوع/التقديم بيعيد نطق الفصل من موضع الفصل الجديد.
+  }, [playing, state.chapterIndex, timeline, seekNonce]);
+
   /* ── Seek — نصي: تغيير t مباشر / صوتي: تغيير الفصل + إزاحة صريحة ── */
   const seek = useCallback(
     (value: number) => {
@@ -311,6 +350,10 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       if (index === -1) index = timeline.chapters.length - 1;
       chapterCursorRef.current = index;
       setT(target);
+      if (browserSpeechRef.current) {
+        spokenChapterRef.current = -1;
+        if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+      }
       if (audioMode) {
         pendingOffsetRef.current = Math.max(0, target - timeline.chapters[index].start);
         setSeekNonce((n) => n + 1);

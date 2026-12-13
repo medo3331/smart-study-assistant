@@ -16,7 +16,7 @@ const breakPage = readFileSync(join(root, "app", "break", "page.tsx"), "utf8").r
 const escapePage = readFileSync(join(root, "app", "escape-room", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
 const penaltyGame = readFileSync(join(root, "app", "games", "components", "PenaltyShootout.tsx"), "utf8").replace(/\r\n/g, "\n");
 const gamesPage = readFileSync(join(root, "app", "games", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
-const navConfig = readFileSync(join(root, "app", "dashboard", "components", "nav-config.ts"), "utf8").replace(/\r\n/g, "\n");
+const navConfig = readFileSync(join(root, "app", "dashboard", "components", "hub-links.ts"), "utf8").replace(/\r\n/g, "\n");
 
 describe("db/122 — get_showcase_by_code", () => {
   it("الـ RPC موجود ومعاه حارس الخصوصية p_allow", () => {
@@ -100,7 +100,8 @@ describe("Arcade وخط الألعاب", () => {
   });
 
   it("nav فيه عنصر الألعاب", () => {
-    expect(navConfig).toContain('id: "arcade"');
-    expect(navConfig).toContain('href: "/games"');
+    // المركز الموحد (hub-links) هو مصدر روابط الداشبورد بعد إعادة هيكلة النافبار.
+    expect(navConfig).toContain('id: "games"');
+    expect(navConfig).toContain('label: "الألعاب"');
   });
 });

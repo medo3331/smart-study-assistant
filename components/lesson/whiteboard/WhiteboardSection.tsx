@@ -14,6 +14,7 @@ import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
+import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
 import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
 
@@ -23,9 +24,17 @@ type LoadState =
   | { kind: "ready"; lesson: WhiteboardLesson }
   | { kind: "error"; message: string };
 
+/** رسالة تفاصيل العملية — التكلفة والباقة بيرجعوا من السيرفر نفسه. */
+type OperationNotice = { text: string; tone: "ok" | "warn" };
+
+const WB_COST = getCreditCost("whiteboard");
+
 export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: string }) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [generating, setGenerating] = useState(false);
+  /** لوحة تأكيد قبل أي استهلاك — force = إعادة رسم فوق درس موجود. */
+  const [pending, setPending] = useState<{ force: boolean } | null>(null);
+  const [notice, setNotice] = useState<OperationNotice | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [exporting, setExporting] = useState<"png" | "pdf" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -69,6 +78,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     async (force: boolean) => {
       if (generating) return;
       setGenerating(true);
+      setPending(null);
+      setNotice(null);
       try {
         const res = await fetch("/api/lesson/whiteboard", {
           method: "POST",
@@ -76,17 +87,28 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           body: JSON.stringify({ dayId, force }),
         });
         const data = (await res.json().catch(() => null)) as
-          | { whiteboard?: unknown; error?: { message?: string } }
+          | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; error?: { message?: string } }
           | null;
         const lesson = readWhiteboardLesson(data?.whiteboard);
         if (res.ok && lesson) {
           setState({ kind: "ready", lesson: layoutWhiteboardLesson(lesson) });
           setExpanded(true);
+          const cost = typeof data?.cost === "number" ? data.cost : WB_COST;
+          const tier = typeof data?.tier === "string" ? data.tier : null;
+          const saved = data?.saved !== false;
+          setNotice({
+            text:
+              `✅ الشرح المرئي اتولّد — اتحسب ${cost} ${cost === 1 ? "كريدت" : "كريدت"}` +
+              (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
+              (saved ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح."),
+            tone: saved ? "ok" : "warn",
+          });
         } else {
           setState({
             kind: "error",
             message: data?.error?.message ?? "الشرح المرئي ماتولّدش — جرّب تاني.",
           });
+          setNotice({ text: "↩️ ماتحسبش أي كريدت — التوليد فشل والاسترجاع تلقائي.", tone: "warn" });
         }
       } catch {
         setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });
@@ -176,7 +198,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </button>
               <button
                 type="button"
-                onClick={() => void generate(true)}
+                onClick={() => setPending({ force: true })}
                 disabled={generating}
                 className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
                 title="توليد رسمة جديدة — بتحل مكان الحالية"
@@ -225,15 +247,73 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         </p>
       )}
 
-      {state.kind !== "ready" && (
+      {notice && (
+        <p
+          className={`mt-2 rounded-lg border px-3 py-2 text-[12px] ${
+            notice.tone === "ok"
+              ? "border-[var(--rule)] bg-muted text-ink-soft"
+              : "border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] text-[var(--danger-ink)]"
+          }`}
+          aria-live="polite"
+        >
+          {notice.text}
+        </p>
+      )}
+
+      {/* ⚠️ لوحة التأكيد — تفاصيل كل عملية وتحذير الاستهلاك قبل التنفيذ */}
+      {pending && !generating && (
+        <div
+          role="dialog"
+          aria-label="تأكيد توليد الشرح المرئي"
+          className="mt-2 rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)] p-3"
+          dir="rtl"
+        >
+          <p className="text-[13px] font-extrabold text-[var(--wb-ink)]">
+            {pending.force ? "♻️ إعادة رسم الشرح المرئي" : "🎨 توليد الشرح المرئي"}
+          </p>
+          <ul className="mt-1.5 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
+            <li>💳 التوليد: <b>{WB_COST} كريدت</b> — مرة واحدة، مهما طال الشرح.</li>
+            <li>🔊 الصوت (اختياري): كريدت لكل 500 حرف لكل فصل — أول تشغيل بس، وبعدها مجاني للأبد.</li>
+            <li>▶️ التشغيل والرسم والتصدير PNG/PDF: مجاني تمامًا.</li>
+            <li>↩️ لو التوليد فشل، الكريدت بيرجع تلقائيًا.</li>
+          </ul>
+          <p className="mt-1.5 rounded-lg bg-[color-mix(in_srgb,var(--wb-amber,#D97706)_12%,transparent)] px-2.5 py-1.5 text-[11.5px] text-[var(--wb-ink)]">
+            ⚠️ تحذير: الميزة متاحة لكل الباقات — الباقات المدفوعة (basic/pro/ultra) مسموحة دايمًا، والباقة المجانية بتستهلك من رصيد الكريدت.
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void generate(pending.force)}
+              className="btn btn-marker text-[12px] px-4 py-2"
+            >
+              ✅ أكّد وولّد ({WB_COST} كريدت)
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              className="btn btn-quiet text-[12px] px-3 py-2"
+            >
+              إلغاء
+            </button>
+          </div>
+        </div>
+      )}
+
+      {generating && (
+        <p className="mt-2 rounded-lg border border-dashed px-3 py-2 text-[12px] text-ink-soft" aria-live="polite">
+          🎨 بنرسم الشرح… (بتحسب {WB_COST} كريدت — لو فشل بيرجع لوحده)
+        </p>
+      )}
+
+      {state.kind !== "ready" && !pending && !generating && (
         <div className="mt-2">
           <button
             type="button"
-            onClick={() => void generate(false)}
-            disabled={generating || state.kind === "loading"}
+            onClick={() => setPending({ force: false })}
+            disabled={state.kind === "loading"}
             className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
           >
-            {generating ? "🎨 بنرسم الشرح…" : state.kind === "loading" ? "…" : "🎨 ولّد الشرح المرئي"}
+            {state.kind === "loading" ? "…" : "🎨 ولّد الشرح المرئي"}
           </button>
         </div>
       )}

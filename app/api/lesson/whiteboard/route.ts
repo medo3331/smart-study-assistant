@@ -16,6 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { resolveServiceTier } from "@/lib/ai/service-registry";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
@@ -29,6 +30,7 @@ import {
   buildWhiteboardMessages,
   parseWhiteboardGeneration,
 } from "@/lib/lesson/whiteboard/generate";
+import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 
@@ -48,13 +50,20 @@ async function loadDay(supabase: SupabaseClient, userId: string, dayId: string) 
   return data ?? null;
 }
 
-async function loadSubject(supabase: SupabaseClient, configId: string): Promise<string> {
+async function loadSubject(
+  supabase: SupabaseClient,
+  configId: string
+): Promise<{ subject: string; level: "beginner" | "intermediate" | "advanced" | null }> {
   const { data } = await supabase
     .from("study_configs")
-    .select("subject")
+    .select("subject, curriculum_level")
     .eq("id", configId)
     .maybeSingle();
-  return typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+  const subject = typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+  const rawLevel = data?.curriculum_level;
+  const level =
+    rawLevel === "beginner" || rawLevel === "intermediate" || rawLevel === "advanced" ? rawLevel : null;
+  return { subject, level };
 }
 
 /**
@@ -275,8 +284,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const subject = await loadSubject(supabase, day.config_id);
+    const { subject, level } = await loadSubject(supabase, day.config_id);
     const usage = resolveUsageRequestContext(req, user.id);
+
+    /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
+        وكل الباقات بتستهلك 3 كريديت للتوليد — التفاصيل بترجع للكلاينت
+        عشان يعرضها للمستخدم قبل وبعد العملية. ── */
+    const tier = await resolveServiceTier(supabase, user.id);
+    const cost = getCreditCost("whiteboard");
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
     const candidates = routeCandidates("chat");
@@ -292,17 +307,27 @@ export async function POST(req: Request) {
       );
     }
     const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
-      cost: getCreditCost("whiteboard"),
+      cost,
     });
     if (!guard.ok) return guard.response;
 
     try {
+      /* 🎓 خطة المدرّس التكيفية — أسلوب المادة + نوع المحتوى + المرحلة،
+         من عينة السلايدات والتفريغ (نفس نداء التوليد — صفر تكلفة إضافية). */
+      const plan = buildWhiteboardTeachingPlan({
+        subject,
+        topic,
+        sourceText: `${slidesToPromptText(slides)}\n${transcriptText}`.slice(0, 4_000),
+        level,
+      });
+
       const baseMessages = buildWhiteboardMessages({
         topic,
         subject,
         slidesText: slidesToPromptText(slides),
         contextText: transcriptText,
         lang: "ar",
+        teachingPlan: plan.planText,
       });
 
       const completion = await aiRouter.completeChat("chat", {
@@ -379,7 +404,7 @@ export async function POST(req: Request) {
         console.warn("lesson-whiteboard: الحفظ فشل (migration ناقصة؟):", saveError.message);
       }
 
-      return NextResponse.json({ ok: true, whiteboard: lesson, cached: false, saved: !saveError });
+      return NextResponse.json({ ok: true, whiteboard: lesson, cached: false, saved: !saveError, cost, tier });
     } catch (e) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       throw e;

@@ -45,7 +45,7 @@ describe("mentorSituationLine — الإرشاد على مقاس الحالة", 
 
   it("عنده محتوى من غير خطة ولا مهام — جاهز للتنظيم", () => {
     const line = mentorSituationLine(base);
-    expect(line).toContain("خطة أو مهام");
+    expect(line).toContain("خطة ولا مهام");
   });
 
   it("ماشي في خطة — تتابع وتزود التحدي", () => {

@@ -140,7 +140,7 @@ export async function POST(req: Request) {
     if (chapter.audio && !force) {
       try {
         const url = await readFileUrl(chapter.audio.path);
-        return NextResponse.json({ ok: true, cached: true, audio: chapter.audio, url });
+        return NextResponse.json({ ok: true, cached: true, audio: chapter.audio, url, cost: 0 });
       } catch {
         // الرابط فشل (الكائن اتمسح؟) — نكمل لإعادة التوليد.
         console.warn("lesson-whiteboard-audio: صوت مخزَّن مش مقروء — إعادة توليد:", chapter.audio.path);
@@ -269,7 +269,16 @@ export async function POST(req: Request) {
     }
 
     const url = await readFileUrl(finalPath);
-    return NextResponse.json({ ok: true, cached: false, audio: audioMeta, url });
+    // التفاصيل للكلاينت — بيتعرض للمستخدم جوه رسالة عملية الصوت.
+    return NextResponse.json({
+      ok: true,
+      cached: false,
+      audio: audioMeta,
+      url,
+      cost: ttsCreditCost(narration.length),
+      chars: narration.length,
+      provider,
+    });
   } catch (error) {
     console.error("lesson-whiteboard-audio error:", error);
     return NextResponse.json(
