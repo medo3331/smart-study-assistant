@@ -119,15 +119,51 @@ export const NAV_GROUPS: NavGroupDef[] = [
     ],
   },
   {
-    // 🏛️ المركز الموحد — كل صفحات المنصة في صفحة واحدة بتابات
-    // (/dashboard/hub). المجموعات القديمة (التعلّم، مساحة الذكاء،
-    // التخطيط، تقدمي، المجتمع، الباقة، حسابي، الرسائل) بقت تابات جواه.
+    // 🏛️ المركز الموحد — صفحات الدراسة والخدمات الأساسية في صفحة واحدة
+    // بتابات وفلتر تصنيف حسب الخدمة (/dashboard/hub).
     id: "hub",
     title: "المركز الموحد",
     latin: "Hub",
     icon: "dashboard",
     items: [
       { id: "hub", icon: "dashboard", label: "المركز الموحد", latin: "Hub", href: "/dashboard/hub" },
+    ],
+  },
+  {
+    // 🎮 المجتمع والترفيه — مفصول عن المركز الموحد: تاباته في
+    // /dashboard/lounge (مجتمع، رسائل، إحالات، ألعاب، مكافآت، متجر).
+    id: "lounge",
+    title: "المجتمع والترفيه",
+    latin: "Community & Fun",
+    icon: "community",
+    items: [
+      { id: "lounge", icon: "community", label: "المجتمع والترفيه", latin: "Lounge", href: "/dashboard/lounge" },
+    ],
+  },
+  {
+    // 💎 الباقة والرصيد — جزء مستقل: لينكات مباشرة من غير تابات.
+    id: "billing",
+    title: "الباقة والرصيد",
+    latin: "Balance",
+    icon: "balance",
+    items: [
+      { id: "balance", icon: "balance", label: "الرصيد والكريدت", latin: "Balance", href: "/dashboard/balance" },
+      { id: "pricing", icon: "pricing", label: "الباقات والاشتراكات", latin: "Pricing", href: "/pricing" },
+      { id: "plans", icon: "plans", label: "خطط التذاكر", latin: "Exam Plans", href: "/plans" },
+    ],
+  },
+  {
+    // 👤 حسابي وعباداتي — مفصولة عن المركز الموحد (المركز بقى تعليمي بس):
+    // الحساب والإعدادات والمسار المهني والعبادات بلينكات مباشرة.
+    id: "account",
+    title: "حسابي وعباداتي",
+    latin: "Account",
+    icon: "profile",
+    items: [
+      { id: "profile", icon: "profile", label: "الحساب الشخصي", latin: "Profile", href: "/dashboard/profile" },
+      { id: "settings", icon: "settings", label: "الإعدادات", latin: "Settings", href: "/dashboard/settings" },
+      { id: "career", icon: "report", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship", href: "/worship" },
     ],
   },
   {
@@ -139,8 +175,6 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode", tone: "danger" },
       { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
-      { id: "leaderboard", icon: "leaderboard", label: "لوحة المتصدرين", latin: "Leaderboard", signal: "leaderboard" },
-      { id: "xpShop", icon: "xpShop", label: "اصرف نقاطك", latin: "XP Rewards", signal: "xpShop" },
       { id: "parentReport", icon: "report", label: "تقرير المتابعة", latin: "Report", signal: "parentReport" },
     ],
   },
@@ -174,6 +208,9 @@ export const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items);
 /** المجموعات اللي بتظهر كقوائم منسدلة جنب بعض في الشريط العلوي. */
 export const NAVBAR_GROUP_IDS = [
   "hub",
+  "lounge",
+  "billing",
+  "account",
   "tools",
   "support",
 ] as const;

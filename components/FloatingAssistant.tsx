@@ -13,7 +13,7 @@
 //    بيتحسب من السيرفر زي الشات بالظبط.
 
 import { usePathname, useRouter } from "next/navigation";
-import { X, SendHorizontal, MessageCircle, Mic, Settings2 } from "lucide-react";
+import { X, SendHorizontal, MessageCircle, Mic, Settings2, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
@@ -129,6 +129,34 @@ const pageHint = (pathname: string): string => {
   return "محتاج مساعدة في مذاكرتك؟";
 };
 
+/* 🎛️ أزرار الأوامر السريعة — الصلاحيات المباشرة لماجيك: بضغطة واحدة
+   ينفّذ أمر كامل (خطة، اختبار، مهام) من غير ما الطالب يكتب حرف.
+   + أمر سياقي حسب الصفحة اللي الطالب واقف فيها. */
+const QUICK_COMMANDS: ReadonlyArray<{ label: string; text: string }> = [
+  { label: "📄 اعمل لي خطة", text: "اعمل لي خطة مذاكرة" },
+  { label: "🎯 اختبرني", text: "اختبرني" },
+  { label: "📋 مهامي", text: "مهامي" },
+];
+
+function pageQuickCommand(pathname: string): { label: string; text: string } | null {
+  if (pathname.startsWith("/lesson") || pathname.startsWith("/lectures")) return { label: "📝 لخّص الدرس", text: "لخّص الدرس ده" };
+  if (pathname.startsWith("/exams")) return { label: "⏱️ خطة لامتحاني", text: "اعمل لي خطة مراجعة للامتحان" };
+  if (pathname.startsWith("/notes")) return { label: "📄 حول نوتي لملف", text: "حول نوتة لي ملخص PDF" };
+  if (pathname.startsWith("/dashboard")) return { label: "🔄 راجع خطتي", text: "راجع معايا خطتي النهارده" };
+  return null;
+}
+
+/* 🧭 أزرار التحويل الذكية — بتظهر تحت رد ماجيك لو الكلام بيلمس صفحة:
+   قال «خطة» → زر لصفحة الخطط، قال «امتحان» → زر للامتحانات، وهكذا.
+   فماجيك مش بس بيرد — بيحولك للمكان اللي ينفّذ فيه الكلام. */
+const NAV_SUGGESTIONS: ReadonlyArray<{ re: RegExp; label: string; href: string; emoji: string }> = [
+  { re: /خطة|الجدول|جدولك|برنامجك/, label: "افتح خطتي", href: "/dashboard/planner", emoji: "📄" },
+  { re: /امتحان|المراجعة النهائية|الفاينل/, label: "امتحاناتي", href: "/exams", emoji: "🎯" },
+  { re: /مهام|المهمة|تاسك/, label: "مهامي", href: "/missions", emoji: "📋" },
+  { re: /يوم مذاكرتي|ابدأ المذاكرة|ذاكر دلوقتي/, label: "يوم مذاكرتي", href: "/study-day", emoji: "⏱️" },
+  { re: /نوتة|النوت|ملخص|ملف/, label: "نوتاتي", href: "/notes", emoji: "📓" },
+];
+
 /* 🎙️ التعرف على الصوت — Web Speech API (مجاني، في المتصفح، بدون كلفة سيرفر). */
 interface SpeechResultLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -223,6 +251,49 @@ export function FloatingAssistant() {
 
   const quickStats = useQuickStats(true);
   const proactiveNudges = useProactiveNudges(true);
+
+  // ── 🧵 جلسة ماجيك المستمرة — نفس نظام سيشن ChatGPT: كل رسايل الفقاعة
+  //     بتروح لنفس المحادثة (عندها ذاكرة وتاريخ)، والسيرفر بيرجّع آخر 8
+  //     رسايل عشان تكمل من حيث وقفنا.
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const sessionLoadedRef = useRef(false);
+  useEffect(() => {
+    if (sessionLoadedRef.current) return;
+    sessionLoadedRef.current = true;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/magic/session");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (alive && data?.ok && typeof data.conversationId === "string") {
+          setSessionId(data.conversationId);
+          if (Array.isArray(data.messages) && data.messages.length > 0) {
+            setMessages(
+              (data.messages as Array<{ role: "user" | "assistant"; content: string }>).map((m) => ({
+                role: m.role,
+                content: m.content,
+              }))
+            );
+          }
+        }
+      } catch { /* بدون جلسة — الفقاعة تشتغل عادي */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+  const startNewSession = async () => {
+    setMessages([]);
+    setSessionId(null);
+    try {
+      const res = await fetch("/api/magic/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "new" }),
+      });
+      const data = await res.json();
+      if (data?.ok && typeof data.conversationId === "string") setSessionId(data.conversationId);
+    } catch { /* الجلسة الجاية هتتبني تلقائيًا */ }
+  };
   // 🧭 خطوات الطالب (Duolingo style) — أول خطوة متعملتش هي المقترحة
   const onboardingSteps = quickStats?.onboarding
     ? buildOnboardingSteps(quickStats.onboarding, manualSteps)
@@ -300,6 +371,19 @@ export function FloatingAssistant() {
     } catch { /* التقييم اختياري — الفشل صامت */ }
   };
 
+  // ── 🎛️ الصلاحيات: أوامر سريعة (سياقية) + تحويلات ذكية من آخر رد ──
+  const quickCommands = (() => {
+    const base = [...QUICK_COMMANDS];
+    const ctx = pageQuickCommand(pathname);
+    if (ctx) base.push(ctx);
+    return base;
+  })();
+  const navSuggestions = (() => {
+    if (lastAssistantIdx < 0) return [];
+    const content = messages[lastAssistantIdx].content || "";
+    return NAV_SUGGESTIONS.filter((s) => s.re.test(content)).slice(0, 3);
+  })();
+
   // ── 🎭 طباع ماجيك + الصوت — اختيار الطالب نفسه (محفوظ في profiles) ──
   const [personaStyle, setPersonaStyle] = useState<MagicStyleId>("magic");
   const [personaVoice, setPersonaVoice] = useState<string | null>(null);
@@ -334,7 +418,16 @@ export function FloatingAssistant() {
     try {
       const formData = new FormData();
       formData.append("prompt", text);
-      formData.append("context", JSON.stringify({ page: pathname, language: "ar", quick: true }));
+      // 🧵 نفس الجلسة — الذاكرة والتاريخ بيتبنوا على المحادثة دي كلها
+      formData.append(
+        "context",
+        JSON.stringify({
+          page: pathname,
+          language: "ar",
+          quick: true,
+          ...(sessionId ? { conversationId: sessionId } : {}),
+        })
+      );
       formData.append("language", "ar");
       // 📓 نوتات الطالب من مفكرته المحلية — فشل صامت (الفقاعة سريعة).
       try {
@@ -351,6 +444,8 @@ export function FloatingAssistant() {
         return;
       }
       const answer = typeof data?.answer === "string" && data.answer ? data.answer : "حصلت مشكلة مؤقتة — جرب تاني.";
+      // 🧵 تبني الجلسة — أول رد بيرجّع id المحادثة، وبعدها كل الرسايل في نفس الخيط
+      if (typeof data?.conversationId === "string" && data.conversationId) setSessionId(data.conversationId);
       const artifacts = Array.isArray(data?.artifacts) ? (data.artifacts as AgentArtifact[]) : undefined;
       setMessages((m) => [
         ...m,
@@ -613,6 +708,15 @@ export function FloatingAssistant() {
             >
               <Settings2 size={15} />
             </button>
+            <button
+              type="button"
+              onClick={() => void startNewSession()}
+              className="rounded-full p-1 hover:bg-white/15"
+              aria-label="ابدأ جلسة جديدة"
+              title="جلسة جديدة — من غير ذاكرة الكلام القديم"
+            >
+              <Plus size={15} />
+            </button>
             <button type="button" onClick={() => setOpen(false)} className="rounded-full p-1 hover:bg-white/15" aria-label="إغلاق ماجيك">
               <X size={15} />
             </button>
@@ -716,6 +820,24 @@ export function FloatingAssistant() {
                 >
                   {msg.content}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                  {msg.role === "assistant" && i === lastAssistantIdx && navSuggestions.length > 0 && (
+                    <span className="mt-1.5 flex flex-wrap gap-1">
+                      {navSuggestions.map((s) => (
+                        <button
+                          key={s.href}
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            router.push(s.href);
+                          }}
+                          className="rounded-full px-2 py-0.5 text-[10px] font-black text-white transition hover:opacity-90"
+                          style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                        >
+                          {s.emoji} {s.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
                   {typeof msg.creditsUsed === "number" && (
                     <span className="mt-1 block text-[9px] text-ink-soft">⚡ {msg.creditsUsed} credit</span>
                   )}
@@ -763,6 +885,22 @@ export function FloatingAssistant() {
                   setPersonaVoice(v);
                 }}
               />
+            </div>
+          )}
+
+          {/* 🎛️ أوامر سريعة — صلاحيات ماجيك بضغطة: خطة / اختبار / مهام + أمر سياقي */}
+          {!loading && quickCommands.length > 0 && (
+            <div className="flex flex-wrap gap-1 border-t border-rule px-2.5 pb-1 pt-1.5">
+              {quickCommands.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => void send(c.text)}
+                  className="rounded-full border border-rule bg-paper-2 px-2 py-0.5 text-[10px] font-black text-ink-soft transition hover:border-[var(--accent)] hover:text-ink"
+                >
+                  {c.label}
+                </button>
+              ))}
             </div>
           )}
 

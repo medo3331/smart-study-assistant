@@ -6,6 +6,7 @@ import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
 import { BundlesPanel } from "@/components/plans/BundlesPanel";
 import PlansPaymentInfo from "@/components/plans/PaymentInfo";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
+import { SITE_LINKS } from "@/lib/site-links";
 
 type PlanRow = {
   plan_key: string;
@@ -101,6 +102,26 @@ export default async function PlansPageServer() {
             </div>
           </div>
         )}
+        {/* عرض نهاية السنة — Pro مُفعّل للجميع حتى 31/12 */}
+        <div className="rounded-2xl border bg-gradient-to-l from-[var(--interactive)]/15 to-transparent border-[var(--interactive)]/40 p-5 md:p-6 mb-10 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+          <span aria-hidden className="text-3xl shrink-0">🎁</span>
+          <div className="flex-1">
+            <h2 className="font-extrabold text-[var(--interactive-ink)] text-lg mb-1">عرض نهاية السنة: باقة Pro مجانًا للجميع</h2>
+            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+              مُفعّلة لكل الطلاب مجانًا حتى <b className="text-[var(--text)]">31 ديسمبر</b> — استمتع بكل ميزات Pro بدون أي رسوم.
+              ولو مش لاقي الباقة متفعّلة عندك، تواصل مع الدعم وهنظبطها لك فورًا.
+            </p>
+          </div>
+          <a
+            href={`${SITE_LINKS.whatsapp}?text=${encodeURIComponent("أهلاً، باقة Pro مش متفعّلة عندي رغم عرض نهاية السنة — محتاج مساعدة")}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 rounded-xl bg-[var(--success)]/15 border border-[var(--success)]/40 text-[var(--success-ink)] font-bold px-5 py-3 hover:bg-[var(--success)]/25 transition text-sm"
+          >
+            💬 كلّم الدعم واتساب
+          </a>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8 mb-12">
           {displayPlans.map((p) => {
             const meta = PLAN_META[p.plan_key] || PLAN_META.free;
