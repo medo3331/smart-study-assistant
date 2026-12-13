@@ -64,6 +64,7 @@ type Tier = {
   popular?: boolean;
   originalPrice?: string | number | null;
   discount?: number | null;
+  monthlyPrice?: string | null;
   features: string[];
   cta: { label: string; href: string; disabled?: boolean };
 };
@@ -107,6 +108,21 @@ export default async function PricingPage() {
   };
   const dbPlanRows = (Array.isArray(dbPlans) ? dbPlans : []) as DbPlanRow[];
   const planMap = new Map(dbPlanRows.map((p) => [p.plan_key, p]));
+
+  // أسعار الفترتين (أسبوعي + شهري) — plan_prices هي المصدر للعرض.
+  const { data: dbPriceRows } = await supabase
+    .from("plan_prices")
+    .select("plan_key, period, price, original_price, discount_percentage, is_active")
+    .eq("is_active", true);
+  type DbPriceRow = {
+    plan_key: string;
+    period: string;
+    price: number | string;
+    original_price?: number | string | null;
+    discount_percentage?: number | null;
+  };
+  const dbPriceList = (Array.isArray(dbPriceRows) ? dbPriceRows : []) as DbPriceRow[];
+  const priceByPeriod = new Map(dbPriceList.map((p) => [`${p.plan_key}:${p.period}`, p]));
 
   const tiers: Tier[] = [
     {
@@ -182,14 +198,17 @@ export default async function PricingPage() {
 
   const tiersWithDb: Tier[] = tiers.map((t) => {
     const p = planMap.get(t.id) ?? null;
-    if (!p) return t;
+    const weekly = priceByPeriod.get(`${t.id}:weekly`) ?? null;
+    const monthly = priceByPeriod.get(`${t.id}:monthly`) ?? null;
+    if (!p && !weekly && !monthly) return t;
     return {
       ...t,
-      price: p.price != null ? String(p.price) : t.price,
-      features: Array.isArray(p.features) && p.features.length ? p.features : t.features,
-      popular: p.is_popular ?? t.popular,
-      originalPrice: p.original_price,
-      discount: p.discount_percentage,
+      price: weekly ? String(weekly.price) : p?.price != null ? String(p.price) : t.price,
+      features: p && Array.isArray(p.features) && p.features.length ? p.features : t.features,
+      popular: p?.is_popular ?? t.popular,
+      originalPrice: weekly?.original_price ?? p?.original_price ?? null,
+      discount: weekly?.discount_percentage ?? p?.discount_percentage ?? null,
+      monthlyPrice: monthly ? String(monthly.price) : null,
     };
   });
 
@@ -276,6 +295,11 @@ export default async function PricingPage() {
                 <span className="text-4xl font-extrabold">{tier.price}</span>
                 {tier.price !== "—" && <span className="text-ink-soft"> ج.م</span>}
                 <span className="text-ink-soft text-sm"> / {tier.priceNote}</span>
+                {tier.monthlyPrice && (
+                  <p className="text-xs text-ink-soft mt-1">
+                    أو <b className="ltr-num">{tier.monthlyPrice}</b> ج.م شهريًا
+                  </p>
+                )}
               </div>
 
               <ul className="space-y-3 mb-7 flex-1">
@@ -300,6 +324,14 @@ export default async function PricingPage() {
                   className="block w-full rounded-xl bg-marker py-3 text-center text-sm font-bold text-[var(--on-marker)] transition hover:opacity-90"
                 >
                   {tier.cta.label}
+                </Link>
+              )}
+              {tier.monthlyPrice && tier.cta.href.startsWith("/checkout/") && (
+                <Link
+                  href={`${tier.cta.href}?period=monthly`}
+                  className="block w-full text-center text-xs text-ink-soft underline underline-offset-4 mt-2"
+                >
+                  أو اشترك شهريًا — {tier.monthlyPrice} ج.م
                 </Link>
               )}
             </section>

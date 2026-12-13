@@ -119,116 +119,62 @@ export const NAV_GROUPS: NavGroupDef[] = [
     ],
   },
   {
-    id: "learning",
-    title: "التعلّم",
-    latin: "Learning",
-    icon: "subjects",
+    // 🏛️ المركز الموحد — صفحات الدراسة والخدمات الأساسية في صفحة واحدة
+    // بتابات وفلتر تصنيف حسب الخدمة (/dashboard/hub).
+    id: "hub",
+    title: "المركز الموحد",
+    latin: "Hub",
+    icon: "dashboard",
     items: [
-      // «المواد» هي صفحة الكورسات الحالية — نفس المحتوى اللي المستخدم
-      // بيدخل منه مادته. مسار /dashboard/subjects المختصر هيتبني لاحقاً.
-      { id: "courses", icon: "subjects", label: "المواد", latin: "Subjects", href: "/dashboard/courses" },
-      { id: "lessons", icon: "lessons", label: "الدروس", latin: "Lessons", href: "/lessons" },
-      { id: "workspace", icon: "workspace", label: "مساحة العمل", latin: "Workspace", href: "/dashboard/workspace" },
-      // ⚠️ **التسمية مقصودة**: «التسجيلات الصوتية» مش «محاضراتي» — لأن
-      //    «المحاضرات» كانت بتستخدم لكل حاجة (صوتيات وملفات) وبتخلّي
-      //    الطالب ميتلخبط: فين أرفع الصوت وفين أرفع الـPDF؟
-      { id: "lectures", icon: "lectures", label: "التسجيلات الصوتية", latin: "Audio Lectures", href: "/lectures" },
-      // 📁 ملفات الطالب — رفع مباشر للتخزين + عارض داخل الصفحة.
-      { id: "files", icon: "files", label: "ملفاتي", latin: "My Files", href: "/files" },
-      { id: "exams", icon: "exams", label: "بنك الامتحانات", latin: "Past Exams", href: "/exams" },
-      // ⚡ زنقة الفاينل — لوحة الإنقاذ قبل الامتحانات (كل المواد بالخطورة).
-      { id: "final-survival", icon: "finalSurvival", label: "زنقة الفاينل", latin: "Final Survival", href: "/final-survival" },
-      { id: "slides", icon: "slides", label: "العروض", latin: "Slides", href: "/dashboard/slides" },
+      { id: "hub", icon: "dashboard", label: "المركز الموحد", latin: "Hub", href: "/dashboard/hub" },
     ],
   },
   {
-    id: "ai",
-    title: "مساحة الذكاء",
-    latin: "AI Space",
-    icon: "aiMentor",
-    items: [
-      // 🤖 مدخل واحد للمساعد: «المعلم الشخصي» → /chat (الشات الموحد).
-      // بند «المساعد الذكي» القديم كان إشارة مكررة لنفس المكان — اتشال.
-      // إشارة "ai" لسه مدعومة في handleNavSignal لو أي مكان قديم بعتها.
-      { id: "ai_chat", icon: "aiMentor", label: "المعلم الشخصي", latin: "AI Mentor", href: "/chat" },
-      { id: "create", icon: "create", label: "إنشاء خطة", latin: "Create", href: "/dashboard/create" },
-    ],
-  },
-  {
-    id: "planning",
-    title: "التخطيط والتنظيم",
-    latin: "Planning",
-    icon: "planner",
-    items: [
-      { id: "planner", icon: "planner", label: "المخطط", latin: "Planner", href: "/dashboard/planner" },
-      { id: "calendar", icon: "calendar", label: "التقويم", latin: "Calendar", href: "/dashboard/calendar" },
-      { id: "missions", icon: "missions", label: "المهام اليومية", latin: "Daily Missions", href: "/missions" },
-      // 📓 النوتة — الصفحة الكاملة (/notes) لتحرير الملاحظات بخط اليد.
-      { id: "notebook", icon: "notes", label: "النوتة", latin: "Notes", href: "/notes" },
-      // 🎯 وضع التركيز (الطوارئ سابقًا) مفتاح مش صفحة: بيقلب شكل قايمة الأيام
-      // لخطة امتحان قريب، وبخفي الأقسام الجانبية — الطالب شايف المهم بس.
-      { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode" },
-      // 🗓️ ١٢ أغسطس: القرآن كان مدفون جوه درج الإعدادات — البند ده بينزّل
-      // على كارت القرآن في الداشبورد، والكارت فيه زرار للمكتبة الكاملة.
-      // 🎧 التريكز: المكتبة الصوتية (موسيقى + صوتيات المستخدم) + مؤقّت
-      // المذاكرة — طلعوا من درج الإعدادات لمكان خاص بيهم. القرآن فاضل
-      // في بنده لوحده لأنه بقى في صفحة العبادات.
-      { id: "tracks", icon: "tracks", label: "التريكز", latin: "Tracks", href: "/dashboard/tracks" },
-      { id: "quran", icon: "quran", label: "القرآن الكريم", latin: "Quran", scrollTo: "quran" },
-      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship Center", href: "/worship" },
-      // Break Zone وغرفة الهروب اندمجوا في Arcade (/games) — بنده الألعاب في المجتمع
-    ],
-  },
-  {
-    id: "progress",
-    title: "تقدمي وإنجازاتي",
-    latin: "Progress",
-    icon: "progress",
-    items: [
-      { id: "progress", icon: "progress", label: "التقدم", latin: "Progress", href: "/dashboard/progress" },
-      { id: "achievements", icon: "achievements", label: "الإنجازات", latin: "Achievements", href: "/dashboard/achievements" },
-      { id: "analytics", icon: "analytics", label: "التحليلات", latin: "Analytics", scrollTo: "analytics" },
-      { id: "leaderboard", icon: "leaderboard", label: "لوحة المتصدرين", latin: "Leaderboard", signal: "leaderboard" },
-      // ⚠️ ده مش المتجر. المتجر بيصرف كوينز، وده بيصرف XP على تجميد
-      // السلسلة وفتح اليوم اللي بعده بدري. عملتين مختلفتين خالص.
-      { id: "xpShop", icon: "xpShop", label: "اصرف نقاطك", latin: "XP Rewards", signal: "xpShop" },
-      { id: "inventory", icon: "inventory", label: "المخزن", latin: "Inventory", href: "/inventory" },
-    ],
-  },
-  {
-    id: "community",
-    title: "المجتمع والمكافآت",
-    latin: "Community",
+    // 🎮 المجتمع والترفيه — مفصول عن المركز الموحد: تاباته في
+    // /dashboard/lounge (مجتمع، رسائل، إحالات، ألعاب، مكافآت، متجر).
+    id: "lounge",
+    title: "المجتمع والترفيه",
+    latin: "Community & Fun",
     icon: "community",
     items: [
-      { id: "community", icon: "community", label: "المجتمع", latin: "Community", href: "/community" },
-      { id: "referrals", icon: "referrals", label: "الإحالات", latin: "Referrals", href: "/dashboard/referrals" },
-      { id: "shop", icon: "shop", label: "المتجر", latin: "Shop", href: "/shop" },
-      { id: "arcade", icon: "break", label: "الألعاب", latin: "Arcade", href: "/games" },
-      { id: "rewards", icon: "rewards", label: "المكافآت", latin: "Rewards", href: "/rewards" },
+      { id: "lounge", icon: "community", label: "المجتمع والترفيه", latin: "Lounge", href: "/dashboard/lounge" },
     ],
   },
   {
-    id: "balance",
+    // 💎 الباقة والرصيد — جزء مستقل: لينكات مباشرة من غير تابات.
+    id: "billing",
     title: "الباقة والرصيد",
     latin: "Balance",
     icon: "balance",
     items: [
-      { id: "plan_current", icon: "pricing", label: "الخطة الحالية", latin: "Current Plan", href: "/pricing" },
-      { id: "balance", icon: "balance", label: "الرصيد", latin: "Balance", href: "/dashboard/balance" },
-      { id: "plans", icon: "plans", label: "الخطط", latin: "Plans", href: "/plans" },
+      { id: "balance", icon: "balance", label: "الرصيد والكريدت", latin: "Balance", href: "/dashboard/balance" },
+      { id: "pricing", icon: "pricing", label: "الباقات والاشتراكات", latin: "Pricing", href: "/pricing" },
+      { id: "plans", icon: "plans", label: "خطط التذاكر", latin: "Exam Plans", href: "/plans" },
     ],
   },
   {
+    // 👤 حسابي وعباداتي — مفصولة عن المركز الموحد (المركز بقى تعليمي بس):
+    // الحساب والإعدادات والمسار المهني والعبادات بلينكات مباشرة.
     id: "account",
-    title: "حسابي وإعداداتي",
+    title: "حسابي وعباداتي",
     latin: "Account",
     icon: "profile",
     items: [
-      { id: "profile", icon: "profile", label: "الملف الشخصي", latin: "Profile", href: "/dashboard/profile" },
-      // ⚙️ الإعدادات بقت صفحة كاملة مستقلة بدل درج الإعدادات الجانبي.
+      { id: "profile", icon: "profile", label: "الحساب الشخصي", latin: "Profile", href: "/dashboard/profile" },
       { id: "settings", icon: "settings", label: "الإعدادات", latin: "Settings", href: "/dashboard/settings" },
-      { id: "career", icon: "career", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "career", icon: "report", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship", href: "/worship" },
+    ],
+  },
+  {
+    // بنود الإشارات — بتشغّل مودالات الداشبورد (مش صفحات) فمكانها الطبيعي القايمة.
+    id: "tools",
+    title: "أدوات سريعة",
+    latin: "Tools",
+    icon: "missions",
+    items: [
+      { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode", tone: "danger" },
+      { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
       { id: "parentReport", icon: "report", label: "تقرير المتابعة", latin: "Report", signal: "parentReport" },
     ],
   },
@@ -238,21 +184,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
     latin: "Support & Admin",
     icon: "support",
     items: [
-      // 🧭 الجولة التعريفية — إشارة مش صفحة: بتشغّل ExplorationTour في أي وقت
-      // عشان المستخدم يرجع يفتكر مكان كل حاجة أو يعرّف زميله على المنصة.
-      { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
-      { id: "support", icon: "support", label: "الدعم الفني", latin: "Support", href: "/dashboard/support" },
+      { id: "support", icon: "support", label: "الدعم الفني", latin: "Support", href: "/inbox?category=support" },
       // يظهر للـ Owner بس — الفلترة في NavRail عبر isOwner.
       { id: "admin", icon: "admin", label: "لوحة الأدمن", latin: "Admin", href: "/admin", ownerOnly: true },
-    ],
-  },
-  {
-    id: "messages",
-    title: "الرسائل",
-    latin: "Messages",
-    icon: "messages",
-    items: [
-      { id: "inbox", icon: "messages", label: "الرسائل", latin: "Inbox", href: "/inbox" },
     ],
   },
 ];
@@ -273,13 +207,12 @@ export const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items);
 
 /** المجموعات اللي بتظهر كقوائم منسدلة جنب بعض في الشريط العلوي. */
 export const NAVBAR_GROUP_IDS = [
-  "learning",
-  "ai",
-  "planning",
-  "progress",
-  "community",
+  "hub",
+  "lounge",
+  "billing",
   "account",
-  "messages",
+  "tools",
+  "support",
 ] as const;
 
 export const NAVBAR_GROUPS: NavGroupDef[] = NAV_GROUPS.filter((g) =>

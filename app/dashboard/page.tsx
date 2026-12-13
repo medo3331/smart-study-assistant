@@ -62,6 +62,8 @@ import { unlockStudyDay } from "./actions/unlock-day";
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
 import { CurrentStepCard } from "./components/CurrentStepCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
+import { HubCard } from "./components/HubCard";
+import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
 import { EconomyMiniStrip } from "./components/EconomyVisibility";
@@ -1310,7 +1312,7 @@ export default function DashboardPage() {
 
   const handleNextBestAction = (key: string) => {
     if (key === "new-student") {
-      router.push("/dashboard/create");
+      router.push("/ai-studio");
       return;
     }
     if (key === "diagnostic") {
@@ -1566,6 +1568,9 @@ export default function DashboardPage() {
       {/* 🔍 بحث سريع (Ctrl+K) — بيقرأ نفس قايمة التنقل وبينفّذ بنفس سلوكها */}
       <CommandPalette onSignal={handleNavSignal} />
 
+      {/* 🎯 رحلة التركيز — أوفرلاي كامل الشاشة، مستقلة عن وضع التركيز القديم */}
+      <FocusJourney />
+
       
       {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
       {isEmergencyMode && (
@@ -1615,6 +1620,14 @@ export default function DashboardPage() {
             context={personalAssistantContext}
             onStart={handleOpenAiAssistant}
           />
+          {/* 🏛️ كرت المركز الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
+          <div className="flex flex-col gap-4">
+            <HubCard />
+            {/* 🎯 رحلة التركيز — الطالب بيحدد هدف ووقت، والشاشة بتقفل على رحلته */}
+            <div className="flex justify-center">
+              <FocusJourneyButton className="btn btn-primary" />
+            </div>
+          </div>
 
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (

@@ -94,7 +94,7 @@ export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> =
   /**
    * TODO(B4.0.3): image_generation حصري لـ gemini-3.1-flash-image (مفيش بديل
    * مسجّل) — مكسورة أصلاً من يوم ما المفتاح باطل. مجمدة بالقرار (2026-11-06):
-   * لا Pollinations ولا Flux في الإصدار ده. الزرار في /dashboard/create.
+   * لا Pollinations ولا Flux في الإصدار ده. الزرار في /ai-studio.
    */
   // مهام الوسائط الجديدة — التنفيذ الفعلي بيمشي عبر Media Router المشدود
   // بالقدرات، والقيمة دي مرجعية فقط لو اتحقق من موديل مجاني مستقبلًا.

@@ -32,7 +32,7 @@ const START_EVENT = "magic-tour:start";
 /** مسارات ممنوع نفتح الجولة فيها تلقائي — المستخدم في نص حاجة مهمة. */
 const BLOCKED_PREFIXES = ["/login", "/register", "/onboarding", "/checkout", "/auth", "/assessment"];
 
-type StopId = "start" | "dashboard" | "games" | "community" | "pricing" | "demo" | "end";interface TourChoice {
+type StopId = "start" | "dashboard" | "hub" | "games" | "community" | "pricing" | "demo" | "end";interface TourChoice {
   label: string;
   next: StopId;
 }
@@ -60,6 +60,7 @@ const STOPS: Record<StopId, TourStop> = {
       "أهلاً بيك! 🎉 أنا ماجيك، رفيقك في ماجيكلي. المنصة فيها أكتر من كده بكتير — تعالى أمشي بيها سوا: خطة مذاكرتك، الألعاب، المجتمع، وكل حاجة تانية. منين تحب نبدأ؟",
     choices: [
       { label: "داشبوردك 🏠", next: "dashboard" },
+      { label: "المركز الموحد 🏛️", next: "hub" },
       { label: "الألعاب 🎮", next: "games" },
       { label: "المجتمع 👥", next: "community" },
       { label: "الاشتراكات 💎", next: "pricing" },
@@ -74,6 +75,21 @@ const STOPS: Record<StopId, TourStop> = {
     narration:
       "ده المكان اللي بتحكم منه يومك كله: خطة مقسّمة خطوات، كل خطوة ليها XP، والسلسلة 🔥 بتتحرق لو غبت. جرّب تفتح الخطوة اللي بعدها وشوف بنفسك.",
     cta: { label: "افتح أول خطوة", href: "/dashboard" },
+    choices: [
+      { label: "المركز الموحد 🏛️", next: "hub" },
+      { label: "الألعاب 🎮", next: "games" },
+      { label: "المجتمع 👥", next: "community" },
+      { label: "خلصت الجولة ✅", next: "end" },
+    ],
+  },
+  hub: {
+    id: "hub",
+    route: "/dashboard/hub",
+    emoji: "🏛️",
+    title: "المركز الموحد — كل صفحات دراستك في مكان واحد",
+    narration:
+      "مفيش قايمة طويلة تتوه فيها: كل صفحات دراستك — المواد، الدروس، مساحة العمل، المخطط، زنقة الفاينل — كلها في صفحة واحدة بتابات كبيرة وواضحة. افتح التاب اللي نفسك فيه وخلاص. حسابك وإعداداتك وعباداتك ليهم مجموعة «حسابي وعباداتي» في القايمة الجانبية.",
+    cta: { label: "افتح المركز الموحد", href: "/dashboard/hub" },
     choices: [
       { label: "الألعاب 🎮", next: "games" },
       { label: "المجتمع 👥", next: "community" },
@@ -152,7 +168,7 @@ const STOPS: Record<StopId, TourStop> = {
   },
 };
 
-const STOP_ORDER: StopId[] = ["start", "dashboard", "games", "community", "pricing", "demo", "end"];
+const STOP_ORDER: StopId[] = ["start", "dashboard", "hub", "games", "community", "pricing", "demo", "end"];
 
 function readTourState(): { done: boolean } {
   try {

@@ -21,6 +21,7 @@ import {
   expectString,
   optionalString,
 } from "@/lib/ai/structured";
+import { ICON_PRESETS, type IconName } from "./icons";
 
 /** مقاس البورد المنطقي — كل الإحداثيات جواه. */
 export const WHITEBOARD_W = 1000;
@@ -36,11 +37,17 @@ export const MAX_TOPIC_CHARS = 200;
 
 /* ───────────────────────── عناصر الرسم ───────────────────────── */
 
+/** لوحة ألوان دلالية — شرايين أحمر، أوردة أزرق، نتايج أخضر، تحذيرات كهرماني. */
+export const DRAW_COLORS = ["ink", "accent", "red", "blue", "green", "amber"] as const;
+export type DrawColor = (typeof DRAW_COLORS)[number];
+
 type DrawBase = {
   /** عبارة الظهور — لازم تكون موجودة حرفيًا في narration المقطع. */
   cue?: string;
   /** نص اختياري فوق/جوه الشكل. */
   label?: string;
+  /** لون دلالي اختياري — يترك فارغ = ink (أو accent للأسهم). */
+  color?: DrawColor;
 };
 
 export type RectDraw = DrawBase & { kind: "rect"; x: number; y: number; w: number; h: number };
@@ -48,10 +55,27 @@ export type EllipseDraw = DrawBase & { kind: "ellipse"; cx: number; cy: number; 
 export type TextDraw = DrawBase & { kind: "text"; x: number; y: number; text: string; size?: number };
 export type ArrowDraw = DrawBase & { kind: "arrow"; x1: number; y1: number; x2: number; y2: number };
 export type LineDraw = DrawBase & { kind: "line"; x1: number; y1: number; x2: number; y2: number };
+/** معين القرار — للأسئلة والتفريعات في المسارات والخوارزميات. */
+export type DiamondDraw = DrawBase & { kind: "diamond"; x: number; y: number; w: number; h: number };
+/** إطار تجميع — يلملم مرحلة كاملة (داش). */
+export type FrameDraw = DrawBase & { kind: "frame"; x: number; y: number; w: number; h: number };
+/** سهم منحني — للدورات والرجوع (control point). */
+export type CurveDraw = DrawBase & { kind: "curve"; x1: number; y1: number; cx: number; cy: number; x2: number; y2: number };
+/** أيقونة معرفة مسبقًا (أعضاء/خلية/فيروس...) داخل مربع. */
+export type IconDraw = DrawBase & { kind: "icon"; icon: IconName; x: number; y: number; w: number; h: number };
 
-export type DrawElement = RectDraw | EllipseDraw | TextDraw | ArrowDraw | LineDraw;
+export type DrawElement =
+  | RectDraw
+  | EllipseDraw
+  | TextDraw
+  | ArrowDraw
+  | LineDraw
+  | DiamondDraw
+  | FrameDraw
+  | CurveDraw
+  | IconDraw;
 
-export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line"] as const;
+export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line", "diamond", "frame", "curve", "icon"] as const;
 export type DrawKind = (typeof DRAW_KINDS)[number];
 
 function isDrawKind(value: unknown): value is DrawKind {
@@ -68,10 +92,12 @@ function clampChars(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-function parseDrawBase(raw: Record<string, unknown>): Pick<DrawBase, "cue" | "label"> {
+function parseDrawBase(raw: Record<string, unknown>): Pick<DrawBase, "cue" | "label" | "color"> {
   const cue = optionalString(raw, "cue", 120);
   const label = optionalString(raw, "label", MAX_LABEL_CHARS);
-  return { cue: cue || undefined, label: label || undefined };
+  const colorRaw = optionalString(raw, "color", 10);
+  const color = colorRaw && (DRAW_COLORS as readonly string[]).includes(colorRaw) ? (colorRaw as DrawColor) : undefined;
+  return { cue: cue || undefined, label: label || undefined, color };
 }
 
 function parseDraw(value: unknown): DrawElement | null {
@@ -118,6 +144,42 @@ function parseDraw(value: unknown): DrawElement | null {
         y2: boundedNumber(raw.y2, 0, WHITEBOARD_H, 500),
         ...base,
       };
+    case "diamond":
+    case "frame":
+      return {
+        kind: raw.kind,
+        x: boundedNumber(raw.x, 0, WHITEBOARD_W, 100),
+        y: boundedNumber(raw.y, 0, WHITEBOARD_H, 100),
+        w: boundedNumber(raw.w, 40, WHITEBOARD_W, 200),
+        h: boundedNumber(raw.h, 40, WHITEBOARD_H, 220),
+        ...base,
+      };
+    case "curve":
+      return {
+        kind: "curve",
+        x1: boundedNumber(raw.x1, 0, WHITEBOARD_W, 100),
+        y1: boundedNumber(raw.y1, 0, WHITEBOARD_H, 100),
+        cx: boundedNumber(raw.cx, 0, WHITEBOARD_W, 500),
+        cy: boundedNumber(raw.cy, 0, WHITEBOARD_H, 300),
+        x2: boundedNumber(raw.x2, 0, WHITEBOARD_W, 900),
+        y2: boundedNumber(raw.y2, 0, WHITEBOARD_H, 500),
+        ...base,
+      };
+    case "icon": {
+      const icon = typeof raw.icon === "string" && (ICON_PRESETS as readonly string[]).includes(raw.icon)
+        ? (raw.icon as IconName)
+        : null;
+      if (!icon) return null; // أيقونة غير معروفة — نتجاهل العنصر بدل رسمة بايظة
+      return {
+        kind: "icon",
+        icon,
+        x: boundedNumber(raw.x, 0, WHITEBOARD_W - 40, 100),
+        y: boundedNumber(raw.y, 0, WHITEBOARD_H - 40, 100),
+        w: boundedNumber(raw.w, 60, 400, 140),
+        h: boundedNumber(raw.h, 60, 400, 140),
+        ...base,
+      };
+    }
   }
 }
 
@@ -142,13 +204,20 @@ export type WhiteboardChapter = {
   title: string;
   segments: WhiteboardSegment[];
   audio?: ChapterAudio;
+  /** مصدر الفصل — التوليد بيقسم الشرح نصين: من المحاضرة ومن ملفات الطالب. */
+  source?: ChapterSource;
 };
+
+export const CHAPTER_SOURCES = ["lecture", "files"] as const;
+export type ChapterSource = (typeof CHAPTER_SOURCES)[number];
 
 export type WhiteboardLesson = {
   version: 1;
   topic: string;
   lang: "ar" | "en";
   chapters: WhiteboardChapter[];
+  /** عنوان المحاضرة المربوطة — موجود لو الشرح من محاضرة مساحة العمل. */
+  lectureTitle?: string;
 };
 
 export type ParsedWhiteboard =
@@ -186,6 +255,13 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     }
     if (segments.length > 0) {
       const chapter: WhiteboardChapter = { title, segments };
+      // مصدر الفصل (اختياري) — قيمة غلط ⇒ نتجاهلها (درس قديم بدون مصدر يشتغل عادي).
+      if (
+        typeof chapterObj.source === "string" &&
+        (CHAPTER_SOURCES as readonly string[]).includes(chapterObj.source)
+      ) {
+        chapter.source = chapterObj.source as ChapterSource;
+      }
       // صوت مخزَّن (اختياري) — شكل تالف ⇒ نتجاهله، الفصل يشتغل صامت.
       const audioRaw = chapterObj.audio;
       if (audioRaw && typeof audioRaw === "object" && !Array.isArray(audioRaw)) {
@@ -209,7 +285,13 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     throw new AiStructuredOutputError("Whiteboard lesson has no usable chapters");
   }
 
-  return { version: 1, topic, lang, chapters };
+  return {
+    version: 1,
+    topic,
+    lang,
+    chapters,
+    lectureTitle: optionalString(root, "lectureTitle", 200),
+  };
 }
 
 /** فحص خفيف قبل الاستقبال من الكلاينت (الشكل المخزَّن أو المولَّد). */

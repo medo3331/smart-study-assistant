@@ -33,6 +33,7 @@ import {
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
 import { CSS_SCHEME, labelPosition, roughPathsFor } from "@/lib/lesson/whiteboard/rough-paths";
+import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -62,6 +63,13 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   const [audioMessage, setAudioMessage] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const chapterCursorRef = useRef(0);
+  /** إزاحة صريحة لبدء صوت الفصل (seek/انتقال) — null = حسب t الحالي. */
+  const pendingOffsetRef = useRef<number | null>(null);
+  /** نسخ مرجعية للروابط والمدد — التأثيرات بتقرأها من غير ما تعيد التشغيل. */
+  const audioUrlsRef = useRef<(string | null)[] | null>(null);
+  /** جربنا نبدأ بالصوت تلقائيًا قبل كده؟ (مرة واحدة — بعدها يدوي بـ 🔊) */
+  const autoAudioTriedRef = useRef(false);
+  const [autoAudioTried, setAutoAudioTried] = useState(false);
   /** nonce — كل seek بيغيّره عشان تأثير بدء الصوت يعيد الضبط. */
   const [seekNonce, setSeekNonce] = useState(0);
 
@@ -76,12 +84,15 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     tRef.current = t;
   }, [t]);
 
+  /** الدرس بعد ترتيبه التلقائي — يصلّح دروس قديمة محفوظة بعناصر متكدسة. */
+  const effectiveLesson = useMemo(() => layoutWhiteboardLesson(lesson), [lesson]);
+
   const timeline: WhiteboardTimeline = useMemo(
     () =>
-      buildWhiteboardTimeline(lesson, {
+      buildWhiteboardTimeline(effectiveLesson, {
         audioDurations: audioDurations ?? undefined,
       }),
-    [lesson, audioDurations]
+    [effectiveLesson, audioDurations]
   );
 
   const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
@@ -124,49 +135,58 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     };
   }, [playing, dayId, timeline.total]);
 
-  /* ── تحضير الصوت: توليد/جلب كل الفصول + قياس مددها الفعلية ── */
+  /* ── تحضير صوت فصل واحد — يحدّث المراجع والحالة معًا ── */
+  const prepareChapter = useCallback(
+    async (dayIdLocal: string, index: number): Promise<{ url: string | null; duration: number | null }> => {
+      const info = await ensureChapterAudio(dayIdLocal, index);
+      if (!info.ok) return { url: null, duration: null };
+      const duration = await measureAudioDuration(info.url);
+      // مراجع فورًا (التأثيرات بتقرأها) + حالة (إعادة بناء الـ timeline والواجهة).
+      audioUrlsRef.current = audioUrlsRef.current ?? new Array(lesson.chapters.length).fill(null);
+      audioUrlsRef.current[index] = info.url;
+      setAudioUrls([...audioUrlsRef.current]);
+      setAudioDurations((prev) => {
+        const next = [...(prev ?? new Array(lesson.chapters.length).fill(null))];
+        next[index] = duration;
+        return next;
+      });
+      return { url: info.url, duration };
+    },
+    [lesson.chapters.length]
+  );
+
+  /* ── الصوت تلقائي مع التشغيل: أول ▶ يولّد صوت أول فصل ويبدأ فورًا،
+     وباقي الفصول بيتحضّر في الخلفية أثناء العرض — المزامنة مع الكلام
+     المرسوم أصلاً من cues النص (التعليق هو اللي بيحدد لحظة كل رسمة). ── */
   const enableAudio = useCallback(async () => {
     if (!dayId || audioPreparing) return;
     setAudioPreparing(true);
     setAudioMessage(null);
     setPlaying(false);
     try {
-      const urls: (string | null)[] = [];
-      let firstAudioError: string | null = null;
-      for (let i = 0; i < lesson.chapters.length; i++) {
-        const info = await ensureChapterAudio(dayId, i);
-        if (info.ok) urls.push(info.url);
-        else {
-          urls.push(null);
-          firstAudioError = firstAudioError ?? info.error;
-        }
-      }
-      const durations = await Promise.all(urls.map((u) => (u ? measureAudioDuration(u) : null)));
-      const anyAudio = urls.some(Boolean);
-      if (!anyAudio) {
-        setAudioMessage(
-          `الصوت مش متاح دلوقتي (${firstAudioError ?? "سبب غير معروف"}) — هنكمل بشرح نصي متزامن.`
-        );
-        setAudioMode(false);
+      const first = await prepareChapter(dayId, 0);
+      if (!first.url || !first.duration) {
+        setAudioMessage("الصوت مش متاح دلوقتي — هنكمل بشرح نصي متزامن. تقدر تجرب 🔊 تاني.");
+        setPlaying(true); // نصي — من غير حظر
         return;
       }
-      const failed = urls.filter((u, i) => !u || !durations[i]).length;
-      setAudioMessage(
-        failed > 0 ? `${failed} فصل هيتشغل من غير صوت — باقي الفصول بالصوت.` : null
-      );
-      setAudioUrls(urls);
-      setAudioDurations(durations);
-      // الوضع الصوتي بيكمل من نفس الموضع الحالي — مش من الصفر.
+      // الوضع الصوتي بيكمل من الموضع الحالي — مش من الصفر.
       let index = timeline.chapters.findIndex((c) => tRef.current < c.end + 0.0001);
       if (index === -1) index = 0;
       chapterCursorRef.current = index;
+      pendingOffsetRef.current = null;
       setAudioMode(true);
-      setSeekNonce((n) => n + 1);
       setPlaying(true);
+      /* ── تحضير باقي الفصول في الخلفية (متتابع — يسبق التشغيل غالبًا) ── */
+      void (async () => {
+        for (let i = 1; i < lesson.chapters.length; i++) {
+          await prepareChapter(dayId, i).catch(() => null);
+        }
+      })();
     } finally {
       setAudioPreparing(false);
     }
-  }, [dayId, audioPreparing, lesson.chapters.length, timeline.chapters]);
+  }, [dayId, audioPreparing, lesson.chapters.length, timeline.chapters, prepareChapter]);
 
   /* ── العنصر الصوتي الواحد — ينظف مع التفكيك ── */
   useEffect(() => {
@@ -180,21 +200,27 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     };
   }, []);
 
-  /* ── بدء/استئناف صوت الفصل الحالي (audio mode) ── */
+  /* ── بدء/استئناف صوت الفصل الحالي (audio mode) ──
+     بيتقرأ من المراجع — وصول صوت فصل تاني في الخلفية مش بيقطع الفصل الحالي.
+     pendingOffsetRef: إزاحة صريحة (seek/انتقال طبيعي) — بدلها الإزاحة من t. */
   useEffect(() => {
     const audio = audioRef.current;
-    if (!playing || !audioMode || !audioUrls || !audio) return;
+    if (!playing || !audioMode || !audio) return;
     const index = chapterCursorRef.current;
     const chapter = timeline.chapters[index];
-    const url = audioUrls[index];
-    if (!chapter || !url) {
-      setPlaying(false);
+    const url = audioUrlsRef.current?.[index] ?? null;
+    if (!chapter) return;
+    if (!url) {
+      // الفصل ده من غير صوت (لسه بيتحضّر أو فشل) — توقيت نصي، والمكمل صوتي.
+      audio.pause();
       return;
     }
-    const offset = Math.min(
-      Math.max(0, t - chapter.start),
-      Math.max(0.05, chapter.end - chapter.start - 0.05)
-    );
+    const explicit = pendingOffsetRef.current;
+    pendingOffsetRef.current = null;
+    const offset =
+      typeof explicit === "number"
+        ? Math.min(Math.max(0, explicit), Math.max(0.05, chapter.end - chapter.start - 0.05))
+        : Math.min(Math.max(0, t - chapter.start), Math.max(0.05, chapter.end - chapter.start - 0.05));
     if (audio.getAttribute("data-src") !== url) {
       audio.setAttribute("data-src", url);
       audio.src = url;
@@ -215,9 +241,10 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
     return () => audio.removeEventListener("loadedmetadata", seekAndPlay);
     // t مقصود مش في الـ deps — الضبط بيحصل عند بدء الفصل/الـ seek (seekNonce) بس.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, audioMode, audioUrls, timeline, seekNonce]);
+  }, [playing, audioMode, timeline, seekNonce]);
 
-  /* ── الساعة: audio mode بيتزامن مع audio.currentTime / نصي بالـ delta ── */
+  /* ── الساعة: فصل بصوت بيتزامن مع audio.currentTime — فصل من غير صوت
+     (لسه بيتحضّر أو فشل) بيكمل توقيت نصي — والانتقال تلقائي بينهم ── */
   useEffect(() => {
     if (!playing) {
       lastFrameRef.current = null;
@@ -225,47 +252,47 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       return;
     }
     const audio = audioRef.current;
-    const audioActive = audioMode && audioUrls && audio;
+
+    /** الانتقال لفصل جديد — صوته لو جاهز، وإلا توقيت نصي لحد ما يوصل. */
+    const goToChapter = (index: number) => {
+      const nextChapter = timeline.chapters[index];
+      if (!nextChapter) {
+        setPlaying(false);
+        setT(timeline.total);
+        return;
+      }
+      chapterCursorRef.current = index;
+      setT(nextChapter.start);
+      pendingOffsetRef.current = 0;
+      setSeekNonce((n) => n + 1);
+    };
 
     const tick = (now: number) => {
-      if (audioActive && audio) {
-        const index = chapterCursorRef.current;
-        const chapter = timeline.chapters[index];
-        if (chapter) {
-          setT(chapter.start + audio.currentTime);
-          const chapterDuration = audioDurations?.[index];
-          const ended = audio.ended || (typeof chapterDuration === "number" && audio.currentTime >= chapterDuration - 0.03);
-          if (ended) {
-            const nextIndex = index + 1;
-            const nextChapter = timeline.chapters[nextIndex];
-            const nextUrl = audioUrls[nextIndex] ?? null;
-            if (nextChapter && nextUrl) {
-              chapterCursorRef.current = nextIndex;
-              setT(nextChapter.start);
-              audio.setAttribute("data-src", nextUrl);
-              audio.src = nextUrl;
-              audio.play().catch(() => {
-                setPlaying(false);
-                setAudioMessage("المتصفح منع تشغيل الصوت — دوس ▶ تاني.");
-              });
-            } else {
-              setPlaying(false);
-              setT(timeline.total);
-              return;
-            }
-          }
-        }
+      const index = chapterCursorRef.current;
+      const chapter = timeline.chapters[index];
+      const url = audioMode ? audioUrlsRef.current?.[index] ?? null : null;
+      if (audioMode && audio && chapter && url) {
+        setT(chapter.start + audio.currentTime);
+        const chapterDuration = audioDurations?.[index];
+        const ended =
+          audio.ended ||
+          (typeof chapterDuration === "number" && audio.currentTime >= chapterDuration - 0.03);
+        if (ended) goToChapter(index + 1);
       } else {
         const last = lastFrameRef.current ?? now;
         lastFrameRef.current = now;
-        setT((prev) => {
-          const next = prev + (now - last) / 1000;
-          if (next >= timeline.total) {
-            setPlaying(false);
-            return timeline.total;
-          }
-          return next;
-        });
+        const next = tRef.current + (now - last) / 1000;
+        if (next >= timeline.total) {
+          setPlaying(false);
+          setT(timeline.total);
+          return;
+        }
+        // تجاوز نهاية الفصل الحالي (توقيت نصي) — ينتقل للفصل اللي بعده.
+        if (audioMode && chapter && next >= chapter.end) {
+          goToChapter(index + 1);
+        } else {
+          setT(next);
+        }
       }
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -274,30 +301,54 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [playing, audioMode, audioUrls, audioDurations, timeline]);
+  }, [playing, audioMode, audioDurations, timeline]);
 
-  /* ── Seek — نصي: تغيير t مباشر / صوتي: تغيير الفصل + nonce ── */
+  /* ── Seek — نصي: تغيير t مباشر / صوتي: تغيير الفصل + إزاحة صريحة ── */
   const seek = useCallback(
     (value: number) => {
       const target = Math.min(timeline.total, Math.max(0, value));
-      if (audioMode && audioUrls) {
-        let index = timeline.chapters.findIndex((c) => target < c.end + 0.0001);
-        if (index === -1) index = timeline.chapters.length - 1;
-        chapterCursorRef.current = index;
-        setT(target);
+      let index = timeline.chapters.findIndex((c) => target < c.end + 0.0001);
+      if (index === -1) index = timeline.chapters.length - 1;
+      chapterCursorRef.current = index;
+      setT(target);
+      if (audioMode) {
+        pendingOffsetRef.current = Math.max(0, target - timeline.chapters[index].start);
         setSeekNonce((n) => n + 1);
-      } else {
-        setT(target);
       }
     },
-    [timeline, audioMode, audioUrls]
+    [timeline, audioMode]
   );
 
   const restart = useCallback(() => {
     chapterCursorRef.current = 0;
+    pendingOffsetRef.current = 0;
     seek(0);
     setPlaying(true);
   }, [seek]);
+
+  /* ── زر التشغيل — أول ▶ بيبدا بالصوت تلقائيًا (لو متاح) ── */
+  const handlePlayToggle = useCallback(() => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (t >= timeline.total) {
+      restart();
+      return;
+    }
+    if (
+      dayId &&
+      !audioMode &&
+      !autoAudioTriedRef.current &&
+      audioUrlsRef.current === null
+    ) {
+      autoAudioTriedRef.current = true;
+      setAutoAudioTried(true);
+      void enableAudio();
+      return; // enableAudio بيكمل التشغيل بنفسه
+    }
+    setPlaying(true);
+  }, [playing, t, timeline.total, dayId, audioMode, restart, enableAudio]);
 
   const handleKey = useCallback(
     (event: React.KeyboardEvent) => {
@@ -357,11 +408,12 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => (t >= timeline.total ? restart() : setPlaying((p) => !p))}
+          onClick={handlePlayToggle}
+          disabled={audioPreparing}
           className="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground"
           aria-label={playing ? "إيقاف مؤقت" : "تشغيل"}
         >
-          {playing ? "⏸ إيقاف" : t >= timeline.total ? "↻ إعادة" : "▶ تشغيل"}
+          {audioPreparing ? "🎤 بنجهز الصوت…" : playing ? "⏸ إيقاف" : t >= timeline.total ? "↻ إعادة" : "▶ تشغيل"}
         </button>
         <button
           type="button"
@@ -378,8 +430,9 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
             disabled={audioPreparing}
             className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
             aria-label="تشغيل بالصوت"
+            title="توليد صوت الشرح وربطه بالرسم"
           >
-            🔊 صوت
+            🔊 {autoAudioTried ? "الصوت تاني" : "صوت"}
           </button>
         )}
         {resumeAt !== null && t < 1 && !playing && (
@@ -427,10 +480,14 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
               }`}
             >
               {audioUrls?.[i] ? "🔊 " : ""}
+              {chapter.source === "lecture" ? "🎙️ " : chapter.source === "files" ? "📎 " : ""}
               {i + 1}. {chapter.title}
             </button>
           ))}
         </div>
+      )}
+      {timeline.chapters.some((c) => c.source) && (
+        <p className="text-[11px] text-muted-foreground">🎙️ من المحاضرة · 📎 من ملفاتك</p>
       )}
     </div>
   );
@@ -457,6 +514,15 @@ function WhiteboardElement({
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
 
+  /* ✍️ الكلام بيتكتب بالقلم — clip rect بييكشف النص تدريجيًا من اليمين
+     (اتجاه العربي) بدل ظهوره فجأة. محسوب من t نفسه فالـ Seek بيستنسخه. */
+  const fontSize = draw.kind === "text" ? draw.size ?? 30 : 27;
+  const revealText = draw.kind === "text" ? draw.text : draw.label ?? "";
+  const textWidth = Math.min(WHITEBOARD_W - 20, revealText.length * fontSize * 0.62 + 16);
+  const center = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
+  const clipId = `wb-pen-${index}`;
+  const clipX = center ? center.x + textWidth / 2 - textWidth * reveal : 0;
+
   const dashProps =
     reveal < 1
       ? ({ pathLength: 100, strokeDasharray: 100, strokeDashoffset: 100 * (1 - reveal) } as const)
@@ -465,6 +531,7 @@ function WhiteboardElement({
   return (
     <g
       onClick={handleClick}
+      className={interactive ? "wb-el" : undefined}
       style={{ cursor: interactive ? "pointer" : undefined, opacity: reveal < 1 ? Math.min(1, 0.35 + reveal) : 1 }}
     >
       {paths.map((path, i) => (
@@ -484,35 +551,49 @@ function WhiteboardElement({
         .map((path, i) => (
           <path key={`f${i}`} d={path.d} fill="none" stroke={path.fill} strokeWidth={1} opacity={reveal < 1 ? 0 : 1} />
         ))}
-      {draw.kind !== "text" && draw.label && labelPosition(draw) && (
-        <text
-          x={labelPosition(draw)!.x}
-          y={labelPosition(draw)!.y}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={27}
-          fontWeight={700}
-          fill={INK}
-          opacity={reveal}
-          style={{ direction: "rtl" }}
-        >
-          {draw.label}
-        </text>
+      {draw.kind !== "text" && draw.label && center && (
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={clipX} y={center.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
+            </clipPath>
+          </defs>
+          <text
+            x={center.x}
+            y={center.y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={fontSize}
+            fontWeight={700}
+            fill={INK}
+            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
+            style={{ direction: "rtl" }}
+          >
+            {draw.label}
+          </text>
+        </>
       )}
       {draw.kind === "text" && (
-        <text
-          x={draw.x}
-          y={draw.y}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={draw.size ?? 30}
-          fontWeight={700}
-          fill={INK}
-          opacity={reveal}
-          style={{ direction: "rtl" }}
-        >
-          {draw.text}
-        </text>
+        <>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={clipX} y={draw.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
+            </clipPath>
+          </defs>
+          <text
+            x={draw.x}
+            y={draw.y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={fontSize}
+            fontWeight={700}
+            fill={INK}
+            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
+            style={{ direction: "rtl" }}
+          >
+            {draw.text}
+          </text>
+        </>
       )}
     </g>
   );

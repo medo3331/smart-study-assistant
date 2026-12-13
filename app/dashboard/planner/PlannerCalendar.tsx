@@ -2,8 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect -- Syncing with external system (Supabase/localStorage) is intentional; see TODO for future useEffectEvent refactor */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { PageShell, EmptyState, LoadingSheets, DataNotice, usePenTheme } from "../components/PageShell";
+import { EmptyState, LoadingSheets, DataNotice, usePenTheme } from "../components/PageShell";
 import { useAuthUser, localDateKey } from "../components/use-page-data";
 import { HEATMAP_COLORS, THEME_STYLES } from "../components/theme-helpers";
 import {
@@ -219,8 +218,7 @@ function DayBox({
 
 /* -------------------------------------------------------------------------- */
 
-export default function CalendarPage() {
-  const router = useRouter();
+export function PlannerCalendar({ onEditGoals }: { onEditGoals?: () => void }) {
   const { supabase, session } = useAuthUser();
   const theme = usePenTheme();
   const themeStyles = THEME_STYLES[theme];
@@ -254,10 +252,7 @@ export default function CalendarPage() {
   useEffect(() => {
     if (session.status === "loading") return;
 
-    if (session.status === "anonymous") {
-      router.push("/dashboard");
-      return;
-    }
+    if (session.status === "anonymous") return;
     if (session.status === "error") {
       setNotice(session.message);
                   setIsLoadingGoals(false);
@@ -271,7 +266,7 @@ export default function CalendarPage() {
       else setGoals(data);
       setIsLoadingGoals(false);
     })();
-  }, [session, supabase, router]);
+  }, [session, supabase]);
 
   /* ---- النشاط: طلب لكل شهر، بالمدى ----
      مش بنجيب السجل كله زي الداشبورد: بيكبر يوم كل يوم والشبكة بتوري
@@ -381,13 +376,7 @@ export default function CalendarPage() {
   /* ---------------------------------------------------------------------- */
 
   return (
-    <PageShell
-      eyebrow="التقويم"
-      title="شهرك"
-      lede="كل يوم فيه لون على قدر ما ذاكرت فيه، ونقطة لو كان فيه هدف بموعده. اضغط على أي يوم تشوف تفاصيله."
-      feedbackPage="calendar"
-      feedbackLabel="التقويم"
-    >
+    <div className="space-y-4">
       {notice && <DataNotice message={notice} />}
 
       {/* ---- شريط الشهر ---- */}
@@ -524,12 +513,14 @@ export default function CalendarPage() {
                       </span>
                     </p>
                   ))}
-                  <button
-                    onClick={() => router.push("/dashboard/planner")}
-                    className={`text-[11px] ${themeStyles.accentText} hover:underline`}
-                  >
-                    عدّلها في المخطط
-                  </button>
+                  {onEditGoals && (
+                    <button
+                      onClick={onEditGoals}
+                      className={`text-[11px] ${themeStyles.accentText} hover:underline`}
+                    >
+                      عدّلها في القايمة
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -547,7 +538,7 @@ export default function CalendarPage() {
               }
               action={
                 isViewingToday ? (
-                  <button onClick={() => router.push("/dashboard")} className="btn btn-marker text-sm">
+                  <button onClick={() => onEditGoals?.()} className="btn btn-marker text-sm">
                     يلا نذاكر
                   </button>
                 ) : undefined
@@ -585,6 +576,6 @@ export default function CalendarPage() {
           )}
         </div>
       )}
-    </PageShell>
+    </div>
   );
 }

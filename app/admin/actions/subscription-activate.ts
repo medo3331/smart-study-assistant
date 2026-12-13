@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { recordAuditLog } from "@/lib/admin/audit-log-record";
 import { isUuid } from "@/lib/credits/grants";
 import { requireAdminActor } from "@/lib/admin/action-guard";
+import { stampSubscriptionPeriod } from "@/lib/admin/subscription-period";
 
 export interface SubscriptionActivationInput {
   recipientUserId?: string;
@@ -106,6 +107,8 @@ export async function activateSubscription(input: SubscriptionActivationInput): 
     return fail(migrationMissing ? "يلزم تطبيق ترحيل قاعدة البيانات 54 لتفعيل الاشتراك وإرسال رسالة الترحيب." : `فشل التفعيل: ${message}`, migrationMissing ? "migration_required" : "activation_failed", userId);
   }
   const expiresAt = String(activation.expires_at);
+  // ختم الفترة (weekly/monthly) في metadata الاشتراك — منح الكريدت الدورية تقرأه.
+  await stampSubscriptionPeriod(db, userId, activation.activation_id, input.durationDays);
   const audit = await recordAuditLog({
     actor: adminUserId, actor_email: adminEmail, action: "subscriptions.manage", resource_type: "subscription", resource_id: userId,
     details: { user_id: userId, plan_key: input.planKey, duration_days: input.durationDays, expires_at: expiresAt, activation_record_id: activation.activation_id, user_code: linkedCode, welcome_notification_created: activation.notification_created === true }, result: "PASS",

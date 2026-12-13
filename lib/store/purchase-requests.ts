@@ -10,13 +10,16 @@ import { createServiceClient } from "@/lib/supabase/admin";
 export type PurchaseRequestRow = {
   id: string;
   user_id: string;
-  kind: "credits" | "plan" | "coins";
+  kind: "credits" | "plan" | "coins" | "bundle";
   pack_id: string | null;
   credits: number | null;
   coin_pack_id: string | null;
   coins: number | null;
   plan_key: string | null;
   plan_duration_days: number | null;
+  bundle_id: string | null;
+  coupon_code: string | null;
+  discount_amount: number | null;
   amount: number | null;
   currency: string;
   status: "awaiting_payment" | "payment_submitted" | "approved" | "rejected" | "cancelled";

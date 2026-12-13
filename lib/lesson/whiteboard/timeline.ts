@@ -19,6 +19,7 @@ import {
   WHITEBOARD_H,
   WHITEBOARD_W,
   type DrawElement,
+  type WhiteboardChapter,
   type WhiteboardLesson,
 } from "./types";
 
@@ -51,6 +52,8 @@ export type TimedChapter = {
   start: number;
   end: number;
   segments: TimedSegment[];
+  /** مصدر الفصل — شارة عرض فقط (🎙️ محاضرة / 📎 ملفات). */
+  source?: WhiteboardChapter["source"];
 };
 
 export type WhiteboardTimeline = {
@@ -157,7 +160,7 @@ export function buildWhiteboardTimeline(
     });
 
     const end = t;
-    chapters.push({ title: chapter.title, start: chapterStart, end, segments });
+    chapters.push({ title: chapter.title, start: chapterStart, end, segments, source: chapter.source });
     t = end + (chapterIndex < lesson.chapters.length - 1 ? CHAPTER_GAP_SECONDS : 0);
   });
 
@@ -242,6 +245,19 @@ export function drawBounds(draw: DrawElement): { x: number; y: number; w: number
     case "text":
       // تقدير عرض النص العربي — منطقة الضغط تقريبية مقبولة.
       return { x: draw.x - 8, y: draw.y - (draw.size ?? 24), w: Math.max(40, draw.text.length * (draw.size ?? 24) * 0.6) + 16, h: (draw.size ?? 24) + 12 };
+    case "diamond":
+      return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
+    case "frame":
+      return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
+    case "curve": {
+      const x = Math.min(draw.x1, draw.x2, draw.cx);
+      const y = Math.min(draw.y1, draw.y2, draw.cy);
+      const maxX = Math.max(draw.x1, draw.x2, draw.cx);
+      const maxY = Math.max(draw.y1, draw.y2, draw.cy);
+      return { x: x - 6, y: y - 6, w: maxX - x + 12, h: maxY - y + 12 };
+    }
+    case "icon":
+      return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
   }
 }
 

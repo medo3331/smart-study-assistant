@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { NavRail } from "./NavRail";
 import { THEME_STYLES } from "./theme-helpers";
 import { PEN_THEME_KEY } from "./nav-config";
+import { useHubEmbedded } from "./HubEmbedContext";
 import { FeedbackWidget, type FeedbackPage } from "@/components/FeedbackWidget";
 import type { ThemeColor } from "./types";
 
@@ -72,37 +73,47 @@ export function PageShell({
   const router = useRouter();
   const theme = usePenTheme();
   const themeStyles = THEME_STYLES[theme];
+  // مدموجة في المركز الموحد؟ من غير شريط جانبي ومن غير حشو الصفحة الكامل —
+  // المركز هو اللي بيدير التخطيط والتابات.
+  const embedded = useHubEmbedded();
 
   return (
     <div
-      className="min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans bg-paper text-ink pb-24"
+      className={
+        embedded
+          ? "p-4 sm:p-6 font-sans text-ink"
+          : "min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans bg-paper text-ink pb-24"
+      }
       dir="rtl"
     >
-      <NavRail themeStyles={themeStyles} />
+      {!embedded && <NavRail themeStyles={themeStyles} />}
 
-      <div className="max-w-5xl mx-auto space-y-6">
+      <div className={embedded ? "space-y-6" : "max-w-5xl mx-auto space-y-6"}>
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0">
             <p className="eyebrow eyebrow-flush mb-2">{eyebrow}</p>
             {/* الضربة الوحيدة في الصفحة: عنوانها */}
-            <h1 className="h2">
-              <span className="mark mark-tilt">{title}</span>
+            <h1 className={embedded ? "text-lg font-black" : "h2"}>
+              <span className={embedded ? "" : "mark mark-tilt"}>{title}</span>
             </h1>
             {lede && <p className="text-xs text-ink-soft leading-relaxed mt-2 max-w-xl">{lede}</p>}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {action}
-            <button onClick={() => router.push("/dashboard")} className="btn btn-quiet text-sm">
-              الداشبورد
-            </button>
-          </div>
+          {!embedded && (
+            <div className="flex items-center gap-2 shrink-0">
+              {action}
+              <button onClick={() => router.push("/dashboard")} className="btn btn-quiet text-sm">
+                الداشبورد
+              </button>
+            </div>
+          )}
+          {embedded && action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
         </div>
 
         {children}
       </div>
 
-      {feedbackPage && (
+      {feedbackPage && !embedded && (
         <FeedbackWidget page={feedbackPage} featureLabel={feedbackLabel ?? title} />
       )}
     </div>

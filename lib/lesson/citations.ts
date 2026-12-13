@@ -161,6 +161,66 @@ export const CITED_MODE_HINTS: Record<"general" | "detailed", string> = {
     "الوضع المطلوب: **شرح تفصيلي كامل بعمق** — قسّم الشرح لأقسام أكثر، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، واذكر الأمثلة والأرقام اللي في التفريغ. الالتزام بقواعد المرجع زي ما هي.",
 };
 
+/* ═════════════════ تقسيم التفريغ الطويل (chunks) ═════════════════
+
+   التفريغ الطويل في نداء واحد بيعدي حد TPM للمزوّدات المجانية (Groq
+   8k tokens/دقيقة) ⇒ 429. الحل: التقسيم لأجزاء صغيرة متتابعة — كل جزء
+   نداء مستقل داخل الحد، والعميل بيعرض الأجزاء بالترتيب مع progress. */
+
+/** فوق الحد ده (حرف) التفريغ يتقسّم لأجزاء. */
+export const CITED_CHUNK_THRESHOLD = 6_000;
+/** حد أحرف تفريغ الجزء الواحد — البرومبت الكلي داخل حد TPM بأمان. */
+export const CITED_CHUNK_MAX_CHARS = 4_200;
+
+/** خطة تقسيم التفريغ لأجزاء — مقاطع كاملة (مش نص نص) بالترتيب. */
+export function planCitedChunks(segments: TimedSegment[]): TimedSegment[][] {
+  if (segments.length === 0) return [];
+  const totalChars = segments.reduce((sum, s) => sum + s.text.length, 0);
+  if (totalChars <= CITED_CHUNK_THRESHOLD) return [segments];
+
+  const chunks: TimedSegment[][] = [];
+  let current: TimedSegment[] = [];
+  let chars = 0;
+  for (const segment of segments) {
+    current.push(segment);
+    chars += segment.text.length;
+    if (chars >= CITED_CHUNK_MAX_CHARS) {
+      chunks.push(current);
+      current = [];
+      chars = 0;
+    }
+  }
+  if (current.length > 0) {
+    const tailChars = current.reduce((sum, s) => sum + s.text.length, 0);
+    // ذيل صغير ⇒ يتدمج في آخر جزء بدل جزء قزقزي إضافي.
+    if (chunks.length > 0 && tailChars < CITED_CHUNK_MAX_CHARS * 0.35) {
+      chunks[chunks.length - 1].push(...current);
+    } else {
+      chunks.push(current);
+    }
+  }
+  return chunks;
+}
+
+/** تلميح الجزء للموديل — يوضّح إن ده جزء من تفريغ أطول بنفس الأسلوب. */
+export function citedChunkHint(chunkIndex: number, totalChunks: number): string {
+  if (totalChunks <= 1) return "";
+  const position =
+    chunkIndex === 0
+      ? "ده **الجزء الأول** من تفريغ محاضرة طويلة."
+      : chunkIndex === totalChunks - 1
+        ? `ده **الجزء الأخير** (${chunkIndex + 1} من ${totalChunks}) من تفريغ محاضرة طويلة.`
+        : `ده **الجزء ${chunkIndex + 1} من ${totalChunks}** من تفريغ محاضرة طويلة.`;
+  return [
+    position,
+    "اشرح **الأجزاء المعروضة قدامك بس** — متمتدش لأفكار بره النص ده.",
+    "الأرقام S<رقم> دي أرقام عامة في المحاضرة — استخدمها زي ما هي.",
+    chunkIndex === totalChunks - 1
+      ? "في الـ summary لخّص الدرس كله (كل الأجزاء اللي اتشرحت) في سطرين."
+      : "الـ summary اختياري هنا — لو كتبته خليه عن الجزء ده بس.",
+  ].join(" ");
+}
+
 /** بنبني رسائل التوليد (نظام + مستخدم) من التفريغ والموضوع.
  *  `languageHint` — تعليمة لغة صريحة (مطلب «الشرح واعي بلغة المادة»):
  *  المادة إنجليزي ⇒ الشرح كله بالإنجليزي، والاقتباس حرفي من التفريغ زي ما هو. */
@@ -176,8 +236,10 @@ export function buildCitedMessages(input: {
   languageHint?: string;
   /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
   teachingHint?: string | null;
+  /** تلميح إضافي (تقسيم الأجزاء — citedChunkHint) — اختياري. */
+  extraHint?: string;
 }): AiChatMessage[] {
-  const { topic, subject, description, modeHint, languageHint, teachingHint } = input;
+  const { topic, subject, description, modeHint, languageHint, teachingHint, extraHint } = input;
   const segments = capSegmentsForPrompt(input.segments);
 
   const lines = segments.map((segment) => `[S${segment.index}] ${segment.text}`);
@@ -186,6 +248,7 @@ export function buildCitedMessages(input: {
     `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
     description ? `وصف الدرس: ${description.slice(0, 500)}` : "",
     modeHint ?? "",
+    extraHint ?? "",
     languageHint ?? "",
     teachingHint ?? "",
     "هذا تفريغ المحاضرة (كل سطر: رقم المقطع S<رقم> ثم النص):",

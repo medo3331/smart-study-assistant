@@ -736,7 +736,7 @@ function NextActionCard({
             <Link href="/exams" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--interactive)", color: "var(--on-accent)" }}>
               راجع باختبار <span aria-hidden>←</span>
             </Link>
-            <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
+            <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
               خطة جديدة
             </Link>
           </div>
@@ -755,7 +755,7 @@ function NextActionCard({
             <h3 className="mt-1 font-black" style={{ color: "var(--text)" }}>ابدأ أول خطوة</h3>
             <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>لا توجد مهام بعد — أنشئ خطتك.</p>
           </div>
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
+          <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن <span aria-hidden>←</span>
           </Link>
         </div>
@@ -880,7 +880,7 @@ function EmptyState({ subject }: { subject: string }) {
           {subject ? ` مادتك المقترحة: ${subject}.` : ""}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
+          <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن — أنشئ خطتك <span aria-hidden>←</span>
           </Link>
           <Link href="/onboarding?step=assess" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>

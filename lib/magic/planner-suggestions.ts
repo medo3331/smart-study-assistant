@@ -23,6 +23,8 @@ export interface PlannerSuggestionsInput {
   todayTask?: string | null;
   /** عناوين المهام المفتوحة (المتأخرة الأول). */
   openTasks?: string[];
+  /** خطة مذاكرة محفوظة في استوديو ماجيكلي — مهام النهاردة منها. */
+  studioPlan?: { title: string; subject?: string | null; todayTasks: Array<{ topic: string; priority?: string | null }> } | null;
 }
 
 /** أقصى عدد اقتراحات معروض. */
@@ -41,10 +43,13 @@ function dedupeByTitle(items: PlannerSuggestion[], seen: Set<string>): PlannerSu
 }
 
 export function buildPlannerSuggestions(input: PlannerSuggestionsInput): PlannerSuggestion[] {
-  // لو مفيش أي اقتراح شخصي (مفيش خطة ولا مادة ولا مهام) — بداية آمنة:
+  // لو مفيش أي اقتراح شخصي (مفيش خطة ولا مادة ولا مهام ولا خطة استوديو) — بداية آمنة:
   // ارفع محاضرة + اختبار سريع.
   const hasPersonal =
-    Boolean(input.todayTask?.trim()) || Boolean(input.subject?.trim()) || (input.openTasks?.length ?? 0) > 0;
+    Boolean(input.todayTask?.trim()) ||
+    Boolean(input.subject?.trim()) ||
+    (input.openTasks?.length ?? 0) > 0 ||
+    (input.studioPlan?.todayTasks.length ?? 0) > 0;
   if (!hasPersonal) {
     return [
       {
@@ -69,6 +74,9 @@ export function buildPlannerSuggestions(input: PlannerSuggestionsInput): Planner
   const seen = new Set((input.openTasks ?? []).map((t) => t.trim()));
   const candidates: PlannerSuggestion[] = [];
 
+  // المادة: من الخطة النشطة، أو من خطة الاستوديو لو مفيش خطة امتحان.
+  const subject = input.subject?.trim() || input.studioPlan?.subject?.trim() || "";
+
   // ١) مهمة النهارده من الخطة النشطة — الأولوية القصوى.
   if (input.todayTask?.trim()) {
     candidates.push({
@@ -81,12 +89,26 @@ export function buildPlannerSuggestions(input: PlannerSuggestionsInput): Planner
     });
   }
 
+  // ١ب) مهام النهارده من خطة استوديو ماجيكلي — أولوية حسب الأولوية اللي في الخطة.
+  for (const [i, task] of (input.studioPlan?.todayTasks ?? []).entries()) {
+    const title = task.topic.trim();
+    if (!title) continue;
+    candidates.push({
+      id: `studio_today_${i}`,
+      icon: "🗓️",
+      title: title.length > 60 ? `${title.slice(0, 57)}…` : title,
+      dueDate: input.today,
+      priority: task.priority === "عالية" ? 2 : 1,
+      reason: `من خطتك في استوديو ماجيكلي — «${input.studioPlan!.title}»`,
+    });
+  }
+
   // ٢) مراجعة سريعة للمادة.
-  if (input.subject?.trim()) {
+  if (subject) {
     candidates.push({
       id: "subject_review",
       icon: "📖",
-      title: `مراجعة سريعة: ${input.subject.trim()}`,
+      title: `مراجعة سريعة: ${subject}`,
       dueDate: input.today,
       priority: 1,
       reason: "ربع ساعة مراجعة بتثبّت أكتر من ساعتين قراية",
@@ -97,8 +119,8 @@ export function buildPlannerSuggestions(input: PlannerSuggestionsInput): Planner
   candidates.push({
     id: "self_quiz",
     icon: "🧪",
-    title: input.subject?.trim()
-      ? `اختبار سريع: ${input.subject.trim()}`
+    title: subject
+      ? `اختبار سريع: ${subject}`
       : "اختبار سريع على آخر جزء ذاكرته",
     dueDate: input.today,
     priority: 1,

@@ -30,6 +30,9 @@ type CoinPack = {
   coins: number;
   price: number;
   currency: string;
+  original_price: number | null;
+  discount_percentage: number | null;
+  badge_ar: string | null;
 };
 
 const ACTIVE_STATUSES = ["awaiting_payment", "payment_submitted"] as const;
@@ -49,6 +52,7 @@ export function CoinPacksPanel({
   const [requests, setRequests] = useState<PurchaseRequestClientRow[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [busyPackId, setBusyPackId] = useState<string | null>(null);
+  const [coupon, setCoupon] = useState("");
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const refreshRequests = useCallback(async () => {
@@ -66,7 +70,7 @@ export function CoinPacksPanel({
     let alive = true;
     void supabase
       .from("coin_packs")
-      .select("id, title_ar, coins, price, currency")
+      .select("id, title_ar, coins, price, currency, original_price, discount_percentage, badge_ar")
       .eq("is_active", true)
       .order("sort_order")
       .then(({ data }) => {
@@ -80,7 +84,7 @@ export function CoinPacksPanel({
   async function orderPack(packId: string) {
     setBusyPackId(packId);
     setMessage(null);
-    const result = await createPurchaseRequest({ kind: "coins", packId });
+    const result = await createPurchaseRequest({ kind: "coins", packId, couponCode: coupon.trim() || undefined });
     setBusyPackId(null);
     if (!result.ok) {
       setMessage({ ok: false, text: result.error });
@@ -134,19 +138,39 @@ export function CoinPacksPanel({
         </p>
       )}
 
+      <input
+        value={coupon}
+        onChange={(e) => setCoupon(e.target.value)}
+        placeholder="كود خصم (اختياري)"
+        dir="ltr"
+        maxLength={30}
+        className="w-full rounded-[var(--r-md,12px)] border border-rule bg-paper-2 px-3 py-2 text-[12px] text-ink"
+      />
+
       <div className="shop-grid">
         {packs.map((pack) => {
           const hasActive = requests.some(
             (r) => r.coin_pack_id === pack.id && ACTIVE_STATUSES.includes(r.status as typeof ACTIVE_STATUSES[number]),
           );
           return (
-            <div key={pack.id} className="shop-card">
+            <div key={pack.id} className="shop-card relative">
+              {pack.badge_ar && (
+                <span className="absolute -top-2 left-2 rounded-full bg-emerald-500 text-white text-[10px] font-extrabold px-2 py-0.5">
+                  {pack.badge_ar}
+                </span>
+              )}
               <p className="font-display font-extrabold text-[13px] text-ink leading-tight">{pack.title_ar}</p>
               <p className="text-[12px] text-ink-soft">
                 <b className="text-ink ltr-num tnum text-[16px]">{pack.coins}</b> كوين
               </p>
               <p className="text-[13px] font-extrabold text-ink ltr-num tnum">
                 {Number(pack.price).toFixed(0)} {pack.currency}
+                {pack.original_price && Number(pack.original_price) > Number(pack.price) && (
+                  <s className="text-ink-soft font-normal text-[11px] mr-2 ltr-num tnum">{Number(pack.original_price).toFixed(0)}</s>
+                )}
+                {pack.discount_percentage && Number(pack.discount_percentage) > 0 && (
+                  <span className="text-emerald-600 text-[10px] font-extrabold mr-1">-{Number(pack.discount_percentage).toFixed(0)}%</span>
+                )}
               </p>
               <button
                 type="button"

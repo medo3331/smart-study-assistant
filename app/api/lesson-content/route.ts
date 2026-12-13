@@ -10,9 +10,11 @@ import { resolveUsageRequestContext, type AiUsageContext } from "@/lib/ai/usage-
 import {
   buildCitedMessages,
   CITED_MODE_HINTS,
+  citedChunkHint,
   extractSegments,
   normalizeForMatch,
   parseCitedExplanation,
+  planCitedChunks,
   type LessonCitedExplanation,
   type TimedSegment,
 } from "@/lib/lesson/citations";
@@ -278,6 +280,27 @@ async function loadDay(supabase: SupabaseClient, userId: string, dayId: string) 
     .eq("user_id", userId)
     .maybeSingle();
   return data ?? null;
+}
+
+/** تفريغ الدرس المربوط — من الصف المخزَّن، ولو ناقص من المحاضرة نفسها. */
+async function loadLinkedSegments(
+  supabase: SupabaseClient,
+  userId: string,
+  linkedLectureId: string | null,
+  rowTranscript: unknown
+): Promise<{ segments: TimedSegment[]; fromLecture: boolean }> {
+  let segments = rowTranscript ? extractSegments(rowTranscript) : [];
+  if (segments.length === 0 && linkedLectureId) {
+    const { data: lecture } = await supabase
+      .from("lectures")
+      .select("transcript_data")
+      .eq("id", linkedLectureId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    segments = extractSegments(lecture?.transcript_data);
+    if (segments.length > 0) return { segments, fromLecture: true };
+  }
+  return { segments, fromLecture: false };
 }
 
 /** أقصى عدد ملفات مصادر مقترحة في الرد. */
@@ -677,6 +700,8 @@ type LessonContentBody = {
   fileName?: unknown;
   /** شرح وحدة واحدة (action: "explain_unit") — رقم الوحدة 1-based. */
   unitNumber?: unknown;
+  /** جزء الشرح المقسّم (action: "explain_cited_chunk") — 0-based. */
+  chunkIndex?: unknown;
   /** أسلوب شرح الوحدة (explain_unit) — plain الافتراضي. */
   style?: unknown;
   /** «عربي + EN» لشرح الوحدة (explain_unit) — "bilingual" لتفعيلها. */
@@ -1294,6 +1319,205 @@ export async function POST(req: Request) {
         );
       }
       return NextResponse.json({ ok: true });
+    }
+
+    /* ── الشرح المقسّم (chunks) — تفريغ طويل بيتولّد جزء جزء بالترتيب:
+          كل جزء نداء صغير داخل حد TPM للمزوّد المجاني، والعميل بيعرض
+          الأجزاء فورًا بالترتيب مع شريط تقدم — ومفيش نداء ضخم بيرجع 429. ── */
+    if (body.action === "cited_plan") {
+      const limited = await checkRateLimit(`lesson-content-cited-plan:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+      const { segments } = await loadLinkedSegments(supabase, user.id, linkedLectureId, row?.transcript);
+      const chunks = planCitedChunks(segments);
+      return NextResponse.json({
+        ok: true,
+        totalChunks: chunks.length,
+        hasCited: Boolean(stored.cited),
+      });
+    }
+
+    if (body.action === "explain_cited_chunk") {
+      const limited = await checkRateLimit(`lesson-content-cited-chunk:${user.id}`, 60, 60_000, "message");
+      if (limited) return limited;
+
+      const { segments, fromLecture } = await loadLinkedSegments(supabase, user.id, linkedLectureId, row?.transcript);
+      const chunks = planCitedChunks(segments);
+      if (chunks.length === 0) {
+        return badRequest("الدرس مالوش تفريغ — اربط محاضرة ليها تفريغ الأول.", "NO_TRANSCRIPT");
+      }
+      const chunkIndex = typeof body.chunkIndex === "number" ? Math.floor(body.chunkIndex) : -1;
+      if (chunkIndex < 0 || chunkIndex >= chunks.length) {
+        return badRequest(`رقم الجزء غير صالح (المجموع ${chunks.length}).`, "BAD_CHUNK");
+      }
+      const chunkMode: "base" | "general" | "detailed" =
+        body.mode === "general" || body.mode === "detailed" ? body.mode : "base";
+      // إعادة التوليد القسري بتبدأ من الجزء الأول — يضمن تكوين شرح كامل متناسق.
+      if (body.force === true && chunkIndex !== 0) {
+        return badRequest("إعادة التوليد بتبدأ من الجزء الأول.", "BAD_CHUNK_FORCE");
+      }
+
+      /* هدف التخزين: الأساس في cited_explanation — الأوضاع في explanation[mode__cited].
+         تقدّم الأجزاء (chunksDone/chunkSections) بيتخزن جوه نفس الكائن —
+         القراءة الموجودة بتتجاهل الحقول الزيادة فمفيش تعارض مع الدروس القديمة. */
+      let target: Record<string, unknown>;
+      if (chunkMode === "base") {
+        const baseRaw = row?.cited_explanation;
+        target =
+          baseRaw && typeof baseRaw === "object" && !Array.isArray(baseRaw) && Array.isArray((baseRaw as { sections?: unknown }).sections)
+            ? { ...(baseRaw as Record<string, unknown>) }
+            : { sections: [] };
+      } else {
+        const existingMode = readCitedMode(stored.rawExplanation, chunkMode);
+        target = existingMode ? { ...existingMode } : { sections: [] };
+      }
+      const chunksDone: number[] = Array.isArray(target.chunksDone)
+        ? (target.chunksDone as unknown[]).filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0)
+        : [];
+      const chunkSectionsStore: Record<string, LessonCitedExplanation["sections"]> =
+        target.chunkSections && typeof target.chunkSections === "object" && !Array.isArray(target.chunkSections)
+          ? (target.chunkSections as Record<string, LessonCitedExplanation["sections"]>)
+          : {};
+
+      const cachedSections = chunkSectionsStore[String(chunkIndex)];
+      const isCached = Array.isArray(cachedSections) && chunksDone.includes(chunkIndex);
+
+      /* التسلسل إجباري: الجزء الحالي لازم يكون الجاي بالظبط (أو متخزَّن) —
+         يضمن ترتيب الأقسام ويمنع تخطي الحجز. */
+      if (!isCached && chunkIndex !== chunksDone.length) {
+        return badRequest(
+          `الجزء ده محتاج الأجزاء اللي قبله (${chunksDone.length} متولدة) يتولّدوا الأول.`,
+          "CHUNK_OUT_OF_ORDER"
+        );
+      }
+
+      /** تركيب الشرح الكامل من أجزائه بالترتيب — اللي بيتعرض للطالب. */
+      const assembled = (): LessonCitedExplanation => ({
+        sections: chunks.flatMap((_, i) => chunkSectionsStore[String(i)] ?? []),
+      });
+
+      if (isCached) {
+        // جزء متولد من قبل ⇒ رجوع فوري بلا أي تكلفة.
+        return NextResponse.json({
+          ok: true,
+          chunkIndex,
+          totalChunks: chunks.length,
+          done: chunksDone.includes(chunks.length - 1),
+          cached: true,
+          cited: assembled(),
+        });
+      }
+
+      /* 💳 المحاسبة: الجزء الأول بيحجز كريدت واحد للشرح كله — باقي الأجزاء
+         تكملة على نفس الحجز (شرح = كريدت واحد مهما طال التفريغ). */
+      let creditRefId: string | null = null;
+      if (chunkIndex === 0) {
+        const guard = await guardAiAccessAndReserve(supabase, user.id, "chat", {
+          isAnonymous: Boolean(user.is_anonymous),
+          cost: getCreditCost("chat"),
+          refId: `lc-cited-chunk:${user.id}:${dayId}:${Date.now().toString(36)}`,
+        });
+        if (!guard.ok) return guard.response;
+        creditRefId = guard.refId;
+      }
+
+      try {
+        const chunkSegments = chunks[chunkIndex];
+        const isLast = chunkIndex === chunks.length - 1;
+        const completion = await aiRouter.completeChat("chat", {
+          messages: buildCitedMessages({
+            topic,
+            subject: subjectName,
+            description,
+            segments: chunkSegments,
+            modeHint: chunkMode === "base" ? undefined : CITED_MODE_HINTS[chunkMode],
+            extraHint: citedChunkHint(chunkIndex, chunks.length),
+            languageHint: explanationLanguageInstruction(lang),
+            teachingHint,
+          }),
+          temperature: 0.3,
+          maxTokens: 4096,
+          usage,
+        });
+
+        const parsed = parseCitedExplanation(completion.content ?? "", chunkSegments);
+        if (!parsed.ok) {
+          console.warn("lesson-content: cited chunk rejected:", parsed.reason, `chunk ${chunkIndex}/${chunks.length}`);
+          if (creditRefId) await refundAiCreditIfNeeded(supabase, user.id, creditRefId);
+          return NextResponse.json(
+            {
+              error: {
+                message: "الرد جه بدون مراجع صالحة من التفريغ — أعد المحاولة.",
+                code: "CITED_INVALID",
+              },
+            },
+            { status: 502 }
+          );
+        }
+
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: completion.provider,
+          model: completion.model,
+          taskType: "chat",
+          status: "completed",
+          usage: completion.usage,
+          contentLength: (completion.content ?? "").length,
+        });
+
+        chunkSectionsStore[String(chunkIndex)] = parsed.cited.sections;
+        chunksDone.push(chunkIndex);
+        const citedFull = assembled();
+        const summary =
+          chunkMode === "base" && isLast && parsed.summary
+            ? parsed.summary
+            : chunkMode === "base"
+              ? stored.summary
+              : null;
+
+        /* حفظ — نفس نمط المسار الأساسي (best-effort عن التفريغ المجلوب). */
+        const now = new Date().toISOString();
+        const patch: Record<string, unknown> = { updated_at: now };
+        if (chunkMode === "base") {
+          patch.cited_explanation = { sections: citedFull.sections, chunksDone, chunkSections: chunkSectionsStore };
+          if (summary) patch.summary = summary;
+          if (fromLecture) patch.transcript = { segments };
+          patch.generated_at = now;
+        } else {
+          patch.explanation = {
+            ...stored.rawExplanation,
+            [citedModeKey(chunkMode)]: { sections: citedFull.sections, chunksDone, chunkSections: chunkSectionsStore },
+          };
+        }
+        const { error: saveError } = await supabase
+          .from("lesson_content")
+          .upsert({ user_id: user.id, day_id: dayId, ...patch }, { onConflict: "user_id,day_id" });
+        if (saveError) {
+          console.warn("lesson-content: حفظ جزء الشرح فشل:", saveError.message);
+        }
+
+        return NextResponse.json({
+          ok: true,
+          chunkIndex,
+          totalChunks: chunks.length,
+          done: isLast,
+          cached: false,
+          cited: citedFull,
+          summary,
+        });
+      } catch (error) {
+        if (creditRefId) await refundAiCreditIfNeeded(supabase, user.id, creditRefId);
+        if (!(error instanceof AiProviderError)) throw error;
+        const isRate = error.status === 429;
+        return NextResponse.json(
+          {
+            error: {
+              message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء توليد جزء من الشرح.",
+              code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+            },
+          },
+          { status: isRate ? 429 : 502 }
+        );
+      }
     }
 
     /* ── شرح وحدة واحدة (lazy per-unit — إصلاح الـ 500/504 للمواد الكبيرة):
@@ -2509,6 +2733,25 @@ export async function POST(req: Request) {
             return { ok: true, cited: stored.cited, summary: stored.summary, cached: true, saved: true };
           }
 
+          /* التفريغ الطويل ⇒ التقسيم إجباري: النداء الواحد بيعدي حد TPM
+             (429 من Groq المجاني) — العميل بيشغّل الأجزاء بالترتيب مع progress. */
+          const totalChunks = planCitedChunks(segments).length;
+          if (totalChunks > 1 && !stored.cited) {
+            return {
+              ok: false,
+              response: NextResponse.json(
+                {
+                  error: {
+                    message: "التفريغ طويل — الشرح بيتولّد جزء جزء بالترتيب.",
+                    code: "CITED_CHUNKS_REQUIRED",
+                    totalChunks,
+                  },
+                },
+                { status: 409 }
+              ),
+            };
+          }
+
           let completion;
           try {
             completion = await aiRouter.completeChat("chat", {
@@ -2622,6 +2865,23 @@ export async function POST(req: Request) {
                 model: null,
               })),
             });
+          }
+
+          /* نفس قاعدة التقسيم: تفريغ طويل بدون وضع مخزَّن ⇒ chunks إجبارية
+             (الوضع بيتولد جزء جزء عبر explain_cited_chunk بنفس mode). */
+          const totalChunksMode = planCitedChunks(segments).length;
+          if (totalChunksMode > 1 && !storedCitedMode) {
+            return NextResponse.json(
+              {
+                error: {
+                  message: "التفريغ طويل — الشرح بيتولّد جزء جزء بالترتيب.",
+                  code: "CITED_CHUNKS_REQUIRED",
+                  totalChunks: totalChunksMode,
+                  mode,
+                },
+              },
+              { status: 409 }
+            );
           }
 
           let completion;

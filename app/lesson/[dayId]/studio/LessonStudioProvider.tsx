@@ -37,7 +37,7 @@ import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
  * خطوات رحلة الدرس (جولة Lesson Experience Redesign) — "start" بطاقة التعريف،
  * و"video" مش خطوة بقى (يدخل جوه «افهم») — فضلت قيمة صالحة للتوافق مع resumes قديمة.
  */
-export type StudioTab = "start" | "learn" | "video" | "notes" | "practice" | "finish" | "tutor";
+export type StudioTab = "start" | "learn" | "whiteboard" | "video" | "notes" | "practice" | "finish" | "tutor";
 
 /** اللوحات المقسومة (Dock) — "tools" = لوحة أدوات المذاكرة (جولة إعادة التصميم). */
 export type StudioDockId = "tutor" | "notebook" | "tools";
