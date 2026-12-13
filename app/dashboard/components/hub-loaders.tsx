@@ -25,7 +25,6 @@ export const LOADERS: Record<string, HubLoader> = {
   missions: page(() => import("@/app/missions/page")),
   notebook: () => import("@/components/notes/NotesLibrary").then((m) => m.default as ComponentType),
   tracks: page(() => import("@/app/dashboard/tracks/page")),
-  worship: page(() => import("@/app/worship/page")),
   progress: page(() => import("@/app/dashboard/progress/page")),
   achievements: page(() => import("@/app/dashboard/achievements/page")),
   inventory: page(() => import("@/app/inventory/page")),
@@ -36,9 +35,6 @@ export const LOADERS: Record<string, HubLoader> = {
   games: page(() => import("@/app/games/page")),
   rewards: page(() => import("@/app/rewards/page")),
   balance: page(() => import("@/app/dashboard/balance/page")),
-  profile: page(() => import("@/app/dashboard/profile/page")),
-  settings: page(() => import("@/app/dashboard/settings/page")),
-  career: page(() => import("@/app/dashboard/career/page")),
 };
 
 /** يربط كل بند بكومبوننت تابه (dynamic مرة واحدة على مستوى الموديل) */

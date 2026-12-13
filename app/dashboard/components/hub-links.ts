@@ -65,7 +65,6 @@ export const HUB_CORE_GROUPS: HubLinkGroup[] = [
       { id: "missions", label: "المهام اليومية", latin: "Daily Missions", service: "تنظيم" },
       { id: "notebook", label: "النوتة", latin: "Notes", service: "تنظيم" },
       { id: "tracks", label: "التريكز", latin: "Tracks", service: "تنظيم" },
-      { id: "worship", label: "عباداتي", latin: "Worship Center", service: "عبادات" },
     ],
   },
   {
@@ -75,16 +74,6 @@ export const HUB_CORE_GROUPS: HubLinkGroup[] = [
     items: [
       { id: "progress", label: "التقدم", latin: "Progress", service: "متابعة" },
       { id: "achievements", label: "الإنجازات", latin: "Achievements", service: "متابعة" },
-    ],
-  },
-  {
-    id: "account",
-    label: "حسابي",
-    latin: "Account",
-    items: [
-      { id: "profile", label: "الملف الشخصي", latin: "Profile", service: "حسابي" },
-      { id: "settings", label: "الإعدادات", latin: "Settings", service: "حسابي" },
-      { id: "career", label: "المسار المهني", latin: "Career", service: "حسابي" },
     ],
   },
 ];
