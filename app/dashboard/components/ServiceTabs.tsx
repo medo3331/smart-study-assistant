@@ -147,9 +147,69 @@ interface PageTabEntry {
   groupLabel?: string;
   active: boolean;
   onClick: () => void;
+  /** صفحة سيرفرة — التاب نفسه لينك بيفتحها بنقرة واحدة (من غير شاشة وسيطة) */
+  href?: string;
 }
 
 function PageTabs({ ariaLabel, items }: { ariaLabel: string; items: PageTabEntry[] }) {
+  /* ديسكتوب: تاب عادي أو لينك مباشر — موبايل: نفس المنطق في شبكة كروت */
+  const renderTab = (i: PageTabEntry, variant: "desktop" | "mobile") => {
+    const common = {
+      role: "tab",
+      "aria-selected": i.active,
+      className:
+        variant === "desktop"
+          ? "flex shrink-0 items-center gap-2 rounded-t-xl px-4 py-2.5 text-sm font-bold transition whitespace-nowrap"
+          : "flex min-h-[56px] items-center gap-2.5 rounded-2xl px-3 py-2.5 text-start text-sm font-bold transition active:scale-[0.98]",
+      style:
+        variant === "desktop"
+          ? ({
+              background: i.active ? "var(--card-primary)" : "transparent",
+              color: i.active ? "var(--text)" : "var(--muted)",
+              borderBottom: i.active ? "3px solid var(--accent)" : "3px solid transparent",
+            } as React.CSSProperties)
+          : tabBtnStyle(i.active),
+    };
+    const icon = (
+      <span
+        aria-hidden
+        style={{
+          color: variant === "desktop" ? (i.active ? "var(--accent)" : "var(--muted)") : i.active ? "var(--on-accent)" : "var(--accent)",
+          display: "inline-flex",
+          flexShrink: 0,
+        }}
+      >
+        <ItemIcon id={i.id} size={variant === "desktop" ? 16 : 18} />
+      </span>
+    );
+    const label = (
+      <span className="min-w-0">
+        {i.label}
+        {i.groupLabel ? (
+          variant === "desktop" ? (
+            <span className="text-[10px] opacity-50"> · {i.groupLabel}</span>
+          ) : (
+            <span className="block text-[10px] font-normal opacity-60">{i.groupLabel}</span>
+          )
+        ) : null}
+      </span>
+    );
+    const arrow = i.href ? <ExternalLink size={11} aria-hidden className="opacity-50 shrink-0" /> : null;
+
+    return i.href ? (
+      <Link key={i.key} href={i.href} {...common}>
+        {icon}
+        {label}
+        {arrow}
+      </Link>
+    ) : (
+      <button key={i.key} onClick={i.onClick} {...common}>
+        {icon}
+        {label}
+      </button>
+    );
+  };
+
   return (
     <>
       {/* ديسكتوب — تابات كبيرة */}
@@ -159,48 +219,12 @@ function PageTabs({ ariaLabel, items }: { ariaLabel: string; items: PageTabEntry
         className="mt-3 hidden gap-1 overflow-x-auto border-b pb-0 -mx-1 px-1 sm:flex"
         style={{ borderColor: "var(--rule)", scrollbarWidth: "thin" }}
       >
-        {items.map((i) => (
-          <button
-            key={i.key}
-            role="tab"
-            aria-selected={i.active}
-            onClick={i.onClick}
-            className="flex shrink-0 items-center gap-2 rounded-t-xl px-4 py-2.5 text-sm font-bold transition whitespace-nowrap"
-            style={{
-              background: i.active ? "var(--card-primary)" : "transparent",
-              color: i.active ? "var(--text)" : "var(--muted)",
-              borderBottom: i.active ? "3px solid var(--accent)" : "3px solid transparent",
-            }}
-          >
-            <span aria-hidden style={{ color: i.active ? "var(--accent)" : "var(--muted)", display: "inline-flex" }}>
-              <ItemIcon id={i.id} />
-            </span>
-            {i.label}
-            {i.groupLabel ? <span className="text-[10px] opacity-50">· {i.groupLabel}</span> : null}
-          </button>
-        ))}
+        {items.map((i) => renderTab(i, "desktop"))}
       </div>
 
       {/* موبايل — شبكة كروت كبيرة */}
       <div role="tablist" aria-label={ariaLabel} className="mt-3 grid grid-cols-2 gap-2 sm:hidden">
-        {items.map((i) => (
-          <button
-            key={i.key}
-            role="tab"
-            aria-selected={i.active}
-            onClick={i.onClick}
-            className="flex min-h-[56px] items-center gap-2.5 rounded-2xl px-3 py-2.5 text-start text-sm font-bold transition active:scale-[0.98]"
-            style={tabBtnStyle(i.active)}
-          >
-            <span aria-hidden style={{ color: i.active ? "var(--on-accent)" : "var(--accent)", display: "inline-flex", flexShrink: 0 }}>
-              <ItemIcon id={i.id} size={18} />
-            </span>
-            <span className="min-w-0">
-              {i.label}
-              {i.groupLabel ? <span className="block text-[10px] font-normal opacity-60">{i.groupLabel}</span> : null}
-            </span>
-          </button>
-        ))}
+        {items.map((i) => renderTab(i, "mobile"))}
       </div>
     </>
   );
@@ -335,6 +359,7 @@ function ServiceTabsContent({ basePath, groups, title, lede, crumbRoot, withFilt
                   `${i.groupId}:${i.id}`,
                 )}`,
               ),
+            href: i.href,
           }))}
         />
       ) : (
@@ -346,6 +371,7 @@ function ServiceTabsContent({ basePath, groups, title, lede, crumbRoot, withFilt
             label: i.label,
             active: i.id === item.id,
             onClick: () => go(`g=${encodeURIComponent(activeGroupId)}&t=${encodeURIComponent(i.id)}`),
+            href: i.href,
           }))}
         />
       )}
