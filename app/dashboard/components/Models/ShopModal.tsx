@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { Loader2, Snowflake } from "lucide-react";
+import { XpSpendPanel } from "@/components/shop/XpSpendPanel";
 import type { UiText } from "../types";
 
 interface ShopModalProps {
@@ -23,48 +22,6 @@ export function ShopModal({
   uiText,
   onUnlockNextDayEarly,
 }: ShopModalProps) {
-  // C28 — تجميد السلسلة: منطق سيرفر كامل (عمود + RPC + احترام في _streak_apply)
-  const [freezes, setFreezes] = useState<number | null>(null);
-  const [freezesXp, setFreezesXp] = useState<number>(xp);
-  const [buying, setBuying] = useState(false);
-  const [freezeMsg, setFreezeMsg] = useState("");
-
-  const loadFreezes = useCallback(async () => {
-    try {
-      const res = await fetch("/api/shop/streak-freeze");
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) {
-        setFreezes(d.freezes as number);
-        setFreezesXp(d.xp as number);
-      }
-    } catch { /* تجاهل — العرض بس */ }
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) void loadFreezes();
-  }, [isOpen, loadFreezes]);
-
-  const buyFreeze = async () => {
-    if (buying) return;
-    setBuying(true);
-    setFreezeMsg("");
-    try {
-      const res = await fetch("/api/shop/streak-freeze", { method: "POST" });
-      const d = await res.json().catch(() => null);
-      if (res.ok && d?.success) {
-        setFreezes(d.freezes as number);
-        setFreezesXp(d.xp as number);
-        setFreezeMsg("اتشرى تجميد — لو غبت يوم السلسلة مش هتتكسر ❄️");
-      } else {
-        setFreezeMsg(d?.error ?? "فشل الشراء — حاول تاني.");
-      }
-    } catch {
-      setFreezeMsg("مشكلة شبكة — حاول تاني.");
-    } finally {
-      setBuying(false);
-    }
-  };
-
   if (!isOpen) return null;
 
   return (
@@ -85,29 +42,7 @@ export function ShopModal({
           <span className="ltr-num font-display font-extrabold text-xl text-ink tnum">{xp} XP</span>
         </div>
 
-        {/* ✅ C28 — «تجميد السلسلة» رجع بمنطق سيرفر كامل: عمود profiles.streak_freezes
-            + RPC _streak_freeze_buy (خصم XP حقيقي) + احترامه في _streak_apply
-            (غياب يوم واحد بيتم تغطيته بدل كسر السلسلة). */}
-        <div className="bg-paper p-4 rounded-[var(--r-sm)] border border-rule">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h4 className="text-sm font-bold text-ink mb-0.5 flex items-center gap-1.5">
-                <Snowflake size={14} aria-hidden /> تجميد السلسلة
-              </h4>
-              <p className="text-[11px] text-ink-soft leading-relaxed">
-                لو غبت يوم، السلسلة مش هتتكسر — التجميد بيشتغل لوحده. معاك {freezes ?? "…"} من 2.
-              </p>
-            </div>
-            <button
-              onClick={() => void buyFreeze()}
-              disabled={buying || freezes === null || (freezes ?? 0) >= 2 || freezesXp < 200}
-              className="btn btn-marker text-xs shrink-0 tnum disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {buying ? <Loader2 size={12} className="animate-spin" aria-hidden /> : null} 200 XP
-            </button>
-          </div>
-          {freezeMsg ? <p className="mt-2 text-[11px] text-ink-soft">{freezeMsg}</p> : null}
-        </div>
+        <XpSpendPanel />
 
         <div
           className={`bg-paper p-4 rounded-[var(--r-sm)] border border-rule flex items-center justify-between gap-3 ${

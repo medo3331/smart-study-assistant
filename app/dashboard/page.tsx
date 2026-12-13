@@ -63,6 +63,7 @@ import { unlockStudyDay } from "./actions/unlock-day";
 import { CurrentStepCard } from "./components/CurrentStepCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
+import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
 import { EconomyMiniStrip } from "./components/EconomyVisibility";
@@ -1567,6 +1568,9 @@ export default function DashboardPage() {
       {/* 🔍 بحث سريع (Ctrl+K) — بيقرأ نفس قايمة التنقل وبينفّذ بنفس سلوكها */}
       <CommandPalette onSignal={handleNavSignal} />
 
+      {/* 🎯 رحلة التركيز — أوفرلاي كامل الشاشة، مستقلة عن وضع التركيز القديم */}
+      <FocusJourney />
+
       
       {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
       {isEmergencyMode && (
@@ -1617,7 +1621,13 @@ export default function DashboardPage() {
             onStart={handleOpenAiAssistant}
           />
           {/* 🏛️ كرت المركز الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
-          <HubCard />
+          <div className="flex flex-col gap-4">
+            <HubCard />
+            {/* 🎯 رحلة التركيز — الطالب بيحدد هدف ووقت، والشاشة بتقفل على رحلته */}
+            <div className="flex justify-center">
+              <FocusJourneyButton className="btn btn-primary" />
+            </div>
+          </div>
 
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (
