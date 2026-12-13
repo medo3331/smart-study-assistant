@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { LayoutGrid, X } from "lucide-react";
-import { HUB_CORE_GROUPS, HUB_LOUNGE_GROUPS, BILLING_LINKS, hubTabHref } from "./hub-links";
+import { HUB_CORE_GROUPS, HUB_LOUNGE_GROUPS, hubTabHref } from "./hub-links";
 
 /* ==========================================================================
    كرت المركز الموحد — ثابت في الداشبورد
 
    كرت دايمي مصنّف بالفئة: شريط بيتحرك بصفحات الدراسة (المركز الموحد)،
-   وشريط تاني بالترفيه والمجتمع (الجزء المنفصل /dashboard/lounge)،
-   ولينكات الباقة والرصيد. الضغطة على أي صفحة بتفتحها في مكانها.
+   وشريط تاني بالترفيه والمجتمع (الجزء المنفصل /dashboard/lounge).
+   الباقة والرصيد مش هنا — ليهم مجموعة مستقلة في القايمة والشريط العلوي.
    الكارت يقبل الإخفاء (X → localStorage) وبرجع بزر صغير.
    ========================================================================== */
 
@@ -158,25 +158,6 @@ export function HubCard() {
           </Link>
         </div>
         {marqueeRow(funChips, "صفحات المجتمع والترفيه")}
-      </div>
-
-      {/* 💎 الباقة والرصيد — لينكات مباشرة */}
-      <div
-        className="flex items-center gap-2 flex-wrap px-4 py-2.5 border-t"
-        style={{ borderColor: "var(--rule)", background: "color-mix(in srgb, var(--accent) 5%, var(--card-primary))" }}
-        role="group"
-        aria-label="الباقة والرصيد"
-      >
-        <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>💎 الباقة والرصيد</p>
-        {BILLING_LINKS.map((b) => (
-          <Link
-            key={b.id}
-            href={b.href ?? "/dashboard/balance"}
-            className="hub-chip"
-          >
-            {b.label}
-          </Link>
-        ))}
       </div>
     </section>
   );
