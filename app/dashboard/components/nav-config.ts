@@ -161,8 +161,6 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode", tone: "danger" },
       { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
-      { id: "leaderboard", icon: "leaderboard", label: "لوحة المتصدرين", latin: "Leaderboard", signal: "leaderboard" },
-      { id: "xpShop", icon: "xpShop", label: "اصرف نقاطك", latin: "XP Rewards", signal: "xpShop" },
       { id: "parentReport", icon: "report", label: "تقرير المتابعة", latin: "Report", signal: "parentReport" },
     ],
   },

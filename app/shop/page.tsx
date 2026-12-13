@@ -42,6 +42,7 @@ import { ChampionsPanel } from "@/components/shop/ChampionsPanel";
 import { CreditPacksPanel } from "@/components/shop/CreditPacksPanel";
 import { CoinPacksPanel } from "@/components/shop/CoinPacksPanel";
 import { ExchangeWidget } from "@/components/shop/ExchangeWidget";
+import { XpSpendPanel } from "@/components/shop/XpSpendPanel";
 import { FreeRewardsPanel } from "@/components/shop/FreeRewardsPanel";
 import { PurchaseHistoryPanel } from "@/components/shop/PurchaseHistoryPanel";
 import { DailyStrip } from "@/components/shop/DailyStrip";
@@ -459,6 +460,7 @@ export default function ShopPage() {
             coinBalance={state.balance}
             onChanged={shop.reload}
           />
+          <XpSpendPanel />
           <PurchaseHistoryPanel supabase={supabase} />
           <ChampionsPanel supabase={supabase} />
           <FreeRewardsPanel />
