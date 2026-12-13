@@ -129,6 +129,34 @@ const pageHint = (pathname: string): string => {
   return "محتاج مساعدة في مذاكرتك؟";
 };
 
+/* 🎛️ أزرار الأوامر السريعة — الصلاحيات المباشرة لماجيك: بضغطة واحدة
+   ينفّذ أمر كامل (خطة، اختبار، مهام) من غير ما الطالب يكتب حرف.
+   + أمر سياقي حسب الصفحة اللي الطالب واقف فيها. */
+const QUICK_COMMANDS: ReadonlyArray<{ label: string; text: string }> = [
+  { label: "📄 اعمل لي خطة", text: "اعمل لي خطة مذاكرة" },
+  { label: "🎯 اختبرني", text: "اختبرني" },
+  { label: "📋 مهامي", text: "مهامي" },
+];
+
+function pageQuickCommand(pathname: string): { label: string; text: string } | null {
+  if (pathname.startsWith("/lesson") || pathname.startsWith("/lectures")) return { label: "📝 لخّص الدرس", text: "لخّص الدرس ده" };
+  if (pathname.startsWith("/exams")) return { label: "⏱️ خطة لامتحاني", text: "اعمل لي خطة مراجعة للامتحان" };
+  if (pathname.startsWith("/notes")) return { label: "📄 حول نوتي لملف", text: "حول نوتة لي ملخص PDF" };
+  if (pathname.startsWith("/dashboard")) return { label: "🔄 راجع خطتي", text: "راجع معايا خطتي النهارده" };
+  return null;
+}
+
+/* 🧭 أزرار التحويل الذكية — بتظهر تحت رد ماجيك لو الكلام بيلمس صفحة:
+   قال «خطة» → زر لصفحة الخطط، قال «امتحان» → زر للامتحانات، وهكذا.
+   فماجيك مش بس بيرد — بيحولك للمكان اللي ينفّذ فيه الكلام. */
+const NAV_SUGGESTIONS: ReadonlyArray<{ re: RegExp; label: string; href: string; emoji: string }> = [
+  { re: /خطة|الجدول|جدولك|برنامجك/, label: "افتح خطتي", href: "/dashboard/planner", emoji: "📄" },
+  { re: /امتحان|المراجعة النهائية|الفاينل/, label: "امتحاناتي", href: "/exams", emoji: "🎯" },
+  { re: /مهام|المهمة|تاسك/, label: "مهامي", href: "/missions", emoji: "📋" },
+  { re: /يوم مذاكرتي|ابدأ المذاكرة|ذاكر دلوقتي/, label: "يوم مذاكرتي", href: "/study-day", emoji: "⏱️" },
+  { re: /نوتة|النوت|ملخص|ملف/, label: "نوتاتي", href: "/notes", emoji: "📓" },
+];
+
 /* 🎙️ التعرف على الصوت — Web Speech API (مجاني، في المتصفح، بدون كلفة سيرفر). */
 interface SpeechResultLike {
   results: ArrayLike<ArrayLike<{ transcript: string }>>;
@@ -342,6 +370,19 @@ export function FloatingAssistant() {
       });
     } catch { /* التقييم اختياري — الفشل صامت */ }
   };
+
+  // ── 🎛️ الصلاحيات: أوامر سريعة (سياقية) + تحويلات ذكية من آخر رد ──
+  const quickCommands = (() => {
+    const base = [...QUICK_COMMANDS];
+    const ctx = pageQuickCommand(pathname);
+    if (ctx) base.push(ctx);
+    return base;
+  })();
+  const navSuggestions = (() => {
+    if (lastAssistantIdx < 0) return [];
+    const content = messages[lastAssistantIdx].content || "";
+    return NAV_SUGGESTIONS.filter((s) => s.re.test(content)).slice(0, 3);
+  })();
 
   // ── 🎭 طباع ماجيك + الصوت — اختيار الطالب نفسه (محفوظ في profiles) ──
   const [personaStyle, setPersonaStyle] = useState<MagicStyleId>("magic");
@@ -779,6 +820,24 @@ export function FloatingAssistant() {
                 >
                   {msg.content}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                  {msg.role === "assistant" && i === lastAssistantIdx && navSuggestions.length > 0 && (
+                    <span className="mt-1.5 flex flex-wrap gap-1">
+                      {navSuggestions.map((s) => (
+                        <button
+                          key={s.href}
+                          type="button"
+                          onClick={() => {
+                            setOpen(false);
+                            router.push(s.href);
+                          }}
+                          className="rounded-full px-2 py-0.5 text-[10px] font-black text-white transition hover:opacity-90"
+                          style={{ background: "linear-gradient(135deg, #7C3AED, #4F46E5)" }}
+                        >
+                          {s.emoji} {s.label}
+                        </button>
+                      ))}
+                    </span>
+                  )}
                   {typeof msg.creditsUsed === "number" && (
                     <span className="mt-1 block text-[9px] text-ink-soft">⚡ {msg.creditsUsed} credit</span>
                   )}
@@ -826,6 +885,22 @@ export function FloatingAssistant() {
                   setPersonaVoice(v);
                 }}
               />
+            </div>
+          )}
+
+          {/* 🎛️ أوامر سريعة — صلاحيات ماجيك بضغطة: خطة / اختبار / مهام + أمر سياقي */}
+          {!loading && quickCommands.length > 0 && (
+            <div className="flex flex-wrap gap-1 border-t border-rule px-2.5 pb-1 pt-1.5">
+              {quickCommands.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => void send(c.text)}
+                  className="rounded-full border border-rule bg-paper-2 px-2 py-0.5 text-[10px] font-black text-ink-soft transition hover:border-[var(--accent)] hover:text-ink"
+                >
+                  {c.label}
+                </button>
+              ))}
             </div>
           )}
 
