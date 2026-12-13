@@ -21,6 +21,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
+
 type PageRow = { page: number; empty: boolean; text: string; truncated: boolean };
 
 type PagesResponse = {
@@ -491,6 +493,13 @@ export default function DocumentPageExplorer({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ---- 📝 امتحان ذاتي من الصفحات (P5) ---- */}
+          {pages && (
+            <div className="border-t border-rule pt-3">
+              <DocumentSelfQuiz documentId={documentId} onJumpToPage={go} />
             </div>
           )}
         </>
