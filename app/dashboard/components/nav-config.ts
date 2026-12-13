@@ -153,6 +153,20 @@ export const NAV_GROUPS: NavGroupDef[] = [
     ],
   },
   {
+    // 👤 حسابي وعباداتي — مفصولة عن المركز الموحد (المركز بقى تعليمي بس):
+    // الحساب والإعدادات والمسار المهني والعبادات بلينكات مباشرة.
+    id: "account",
+    title: "حسابي وعباداتي",
+    latin: "Account",
+    icon: "profile",
+    items: [
+      { id: "profile", icon: "profile", label: "الحساب الشخصي", latin: "Profile", href: "/dashboard/profile" },
+      { id: "settings", icon: "settings", label: "الإعدادات", latin: "Settings", href: "/dashboard/settings" },
+      { id: "career", icon: "report", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship", href: "/worship" },
+    ],
+  },
+  {
     // بنود الإشارات — بتشغّل مودالات الداشبورد (مش صفحات) فمكانها الطبيعي القايمة.
     id: "tools",
     title: "أدوات سريعة",
@@ -196,6 +210,7 @@ export const NAVBAR_GROUP_IDS = [
   "hub",
   "lounge",
   "billing",
+  "account",
   "tools",
   "support",
 ] as const;
