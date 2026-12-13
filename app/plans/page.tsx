@@ -3,8 +3,10 @@ import Link from "next/link";
 import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
 import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
+import { BundlesPanel } from "@/components/plans/BundlesPanel";
 import PlansPaymentInfo from "@/components/plans/PaymentInfo";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
+import { SITE_LINKS } from "@/lib/site-links";
 
 type PlanRow = {
   plan_key: string;
@@ -45,6 +47,7 @@ export default async function PlansPageServer() {
   const settings = await getPlanSettings();
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
+  const isAuthenticated = !!user && !user.is_anonymous;
 
   let userPlan: "free" | "premium" | "unknown" = "free";
   if (user && !user.is_anonymous) {
@@ -71,6 +74,17 @@ export default async function PlansPageServer() {
 
   const displayPlans = plansData as PlanRow[];
 
+  // أسعار الفترتين من plan_prices — الأسبوعي أساسي والشهري خيار.
+  const { data: priceRows } = await supabase
+    .from("plan_prices")
+    .select("plan_key, period, price, is_active")
+    .eq("is_active", true);
+  const priceMap = new Map(
+    ((priceRows ?? []) as Array<{ plan_key: string; period: string; price: number }>).map((r) => [`${r.plan_key}:${r.period}`, Number(r.price)]),
+  );
+  const weeklyPrice = (key: string, fallback: number | null): number | null => priceMap.get(`${key}:weekly`) ?? fallback;
+  const monthlyPrice = (key: string): number | null => priceMap.get(`${key}:monthly`) ?? null;
+
   return (
     <div dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 sm:px-6 md:px-10 py-10 md:py-16">
       <div className="max-w-6xl mx-auto">
@@ -88,6 +102,26 @@ export default async function PlansPageServer() {
             </div>
           </div>
         )}
+        {/* عرض نهاية السنة — Pro مُفعّل للجميع حتى 31/12 */}
+        <div className="rounded-2xl border bg-gradient-to-l from-[var(--interactive)]/15 to-transparent border-[var(--interactive)]/40 p-5 md:p-6 mb-10 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+          <span aria-hidden className="text-3xl shrink-0">🎁</span>
+          <div className="flex-1">
+            <h2 className="font-extrabold text-[var(--interactive-ink)] text-lg mb-1">عرض نهاية السنة: باقة Pro مجانًا للجميع</h2>
+            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
+              مُفعّلة لكل الطلاب مجانًا حتى <b className="text-[var(--text)]">31 ديسمبر</b> — استمتع بكل ميزات Pro بدون أي رسوم.
+              ولو مش لاقي الباقة متفعّلة عندك، تواصل مع الدعم وهنظبطها لك فورًا.
+            </p>
+          </div>
+          <a
+            href={`${SITE_LINKS.whatsapp}?text=${encodeURIComponent("أهلاً، باقة Pro مش متفعّلة عندي رغم عرض نهاية السنة — محتاج مساعدة")}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0 rounded-xl bg-[var(--success)]/15 border border-[var(--success)]/40 text-[var(--success-ink)] font-bold px-5 py-3 hover:bg-[var(--success)]/25 transition text-sm"
+          >
+            💬 كلّم الدعم واتساب
+          </a>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8 mb-12">
           {displayPlans.map((p) => {
             const meta = PLAN_META[p.plan_key] || PLAN_META.free;
@@ -105,7 +139,13 @@ export default async function PlansPageServer() {
                   </h2>
                   {isCurrent && <span className="text-xs font-bold bg-[var(--success)]/20 text-[var(--success-ink)] px-2.5 py-1 rounded-full">الحالي</span>}
                 </div>
-                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{p.price_monthly && p.price_monthly > 0 ? `${Number(p.price_monthly).toFixed(2)} ${p.currency || "EGP"}/شهر` : "مجاني"}</p>
+                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{weeklyPrice(p.plan_key, p.price_monthly) && (weeklyPrice(p.plan_key, p.price_monthly) as number) > 0 ? `${(weeklyPrice(p.plan_key, p.price_monthly) as number).toFixed(2)} ${p.currency || "EGP"}/أسبوع` : "مجاني"}</p>
+                {monthlyPrice(p.plan_key) ? (
+                  <p className="text-[13px] text-[var(--text-muted)] mb-2">
+                    أو <b className="text-[var(--text)] ltr-num">{(monthlyPrice(p.plan_key) as number).toFixed(2)} {p.currency || "EGP"}</b> شهريًا —{" "}
+                    <a href={`/checkout/${p.plan_key}?period=monthly`} className="text-[var(--interactive-ink)] underline underline-offset-4">اشترك شهريًا</a>
+                  </p>
+                ) : null}
                 <p className="text-[var(--text-muted)] text-sm mb-6">
                   {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "كل مزايا المنصة — AI غير محدود — دعم مباشر — ميزات متقدمة." : "أقصى أداء وحدود أعلى للاستخدام 집중."}
                 </p>
@@ -134,6 +174,8 @@ export default async function PlansPageServer() {
           })}
         </div>
 
+        {/* الحزم المجمعة — اشتراك + كريدت هدية (bundles) */}
+        <BundlesPanel isAuthenticated={isAuthenticated} />
         <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 mb-8">
           <h2 className="font-bold mb-3">تكلفة عمليات AI (credits)</h2>
           <ul className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">

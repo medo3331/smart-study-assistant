@@ -351,12 +351,29 @@ describe("Service Registry", () => {
     // الباقة المجانية بلا أي موديل صور: قرار تكلفة، مش نقص في الإعداد.
     expect(IMAGE_MODELS_BY_TIER.free).toEqual([]);
     expect(IMAGE_MODELS_BY_TIER.free).not.toContain("dall-e-3");
+    expect(IMAGE_MODELS_BY_TIER.basic).toContain("pollinations");
+    expect(IMAGE_MODELS_BY_TIER.basic).not.toContain("dall-e-3");
     expect(IMAGE_MODELS_BY_TIER.pro).toContain("pollinations");
     expect(IMAGE_MODELS_BY_TIER.pro).toContain("stable-diffusion-xl");
     expect(IMAGE_MODELS_BY_TIER.pro).not.toContain("dall-e-3");
     expect(IMAGE_MODELS_BY_TIER.ultra).toContain("dall-e-3");
     expect(IMAGE_MODELS_BY_TIER.ultra).toContain("flux-pro");
     expect(IMAGE_MODELS_BY_TIER.ultra).toContain("pollinations");
+  });
+
+  it("basic tier sits between free and pro — no unlimited tiers remain", () => {
+    for (const svc of Object.values(SERVICE_REGISTRY)) {
+      // كل حد رقم منتهٍ — مفيش Infinity ولا سقف «غير محدود».
+      expect(Number.isFinite(svc.dailyLimits.basic)).toBe(true);
+      expect(Number.isFinite(svc.dailyLimits.ultra)).toBe(true);
+      expect(svc.dailyLimits.ultra).toBeGreaterThan(svc.dailyLimits.pro);
+    }
+    expect(SERVICE_REGISTRY.diagram.dailyLimits.basic).toBeGreaterThan(
+      SERVICE_REGISTRY.diagram.dailyLimits.free
+    );
+    expect(SERVICE_REGISTRY.diagram.dailyLimits.basic).toBeLessThan(
+      SERVICE_REGISTRY.diagram.dailyLimits.pro
+    );
   });
 
   it("resolveServiceTier maps entitlements", async () => {
@@ -367,6 +384,9 @@ describe("Service Registry", () => {
     await expect(
       resolveServiceTier(fakeSupabase([{ kind: "plan", value: "ultra" }]), "u1")
     ).resolves.toBe("ultra");
+    await expect(
+      resolveServiceTier(fakeSupabase([{ kind: "plan", value: "basic" }]), "u1")
+    ).resolves.toBe("basic");
     await expect(resolveServiceTier(fakeSupabase([]), null)).resolves.toBe("free");
   });
 

@@ -1,0 +1,15 @@
+✓ concept-from-zero    sys=9158ch tok=3307+804 1434ms
+  ↻ 429 — انتظار 2s قبل إعادة المحاولة…
+  ↻ 429 — انتظار 25s قبل إعادة المحاولة…
+✓ deep-explanation     sys=9146ch tok=3313+806 28951ms
+✓ practical-example    sys=9146ch tok=3302+586 1214ms
+✓ solving              sys=9171ch tok=3332+481 1245ms
+✓ code                 sys=9153ch tok=3335+494 1406ms
+✓ why-not-memorize     sys=9146ch tok=3317+703 1231ms
+✓ re-explain           sys=9158ch tok=3374+457 1037ms
+✓ continue             sys=9146ch tok=3349+669 1209ms
+✓ comparison           sys=9100ch tok=3278+451 1245ms
+✓ direct               sys=9043ch tok=3258+263 1163ms
+
+10/10 ناجحة — prompt=33165 توكن، completion=5714 توكن
+النتائج: C:\Desktop\smart-study-assistant\scripts\eval\results\after.json

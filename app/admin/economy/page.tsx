@@ -60,11 +60,41 @@ export default async function AdminEconomyPage() {
             )}
           </AdminCard>
 
+          {/* 💳 تحليلات الكريدت — استهلاك مقابل منح */}
+          {data.analytics && (
+            <AdminCard title="تحليلات الكريدت" description="الاستهلاك مقابل المنح — من ai_credit_ledger" tone="blue">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <AdminStatCard label="استهلاك اليوم 💸" value={`${data.analytics.todaySpent} 💎`} />
+                <AdminStatCard label="منح اليوم 🎁" value={`${data.analytics.todayGranted} 💎`} />
+                <AdminStatCard label="رصيد صفر أو أقل" value={data.analytics.zeroBalanceUsers} hint="مرشحين للشحن" />
+                <AdminStatCard label="رصيد 1-10" value={data.analytics.lowBalanceUsers} hint="قريبين من النفاد" />
+              </div>
+              <div className="mt-4 space-y-1">
+                {data.analytics.daily.map((d) => {
+                  const max = Math.max(Number(d.spent), Number(d.granted), 1);
+                  return (
+                    <div key={d.day} className="flex items-center gap-2 text-[11px]">
+                      <span className="font-mono text-slate-400 w-12">{d.day}</span>
+                      <div className="flex-1 flex gap-1">
+                        <div className="bg-rose-500/60 h-2.5 rounded" style={{ width: `${(Number(d.spent) / max) * 70}%` }} title={`مستهلك ${d.spent}`} />
+                        <div className="bg-emerald-500/60 h-2.5 rounded" style={{ width: `${(Number(d.granted) / max) * 70}%` }} title={`ممنوح ${d.granted}`} />
+                      </div>
+                      <span className="text-slate-300 font-mono">-{d.spent} / +{d.granted}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-slate-500 mt-2">أحمر = استهلاك · أخضر = منح (آخر 14 يوم)</p>
+            </AdminCard>
+          )}
+
           <EconomyBalancingClient
             rules={data.rules}
             exchange={data.exchange}
             coinPacks={data.coinPacks}
             creditPacks={data.creditPacks}
+            coupons={data.coupons}
+            bundles={data.bundles}
           />
         </>
       )}

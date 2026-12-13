@@ -4,13 +4,14 @@
 
 export type PurchaseRequestClientRow = {
   id: string;
-  kind: "credits" | "plan" | "coins";
+  kind: "credits" | "plan" | "coins" | "bundle";
   pack_id: string | null;
   credits: number | null;
   coin_pack_id: string | null;
   coins: number | null;
   plan_key: string | null;
   plan_duration_days: number | null;
+  bundle_id: string | null;
   amount: number | null;
   currency: string;
   status: "awaiting_payment" | "payment_submitted" | "approved" | "rejected" | "cancelled";
@@ -33,12 +34,13 @@ async function callApi<T>(res: Response): Promise<PurchaseApiResult<T>> {
   return { ok: true, data: body as T };
 }
 
-/** إنشاء طلب (كريدت / باقة اشتراك / باقة كوينز) — viaSupport يفتح محادثة دعم مرتبطة بالطلب. */
+/** إنشاء طلب (كريدت / باقة اشتراك / باقة كوينز / حزمة مجمعة) — viaSupport يفتح محادثة دعم مرتبطة بالطلب. */
 export async function createPurchaseRequest(
   input:
-    | { kind: "credits"; packId: string }
-    | { kind: "plan"; planKey: string; durationDays?: number; viaSupport?: boolean }
-    | { kind: "coins"; packId: string }
+    | { kind: "credits"; packId: string; couponCode?: string }
+    | { kind: "plan"; planKey: string; period?: "weekly" | "monthly"; durationDays?: number; viaSupport?: boolean; couponCode?: string }
+    | { kind: "coins"; packId: string; couponCode?: string }
+    | { kind: "bundle"; bundleId: string; couponCode?: string }
 ): Promise<PurchaseApiResult<{ requestId: string; ticketId?: string | null; status: string }>> {
   const res = await fetch("/api/store/purchase-requests", {
     method: "POST",
