@@ -742,7 +742,7 @@ export function LessonStudioProvider({
    *  الطالب لما يسأل سؤال شرح، الرد بيكون على نفس الوضع وبناءً على الشرح المخزّن.
    *  ولغة الشرح (مطلب اللغة): المساعد يرد بنفس لغة الشرح المختارة. */
   const tutorContext = useCallback((): TutorContextPayload => {
-    const snapshotExcerpt = explanationSnapshot?.trim().slice(0, 1500) ?? "";
+    const snapshotExcerpt = explanationSnapshot?.trim().slice(0, 3500) ?? "";
     // 🎓 Adaptive Teaching Engine (المرحلة 2): البروفايل ونوع المحتوى من
     // المادة + الموضوع + عينة الشرح المتاح — مش اسم الكلية (نقّي ومشترك سيرفرًا).
     const teachingSample = snapshotExcerpt || lesson.description;

@@ -50,10 +50,34 @@ export function TutorChatHost() {
         // 🔍 RAG بسيط فعّال (المرحلة 2): سؤال الطالب ⇒ مقتطفات أعلى 2-3 وحدات
         // صلة برقمها — **بدون إرسال المادة كلها** (المطلب الاقتصادي).
         const trimmed = prompt.trim();
+        let retrievalHit = false;
         if (trimmed.length >= 8) {
           const retrieval = retrievalContextLine(trimmed, material.units, { topK: 3 });
-          if (retrieval) extras.push(retrieval);
+          if (retrieval) {
+            extras.push(retrieval);
+            retrievalHit = true;
+          }
         }
+        // 🛟 المادة موجودة بس الـ RAG ملقاش تطابق — من غير السطر ده الموديل
+        // بيظن إن مفيش مصدر خالص ويرد «مش لاقي المصدر». بنقول له إن المادة
+        // موجودة وفين الوحدات، يبحث فيها بالمعنى مش بالكلمة الحرفية.
+        if (!retrievalHit && material.units.length > 0) {
+          const labels = material.units
+            .slice(0, 12)
+            .map((u) => u.label)
+            .join("، ");
+          extras.push(
+            `📚 مادة الدرس "${material.fileName}" متاحة ومعاها ${material.units.length} وحدة (${labels}). ` +
+              "المقتطفات أعلاه أقرب الأجزاء صلة — لو السؤال مش مغطى فيها، دوّر في معنى المادة (مرادفات ومفاهيم قريبة) قبل ما تقول إن المعلومة مش موجودة."
+          );
+        }
+      } else {
+        // 🛟 مفيش مادة مرفوعة للدرس — الشرح المخزّن في السياق هو المصدر.
+        // من غير السطر ده الموديل بيرد «مش لاقي المصدر في مساحة العمل» غلط.
+        extras.push(
+          "📚 مفيش مادة مرفوعة للدرس ده — مصدرك هو الشرح المخزّن في السياق (مقتطف الشرح + وصف الدرس). " +
+            "جاوب من الشرح المخزّن أولًا. لو المعلومة مش موجودة فيه أصلًا، جاوب من معرفتك العامة وابدأ الجملة بـ: «دي معلومة إضافية من خارج درسك» — من غير ما ترفض الإجابة بإن المصدر غير موجود."
+        );
       }
       if (extras.length === 0) return ctx;
       return {

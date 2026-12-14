@@ -248,6 +248,17 @@ export type WhiteboardChapter = {
 export const CHAPTER_SOURCES = ["lecture", "files"] as const;
 export type ChapterSource = (typeof CHAPTER_SOURCES)[number];
 
+/**
+ * ✍️ كتابة الطالب على السبورة (نوته) — خطوط حرة بقلم، بتترندر فوق كل شيء
+ * وبتعيش في إحداثيات العالم الواسع (بتتحرك مع الكاميرا).
+ */
+export type WhiteboardAnnotation = {
+  /** نقاط الخط [x,y][] — بإحداثيات العالم (بورد الفصل + offset). */
+  pts: [number, number][];
+  /** لون القلم — من لوحة الألوان الدلالية (افتراضي ink). */
+  color?: DrawColor;
+};
+
 export type WhiteboardLesson = {
   version: 1;
   topic: string;
@@ -260,7 +271,13 @@ export type WhiteboardLesson = {
    * على البورد؛ العارض بيبنى روابط /api/files/[id]/pages/[page]/image عليه.
    */
   imageFileId?: string;
+  /** ✍️ كتابة الطالب — بيتحفظ مع الدرس (PATCH). */
+  annotations?: WhiteboardAnnotation[];
 };
+
+/** حدود أمان الكتابة اليدوية. */
+export const MAX_ANNOTATIONS = 200;
+export const MAX_ANNOTATION_POINTS = 400;
 
 export type ParsedWhiteboard =
   | { ok: true; lesson: WhiteboardLesson }
@@ -353,7 +370,32 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     chapters,
     lectureTitle: optionalString(root, "lectureTitle", 200),
     imageFileId: optionalString(root, "imageFileId", 64),
+    annotations: parseAnnotations(root.annotations),
   };
+}
+
+/** ✍️ تحقق الكتابة اليدوية — متسامح: الشكل التالف بينساه، الباقي يفضل. */
+function parseAnnotations(raw: unknown): WhiteboardAnnotation[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WhiteboardAnnotation[] = [];
+  for (const item of raw.slice(0, MAX_ANNOTATIONS)) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const a = item as Record<string, unknown>;
+    if (!Array.isArray(a.pts) || a.pts.length < 2) continue;
+    const pts: [number, number][] = [];
+    for (const p of a.pts.slice(0, MAX_ANNOTATION_POINTS)) {
+      if (!Array.isArray(p) || p.length < 2) continue;
+      const x = typeof p[0] === "number" && Number.isFinite(p[0]) ? p[0] : null;
+      const y = typeof p[1] === "number" && Number.isFinite(p[1]) ? p[1] : null;
+      if (x === null || y === null) continue;
+      pts.push([Math.max(0, Math.min(9_999, Math.round(x))), Math.max(0, Math.min(9_999, Math.round(y)))]);
+    }
+    if (pts.length < 2) continue;
+    const colorRaw = typeof a.color === "string" ? a.color : "";
+    const color = (DRAW_COLORS as readonly string[]).includes(colorRaw) ? (colorRaw as DrawColor) : undefined;
+    out.push(color ? { pts, color } : { pts });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** فحص خفيف قبل الاستقبال من الكلاينت (الشكل المخزَّن أو المولَّد). */

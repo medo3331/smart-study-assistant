@@ -550,3 +550,57 @@ export async function POST(req: Request) {
     );
   }
 }
+
+/**
+ * ✏️ PATCH — حفظ تعديلات الطالب على السبورة (تحريك عناصر / كتابة بالقلم).
+ * الجسم: { dayId, whiteboard } — الدرس كامل بعد التعديل، بيتحقق منه عبر
+ * parseWhiteboardLesson (نفس بوابة المولِّد) قبل الحفظ. بدون تكلفة كريديت.
+ */
+export async function PATCH(req: Request) {
+  try {
+    const { user, supabase, response: authError } = await requireUser("message");
+    if (authError) return authError;
+
+    const limited = await checkRateLimit(`lesson-whiteboard:edit:${user.id}`, 60, 60_000, "message");
+    if (limited) return limited;
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
+    if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
+
+    const day = await loadDay(supabase, user.id, dayId);
+    if (!day) {
+      return NextResponse.json({ error: { message: "الدرس غير موجود.", code: "NOT_FOUND" } }, { status: 404 });
+    }
+
+    const lesson = readWhiteboardLesson(body?.whiteboard);
+    if (!lesson || !lesson.chapters.length) {
+      return badRequest("درس السبورة اللي بيتحفظ غير صالح.", "BAD_WHITEBOARD");
+    }
+
+    const { error: saveError } = await supabase.from("lesson_content").upsert(
+      {
+        user_id: user.id,
+        day_id: dayId,
+        whiteboard: lesson,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id,day_id" }
+    );
+    if (saveError) {
+      console.warn("lesson-whiteboard PATCH: الحفظ فشل:", saveError.message);
+      return NextResponse.json(
+        { error: { message: "الحفظ فشل — حاول تاني.", code: "SAVE_FAILED" } },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, whiteboard: lesson });
+  } catch (error) {
+    console.error("lesson-whiteboard PATCH error:", error);
+    return NextResponse.json(
+      { error: { message: "حصل خطأ غير متوقع أثناء الحفظ.", code: "INTERNAL_ERROR" } },
+      { status: 500 }
+    );
+  }
+}
