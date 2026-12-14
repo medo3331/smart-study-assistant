@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { createClient } from "@/lib/supabase/client";
 import { awardCoins } from "@/lib/shop/shop-data";
+import { starsForScore } from "@/lib/journey-game";
 import { Reveal } from "../../components/LessonChrome";
 
 /**
@@ -464,7 +465,33 @@ export default function LessonQuiz({
                 <h3 className="h3">
                   خلّصت الدرس {typeof dayNumber === "number" && <span className="ltr-num tnum">{dayNumber}</span>}
                 </h3>
-                <p className="text-xs text-ink-soft mt-1.5">🔥 يلاااا! ماجيك مبسوط بيك النهاردة — المستوى ده اتقفل والمستوى اللي بعده مستنيك. متوقّفش هنا، الزخم هو السر!</p>
+                {/* 🎮 نجوم المستوى — من النتيجة السيرفرية الفعلية: ≥90 → 3، ≥80 → 2، النجاح → 1 */}
+                {quizQuestions.length > 0 && (
+                  <motion.p
+                    initial={{ scale: 0.6, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={{ delay: 0.2, type: "spring", stiffness: 260 }}
+                    className="mt-1 text-2xl tracking-wide"
+                    aria-label={`${starsForScore((quizScore / quizQuestions.length) * 100)} من 3 نجوم`}
+                  >
+                    {[1, 2, 3].map((s) => (
+                      <span
+                        key={s}
+                        aria-hidden
+                        className={s <= starsForScore((quizScore / quizQuestions.length) * 100) ? "text-amber-400" : "opacity-25"}
+                      >
+                        ★
+                      </span>
+                    ))}
+                  </motion.p>
+                )}
+                <p className="text-xs text-ink-soft mt-1.5">
+                  {quizQuestions.length > 0 && starsForScore((quizScore / quizQuestions.length) * 100) >= 3
+                    ? "🏆 إتقان كامل! ماجيك فخور بيك أوي — كده المفهوم ماشي معاك صح."
+                    : quizQuestions.length > 0 && starsForScore((quizScore / quizQuestions.length) * 100) >= 2
+                      ? "🔥 ممتاز! ماجيك مبسوط بيك — المستوى اللي بعده مستنيك."
+                      : "✅ عدّيت! ماجيك معاك — راجع الغلط في الزتونة وكمّل مستواك الجاي بثلاث نجوم."}
+                </p>
 
                 {/* الكوينز لما تنزل بس. صفر معناها السقف اليومي خلص (أو المتجر
                     لسه مش متسطّب) — والسكوت أحسن من «+0 كوين». */}
