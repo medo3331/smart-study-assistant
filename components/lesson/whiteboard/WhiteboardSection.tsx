@@ -25,15 +25,13 @@ type LoadState =
   | { kind: "ready"; lesson: WhiteboardLesson }
   | { kind: "error"; message: string };
 
-/** مصدر الشرح — الطالب بيختاره قبل التوليد (مطابق لراوت السبورة).
- *  «record» مش بيتبعت للسيرفر — بيتحول لنص متفصّل بعد التسجيل. */
-type SourceChoice = "lesson" | "lecture" | "file" | "text" | "ai" | "record";
+/** مصدر الشرح — الطالب بيختاره قبل التوليد (مطابق لراوت السبورة). */
+type SourceChoice = "lesson" | "lecture" | "file" | "text" | "ai";
 
 const SOURCE_OPTIONS: { kind: SourceChoice; label: string; hint: string }[] = [
   { kind: "lesson", label: "📎 ملفات الدرس", hint: "المادة المرفوعة والشرح المحفوظ للدرس" },
   { kind: "lecture", label: "🎙️ محاضرة من مساحة العمل", hint: "تفريغ محاضرة عندك في المنصة" },
   { kind: "file", label: "📄 ملف", hint: "ارفع ملف جديد أو اختار من مكتبتك — بنقراه ونشرحه" },
-  { kind: "record", label: "🎙️ سجّل", hint: "سجّل صوتك وانت بتشرح — يتفصّل تلقائي ويولّد منه" },
   { kind: "text", label: "📝 نص أكتبه", hint: "الصق ملخص أو محتوى الدرس بنفسك" },
   { kind: "ai", label: "🤖 شرح بالذكاء الاصطناعي", hint: "Magic يكتب شرح المدرّس للموضوع من الصفر — أغلى" },
 ];
@@ -41,8 +39,17 @@ const SOURCE_OPTIONS: { kind: SourceChoice; label: string; hint: string }[] = [
 type LectureOption = { id: string; title: string; hasTranscript: boolean };
 type WorkspaceFileOption = { id: string; name: string };
 
-/** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ. */
-type Pending = { force: boolean; source: SourceChoice; lectureId: string; fileId: string; text: string };
+/** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ.
+ *  voiceRequest: تسجيل صوتي اترفصّل — طلب الطالب (مثلاً «اشرحلي الجزء
+ *  بتاع الألياف») بيتحقن كتركيز فوق المصدر المختار. */
+type Pending = {
+  force: boolean;
+  source: SourceChoice;
+  lectureId: string;
+  fileId: string;
+  text: string;
+  voiceRequest: string;
+};
 
 /** 🎛️ تحكيم الطالب قبل التوليد — بيتحقن في البرومبت (صفر تكلفة). */
 type Steer = {
@@ -226,8 +233,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         return;
       }
       setRecordState("idle");
-      setPending((prev) => (prev ? { ...prev, source: "text", text } : prev));
-      setNotice({ text: "✅ التسجيل اترفع واتفصّل — راجع النص وولّد الشرح.", tone: "ok" });
+      setPending((prev) => (prev ? { ...prev, voiceRequest: text } : prev));
+      setNotice({ text: "✅ سجّلت طلبك — الشرح هيركّز على اللي طلبته فوق المصدر المختار.", tone: "ok" });
     } catch {
       setRecordError("التفريغ فشل — جرّب تسجّل تاني.");
       setRecordState("idle");
@@ -343,14 +350,16 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               : p.source === "ai"
                 ? { kind: "ai", text: p.text }
                 : { kind: "lesson" };
+      // 🎙️ الطلب الصوتي بيتحقن كتركيز فوق المصدر — بس لما يكون فيه اختيار فعلي.
+      const voiceFocus = p.voiceRequest.trim().slice(0, 300);
       // 🎛️ تحكيم الطالب — بنبته للسيرفر بس لما يكون فيه اختيار فعلي.
       const steerBody =
-        steer.mode === "deep" || steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim()
+        steer.mode === "deep" || steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim() || voiceFocus
           ? {
               ...(steer.mode === "deep" ? { mode: "deep" } : {}),
               depth: steer.depth,
               ...(steer.chapters !== null ? { chapters: steer.chapters } : {}),
-              ...(steer.focus.trim() ? { focus: steer.focus.trim() } : {}),
+              ...(voiceFocus ? { focus: voiceFocus } : { ...(steer.focus.trim() ? { focus: steer.focus.trim() } : {}) }),
             }
           : undefined;
       const sourceLabel =
@@ -493,7 +502,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </button>
               <button
                 type="button"
-                onClick={() => setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "" })}
+                onClick={() => setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })}
                 disabled={generating}
                 className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
                 title="توليد رسمة جديدة — بتحل مكان الحالية"
@@ -605,8 +614,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                     type="button"
                     disabled={disabled}
                     onClick={() =>
-                      setPending({ ...pending, source: opt.kind, lectureId: "", fileId: "", text: "" })
-                    }
+                      setPending({ ...pending, source: opt.kind, lectureId: "", fileId: "", text: "" })                    }
                     aria-pressed={active}
                     title={opt.hint}
                     className={`rounded-lg border px-2 py-1.5 text-right text-[11.5px] transition-colors disabled:opacity-50 ${
@@ -698,35 +706,45 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             </div>
           )}
 
-          {/* 🎙️ تسجيل صوتي — بدل ما ترفع ملف، سجّل وانت بتشرح */}
-          {pending.source === "record" && (
-            <div className="mt-2 space-y-1.5">
-              {recordState === "idle" && (
-                <button type="button" onClick={() => void startRecording()} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
-                  ⏺️ ابدأ التسجيل
-                </button>
-              )}
-              {recordState === "recording" && (
-                <div className="flex items-center gap-2">
-                  <span className="rounded-full bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--danger-ink)]" aria-live="polite">
-                    ⏺️ بيسجّل… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
-                  </span>
-                  <button type="button" onClick={stopRecording} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
-                    ⏹️ وقف وفصّل
+          {/* 🎙️ طلب صوتي اختياري — متاح مع أي مصدر: سجّل طلبك وبيتحقق كتركيز فوق المصدر */}
+          <div className="mt-2 space-y-1.5">
+            {pending.voiceRequest ? (
+              <div className="rounded-lg border border-[var(--wb-amber,#D97706)] bg-[color-mix(in_srgb,var(--wb-amber,#D97706)_10%,transparent)] px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11.5px] font-bold text-[var(--wb-ink)]">🎙️ طلبك الصوتي — بيتحقن كتركيز فوق المصدر</p>
+                  <button
+                    type="button"
+                    onClick={() => setPending({ ...pending, voiceRequest: "" })}
+                    className="btn btn-quiet text-[10.5px] px-2 py-0.5"
+                    title="شيل الطلب الصوتي"
+                  >
+                    🗑️ شيله
                   </button>
                 </div>
-              )}
-              {recordState === "transcribing" && (
-                <p className="text-[11.5px] text-[var(--wb-ink)] opacity-80" aria-live="polite">
-                  🎙️ بيرفع التسجيل ويفصّله… (ثواني لدقايق حسب الطول)
-                </p>
-              )}
-              {recordError && <p className="text-[11.5px] text-[var(--danger-ink)]">{recordError}</p>}
-              <p className="text-[11px] text-[var(--wb-ink)] opacity-70">
-                💡 اتكلم وانت بتشرح الدرس بصوتك — بعد الوقف بيتفصّل تلقائي ويبقى هو نص الشرح.
+                <p className="mt-1 line-clamp-3 text-[11px] text-[var(--wb-ink)] opacity-80">{pending.voiceRequest}</p>
+              </div>
+            ) : recordState === "idle" && (
+              <button type="button" onClick={() => void startRecording()} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                ⏺️ سجّل طلبك بالصوت (اختياري) — مثلاً «اشرحلي الجزء بتاع كذا»
+              </button>
+            )}
+            {recordState === "recording" && (
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--danger-ink)]" aria-live="polite">
+                  ⏺️ بيسجّل… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
+                </span>
+                <button type="button" onClick={stopRecording} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                  ⏹️ وقف التسجيل
+                </button>
+              </div>
+            )}
+            {recordState === "transcribing" && (
+              <p className="text-[11.5px] text-[var(--wb-ink)] opacity-80" aria-live="polite">
+                🎙️ بيرفع التسجيل ويفصّله… (ثواني لدقايق حسب الطول)
               </p>
-            </div>
-          )}
+            )}
+            {recordError && <p className="text-[11.5px] text-[var(--danger-ink)]">{recordError}</p>}
+          </div>
 
           {/* 📝 نص ملصوق */}
           {pending.source === "text" && (
@@ -858,8 +876,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               type="button"
               disabled={
                 (pending.source === "lecture" && !pending.lectureId) ||
-                (pending.source === "file" && !pending.fileId) ||
-                pending.source === "record"
+                (pending.source === "file" && !pending.fileId)
               }
               onClick={() => void generate(pending)}
               className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
@@ -888,7 +905,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         <div className="mt-2">
           <button
             type="button"
-            onClick={() => setPending({ force: false, source: "lesson", lectureId: "", fileId: "", text: "" })}
+            onClick={() => setPending({ force: false, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })}
             disabled={state.kind === "loading"}
             className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
           >
