@@ -73,7 +73,7 @@ export function PageShell({
   const router = useRouter();
   const theme = usePenTheme();
   const themeStyles = THEME_STYLES[theme];
-  // مدموجة في المركز الموحد؟ من غير شريط جانبي ومن غير حشو الصفحة الكامل —
+  // مدموجة في المركز التعليمي الموحد؟ من غير شريط جانبي ومن غير حشو الصفحة الكامل —
   // المركز هو اللي بيدير التخطيط والتابات.
   const embedded = useHubEmbedded();
 
