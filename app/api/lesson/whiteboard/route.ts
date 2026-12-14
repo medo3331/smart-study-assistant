@@ -357,7 +357,7 @@ export async function POST(req: Request) {
         .from("files")
         .select("original_name, file_type, storage_path")
         .eq("id", source.fileId)
-        .eq("user_id", user.id)
+        .eq("profile_id", user.id)
         .eq("stage", "ready")
         .maybeSingle();
       if (!fileRow?.storage_path) {

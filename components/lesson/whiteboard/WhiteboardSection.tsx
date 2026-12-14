@@ -256,7 +256,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((track) => track.stop());
-        void finishRecording(new Blob(recordChunksRef.current, { type: recorder.mimeType || "audio/webm" }));
+        void finishRecording(new Blob(recordChunksRef.current, { type: (recorder.mimeType || "audio/webm").split(";")[0] }));
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
