@@ -38,9 +38,9 @@ export const HUB_CORE_GROUPS: HubLinkGroup[] = [
     label: "التعلّم",
     latin: "Learning",
     items: [
+      { id: "workspace", label: "مساحة العمل", latin: "Workspace", service: "مذاكرة" },
       { id: "courses", label: "المواد", latin: "Subjects", service: "مذاكرة" },
       { id: "lessons", label: "الدروس", latin: "Lessons", service: "مذاكرة" },
-      { id: "workspace", label: "مساحة العمل", latin: "Workspace", service: "مذاكرة" },
       { id: "exams", label: "بنك الامتحانات", latin: "Past Exams", href: "/exams", service: "امتحانات" },
       { id: "lectures", label: "التسجيلات الصوتية", latin: "Audio Lectures", href: "/lectures", service: "مذاكرة" },
       { id: "final-survival", label: "زنقة الفاينل", latin: "Final Survival", href: "/final-survival", service: "امتحانات" },

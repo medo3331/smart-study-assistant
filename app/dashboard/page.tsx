@@ -19,6 +19,7 @@ import { MagicWeeklyReport } from "@/components/magic/MagicWeeklyReport";
 import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 import type {
   ActivityLog,
@@ -517,15 +518,19 @@ export default function DashboardPage() {
         }
 
         if (!existingConfig) {
-          const { data: newest } = await supabase
+          // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
+          //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
+          const { data: newestBatch } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(20);
 
-          existingConfig = newest;
+          existingConfig =
+            (newestBatch ?? []).find(
+              (row: Record<string, any>) => !isWorkspaceLibraryCategory(row?.category),
+            ) ?? null;
         }
 
         let activeConfig: StudyConfig;
