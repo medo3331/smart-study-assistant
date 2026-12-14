@@ -15,6 +15,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { PageShell } from "@/app/dashboard/components/PageShell";
 import { fetchAllExamPlans, toArabicNum } from "@/lib/exam-plans";
+import { extractWeaknesses } from "@/lib/smart-flashcards";
 import { FlashcardsReview, type ReviewCard } from "@/components/final-survival/FlashcardsReview";
 
 export const metadata: Metadata = {
@@ -88,9 +89,41 @@ export default async function FlashcardsPage({ params }: { params: Promise<{ pla
       continue;
     }
     for (const c of parsed) {
-      cards.push({ ...c, lectureTitle: title, lectureHref: `/workspace/lesson/${id}` });
+      cards.push({ ...c, lectureId: id, lectureTitle: title, lectureHref: `/workspace/lesson/${id}` });
     }
   }
+
+  // 🧠 نقاط الضعف من اختبارات الطالب الفعلية: أخطاء المحاولات المكتملة
+  //    (تصحيح سيرفري) بتحدد المحاضرات الضعيفة — بطاقاتها تيجي الأول.
+  const lecturesByDay = new Map<string, Array<{ id: string; title: string }>>();
+  for (const day of plan.days) {
+    const dayLectures = day.lectureIds
+      .map((id) => ({ id, title: byId.get(id)?.title || "محاضرة" }))
+      .filter((l) => byId.has(l.id));
+    if (dayLectures.length > 0) lecturesByDay.set(day.id, dayLectures);
+  }
+  const { data: attemptRows } = lecturesByDay.size
+    ? await supabase
+        .from("lesson_quiz_attempts")
+        .select("day_id, questions, answers")
+        .eq("user_id", user.id)
+        .in("status", ["passed", "failed"])
+        .in(
+          "day_id",
+          [...lecturesByDay.keys()]
+        )
+        .order("completed_at", { ascending: false })
+        .limit(100)
+    : { data: [] };
+  const weaknesses = extractWeaknesses(
+    ((attemptRows ?? []) as Array<{ day_id: string | null; questions: unknown; answers: unknown }>).map((r) => ({
+      dayId: r.day_id,
+      questions: r.questions,
+      answers: r.answers,
+    })),
+    lecturesByDay
+  );
+  const weakFirst = weaknesses.wrongQuestions.length > 0 ? weaknesses.weakLectureIds : [];
 
   return (
     <PageShell
@@ -110,8 +143,33 @@ export default async function FlashcardsPage({ params }: { params: Promise<{ pla
         </Link>
       }
     >
+      {/* 🧠 نقاط ضعفك من اختباراتك — أسئلة غلطت فيها بجوابها الصحيح */}
+      {weaknesses.wrongQuestions.length > 0 && (
+        <section className="mx-auto max-w-md rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="نقاط الضعف من اختباراتك">
+          <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+            🧠 غلطت في {toArabicNum(weaknesses.wrongQuestions.length)} سؤال في اختباراتك — دي أهم حاجة تراجعها:
+          </p>
+          <ul className="m-0 list-none space-y-2 p-0">
+            {weaknesses.wrongQuestions.slice(0, 5).map((w, i) => (
+              <li key={i} className="rounded-xl border border-rule bg-paper-2 p-3">
+                <p className="text-sm font-bold text-ink leading-relaxed">{w.question}</p>
+                <p className="mt-1 text-sm text-emerald-600 dark:text-emerald-400 leading-relaxed">
+                  ✓ الإجابة: {w.correctAnswer}
+                </p>
+                {w.lectureId && (
+                  <a href={`/workspace/lesson/${w.lectureId}`} className="mono mt-1 block text-[11px] text-ink-soft hover:text-ink transition-colors truncate">
+                    {w.lectureTitle ?? "المحاضرة"} — افتح الشرح ←
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-ink-soft">بطاقات المحاضرات دي هتلاقيها في أول المراجعة 👇</p>
+        </section>
+      )}
+
       {cards.length > 0 ? (
-        <FlashcardsReview cards={cards} />
+        <FlashcardsReview cards={cards} priorityLectures={weakFirst} />
       ) : (
         <div className="mx-auto max-w-md rounded-2xl border border-rule bg-paper-2 p-8 text-center space-y-3">
           <p className="text-3xl" aria-hidden>🃏</p>
