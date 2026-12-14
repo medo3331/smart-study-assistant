@@ -18,6 +18,8 @@ interface StartResponse {
   subject_name: string;
   question_count: number;
   questions: QuizQuestion[];
+  /** مصدر الأسئلة بصدق: من ملفات الطالب أو من اسم المادة. */
+  source?: "lectures" | "topic_only";
 }
 
 export function AIDiagnosticFlow({
@@ -41,15 +43,15 @@ export function AIDiagnosticFlow({
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [durationSeconds, setDurationSeconds] = useState<number | null>(null);
 
-  async function start() {
+  async function start(allowTopicOnly = false) {
     if (stage !== "intro") return;
     setError(null);
     if (!subject.trim()) {
       setError("اكتب اسم المادة.");
       return;
     }
-    if (selected.size === 0) {
-      setError("اختار محاضرة واحدة على الأقل.");
+    if (selected.size === 0 && !allowTopicOnly) {
+      setError("اختار محاضرة واحدة على الأقل — أو ولّد من اسم المادة من غير ملفات.");
       return;
     }
     setStage("generating");
@@ -61,6 +63,7 @@ export function AIDiagnosticFlow({
           subjectName: subject.trim(),
           lectureIds: [...selected],
           mode,
+          allowTopicOnly,
         }),
       });
       const json = (await res.json().catch(() => null)) as
@@ -119,8 +122,8 @@ export function AIDiagnosticFlow({
             </h3>
             <p className="mt-1.5 text-base leading-relaxed opacity-70">
               {isSim
-                ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
-                : "بنبني ٨ أسئلة من تفريغ محاضراتك الحقيقي — مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد."}
+                ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية (صوت أو PDF من مساحة العمل) — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
+                : "بنبني ٨ أسئلة من محاضراتك الحقيقية — تفريغ الصوت أو شرح الـPDF من مساحة العمل. مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد."}
             </p>
           </div>
         </div>
@@ -139,7 +142,7 @@ export function AIDiagnosticFlow({
         {lectures.length > 0 && (
           <div className="mt-4">
             <p className="text-xs font-semibold opacity-60">
-              المحاضرات ({selected.size} مختارة — الخطة: أول ٣ تلقائيًا)
+              المحاضرات ({selected.size} مختارة — الخطة: أول ٣ تلقائيًا · صوت أو PDF من مساحة العمل)
             </p>
             <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
               {lectures.map((l) => (
@@ -160,6 +163,21 @@ export function AIDiagnosticFlow({
           </div>
         )}
 
+        {/* مفيش محاضرات مختارة؟ البدائل واضحة: ارفع — أو ولّد من الاسم */}
+        {lectures.length === 0 && (
+          <div className="mt-4 rounded-2xl border border-dashed border-rule p-4 text-center space-y-2">
+            <p className="text-sm leading-relaxed opacity-70">
+              مفيش محاضرات في مكتبتك لسه — ارفع محاضرة المادة (صوت أو PDF)، أو خلّي ماجيك يولّد الأسئلة من اسم المادة مباشرة.
+            </p>
+            <a
+              href="/lecture-transcription"
+              className="inline-block rounded-xl border border-emerald-500/40 px-4 py-2 text-xs font-bold transition hover:bg-emerald-500/10"
+            >
+              📂 ارفع محاضرة
+            </a>
+          </div>
+        )}
+
         {error && (
           <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-600 dark:text-red-400">
             {error}
@@ -168,7 +186,7 @@ export function AIDiagnosticFlow({
       </div>
 
       <button
-        onClick={() => void start()}
+        onClick={() => void start(false)}
         disabled={stage === "generating"}
         className="w-full rounded-xl bg-gradient-to-l from-emerald-600 to-teal-600 px-8 py-3.5 text-sm font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-60"
       >
@@ -177,6 +195,15 @@ export function AIDiagnosticFlow({
           : isSim
             ? "ابدأ المحاكاة ⏱️ (كريدت واحد)"
             : "ولّد التشخيص ⚡ (كريدت واحد)"}
+      </button>
+
+      {/* بديل صريح: توليد من اسم المادة بدون ملفات — دقة أقل وموضّح للطالب */}
+      <button
+        onClick={() => void start(true)}
+        disabled={stage === "generating"}
+        className="w-full rounded-xl border border-rule px-8 py-2.5 text-xs font-bold text-ink-soft transition hover:border-emerald-500/40 hover:text-ink disabled:opacity-60"
+      >
+        مفيش ملفات؟ ولّد من اسم المادة مباشرة (أقل دقة — بدون محاضراتك)
       </button>
     </div>
   );

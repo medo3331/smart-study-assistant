@@ -21,18 +21,35 @@ import {
   AI_DIAGNOSTIC_QUESTION_COUNT,
   DiagnosticGenerationError,
   FINAL_SIM_QUESTION_COUNT,
+  buildWorkspaceContentText,
+  capSourceText,
   generateDiagnosticQuestions,
+  generateTopicOnlyQuestions,
   resolveSimDurationSeconds,
   type DiagnosticMode,
 } from "@/lib/ai/diagnostic-ai";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** أقل نص مقبول من أي مصدر — تحته مفيش أسئلة حقيقية. */
+const MIN_SOURCE_CHARS = 40;
 
 interface GeneratedQuestionRow {
   id: string;
   question_number: number;
   question_text: string;
   options: string[];
+}
+
+/** صف محاضرة كما تُقرأ — كل أعمدة المصادر الممكنة. */
+interface LectureRow {
+  id: string;
+  title: string;
+  subject: string | null;
+  transcript_text: string | null;
+  transcript_reviewed_text: string | null;
+  summary: string | null;
+  explanation: string | null;
+  workspace_day_id: string | null;
 }
 
 export async function POST(req: Request) {
@@ -48,6 +65,8 @@ export async function POST(req: Request) {
       lectureIds?: unknown;
       mode?: unknown;
       durationSeconds?: unknown;
+      /** صريح من الطالب: ولّد من اسم المادة لو مفيش ملفات. */
+      allowTopicOnly?: unknown;
     } | null;
 
     const subjectName =
@@ -63,8 +82,10 @@ export async function POST(req: Request) {
       mode === "final_sim" ? resolveSimDurationSeconds(body?.durationSeconds) : null;
     const questionCount = mode === "final_sim" ? FINAL_SIM_QUESTION_COUNT : AI_DIAGNOSTIC_QUESTION_COUNT;
 
-    // المحاضرات: إما ids محددة من الطالب، أو أحدث محاضراته اللي فيها تفريغ.
-    // القراءة بعميل المستخدم تحت RLS — مستحيل نشوف محاضرة مش بتاعته.
+    // المحاضرات: إما ids محددة من الطالب، أو أحدث محاضراته — بتفضيل محاضرات
+    // المادة نفسها لما مفيش تحديد (مفيش خلط مواد في امتحان واحد).
+    // ملاحظة: مفيش شرط تفريغ صوتي هنا — شرح مساحة العمل (PDF) مصدر كامل.
+    const allowTopicOnly = body?.allowTopicOnly === true;
     const requestedIds = Array.isArray(body?.lectureIds)
       ? body.lectureIds.filter(
           (id): id is string => typeof id === "string" && UUID_RE.test(id)
@@ -73,36 +94,110 @@ export async function POST(req: Request) {
 
     let query = supabase
       .from("lectures")
-      .select("id, title, transcript_text")
-      .neq("transcript_text", "")
+      .select(
+        "id, title, subject, transcript_text, transcript_reviewed_text, summary, explanation, workspace_day_id"
+      )
       .order("created_at", { ascending: false })
-      .limit(30);
+      .limit(40);
     if (requestedIds.length > 0) {
       query = query.in("id", requestedIds.slice(0, AI_DIAGNOSTIC_MAX_LECTURES));
     }
     const { data: lectureRows, error: lectureError } = (await query) as {
-      data: Array<{ id: string; title: string; transcript_text: string | null }> | null;
+      data: LectureRow[] | null;
       error: { message: string } | null;
     };
     if (lectureError) {
       return NextResponse.json({ error: "مش قادرين نقرأ محاضراتك." }, { status: 500 });
     }
 
-    const lectures = (lectureRows ?? [])
-      .filter(
-        (l): l is { id: string; title: string; transcript_text: string } =>
-          Boolean(l.transcript_text && l.transcript_text.trim().length > 40)
-      )
+    let candidates = lectureRows ?? [];
+    if (requestedIds.length === 0 && candidates.length > 0) {
+      const needle = subjectName.toLowerCase();
+      const matched = candidates.filter((l) =>
+        (l.subject ?? "").toLowerCase().includes(needle)
+      );
+      if (matched.length > 0) candidates = matched;
+    }
+
+    // شرح مساحة العمل للمحاضرات اللي ليها يوم درس — نفس مصادر أسئلة الدرس.
+    const workspaceDayIds = [
+      ...new Set(
+        candidates
+          .map((l) => l.workspace_day_id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      ),
+    ];
+    const contentByDay = new Map<string, string>();
+    if (workspaceDayIds.length > 0) {
+      const { data: contentRows } = await supabase
+        .from("lesson_content")
+        .select("day_id, explanation, cited_explanation, unit_explanations")
+        .in("day_id", workspaceDayIds);
+      for (const row of (contentRows ?? []) as Array<{
+        day_id: string;
+        explanation?: unknown;
+        cited_explanation?: unknown;
+        unit_explanations?: unknown;
+      }>) {
+        const text = buildWorkspaceContentText(row);
+        if (text) contentByDay.set(row.day_id, text);
+      }
+    }
+
+    // نص كل محاضرة بأولوية المصادر: تفريغ صوتي (المراجع أولًا) ← شرح مساحة
+    // العمل ← ملخص/شرح المعالجة — وبحد أقصى لكل محاضرة.
+    const lectures = candidates
+      .map((l) => {
+        const raw =
+          (l.transcript_reviewed_text && l.transcript_reviewed_text.trim()) ||
+          (l.transcript_text && l.transcript_text.trim()) ||
+          (l.workspace_day_id ? contentByDay.get(l.workspace_day_id) : "") ||
+          (l.summary && l.summary.trim()) ||
+          (l.explanation && l.explanation.trim()) ||
+          "";
+        return { id: l.id, title: l.title, text: capSourceText(raw) };
+      })
+      .filter((l) => l.text.length > MIN_SOURCE_CHARS)
       .slice(0, AI_DIAGNOSTIC_MAX_LECTURES);
 
+    // مفيش أي محتوى: إما موافقة صريحة على التوليد من اسم المادة، أو رفض ودّي
+    // بيشرح البدائل (الرفع — أو زر التوليد بدون ملفات في نفس الشاشة).
     if (lectures.length === 0) {
-      return NextResponse.json(
-        {
-          error:
-            "محتاجين محاضرة فيها تفريغ نصي على الأقل عشان نبني أسئلة من محتواها الحقيقي — ارفع محاضرة المادة الأول.",
-        },
-        { status: 422 }
-      );
+      if (!allowTopicOnly) {
+        return NextResponse.json(
+          {
+            error:
+              "محتاجين محتوى حقيقي على الأقل عشان نبني أسئلة صادقة — محاضراتك مرفوعة بس من غير تفريغ أو شرح لسه بيتعالج. ارفع محاضرة جديدة، أو ولّد من اسم المادة مباشرة (بدون ملفات — أقل دقة).",
+          },
+          { status: 422 }
+        );
+      }
+      // التوليد من اسم المادة — بموافقة صريحة من الطالب.
+      const guard = await guardAiAccessAndReserve(supabase, user.id, AI_DIAGNOSTIC_GUARD_MODEL_ID);
+      if (!guard.ok) return guard.response;
+      let questions;
+      try {
+        questions = await generateTopicOnlyQuestions(subjectName, questionCount);
+      } catch (err) {
+        await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+        if (err instanceof DiagnosticGenerationError) {
+          return NextResponse.json({ error: err.message }, { status: 502 });
+        }
+        console.error("ai diagnostic topic-only generation failed:", err);
+        return NextResponse.json({ error: "تعذر توليد التشخيص — جرّب تاني بعد شوية." }, { status: 502 });
+      }
+      return await saveAndRespond({
+        supabase,
+        admin: null,
+        user,
+        subjectName,
+        mode,
+        durationSeconds,
+        questions,
+        lectures: [],
+        source: "topic_only",
+        refId: guard.refId,
+      });
     }
 
     // حارس الكروت — قبل أي نداء للموديل، وبيرجّع الراوت الجاهزة زي ما هي.
@@ -115,7 +210,7 @@ export async function POST(req: Request) {
     try {
       questions = await generateDiagnosticQuestions(
         subjectName,
-        lectures.map((l) => ({ id: l.id, title: l.title, transcriptText: l.transcript_text })),
+        lectures.map((l) => ({ id: l.id, title: l.title, transcriptText: l.text })),
         questionCount
       );
     } catch (err) {
@@ -131,75 +226,111 @@ export async function POST(req: Request) {
       );
     }
 
-    // الجلسة بعميل المستخدم (RLS insert own) — الأسئلة بمفتاحها service client
-    // فقط (الجدول مغطى: مفيش أي سياسة للـ general role).
-    const { data: session, error: sessionError } = await supabase
-      .from("ai_diagnostic_sessions")
-      .insert({
-        user_id: user.id,
-        subject_name: subjectName,
-        source_lecture_ids: lectures.map((l) => l.id),
-        question_count: questions.length,
-        status: "in_progress",
-        mode,
-        duration_seconds: durationSeconds,
-      })
-      .select("id, subject_name, question_count, status, started_at")
-      .single();
-
-    if (sessionError || !session) {
-      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      console.error("ai diagnostic session insert failed:", sessionError);
-      return NextResponse.json({ error: "مش قادرين نفتح جلسة التشخيص." }, { status: 500 });
-    }
-
-    const admin = createServiceClient();
-    const { data: savedQuestions, error: questionsError } = await admin
-      .from("ai_diagnostic_questions")
-      .insert(
-        questions.map((q, i) => ({
-          session_id: session.id,
-          user_id: user.id,
-          question_number: i + 1,
-          question_text: q.question,
-          options: q.options,
-          correct_option_index: q.correctAnswer,
-          explanation: q.explanation || null,
-          source_lecture_id: lectures[0]?.id ?? null,
-        }))
-      )
-      .select("id, question_number, question_text, options");
-    if (questionsError || !savedQuestions) {
-      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      console.error("ai diagnostic questions insert failed:", questionsError);
-      return NextResponse.json(
-        { error: "حصل خطأ في حفظ الأسئلة — الكريدت اترجّع. جرّب تاني." },
-        { status: 500 }
-      );
-    }
-
-    // ⚠️ الرد بدون correctAnswer وبدون explanation — المفتاح في السيرفر فقط.
-    const clientQuestions = (savedQuestions as GeneratedQuestionRow[])
-      .sort((a, b) => a.question_number - b.question_number)
-      .map((q) => ({
-        id: q.id,
-        question_number: q.question_number,
-        question_text: q.question_text,
-        options: q.options,
-      }));
-
-    return NextResponse.json({
-      session_id: session.id,
-      subject_name: session.subject_name,
-      question_count: clientQuestions.length,
+    return await saveAndRespond({
+      supabase,
+      admin: createServiceClient(),
+      user,
+      subjectName,
       mode,
-      duration_seconds: durationSeconds,
-      questions: clientQuestions,
+      durationSeconds,
+      questions,
+      lectures,
+      source: "lectures",
+      refId: guard.refId,
     });
   } catch (err) {
     console.error("ai diagnostic start error:", err);
     return NextResponse.json({ error: "حصل خطأ غير متوقع." }, { status: 500 });
   }
+}
+
+/* ---------------------------------------------------------------------- */
+/* حفظ الجلسة والأسئلة والرد — مشترك بين المسارين (محاضرات / موضوع حر)     */
+/* ---------------------------------------------------------------------- */
+
+async function saveAndRespond(input: {
+  supabase: Awaited<ReturnType<typeof requireUser>>["supabase"];
+  /** عميل الخدمة لكتابة الأسئلة بمفتاحها — الجدول مغطى ولا يُقرأ من الكلاينت. */
+  admin: ReturnType<typeof createServiceClient> | null;
+  user: Awaited<ReturnType<typeof requireUser>>["user"];
+  subjectName: string;
+  mode: DiagnosticMode;
+  durationSeconds: number | null;
+  questions: import("@/lib/ai/lecture-study").Mcq[];
+  lectures: Array<{ id: string; title: string; text: string }>;
+  source: "lectures" | "topic_only";
+  refId: string;
+}): Promise<NextResponse> {
+  const { supabase, user, subjectName, mode, durationSeconds, questions, lectures, source } = input;
+
+  // الجلسة بعميل المستخدم (RLS insert own) — الأسئلة بمفتاحها service client
+  // فقط (الجدول مغطى: مفيش أي سياسة للـ general role).
+  const { data: session, error: sessionError } = await supabase
+    .from("ai_diagnostic_sessions")
+    .insert({
+      user_id: user.id,
+      subject_name: subjectName,
+      // topic_only = مفيش ملفات — مصدر الأسئلة اسم المادة (موافقة صريحة).
+      source_lecture_ids: lectures.map((l) => l.id),
+      question_count: questions.length,
+      status: "in_progress",
+      mode,
+      duration_seconds: durationSeconds,
+    })
+    .select("id, subject_name, question_count, status, started_at")
+    .single();
+
+  if (sessionError || !session) {
+    await refundAiCreditIfNeeded(supabase, user.id, input.refId);
+    console.error("ai diagnostic session insert failed:", sessionError);
+    return NextResponse.json({ error: "مش قادرين نفتح جلسة التشخيص." }, { status: 500 });
+  }
+
+  const admin = input.admin ?? createServiceClient();
+  const { data: savedQuestions, error: questionsError } = await admin
+    .from("ai_diagnostic_questions")
+    .insert(
+      questions.map((q, i) => ({
+        session_id: session.id,
+        user_id: user.id,
+        question_number: i + 1,
+        question_text: q.question,
+        options: q.options,
+        correct_option_index: q.correctAnswer,
+        explanation: q.explanation || null,
+        source_lecture_id: lectures[0]?.id ?? null,
+      }))
+    )
+    .select("id, question_number, question_text, options");
+  if (questionsError || !savedQuestions) {
+    await refundAiCreditIfNeeded(supabase, user.id, input.refId);
+    console.error("ai diagnostic questions insert failed:", questionsError);
+    return NextResponse.json(
+      { error: "حصل خطأ في حفظ الأسئلة — الكريدت اترجّع. جرّب تاني." },
+      { status: 500 }
+    );
+  }
+
+  // ⚠️ الرد بدون correctAnswer وبدون explanation — المفتاح في السيرفر فقط.
+  const clientQuestions = (savedQuestions as GeneratedQuestionRow[])
+    .sort((a, b) => a.question_number - b.question_number)
+    .map((q) => ({
+      id: q.id,
+      question_number: q.question_number,
+      question_text: q.question_text,
+      options: q.options,
+    }));
+
+  return NextResponse.json({
+    session_id: session.id,
+    subject_name: session.subject_name,
+    question_count: clientQuestions.length,
+    mode,
+    duration_seconds: durationSeconds,
+    // مصدر الأسئلة بصدق: من ملفات الطالب أو من اسم المادة (الواجهة بتوضّحه).
+    source,
+    questions: clientQuestions,
+  });
 }
 
 export const runtime = "nodejs";
