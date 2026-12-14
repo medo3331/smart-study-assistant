@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 
 interface WelcomeCardProps {
@@ -68,6 +69,17 @@ export function WelcomeCard({
             <span className="tnum">{ar(totalSteps)}</span> خطوة · سلسلة{" "}
             <span className="tnum">{ar(streak)}</span> يوم
           </p>
+        )}
+        {/* 🎯 محطة «الهدف» — لما الخطة تخلص أو لسه مفيش خطة: CTA واضح
+            بدل رسالة من غير إجراء (كانت نقطة عمياء في الرحلة). */}
+        {(isNew || (totalSteps > 0 && completedCount >= totalSteps)) && (
+          <Link
+            href="/onboarding?step=assess"
+            className="mt-2 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition hover:brightness-110 active:scale-[0.98]"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+          >
+            {isNew ? "أنشئ خطتك الأولى" : "ابنِ خطة جديدة"} ←
+          </Link>
         )}
       </div>
     </section>

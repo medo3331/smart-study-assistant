@@ -42,6 +42,7 @@ import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkel
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
+import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import {
   FileKindIcon,
   fileKindFor,
@@ -311,6 +312,38 @@ export default function WorkspacePage() {
       })
       .catch(() => {});
   }, [notesBoot]);
+
+  // ✦ التحديد المتعدد للمصادر (ملفات بس) — أدوات الاستوديو بتشتغل على المحدد
+  const [selectedSourceIds, setSelectedSourceIds] = useState<ReadonlySet<string>>(new Set());
+  const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
+  const [selectionResult, setSelectionResult] = useState("");
+
+  /* 🔗 ربط الدرس بمركز المصادر: ?subject=<اسم المادة> — بيفتح من أداة
+     «مصادري» في ستوديو الدرس، والقايمة بتتفلتر على مادة الدرس. */
+  const [subjectFilter, setSubjectFilter] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("subject") ?? "";
+  });
+
+  const clearSubjectFilter = () => {
+    setSubjectFilter("");
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("subject");
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      /* URL مش متاح — الفلتر اتشال من الحالة وبس */
+    }
+  };
+
+  const toggleSourceSelection = (fileId: string) => {
+    setSelectedSourceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(fileId)) next.delete(fileId);
+      else next.add(fileId);
+      return next;
+    });
+  };
 
   const openMaterial = materials.find((material) => material.id === openId) ?? null;
   const account = session.status === "ready" ? railAccountFromUser(session.user) : null;
@@ -855,17 +888,89 @@ export default function WorkspacePage() {
   const filesGrouped = materialGroups.some((group) => group.key !== "");
   const lecturesGrouped = lectureGroups.some((group) => group.key !== "");
 
+  /* ✦ أدوات على المصادر المحددة (نمط NotebookLM):
+     التلخيص بيمر على /api/ai/generate بمحتوى مدمج من المصادر،
+     والسؤال بيبعت المحدد للشات الموحد بسياقه. */
+  const selectedMaterials = materials.filter((m) => selectedSourceIds.has(m.id));
+
+  const handleSummarizeSelection = async () => {
+    if (selectedMaterials.length === 0 || isSummarizingSelection) return;
+    setIsSummarizingSelection(true);
+    setSelectionResult("");
+    setNotice(null);
+    try {
+      const combined = selectedMaterials
+        .map((m) => `### ${m.title}\n${m.content.slice(0, 3000)}`)
+        .join("\n\n")
+        .slice(0, 12000);
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction:
+            "أنت معلم خبير. لخّص المصادر المبعوتة مع بعض في نقاط عربية واضحة ومرتّبة: الفكرة الأساسية، أهم النقاط من كل مصدر، والروابط بينهم، وفي الآخر إيه المفروض المتعلّم يعرفه. من غير حشو ومن غير مقدمات.",
+          messages: [
+            {
+              role: "user",
+              content: `عدد المصادر: ${selectedMaterials.length}\n\n--- المصادر ---\n${combined}\n--- نهاية المصادر ---`,
+            },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg =
+          (data?.reasonAr as string | undefined) ||
+          (data?.message as string | undefined) ||
+          (data?.error?.message as string | undefined) ||
+          (res.status === 429
+            ? "وصلت للحد الأقصى للرسائل في خطتك الحالية. جرّب بعدين."
+            : "ما قدرناش نلخّص المحدد دلوقتي. حاول تاني.");
+        setNotice(msg);
+        return;
+      }
+      const summary: string = data?.choices?.[0]?.message?.content || "";
+      setSelectionResult(summary.trim() || "رجع ملخص فاضي. حاول تاني.");
+    } catch (err) {
+      console.error("summarize selection failed:", err);
+      setNotice("حصل خطأ أثناء التلخيص. حاول تاني.");
+    } finally {
+      setIsSummarizingSelection(false);
+    }
+  };
+
+  const handleAskSelection = () => {
+    if (selectedMaterials.length === 0) return;
+    const combined = selectedMaterials
+      .map((m) => `### ${m.title}\n${m.content.slice(0, 1500)}`)
+      .join("\n\n");
+    const params = new URLSearchParams();
+    params.set("subject", `أسئلة على: ${selectedMaterials.map((m) => m.title).join("، ")}`.slice(0, 120));
+    params.set("content", combined.slice(0, 4000));
+    router.push(`/chat?${params.toString()}`);
+  };
+
   /* 🧠 قايمة المصادر الموحدة (نمط NotebookLM): ملفات + تسجيلات + نوتات +
      محادثات — عمود المصادر على يمين مساحة العمل. ملف = يفتح في العارض،
-     والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض. */
+     والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض.
+     ?subject= بيفلتر الملفات والتسجيلات على مادة الدرس الجاي منه. */
+  const filterSubjectId = subjectFilter
+    ? ([...subjectNames.entries()].find(([, name]) => name === subjectFilter)?.[0] ?? null)
+    : null;
+  const visibleMaterials = filterSubjectId
+    ? materials.filter((m) => materialSubjects.get(m.id) === filterSubjectId)
+    : materials;
+  const visibleLectures = filterSubjectId
+    ? lectures.filter((l) => l.subjectId === filterSubjectId)
+    : lectures;
   const unifiedSources: WorkspaceSource[] = [
-    ...materials.slice(0, 30).map((m) => ({
+    ...visibleMaterials.slice(0, 30).map((m) => ({
       id: `file:${m.id}`,
       kind: "file" as const,
       title: m.title,
       subtitle: formatArabicDate(m.createdAt),
     })),
-    ...lectures.slice(0, 30).map((l) => ({
+    ...visibleLectures.slice(0, 30).map((l) => ({
       id: `lecture:${l.id}`,
       kind: "lecture" as const,
       title: l.title,
@@ -925,6 +1030,8 @@ export default function WorkspacePage() {
           <WorkspaceSourcesPanel
             sources={unifiedSources}
             activeId={openId ? `file:${openId}` : null}
+            selectedIds={selectedSourceIds}
+            onToggleSelect={toggleSourceSelection}
             onOpenFile={(s) => openFile(s.id.replace(/^file:/, ""))}
             onUploadClick={() => fileInputRef.current?.click()}
             isUploading={isUploading}
@@ -935,6 +1042,18 @@ export default function WorkspacePage() {
 
         {/* الوسط — المحتوى الحالي زي ما هو */}
         <div className="min-w-0 space-y-4">
+          {/* 🔗 فلتر مادة الدرس — جاي من أداة «مصادري» في ستوديو الدرس */}
+          {subjectFilter ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="tag">
+                📚 مصادر مادة: <span className="font-bold">{subjectFilter}</span>
+              </span>
+              <button type="button" onClick={clearSubjectFilter} className="btn btn-quiet text-xs">
+                كل المصادر ✕
+              </button>
+            </div>
+          ) : null}
+
 
       {/* ملخص سريع */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="ملخص مساحة العمل">
@@ -1281,11 +1400,29 @@ export default function WorkspacePage() {
                 //    مفتاحها material_id لكن قيمة الصف تحمل id المستند نفسه.
                 const docRow = documents.get(openMaterial.id);
                 return docRow ? (
-                  <DocumentPageExplorer
-                    key={docRow.id}
-                    documentId={docRow.id}
-                    title={openMaterial.title}
-                  />
+                  <div id="doc-page-explorer" className="space-y-3">
+                    <DocumentPageExplorer
+                      key={docRow.id}
+                      documentId={docRow.id}
+                      title={openMaterial.title}
+                    />
+                    {/* 🧪 امتحان ذاتي من صفحات الملف — نفس أداة الدرس */}
+                    <details className="sheet-card p-5">
+                      <summary className="eyebrow eyebrow-flush cursor-pointer">
+                        🧪 اختبر نفسك على الملف
+                      </summary>
+                      <div className="mt-3">
+                        <DocumentSelfQuiz
+                          documentId={docRow.id}
+                          onJumpToPage={() => {
+                            document
+                              .getElementById("doc-page-explorer")
+                              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        />
+                      </div>
+                    </details>
+                  </div>
                 ) : null;
               })()}
 
@@ -1470,6 +1607,11 @@ export default function WorkspacePage() {
           <WorkspaceToolsPanel
             hasOpenFile={Boolean(openMaterial)}
             onAskAssistant={() => openMaterial && handleAskAssistant(openMaterial)}
+            selectedCount={selectedMaterials.length}
+            onSummarizeSelection={() => void handleSummarizeSelection()}
+            onAskSelection={handleAskSelection}
+            isSummarizingSelection={isSummarizingSelection}
+            selectionResult={selectionResult}
           />
         </aside>
       </div>

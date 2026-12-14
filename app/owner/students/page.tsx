@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Search } from "lucide-react";
-import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/components/admin/ui";
+import { AdminNotice, AdminPageHeader } from "@/components/admin/ui";
 import {
   getStudentsDirectory,
   type StudentPlanFilter,
@@ -99,83 +99,87 @@ export default async function OwnerStudentsPage({
 
       {dir.error ? <AdminNotice tone="rose" title="تعذر جلب القائمة">{dir.error}</AdminNotice> : null}
 
-      <AdminCard title="قائمة الطلاب">
-        {dir.rows.length === 0 && !dir.error ? (
-          <p className="text-xs text-slate-400">مفيش نتائج مطابقة للفلاتر.</p>
-        ) : (
-          <AdminTableWrap>
-            <thead>
-              <tr className="text-slate-500 border-b border-slate-800">
-                <th className="text-right py-2.5 px-2 font-medium">الطالب</th>
-                <th className="text-right py-2.5 px-2 font-medium">MAG</th>
-                <th className="text-right py-2.5 px-2 font-medium">الخطة</th>
-                <th className="text-right py-2.5 px-2 font-medium">الرصيد</th>
-                <th className="text-right py-2.5 px-2 font-medium">التسجيل</th>
-                <th className="text-right py-2.5 px-2 font-medium">آخر نشاط AI</th>
-                <th className="text-right py-2.5 px-2 font-medium">الحالة</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dir.rows.map((s) => {
-                const idleDays = daysSince(s.last_ai_at);
-                return (
-                  <tr key={s.id} className="border-b border-slate-900 last:border-0 hover:bg-slate-900/40">
-                    <td className="py-2.5 px-2">
-                      <Link href={`/owner/students/${s.id}`} className="flex items-center gap-2.5 group min-w-0">
-                        {s.avatar_url ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={s.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover border border-slate-700 shrink-0" />
-                        ) : (
-                          <span className="w-9 h-9 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center text-xs font-bold shrink-0">
-                            {(s.display_name || "؟").trim().charAt(0)}
-                          </span>
-                        )}
-                        <span className="min-w-0">
-                          <span className="block text-slate-200 group-hover:text-amber-300 truncate max-w-[180px]">{s.display_name || "بدون اسم"}</span>
-                          <span className="block text-[10px] text-slate-500 truncate max-w-[180px]" dir="ltr">{s.email || "—"}</span>
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="py-2.5 px-2 text-slate-400 font-mono text-[10px]" dir="ltr">{s.mag_code || "—"}</td>
-                    <td className="py-2.5 px-2">{planBadge(s.plan_value, s.plan_expires_at)}</td>
-                    <td className="py-2.5 px-2 text-slate-300 font-bold">{s.credit_balance ?? "غير متاح"}</td>
-                    <td className="py-2.5 px-2 text-slate-400">{fmtDate(s.created_at)}</td>
-                    <td className="py-2.5 px-2">
-                      {idleDays === null ? (
-                        <span className="text-slate-500 text-[10px]">مفيش نشاط AI مسجّل</span>
-                      ) : (
-                        <span className={idleDays >= 14 ? "text-rose-400" : idleDays >= 7 ? "text-amber-300" : "text-slate-300"}>
-                          من {idleDays} يوم
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2">
-                      {s.is_banned ? (
-                        <span className="text-[10px] bg-rose-500/15 text-rose-300 px-1.5 py-0.5 rounded font-bold">محظور</span>
-                      ) : (
-                        <span className="text-[10px] bg-emerald-500/10 text-emerald-300 px-1.5 py-0.5 rounded">سليم</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </AdminTableWrap>
-        )}
+      {/* شبكة البروفايلات — الضغط على الكارت (أو الصورة) بيفتح ملف الطالب */}
+      {dir.rows.length === 0 && !dir.error ? (
+        <p className="text-xs text-slate-400">مفيش نتائج مطابقة للفلاتر.</p>
+      ) : (
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
+          {dir.rows.map((s) => {
+            const idleDays = daysSince(s.last_ai_at);
+            return (
+              <Link
+                key={s.id}
+                href={`/owner/students/${s.id}`}
+                className="group relative flex flex-col items-center gap-2 border border-slate-800 bg-slate-950/40 rounded-2xl px-3 pt-4 pb-3 text-center hover:border-amber-500/50 hover:bg-slate-900/50 transition-colors"
+              >
+                {/* الصورة الشخصية أو الغلاف الاحتياطي */}
+                <span className="relative">
+                  {s.avatar_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={s.avatar_url}
+                      alt={s.display_name || "طالب"}
+                      className="w-20 h-20 rounded-full object-cover border-2 border-slate-700 group-hover:border-amber-500/60 transition-colors"
+                    />
+                  ) : (
+                    <span className="w-20 h-20 rounded-full bg-slate-800 border-2 border-slate-700 group-hover:border-amber-500/60 transition-colors text-slate-300 flex items-center justify-center text-2xl font-extrabold">
+                      {(s.display_name || "؟").trim().charAt(0)}
+                    </span>
+                  )}
+                  <span
+                    className={`absolute bottom-0.5 end-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${
+                      s.is_banned ? "bg-rose-500" : "bg-emerald-500"
+                    }`}
+                    title={s.is_banned ? "محظور" : "الحساب سليم"}
+                  />
+                </span>
 
-        {/* ترقيم الصفحات */}
-        {totalPages !== null && totalPages > 1 ? (
-          <div className="flex items-center justify-between gap-3 pt-2 text-[11px] text-slate-400">
-            {page > 1 ? (
-              <Link href={qs(page - 1)} className="hover:text-amber-300">← السابق</Link>
-            ) : <span className="opacity-40">← السابق</span>}
-            <span>صفحة {page} من {totalPages}</span>
-            {page < totalPages ? (
-              <Link href={qs(page + 1)} className="hover:text-amber-300">التالي →</Link>
-            ) : <span className="opacity-40">التالي →</span>}
-          </div>
-        ) : null}
-      </AdminCard>
+                <span className="w-full min-w-0 space-y-0.5">
+                  <span className="block text-sm font-bold text-slate-100 group-hover:text-amber-300 truncate">
+                    {s.display_name || "بدون اسم"}
+                  </span>
+                  <span className="block font-mono text-[10px] text-amber-400/80" dir="ltr">{s.mag_code || "—"}</span>
+                  <span className="block text-[10px] text-slate-500 truncate" dir="ltr">{s.email || "—"}</span>
+                </span>
+
+                <span className="flex items-center justify-center gap-1.5 flex-wrap">
+                  {planBadge(s.plan_value, s.plan_expires_at)}
+                  <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded font-bold" dir="ltr">
+                    {s.credit_balance ?? "?"} cr
+                  </span>
+                  {s.is_banned ? (
+                    <span className="text-[10px] bg-rose-500/15 text-rose-300 px-1.5 py-0.5 rounded font-bold">محظور</span>
+                  ) : null}
+                </span>
+
+                <span className="text-[10px] text-slate-500 leading-relaxed">
+                  سجّل {fmtDate(s.created_at)} ·{" "}
+                  {idleDays === null ? (
+                    "مفيش نشاط AI مسجّل"
+                  ) : (
+                    <span className={idleDays >= 14 ? "text-rose-400" : idleDays >= 7 ? "text-amber-300" : ""}>
+                      نشط قبل {idleDays} يوم
+                    </span>
+                  )}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ترقيم الصفحات */}
+      {totalPages !== null && totalPages > 1 ? (
+        <div className="flex items-center justify-between gap-3 text-[11px] text-slate-400">
+          {page > 1 ? (
+            <Link href={qs(page - 1)} className="hover:text-amber-300">← السابق</Link>
+          ) : <span className="opacity-40">← السابق</span>}
+          <span>صفحة {page} من {totalPages}</span>
+          {page < totalPages ? (
+            <Link href={qs(page + 1)} className="hover:text-amber-300">التالي →</Link>
+          ) : <span className="opacity-40">التالي →</span>}
+        </div>
+      ) : null}
     </div>
   );
 }

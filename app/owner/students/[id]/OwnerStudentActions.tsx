@@ -8,12 +8,16 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CalendarPlus, Gift, MinusCircle, XCircle } from "lucide-react";
+import { Ban, CalendarPlus, Gift, MinusCircle, PartyPopper, ShieldCheck, XCircle } from "lucide-react";
 import {
+  activateStudentSubscription,
+  banStudent,
   cancelSubscription,
   deductCredits,
   extendSubscription,
   grantCredits,
+  sendGift,
+  unbanStudent,
   type OwnerActionResult,
 } from "@/app/owner/actions";
 
@@ -38,11 +42,15 @@ function Result({ msg }: { msg: Msg }) {
 export function OwnerStudentActions({
   userId,
   displayName,
+  userCode,
   hasActivePlan,
+  isBanned,
 }: {
   userId: string;
   displayName: string;
+  userCode: string | null;
   hasActivePlan: boolean;
+  isBanned: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -54,6 +62,16 @@ export function OwnerStudentActions({
   const [note, setNote] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
 
+  // تفعيل خطة
+  const [planKey, setPlanKey] = useState("pro");
+  const [planDays, setPlanDays] = useState("30");
+  // هدية
+  const [giftAmount, setGiftAmount] = useState("50");
+  const [giftMessage, setGiftMessage] = useState("");
+  // حظر
+  const [banReason, setBanReason] = useState("");
+  const [confirmBan, setConfirmBan] = useState(false);
+
   const run = async (fn: () => Promise<OwnerActionResult>, okPrefix: string) => {
     setBusy(true);
     setMsg(null);
@@ -63,6 +81,8 @@ export function OwnerStudentActions({
       if (res.ok) {
         setNote("");
         setConfirmCancel(false);
+        setConfirmBan(false);
+        setGiftMessage("");
         router.refresh();
       }
     } catch {
@@ -154,10 +174,82 @@ export function OwnerStudentActions({
             )}
           </div>
         ) : (
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            مفيش اشتراك نشط — التمديد والإلغاء متاحين بعد تفعيل خطة. التفعيل متاح من{" "}
-            <span className="text-amber-300">لوحة الأدمن ← مركز المستخدمين</span> أو اشتراك الطالب نفسه.
-          </p>
+          <div className="flex flex-wrap gap-1.5 items-center">
+            <select value={planKey} onChange={(e) => setPlanKey(e.target.value)}
+              className={inputCls + " !w-auto"} aria-label="الخطة">
+              <option value="pro">Pro</option>
+              <option value="ultra">Ultra</option>
+              <option value="free">Free</option>
+            </select>
+            <input
+              type="number" min={1} max={365} value={planDays}
+              onChange={(e) => setPlanDays(e.target.value)}
+              className={inputCls + " !w-24"} dir="ltr" aria-label="مدة التفعيل بالأيام"
+            />
+            <button type="button" disabled={busy} className={btnCls + " !w-auto flex-1 min-w-[140px]"}
+              onClick={() => run(() => activateStudentSubscription({ userId, planKey, durationDays: num(planDays), note }), "")}>
+              <ShieldCheck size={13} /> تفعيل الخطة
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-slate-800" />
+
+      {/* هدية */}
+      <div className="space-y-2">
+        <p className="text-[11px] font-bold text-slate-300">إرسال هدية كريدت (Ledger: gift)</p>
+        <div className="flex gap-1.5">
+          <input
+            type="number" min={1} max={10000} value={giftAmount}
+            onChange={(e) => setGiftAmount(e.target.value)}
+            className={inputCls + " !w-24"} dir="ltr" aria-label="عدد كريدت الهدية"
+          />
+          <input
+            value={giftMessage} onChange={(e) => setGiftMessage(e.target.value)}
+            placeholder="رسالة الهدية (اختياري)..."
+            className={inputCls} aria-label="رسالة الهدية"
+          />
+          <button type="button" disabled={busy} className={btnCls + " !w-auto shrink-0"}
+            onClick={() => run(() => sendGift({ userId, amount: num(giftAmount), message: giftMessage }), "")}>
+            <PartyPopper size={13} /> إهداء
+          </button>
+        </div>
+      </div>
+
+      <div className="border-t border-slate-800" />
+
+      {/* حظر / فك الحظر */}
+      <div className="space-y-2">
+        <p className="text-[11px] font-bold text-slate-300">حظر الحساب</p>
+        {isBanned ? (
+          <button type="button" disabled={busy} className={btnCls}
+            onClick={() => run(() => unbanStudent({ userId, userCode }), "")}>
+            <ShieldCheck size={13} /> فك الحظر
+          </button>
+        ) : confirmBan ? (
+          <div className="space-y-1.5">
+            <input
+              value={banReason} onChange={(e) => setBanReason(e.target.value)}
+              placeholder="سبب الحظر (يُسجَّل في السجل ويظهر للطالب)..."
+              className={inputCls} aria-label="سبب الحظر"
+            />
+            <div className="flex gap-1.5">
+              <button type="button" disabled={busy} className={dangerBtnCls + " !w-auto flex-1"}
+                onClick={() => run(() => banStudent({ userId, userCode, reason: banReason }), "")}>
+                <Ban size={13} /> تأكيد الحظر
+              </button>
+              <button type="button" onClick={() => setConfirmBan(false)}
+                className="text-[11px] text-slate-400 hover:text-slate-200 px-2">
+                تراجع
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" disabled={busy} className={dangerBtnCls}
+            onClick={() => setConfirmBan(true)}>
+            <Ban size={13} /> حظر الحساب
+          </button>
         )}
       </div>
 

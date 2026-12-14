@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useLessonStudio } from "../LessonStudioProvider";
 import { readLessonCompletion } from "@/lib/lesson/completion";
@@ -238,9 +239,16 @@ export default function FinishTab({
         )}
 
         {completion && (
-          <p className="text-[11.5px] text-ink-soft">
-            الدرس مسجَّل كمكتمل — لو حبيت تتمرن أكتر، كويز الدرس والمراجعة الذكية اختياريين في خطوة «اختبر فهمك».
-          </p>
+          <div className="space-y-2">
+            <p className="text-[11.5px] text-ink-soft">
+              الدرس مسجَّل كمكتمل — لو حبيت تتمرن أكتر، كويز الدرس والمراجعة الذكية اختياريين في خطوة «اختبر فهمك».
+            </p>
+            {/* 🎯 محطة ما بعد الهدف — الطالب ميتبهدلش في نهاية الدرس:
+                زرار واضح يرجعه لداشبورده و«كمل من حيث وقفت» يفتحله الخطوة الجاية. */}
+            <Link href="/dashboard" className="btn btn-marker text-sm inline-flex w-full sm:w-auto">
+              كمّل للخطوة الجاية ←
+            </Link>
+          </div>
         )}
       </div>
     </div>

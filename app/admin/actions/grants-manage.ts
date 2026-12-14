@@ -156,7 +156,7 @@ export async function grantCreditsAction(formData: FormData): Promise<GrantActio
       result: "PASS",
     });
 
-    revalidatePath("/admin/grants");
+    revalidatePath("/admin/subscriptions?tab=credits");
 
     return {
       ok: true,

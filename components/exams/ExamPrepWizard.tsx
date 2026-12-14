@@ -106,6 +106,16 @@ export function ExamPrepWizard() {
   const [editedTitles, setEditedTitles] = useState<Record<number, string>>({});
   const [approved, setApproved] = useState(false);
 
+  // 🎯 تحديد الامتحان بالكلام الحر — الطالب يكتب وضعه كله مرة واحدة والنظام
+  //    يستخرج الحقول (ممنوع التخمين — الناقص بيسأل عنه زي ما هو).
+  const [freeText, setFreeText] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [parsed, setParsed] = useState<{
+    fields: { subject: string | null; examDate: string | null; targetGrade: string | null; topics: string | null; lectureCount: number | null };
+    missing: string[];
+  } | null>(null);
+
   /* الاستئناف: مقترح معلّق؟ → شاشة المراجعة مباشرة. */
   useEffect(() => {
     let alive = true;
@@ -201,6 +211,45 @@ export function ExamPrepWizard() {
       return;
     }
     setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
+  }
+
+  /* 🎯 فهم الوضع المكتوب حرًا — استخراج الحقول ثم القفز لأول حقل ناقص.
+     مفيش تخمين: الناقص بيسأل عنه في خطوته العادية زي ما هو. */
+  async function parseFreeText() {
+    if (parsing) return;
+    setParseError(null);
+    setParsed(null);
+    setParsing(true);
+    try {
+      const res = await fetch("/api/exam-prep/parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: freeText }),
+      });
+      const json = await res.json().catch(() => null);
+      const data = (json as { success?: boolean; data?: { fields?: unknown; missing?: string[] }; error?: string } | null)?.data;
+      if (!json?.success || !data?.fields) {
+        setParseError((json as { error?: string } | null)?.error ?? "معرفتش أفهم الوصف — جرب تكتبه بطريقة تانية أو كمّل بالأسئلة عادي.");
+        return;
+      }
+      const f = data.fields as { subject: string | null; examDate: string | null; targetGrade: string | null; topics: string | null; lectureCount: number | null };
+      const missing = Array.isArray(data.missing) ? data.missing : [];
+      setParsed({ fields: f, missing });
+      if (f.subject) setSubject(f.subject);
+      if (f.examDate) setExamDate(f.examDate);
+      if (f.targetGrade) setTargetGrade(f.targetGrade);
+      if (f.topics) setTopics(f.topics);
+      // القفز لأول خطوة لسه ناقصة — الأسئلة المحلولة بتتخطى تلقائيًا.
+      if (!f.subject) setFormStepIndex(0);
+      else if (!f.examDate) setFormStepIndex(1);
+      else if (!f.targetGrade) setFormStepIndex(2);
+      else if (!f.topics) setFormStepIndex(3);
+      else setFormStepIndex(QUESTION_STEPS.length - 1);
+    } catch {
+      setParseError("حصل خطأ في الاتصال — كمّل بالأسئلة عادي.");
+    } finally {
+      setParsing(false);
+    }
   }
 
   function prevStep() {
@@ -523,7 +572,51 @@ export function ExamPrepWizard() {
         </div>
 
         <div className="mt-6">
-          {currentStep === "intro" && null}
+          {currentStep === "intro" && (
+            <div className="space-y-3">
+              <label htmlFor="free-exam-text" className="block text-sm font-semibold">
+                او اكتب وضعك كله مرة واحدة بالكلام العادي — وفهمك عليّ:
+              </label>
+              <textarea
+                id="free-exam-text"
+                className="min-h-24 w-full rounded-2xl border bg-transparent px-4 py-3.5 text-base outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+                value={freeText}
+                onChange={(e) => setFreeText(e.target.value)}
+                maxLength={1500}
+                placeholder="مثال: امتحان تحليل عند دكتور حامد يوم 15 يناير، عايز 85%، عندي 12 محاضرة وامتحانات سنوات سابقة"
+                aria-label="وصف الامتحان بالكلام الحر"
+              />
+              <button
+                type="button"
+                onClick={() => void parseFreeText()}
+                disabled={parsing || freeText.trim().length < 5}
+                className="rounded-xl bg-gradient-to-l from-emerald-500 to-teal-500 px-5 py-2.5 text-sm font-bold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {parsing ? "بفهم عليك…" : "🎯 فهم عليّ"}
+              </button>
+              {parseError && (
+                <p className="text-sm text-red-600 dark:text-red-400" role="alert">{parseError}</p>
+              )}
+              {parsed && (
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-2" role="status">
+                  <p className="text-sm font-bold text-emerald-700 dark:text-emerald-400">فهمت منك:</p>
+                  <ul className="m-0 list-none space-y-1 p-0 text-sm">
+                    {parsed.fields.subject && <li>📚 المادة: <strong>{parsed.fields.subject}</strong></li>}
+                    {parsed.fields.examDate && <li>📅 الامتحان: <strong>{parsed.fields.examDate}</strong></li>}
+                    {parsed.fields.targetGrade && <li>🎯 المستهدف: <strong>{parsed.fields.targetGrade}</strong></li>}
+                    {parsed.fields.topics && <li>🗂️ المواضيع: <strong>{parsed.fields.topics}</strong></li>}
+                    {parsed.fields.lectureCount && <li>📖 المحاضرات: <strong>{parsed.fields.lectureCount}</strong></li>}
+                  </ul>
+                  {parsed.missing.length > 0 && (
+                    <p className="text-xs opacity-70">فاضل: {parsed.missing.join("، ")} — هسألك عنهم في الخطوة الجاية.</p>
+                  )}
+                </div>
+              )}
+              <p className="text-xs opacity-60">
+                مش مكتوب كل حاجة؟ عادي — هكمل أسألك سؤال سؤال على اللي ناقص بس.
+              </p>
+            </div>
+          )}
 
           {currentStep === "subject" && (
             <input

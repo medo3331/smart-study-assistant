@@ -5,6 +5,8 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { recordAuditLog } from "@/lib/admin/audit-log-record";
 import { requireAdminActor } from "@/lib/admin/action-guard";
 import { isUuid } from "@/lib/credits/grants";
+import { activateSubscription } from "@/app/admin/actions/subscription-activate";
+import { banUser, unbanUser } from "@/app/admin/actions/users-ban";
 
 /**
  * 👑 إجراءات المالك — كلها owner-only (site.owner) وكلها مسجّلة في Audit Log.
@@ -181,4 +183,76 @@ export async function cancelSubscription(input: {
     const row = Array.isArray(data) ? data[0] : data;
     return `تم إلغاء اشتراك ${row?.plan_key ?? ""} وإرجاع الطالب للخطة المجانية.`;
   });
+}
+
+/**
+ * تفعيل خطة للطالب — نفس مسار الإجراء الإداري activateSubscription
+ * (subscriptions.manage + تحقق ملكية المستخدم + Audit داخلي).
+ * المالك بيعدي الحارس بحكم site.owner (isOwner bypass في action-guard).
+ */
+export async function activateStudentSubscription(input: {
+  userId: string;
+  planKey: string;
+  durationDays: number;
+  note?: string;
+}): Promise<OwnerActionResult> {
+  if (!isUuid(input.userId)) {
+    return { ok: false, message: "معرّف المستخدم غير صالح", error: "invalid_input" };
+  }
+  const res = await activateSubscription({
+    recipientUserId: input.userId,
+    planKey: input.planKey,
+    durationDays: input.durationDays,
+    note: input.note?.trim() || "تفعيل يدوي عبر Owner Command Center",
+  });
+  if (res.ok) revalidatePath(`/owner/students/${input.userId}`);
+  return { ok: res.ok, message: res.message, error: res.error ?? null };
+}
+
+/** إرسال هدية كريدت — نفس مسار grant_ai_credits لكن reason='gift' ومميزة في الـLedger. */
+export async function sendGift(input: {
+  userId: string;
+  amount: number;
+  message?: string;
+}): Promise<OwnerActionResult> {
+  const amount = Math.floor(input.amount);
+  return withOwner("credits.manage", "ai_credits", input.userId, { operation: "gift", amount, message: input.message ?? null }, async () => {
+    if (!isUuid(input.userId)) throw new Error("معرّف المستخدم غير صالح");
+    if (!Number.isInteger(amount) || amount <= 0 || amount > 10000) {
+      throw new Error("العدد غير صالح (1 إلى 10000)");
+    }
+    const db = createServiceClient();
+    const refId = `owner-gift:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const { error } = await db.rpc("grant_ai_credits", {
+      p_user_id: input.userId,
+      p_delta: amount,
+      p_reason: "gift",
+      p_ref_id: refId,
+      p_metadata: { source: "owner_command_center", kind: "gift", message: input.message?.trim() || null, ref_id: refId },
+    } as unknown as { p_user_id: string; p_delta: number; p_reason: string; p_ref_id: string });
+    if (error) throw error;
+    revalidatePath(`/owner/students/${input.userId}`);
+    return `تم إرسال هدية ${amount} كريدت (Ledger: gift).`;
+  });
+}
+
+/** حظر الحساب — نفس مسار users-ban الإداري (users.ban + Audit داخلي). */
+export async function banStudent(input: {
+  userId: string;
+  userCode: string | null;
+  reason: string;
+}): Promise<OwnerActionResult> {
+  const res = await banUser(input.userId, input.userCode, input.reason.trim() || "قرار إداري من المالك");
+  if (res.ok) revalidatePath(`/owner/students/${input.userId}`);
+  return { ok: res.ok, message: res.message, error: res.error ?? null };
+}
+
+/** فك الحظر — نفس مسار users-ban الإداري (users.unban + Audit داخلي). */
+export async function unbanStudent(input: {
+  userId: string;
+  userCode: string | null;
+}): Promise<OwnerActionResult> {
+  const res = await unbanUser(input.userId, input.userCode);
+  if (res.ok) revalidatePath(`/owner/students/${input.userId}`);
+  return { ok: res.ok, message: res.message, error: res.error ?? null };
 }

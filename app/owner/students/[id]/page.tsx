@@ -150,7 +150,13 @@ export default async function OwnerStudentProfilePage({
 
       {/* إجراءات المالك */}
       <AdminCard title="إجراءات المالك" tone="amber">
-        <OwnerStudentActions userId={profile.id} displayName={profile.display_name ?? ""} hasActivePlan={hasActivePlan} />
+        <OwnerStudentActions
+          userId={profile.id}
+          displayName={profile.display_name ?? ""}
+          userCode={profile.mag_code}
+          hasActivePlan={hasActivePlan}
+          isBanned={Boolean(profile.is_banned)}
+        />
         <p className="text-[10px] text-slate-500 leading-relaxed border-t border-slate-800 pt-3">
           الحظر/فك الحظر والتحذيرات والإجراءات المؤقتة: من{" "}
           <Link href={`/admin/users/${profile.id}`} className="text-amber-300 hover:text-amber-200">ملف الطالب في لوحة الأدمن</Link>{" "}

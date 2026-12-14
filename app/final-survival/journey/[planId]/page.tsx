@@ -1,0 +1,309 @@
+/* ======================================================================
+   🗺️ خريطة الرحلة — /final-survival/journey/[planId]
+   ----------------------------------------------------------------------
+   رحلة مادة واحدة كمستويات لعبة: التشخيص ← المحاضرات (كل محاضرة مستوى)
+   ← المراجعة والتدريب ← المحاكاة النهائية. كل محاضرة بتفتح مساحة الدرس
+   مباشرة، والحالة صادقة من الإتمام الحقيقي (نجاح ≥60% في اختبار الدرس) —
+   فتح الصفحة لا يُحسب إنجازًا.
+
+   Server Component بالكامل — صفر JS كلاينت. منطق المراحل في lib/journey.ts
+   (pure ومُختبَر). مفيش بيانات وهمية: عنوان ناقص = «محاضرة بلا عنوان»
+   وواضح إن الملف لسه بيتعالج.
+   ====================================================================== */
+
+import type { Metadata } from "next";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { PageShell } from "@/app/dashboard/components/PageShell";
+import {
+  fetchAllExamPlans,
+  todayISO,
+  relativeDayLabel,
+  toArabicNum,
+  diffDaysISO,
+} from "@/lib/exam-plans";
+import { normalizeSubjectKey } from "@/lib/final-survival";
+import { buildJourneyPhases, type JourneyNodeStatus } from "@/lib/journey";
+
+export const metadata: Metadata = {
+  title: "خريطة الرحلة — زنقة الفاينل ⚡",
+  description: "رحلتك في المادة كمستويات: من التشخيص لحد الامتحان النهائي.",
+};
+
+/** عناوين مصادر خطة واحدة — استعلامان فقط (lectures + materials). */
+async function fetchPlanTitles(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ids: string[]
+): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const [lectures, materials] = await Promise.all([
+    supabase.from("lectures").select("id,title").in("id", ids),
+    supabase.from("materials").select("id,title").in("id", ids),
+  ]);
+  const map: Record<string, string> = {};
+  for (const row of lectures.data ?? []) map[row.id] = row.title || "محاضرة";
+  for (const row of materials.data ?? []) map[row.id] = row.title || "مستند";
+  return map;
+}
+
+const NODE_STYLE: Record<JourneyNodeStatus, { circle: string; label: string; labelCls: string }> = {
+  done: {
+    circle: "bg-emerald-600 text-white border-emerald-600",
+    label: "مكتملة",
+    labelCls: "text-emerald-600 dark:text-emerald-400",
+  },
+  current: {
+    circle: "bg-marker text-[var(--on-accent)] border-marker shadow-[0_0_0_6px_color-mix(in_srgb,var(--marker,#10b981)_18%,transparent)]",
+    label: "النهاردة",
+    labelCls: "text-ink font-extrabold",
+  },
+  pending: {
+    circle: "bg-paper-2 text-ink-soft border-rule",
+    label: "لم تبدأ",
+    labelCls: "text-ink-soft",
+  },
+};
+
+const PHASE_STATUS_BADGE: Record<string, { text: string; cls: string }> = {
+  done: { text: "✓ اكتملت", cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+  current: { text: "جارية", cls: "border-marker/40 bg-marker/10 text-ink" },
+  pending: { text: "في الانتظار", cls: "border-rule bg-paper-2 text-ink-soft" },
+};
+
+export default async function JourneyPage({ params }: { params: Promise<{ planId: string }> }) {
+  const { planId } = await params;
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect(`/login?next=/final-survival/journey/${planId}`);
+
+  // الخطة ملك هذا الطالب فقط — الاستعلام نفسه هو حماية الملكية (RLS زيادة).
+  const plansResult = await fetchAllExamPlans(supabase, user.id);
+  const plan = plansResult.data?.find((p) => p.id === planId);
+
+  if (!plan) {
+    return (
+      <PageShell eyebrow="زنقة الفاينل ⚡" title="الرحلة مش موجودة">
+        <div className="mx-auto max-w-md rounded-2xl border border-rule bg-paper-2 p-8 text-center space-y-3">
+          <p className="text-3xl" aria-hidden>🗺️</p>
+          <p className="text-sm text-ink-soft leading-relaxed">
+            مفيش خطة بالمعرف ده في رحلتك — يمكن اتحدثت أو اتعملها إعادة تخطيط.
+          </p>
+          <Link
+            href="/final-survival"
+            className="inline-block rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+          >
+            رجوع للوحة الإنقاذ
+          </Link>
+        </div>
+      </PageShell>
+    );
+  }
+
+  const today = todayISO();
+  const daysLeft = Math.max(0, diffDaysISO(today, plan.examDate));
+  const isExamEve = daysLeft <= 2;
+
+  // عناوين المحاضرات من السجلات الفعلية — مش من الخطة.
+  const titles = await fetchPlanTitles(
+    supabase,
+    plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds])
+  );
+
+  // في تشخيص مكتمل للمادة دي؟ (أي جلسة تشخيص AI مكتملة — أحدث واحدة كفاية)
+  const { data: diagRow } = await supabase
+    .from("ai_diagnostic_sessions")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("status", "completed")
+    .eq("mode", "diagnostic")
+    .ilike("subject_name", plan.subject)
+    .limit(1);
+  // مطابقة بالاسم مش مضمونة (صياغات مختلفة) — نجرب مطابقة المفتاح الطبيعي كمان.
+  let hasDiagnostic = (diagRow?.length ?? 0) > 0;
+  if (!hasDiagnostic) {
+    const { data: allDiag } = await supabase
+      .from("ai_diagnostic_sessions")
+      .select("subject_name")
+      .eq("user_id", user.id)
+      .eq("status", "completed")
+      .eq("mode", "diagnostic")
+      .limit(200);
+    hasDiagnostic = (allDiag ?? []).some(
+      (r: { subject_name: string | null }) => normalizeSubjectKey(r.subject_name ?? "") === normalizeSubjectKey(plan.subject)
+    );
+  }
+
+  const phases = buildJourneyPhases({ plan, today, titles, hasDiagnostic });
+  const allLectures = phases.flatMap((p) => p.lectures);
+  const doneLectures = allLectures.filter((n) => n.status === "done").length;
+  const journeyProgress =
+    allLectures.length > 0 ? Math.round((doneLectures / allLectures.length) * 100) : 0;
+
+  return (
+    <PageShell
+      eyebrow={`زنقة الفاينل ⚡ · ${relativeDayLabel(plan.examDate, today)}`}
+      title={plan.subject}
+      lede={`فاضل ${toArabicNum(daysLeft)} يوم على الامتحان · ${toArabicNum(doneLectures)} من ${toArabicNum(allLectures.length)} محاضرات مكتملة`}
+      action={
+        <>
+          <Link
+            href={`/final-survival/flashcards/${plan.id}`}
+            className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
+          >
+            🃏 البطاقات
+          </Link>
+          <Link
+            href="/final-survival"
+            className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
+          >
+            ← لوحة الإنقاذ
+          </Link>
+        </>
+      }
+    >
+      {/* إنجاز الرحلة — رقم صادق من المحاضرات المكتملة فعليًا */}
+      <section className="sheet-card p-5 space-y-3" aria-label="إنجاز الرحلة">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-display font-extrabold text-base text-ink">إنجاز الرحلة</h2>
+          <p className="font-display font-extrabold text-2xl ltr-num" style={{ color: "var(--marker, #10b981)" }}>
+            {toArabicNum(journeyProgress)}%
+          </p>
+        </div>
+        <div className="meter" role="progressbar" aria-valuenow={journeyProgress} aria-valuemin={0} aria-valuemax={100} aria-label={`إنجاز رحلة ${plan.subject}`}>
+          <div className="meter-fill bg-ink" style={{ width: `${journeyProgress}%` }} />
+        </div>
+      </section>
+
+      {/* 🌙 وضع ليلة الامتحان */}
+      {isExamEve && (
+        <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4" aria-label="وضع ليلة الامتحان">
+          <p className="mono text-[11px] font-bold text-red-600 dark:text-red-400">🌙 وضع ليلة الامتحان</p>
+          <p className="mt-1 text-sm text-ink leading-relaxed">
+            الامتحان قريب جدًا — راجع زتونة كل محاضرة، وامتحان المحاكاة النهائي هو أولويتك.
+          </p>
+        </section>
+      )}
+
+      {/* خريطة المستويات */}
+      <ol className="m-0 list-none space-y-0 p-0">
+        {phases.map((phase, phaseIdx) => {
+          const badge = PHASE_STATUS_BADGE[phase.status];
+          const flatIdx = phaseIdx;
+          return (
+            <li key={phase.key}>
+              {/* رأس المرحلة */}
+              <div className="flex items-center gap-3 pt-6 pb-3">
+                <span
+                  className={`grid size-9 shrink-0 place-items-center rounded-full border font-display font-extrabold text-sm ${phase.status === "done" ? "border-emerald-600 bg-emerald-600 text-white" : phase.status === "current" ? "border-marker bg-marker text-[var(--on-accent)]" : "border-rule bg-paper-2 text-ink-soft"}`}
+                  aria-hidden
+                >
+                  {phase.status === "done" ? "✓" : toArabicNum(flatIdx + 1)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-display font-extrabold text-base text-ink">{phase.title}</h2>
+                    <span className={`rounded-full border px-2 py-0.5 mono text-[10px] ${badge.cls}`}>{badge.text}</span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-ink-soft leading-relaxed">{phase.description}</p>
+                </div>
+              </div>
+
+              {/* دروس المرحلة — كل محاضرة مستوى على الخريطة */}
+              {phase.lectures.length > 0 && (
+                <ol className="relative mr-[17px] m-0 list-none space-y-0 border-r-2 border-rule p-0 pr-6">
+                  {phase.lectures.map((node) => {
+                    const style = NODE_STYLE[node.status];
+                    const late = node.status !== "done" && node.studyDate !== null && node.studyDate < today;
+                    const href = `/workspace/lesson/${node.lectureId}`;
+                    return (
+                      <li key={node.lectureId} className="relative pb-4">
+                        {/* دائرة المستوى على الخط */}
+                        <span
+                          className={`absolute -right-[31px] top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full border text-[11px] font-bold ${style.circle}`}
+                          aria-hidden
+                        >
+                          {node.status === "done" ? "✓" : node.status === "current" ? "▶" : ""}
+                        </span>
+                        <Link
+                          href={href}
+                          className={`block rounded-xl border p-3 transition ${node.status === "current" ? "border-marker/50 bg-marker/5 hover:bg-marker/10" : "border-rule bg-paper-2 hover:border-rule-strong"}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="min-w-0 truncate font-bold text-sm text-ink">
+                              {node.title ?? "محاضرة بلا عنوان — الملف لسه بيتعالج"}
+                            </p>
+                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
+                              {node.status === "current" ? "ابدأ ←" : style.label}
+                            </span>
+                          </div>
+                          {node.studyDate !== null && node.status !== "done" && (
+                            <p className={`mt-1 mono text-[11px] ${late ? "text-red-600 dark:text-red-400" : "text-ink-soft"}`}>
+                              {relativeDayLabel(node.studyDate, today)}
+                              {late ? " · متأخرة" : ""}
+                            </p>
+                          )}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+
+              {/* أيام المراجعة/الاختبار */}
+              {phase.days.length > 0 && (
+                <ol className="relative mr-[17px] m-0 list-none space-y-0 border-r-2 border-rule p-0 pr-6">
+                  {phase.days.map((day) => {
+                    const style = NODE_STYLE[day.status];
+                    const late = day.status !== "done" && day.studyDate < today;
+                    return (
+                      <li key={day.dayId} className="relative pb-4">
+                        <span
+                          className={`absolute -right-[31px] top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full border text-[11px] font-bold ${style.circle}`}
+                          aria-hidden
+                        >
+                          {day.status === "done" ? "✓" : day.status === "current" ? "▶" : ""}
+                        </span>
+                        <div
+                          className={`rounded-xl border p-3 ${day.status === "current" ? "border-marker/50 bg-marker/5" : "border-rule bg-paper-2"}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="min-w-0 truncate font-bold text-sm text-ink">{day.title}</p>
+                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
+                              {day.status === "current" && phase.key === "final" ? "ابدأ ←" : style.label}
+                            </span>
+                          </div>
+                          <p className={`mt-1 mono text-[11px] ${late ? "text-red-600 dark:text-red-400" : "text-ink-soft"}`}>
+                            {relativeDayLabel(day.studyDate, today)}
+                            {late ? " · متأخر" : ""}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+
+      {/* تذييل: الزتونة النهائية — ليلة الامتحان */}
+      <div className="mt-8 rounded-2xl border border-rule bg-paper-2 p-5 text-center space-y-2">
+        <p className="text-2xl" aria-hidden>🏁</p>
+        <h2 className="font-display font-extrabold text-base text-ink">بعد آخر مستوى</h2>
+        <p className="text-sm text-ink-soft leading-relaxed">
+          راجع زتونة كل محاضرة، افتح وضع ليلة الامتحان من لوحة الإنقاذ، وادخل اللجنة وأنت عارف مستواك الحقيقي.
+        </p>
+        <Link
+          href="/diagnostic?mode=sim"
+          className="inline-block rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+        >
+          🎬 محاكاة الامتحان النهائي
+        </Link>
+      </div>
+    </PageShell>
+  );
+}
