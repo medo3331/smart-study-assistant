@@ -176,3 +176,55 @@ export function buildJourneyPhases(input: JourneyPhasesInput): JourneyPhase[] {
 export function phaseNumber(index: number): string {
   return String(index + 1);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Journey v2 — الرحلة من محاضرات الطالب الفعلية (fallback)
+   ─────────────────────────────────────────────────────────────────────
+   خطط كتير اتعملت من غير خطوة ربط المصادر (lecture_ids فاضية) — فالخريطة
+   كانت تطلع من غير مرحلة محاضرات خالص. الحل: لو الخطة مفيهاش محاضرات
+   مربوطة، المستويات بتتبني من مكتبة الطالب نفسها (lectures) — عنوان كل
+   محاضرة متستخرج تلقائيًا وقت المعالجة، وكل مستوى يفتح مساحة الدرس.
+
+   الإتمام صادق: محاضرة بتتحسب مكتملة فقط لو فيها اختبار درس ناجح
+   (lesson_quiz_attempts بحالة passed على يوم مساحة العمل بتاعها) —
+   فتح الصفحة لا يُحسب.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/** محاضرة من مكتبة الطالب — شكل صف lectures المطلوب للخريطة. */
+export interface LibraryLectureInput {
+  id: string;
+  title: string | null;
+  /** يوم مساحة العمل المرتبط — null لو الطالب مافتحش المحاضرة قبل كده. */
+  workspaceDayId: string | null;
+  /** الحالة الخام (completed/processing/failed) — للعرض الصادق. */
+  status: string;
+}
+
+/**
+ * يبني مستويات الرحلة من مكتبة الطالب — pure ومُختبَر.
+ * @param passedDayIds مجموعة أيام مساحة العمل اللي فيها اختبار ناجح.
+ */
+export function buildLibraryLectureNodes(
+  lectures: LibraryLectureInput[],
+  passedDayIds: Set<string>
+): JourneyLectureNode[] {
+  let currentAssigned = false;
+  return lectures.map((l) => {
+    const done = l.workspaceDayId !== null && passedDayIds.has(l.workspaceDayId);
+    // أول محاضرة مش مكتملة = الجارية (واحدة بس).
+    let nodeStatus: JourneyNodeStatus;
+    if (done) nodeStatus = "done";
+    else if (!currentAssigned) {
+      nodeStatus = "current";
+      currentAssigned = true;
+    } else nodeStatus = "pending";
+    const title = (l.title ?? "").trim();
+    return {
+      lectureId: l.id,
+      // عنوان ناقص = الملف لسه بيتعالج — بنسميه بصدق.
+      title: title || null,
+      status: nodeStatus,
+      studyDate: null, // مكتبة الطالب ملهاش جدول — بنعرضها كمستويات بلا تواريخ.
+    };
+  });
+}

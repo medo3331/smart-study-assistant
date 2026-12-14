@@ -24,7 +24,7 @@ import {
   diffDaysISO,
 } from "@/lib/exam-plans";
 import { normalizeSubjectKey } from "@/lib/final-survival";
-import { buildJourneyPhases, type JourneyNodeStatus } from "@/lib/journey";
+import { buildJourneyPhases, buildLibraryLectureNodes, type JourneyNodeStatus } from "@/lib/journey";
 import { magicMood } from "@/lib/magic/mood";
 import { weekWindowStart } from "@/lib/weekly-report";
 
@@ -139,6 +139,63 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   }
 
   const phases = buildJourneyPhases({ plan, today, titles, hasDiagnostic });
+
+  // 🧠 Journey v2 — خطة من غير محاضرات مربوطة ⇒ المستويات من مكتبة الطالب
+  //    نفسها (lectures بعناوينها المتستخرجة تلقائيًا)، والإتمام من اختبارات
+  //    الدروس الناجحة على أيام مساحة العمل. مفيش إتمام وهمي: اللي مافتحهاش
+  //    يظهر «لم تبدأ».
+  const planLectures = phases.flatMap((p) => p.lectures);
+  let libraryNodes: ReturnType<typeof buildLibraryLectureNodes> = [];
+  if (planLectures.length === 0) {
+    const { data: libRows } = await supabase
+      .from("lectures")
+      .select("id, title, status, workspace_day_id")
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true })
+      .limit(60);
+    const lib = ((libRows ?? []) as Array<{
+      id: string;
+      title: string | null;
+      status: string;
+      workspace_day_id: string | null;
+    }>).map((r) => ({
+      id: r.id,
+      title: r.title,
+      status: r.status,
+      workspaceDayId: r.workspace_day_id,
+    }));
+    const dayIds = lib.map((l) => l.workspaceDayId).filter((id): id is string => id !== null);
+    const { data: passedRows } = dayIds.length
+      ? await supabase
+          .from("lesson_quiz_attempts")
+          .select("day_id")
+          .eq("user_id", user.id)
+          .eq("status", "passed")
+          .in("day_id", dayIds)
+          .limit(200)
+      : { data: [] };
+    const passedDays = new Set(
+      ((passedRows ?? []) as Array<{ day_id: string }>).map((r) => r.day_id)
+    );
+    libraryNodes = buildLibraryLectureNodes(lib, passedDays);
+    if (libraryNodes.length > 0) {
+      const libDone = libraryNodes.filter((n) => n.status === "done").length;
+      phases.splice(1, 0, {
+        key: "lectures",
+        title: "محاضراتك",
+        description: "كل محاضراتك من مكتبتك كمستويات — افتح، افهم، واختبر نفسك.",
+        status:
+          libDone === libraryNodes.length
+            ? "done"
+            : libraryNodes.some((n) => n.status === "current")
+              ? "current"
+              : "pending",
+        lectures: libraryNodes,
+        days: [],
+      });
+    }
+  }
   const allLectures = phases.flatMap((p) => p.lectures);
   const doneLectures = allLectures.filter((n) => n.status === "done").length;
   const journeyProgress =
@@ -238,7 +295,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </section>
       )}
 
-      {/* 🔗 خطة قديمة من غير محاضرات مربوطة — نبّه الطالب بصدق */}
+      {/* 🔗 خطة من غير محاضرات مربوطة ومكتبة فاضية — نبّه الطالب بصدق */}
       {allLectures.length === 0 && plan.days.some((d) => d.kind === "content") && (
         <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="خطة من غير محاضرات مربوطة">
           <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">

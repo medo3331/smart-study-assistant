@@ -386,7 +386,10 @@ export async function generateStudyContent(input: {
         ? flashcardsPrompt(perChunk, partLabel)
         : mcqPrompt(perChunk, partLabel);
 
-    const response = await deps.runTask("chat", {
+    // 📦 سقف مخرج آمن: 8192 كان بيكسر المؤسسات اللي TPM بتاعها 8000 —
+    //    (الطلب = النص + سقف المخرج > الحد ⇒ 413 أو مخرج مبتور ⇒ JSON بايظ
+    //    ⇒ INVALID_AI_OUTPUT). 4096 كفاية جدًا لـ 6-10 أسئلة/بطاقات.
+    const firstTry = await deps.runTask("chat", {
       messages: [
         { role: "system", content: system },
         { role: "user", content: chunk },
@@ -394,22 +397,48 @@ export async function generateStudyContent(input: {
       // ⚠️ maxTokens إلزامي هنا — موديلات الاستدلال (gpt-oss) من غيره بتصرّف
       //    سقف المزوّد الافتراضي كله على التفكير ويرجّع content فاضي، وده
       //    كان سبب فشل متقطع INVALID_AI_OUTPUT في التشخيص ومساحة الدرس.
-      options: { temperature: 0.4, maxTokens: 8192 },
+      options: { temperature: 0.4, maxTokens: 4096 },
     });
     aiCalls += 1;
 
     // التحقق عن كل قطعة لوحدها مش بعد الدمج.
     // تفريع صريح مش ternary: Validator<Flashcard[]> و Validator<Mcq[]>
     // نوعين مختلفين والاتحاد مش بيترجم لنوع واحد.
+    let collectedPart: Flashcard[] | Mcq[];
     if (kind === "flashcards") {
-      const result = validateStructured(response.content, validateFlashcards);
+      let result = validateStructured(firstTry.content, validateFlashcards);
+      if (!result.ok) {
+        // 🔁 محاولة واحدة إضافية — فشل المخرج المتقطع (تفكير أكل الـ JSON)
+        //    بينجح غالبًا من الثاني ببرودة أعلى.
+        const retry = await deps.runTask("chat", {
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: chunk },
+          ],
+          options: { temperature: 0.2, maxTokens: 4096 },
+        });
+        aiCalls += 1;
+        result = validateStructured(retry.content, validateFlashcards);
+      }
       if (!result.ok) throw invalidOutput();
-      collected.push(...result.value);
+      collectedPart = result.value;
     } else {
-      const result = validateStructured(response.content, validateMcqs);
+      let result = validateStructured(firstTry.content, validateMcqs);
+      if (!result.ok) {
+        const retry = await deps.runTask("chat", {
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: chunk },
+          ],
+          options: { temperature: 0.2, maxTokens: 4096 },
+        });
+        aiCalls += 1;
+        result = validateStructured(retry.content, validateMcqs);
+      }
       if (!result.ok) throw invalidOutput();
-      collected.push(...result.value);
+      collectedPart = result.value;
     }
+    collected.push(...collectedPart);
   }
 
   const deduped = dedupeBySimilarity(collected, (item) => item.question);
