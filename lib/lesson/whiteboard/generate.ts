@@ -10,6 +10,7 @@
  */
 
 import { validateStructured } from "@/lib/ai/structured";
+import type { AiChatMessage } from "@/lib/ai/types";
 import { ICON_PRESETS } from "./icons";
 import {
   parseWhiteboardLesson,
@@ -136,4 +137,48 @@ export type ParsedWhiteboardGeneration =
 export function parseWhiteboardGeneration(modelText: string): ParsedWhiteboardGeneration {
   const result = validateStructured(modelText, parseWhiteboardLesson);
   return result.ok ? { ok: true, lesson: result.value } : result;
+}
+
+/* ── مصدر 🤖: الموديل يكتب شرح المدرّس للموضوع (خطوة أولى قبل تحويله لسبورة) ── */
+
+const AI_SOURCE_MAX_SECTIONS = 8;
+const AI_SOURCE_SECTION_CHARS = 500;
+
+/** رسائل كتابة شرح المدرّس للموضوع — markdown مقسم (## عنوان لكل قسم). */
+export function buildWhiteboardAiSourceMessages(ctx: {
+  topic: string;
+  subject: string;
+  level: "beginner" | "intermediate" | "advanced" | null;
+  hint?: string;
+}): AiChatMessage[] {
+  const levelLine =
+    ctx.level === "beginner"
+      ? "الطالب في بداية المرحلة — ابدأ من الصفر واشرح كل مصطلح."
+      : ctx.level === "advanced"
+        ? "الطالب متقدم — عمّق في التفاصيل والربط بين المفاهيم."
+        : "الطالب في مستوى متوسط.";
+  const hintBlock = ctx.hint?.trim()
+    ? ["", "【نقاط من الطالب — التزم بها وأضف عليها】", "<<<", ctx.hint.trim().slice(0, 2_000), ">>>"].join("\n")
+    : "";
+  return [
+    {
+      role: "system" as const,
+      content:
+        "أنت مدرّس خبير بيكتب شرحًا منظّمًا لدرسه قبل ما يشرحه على السبورة. " +
+        "أعد **markdown فقط** بتقسيم صارم: كل قسم يبدأ بعنوان `## عنوان قصير`، " +
+        `وأقصى عدد الأقسام ${AI_SOURCE_MAX_SECTIONS}، وكل قسم ${AI_SOURCE_SECTION_CHARS} حرف كأقصى حد. ` +
+        "أسلوب مدرّس حي: من المعروف للمجهول، أمثلة من الحياة، المصطلحات العلمية بالإنجليزية جوه النص العربي. " +
+        "ممنوع مقدمات أو خواتيم خارج الأقسام.",
+    },
+    {
+      role: "user" as const,
+      content: [
+        `اكتب شرح المدرّس لموضوع: «${ctx.topic}»${ctx.subject ? ` — مادة: ${ctx.subject}` : ""}.`,
+        levelLine,
+        hintBlock,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+  ];
 }

@@ -21,6 +21,12 @@ export const CREDIT_COSTS = {
    * منفصل عبر ttsCreditCost (لكل 500 حرف) في /api/lesson/whiteboard/audio.
    */
   whiteboard: 3,
+  /**
+   * السبورة بمصدر 🤖 «شرح بالذكاء الاصطناعي» — نداء إضافي يكتب شرح المدرّس
+   * للموضوع أولًا ثم يحوّله لدرس مرئي (نداءان في نفس الحجز). أغلى من
+   * whiteboard العادي لأن التوليد هنا من الصفر بلا مادة مرفوعة.
+   */
+  "whiteboard-ai": 5,
   "image-gen": 1,
   "image-gen-sd": 3,
   "image-gen-premium": 5,
