@@ -101,9 +101,11 @@ export type WhiteboardProps = {
   dayId?: string;
   /** ✏️ تعديلات الطالب (تحريك/كتابة) — بيتنادى بعد كل تعديل للحفظ (PATCH). */
   onUpdateLesson?: (lesson: WhiteboardLesson) => void;
+  /** ▶️ كل تغيير > 0 بيبدأ التشغيل من الصفر — التوليد على مراحل بيحرك القلم أول ما أول جزء يجهز. */
+  autoPlayNonce?: number;
 };
 
-export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson }: WhiteboardProps) {
+export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, autoPlayNonce }: WhiteboardProps) {
   /* ── الصوت ── */
   const [audioMode, setAudioMode] = useState(false);
   const [audioPreparing, setAudioPreparing] = useState(false);
@@ -146,6 +148,15 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson }: Wh
     tRef.current = t;
   }, [t]);
 
+  /* ▶️ تشغيل تلقائي عند الإشارة من الأب — التوليد على مراحل بيحرك القلم
+     أول ما أول جزء يجهز، والمراحل الجاية بتزوّد الخط الزمني وهو شغال. */
+  useEffect(() => {
+    if (!autoPlayNonce || autoPlayNonce < 1) return;
+    setT(0);
+    tRef.current = 0;
+    setPlaying(true);
+  }, [autoPlayNonce]);
+
   /* ── ✏️ التحرير — تحريك العناصر والكتابة بالقلم ──
      نسخة محلية قابلة للتعديل: null = مفيش تعديل لسه (بنعرض المُرتَّب تلقائيًا).
      أول تعديل بيلتقط النسخة المُرتَّبة الحالية كأساس، وبعدها الترتيب التلقائي
@@ -180,6 +191,18 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson }: Wh
   );
 
   const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
+
+  /* 🧩 استكمال تلقائي لما الخط الزمني يكبر — التوليد على مراحل بيضيف
+     فصول والإلقاء لو كان وصل آخر الجزء السابق بيكمل الجزء الجديد لوحده. */
+  const prevTotalRef = useRef(timeline.total);
+  useEffect(() => {
+    const prev = prevTotalRef.current;
+    prevTotalRef.current = timeline.total;
+    if (timeline.total > prev + 0.01 && !playing && tRef.current >= prev - 0.5) {
+      setPlaying(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- نقرا playing/t من الـ refs عشان التأثير يشتغل على تغير الخط الزمني بس
+  }, [timeline.total]);
 
   /* ── 🎥 الكاميرا — بتتبع القلم على «العالم الواسع» (كل فصل بورد 1000×600) ──
      الهدف من غير صوت ولا DOM imperative: هدف الكاميرا بيتحسب من t نفسه،

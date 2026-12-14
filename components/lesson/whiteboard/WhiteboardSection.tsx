@@ -75,6 +75,10 @@ type OperationNotice = { text: string; tone: "ok" | "warn" };
 export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: string }) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [generating, setGenerating] = useState(false);
+  /** 🧩 تقدم مراحل التوليد — المصادر الطويلة بتتولد مرحلة مرحلة (شريط تقدم). */
+  const [stageProgress, setStageProgress] = useState<{ done: number; total: number } | null>(null);
+  /** ▶️ nonce — أول مرحلة توصل بنشغّل القلم تلقائيًا عشان يكتب الجزء الجاهز. */
+  const [autoPlayNonce, setAutoPlayNonce] = useState(0);
   /** لوحة تأكيد قبل أي استهلاك — force = إعادة رسم فوق درس موجود. */
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<OperationNotice | null>(null);
@@ -373,42 +377,117 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                 ? "بشرح الذكاء الاصطناعي"
                 : "من ملفات الدرس";
       try {
-        const res = await fetch("/api/lesson/whiteboard", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dayId, force: p.force, source, ...(steerBody ? { steer: steerBody } : {}) }),
-        });
-        const data = (await res.json().catch(() => null)) as
-          | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; degraded?: unknown; error?: { message?: string } }
-          | null;
-        const lesson = readWhiteboardLesson(data?.whiteboard);
-        if (res.ok && lesson) {
-          setState({ kind: "ready", lesson: layoutWhiteboardLesson(lesson) });
+        /* 🧩 حلقة المراحل: المصادر الطويلة بتتولد مرحلة مرحلة — نداء لكل
+           مرحلة (سقف رد كامل لكل نداء = ضغط أقل على السيرفر)، والفصول
+           بتندمج بالترتيب والقلم يبدأ يكتب أول جزء فورًا بينما الباقي
+           بيتولد. الكريديت بيتحسب مرة واحدة في المرحلة الأولى. */
+        let merged: WhiteboardLesson | null = null;
+        let index = 0;
+        let total = 1;
+        let token = "";
+        let paidCost: number | null = null;
+        let tier: string | null = null;
+        let anyDegraded = false;
+        let savedAll = true;
+        // eslint-disable-next-line no-constant-condition -- حلقة المراحل بتقفل لما index يوصل total
+        while (true) {
+          const res = await fetch("/api/lesson/whiteboard", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              dayId,
+              force: p.force,
+              source,
+              ...(steerBody ? { steer: steerBody } : {}),
+              stage: { index, token },
+            }),
+          });
+          const data = (await res.json().catch(() => null)) as
+            | {
+                whiteboard?: unknown;
+                cost?: unknown;
+                tier?: unknown;
+                saved?: unknown;
+                degraded?: unknown;
+                stage?: { index?: unknown; total?: unknown };
+                stageToken?: unknown;
+                error?: { message?: string };
+              }
+            | null;
+          const stageLesson = res.ok ? readWhiteboardLesson(data?.whiteboard) : null;
+          if (!stageLesson) {
+            if (merged) {
+              // فشل متأخر — نعرض اللي اتولد فعلًا بدل ما نرميه.
+              setState({ kind: "ready", lesson: layoutWhiteboardLesson(merged) });
+              setExpanded(true);
+              const cost = paidCost ?? costFor(steer);
+              setNotice({
+                text:
+                  `⚠️ الشرح اتولّد ${index} من ${total} أجزاء ${sourceLabel} واتوقف — اتحسب ${cost} كريدت. ` +
+                  (data?.error?.message ? `(${data.error.message}) ` : "") +
+                  "دوس «♻️ أعد الرسم» لتوليد الباقي.",
+                tone: "warn",
+              });
+            } else {
+              setState({
+                kind: "error",
+                message: data?.error?.message ?? "الشرح المرئي ماتولّدش — جرّب تاني.",
+              });
+              setNotice({ text: "↩️ ماتحسبش أي كريدت — التوليد فشل والاسترجاع تلقائي.", tone: "warn" });
+            }
+            return;
+          }
+          total =
+            data?.stage && typeof data.stage.total === "number" && data.stage.total >= 1
+              ? Math.floor(data.stage.total)
+              : 1;
+          if (typeof data?.stageToken === "string") token = data.stageToken;
+          const base: WhiteboardLesson | null = merged;
+          const nextLesson: WhiteboardLesson = base
+            ? { ...base, chapters: [...base.chapters, ...stageLesson.chapters] }
+            : stageLesson;
+          merged = nextLesson;
+          setStageProgress({ done: index + 1, total });
+          setState({ kind: "ready", lesson: layoutWhiteboardLesson(merged) });
           setExpanded(true);
-          const cost = typeof data?.cost === "number" ? data.cost : costFor(steer);
-          const tier = typeof data?.tier === "string" ? data.tier : null;
-          const saved = data?.saved !== false;
-          const degraded = data?.degraded === true;
-          setNotice({
-            text:
-              `✅ الشرح المرئي اتولّد ${sourceLabel} — اتحسب ${cost} كريدت` +
-              (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
-              (saved ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح.") +
-              // 🛟 Fallback — الخدمة كانت مضغوطة فاتولّد بوضع مضغوط.
-              (degraded ? " ⚠️ الخدمة كانت مشغولة — الشرح اتولّد بوضع مضغوط، ولّده تاني لو عايزه مفصّل أكتر." : ""),
-            tone: saved && !degraded ? "ok" : "warn",
-          });
-        } else {
-          setState({
-            kind: "error",
-            message: data?.error?.message ?? "الشرح المرئي ماتولّدش — جرّب تاني.",
-          });
-          setNotice({ text: "↩️ ماتحسبش أي كريدت — التوليد فشل والاسترجاع تلقائي.", tone: "warn" });
+          if (index === 0) {
+            setAutoPlayNonce((n) => n + 1); // ▶️ القلم يبدأ يكتب الجزء الجاهز
+            if (typeof data?.cost === "number") paidCost = data.cost;
+            if (typeof data?.tier === "string") tier = data.tier;
+          }
+          if (data?.degraded === true) anyDegraded = true;
+          if (data?.saved === false) savedAll = false;
+          index += 1;
+          if (index >= total) break;
         }
+
+        // حفظ الدمج النهائي — لو تعددت المراحل (كل مرحلة بتحفظ جزءها الأول بس).
+        if (total > 1 && merged) {
+          const patch = await fetch("/api/lesson/whiteboard", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ dayId, whiteboard: merged }),
+          });
+          if (!patch.ok) savedAll = false;
+        }
+
+        const cost = paidCost ?? costFor(steer);
+        setNotice({
+          text:
+            `✅ الشرح المرئي اتولّد ${sourceLabel}` +
+            (total > 1 ? ` على ${total} مراحل` : "") +
+            ` — اتحسب ${cost} كريدت` +
+            (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
+            (savedAll ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح.") +
+            // 🛟 Fallback — الخدمة كانت مضغوطة فاتولّد بوضع مضغوط.
+            (anyDegraded ? " ⚠️ الخدمة كانت مشغولة — جزء من الشرح اتولّد بوضع مضغوط، ولّده تاني لو عايزه مفصّل أكتر." : ""),
+          tone: savedAll && !anyDegraded ? "ok" : "warn",
+        });
       } catch {
         setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });
       } finally {
         setGenerating(false);
+        setStageProgress(null);
       }
     },
     [dayId, generating, steer]
@@ -537,6 +616,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             dayId={dayId}
             onElementClick={askAboutElement}
             onUpdateLesson={handleUpdateLesson}
+            autoPlayNonce={autoPlayNonce}
           />
           {saveState === "saving" && (
             <p className="mt-1 text-[11px] text-ink-soft" aria-live="polite">
@@ -895,10 +975,38 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       )}
 
       {generating && (
-        <p className="mt-2 rounded-lg border border-dashed px-3 py-2 text-[12px] text-ink-soft" aria-live="polite">
-          🎨 بنرسم الشرح… ({steer.mode === "deep" ? "نمط مفصّل — ممكن ياخد وقت أطول" : ""} بتحسب{" "}
-          {costFor(steer)} كريدت — لو فشل بيرجع لوحده)
-        </p>
+        <div
+          className="mt-2 rounded-lg border border-dashed px-3 py-2 text-[12px] text-ink-soft"
+          aria-live="polite"
+        >
+          <p>
+            🎨 بنرسم الشرح… ({steer.mode === "deep" ? "نمط مفصّل — ممكن ياخد وقت أطول" : ""} بتحسب{" "}
+            {costFor(steer)} كريدت — لو فشل بيرجع لوحده)
+          </p>
+          {stageProgress && (
+            <div className="mt-1.5">
+              <p className="font-bold text-[var(--wb-ink)]">
+                🧩 الجزء {stageProgress.done} من {stageProgress.total}
+                {stageProgress.done < stageProgress.total
+                  ? " — القلم بيكتب اللي جهز والباقي بيجهز في الخلفية"
+                  : " — آخر جزء خلص"}
+              </p>
+              <div
+                className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--wb-ink)_12%,transparent)]"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={stageProgress.total}
+                aria-valuenow={stageProgress.done}
+                aria-label={`تقدم توليد الشرح — ${stageProgress.done} من ${stageProgress.total}`}
+              >
+                <div
+                  className="h-full rounded-full bg-[var(--wb-amber,#D97706)] transition-all duration-500"
+                  style={{ width: `${Math.round((stageProgress.done / stageProgress.total) * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {state.kind !== "ready" && !pending && !generating && (

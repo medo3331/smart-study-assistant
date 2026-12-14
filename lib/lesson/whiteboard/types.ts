@@ -29,6 +29,10 @@ export const WHITEBOARD_H = 600;
 
 /** حدود الأمان — بتحمي التكلفة وذاكرة العارض من مخرجات متضخمة. */
 export const MAX_CHAPTERS = 8;
+/** سقف فصول الدرس المحفوظ — أعلى من سقف التوليد الواحد (MAX_CHAPTERS)
+ *  عشان الدرس المُولَّد على مراحل (staged) بعد دمج فصول مراحله يعدّي
+ *  من parseWhiteboardLesson عند الحفظ والقراءة من غير ما يتفصص. */
+export const MAX_LESSON_CHAPTERS = 48;
 export const MAX_SEGMENTS_PER_CHAPTER = 8;
 export const MAX_DRAWS_PER_SEGMENT = 12;
 export const MAX_NARRATION_CHARS = 500;
@@ -295,7 +299,7 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
   const lang = root.lang === "en" ? "en" : "ar";
 
   const chapters: WhiteboardChapter[] = [];
-  for (const chapterValue of chaptersRaw.slice(0, MAX_CHAPTERS)) {
+  for (const chapterValue of chaptersRaw.slice(0, MAX_LESSON_CHAPTERS)) {
     const chapterObj = expectObject(chapterValue);
     const title = clampChars(expectString(chapterObj.title, "chapter.title"), MAX_LABEL_CHARS);
     const segmentsRaw = expectArray(chapterObj.segments);
