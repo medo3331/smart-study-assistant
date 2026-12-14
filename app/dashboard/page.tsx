@@ -61,6 +61,7 @@ import { unlockStudyDay } from "./actions/unlock-day";
 // ًںژ´ إعادة تصميم الداشبورد (نظام موحّد): هيرو + كروت أرقام + الخطوة الحالية.
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
 import { CurrentStepCard } from "./components/CurrentStepCard";
+import { ExamCountdownCard } from "./components/ExamCountdownCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
 import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
@@ -1166,6 +1167,13 @@ export default function DashboardPage() {
           <Link href="/onboarding?step=assess" className="btn btn-marker btn-block text-sm">
             ابنِ خطتك دلوقتي
           </Link>
+          {/* 🔓 بدل شاشة زرار واحد — الطالب يقدر يستكشف من غير خطة */}
+          <Link href="/dashboard/hub" className="btn btn-quiet btn-block text-sm">
+            استكشف المركز الموحد الأول
+          </Link>
+          <Link href="/dashboard/workspace" className="btn btn-quiet btn-block text-sm">
+            أو ارفع مصادرك في مركز المصادر
+          </Link>
         </div>
       </div>
     );
@@ -1629,6 +1637,9 @@ export default function DashboardPage() {
 
 
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+          {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
+          <ExamCountdownCard />
+
           {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
           <AssistantGreetingBanner
             context={personalAssistantContext}
