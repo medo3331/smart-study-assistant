@@ -191,6 +191,7 @@ function parseSteer(body: Record<string, unknown> | null): WhiteboardSteer | nul
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const s = raw as Record<string, unknown>;
   const steer: WhiteboardSteer = {};
+  if (s.mode === "deep" || s.mode === "standard") steer.mode = s.mode;
   if (s.depth === "quick" || s.depth === "standard" || s.depth === "deep") steer.depth = s.depth;
   if (typeof s.chapters === "number" && Number.isFinite(s.chapters)) {
     steer.chapters = Math.min(8, Math.max(3, Math.round(s.chapters)));
@@ -246,6 +247,8 @@ export async function POST(req: Request) {
     // 🎯 مصدر الشرح — الطالب بيختاره قبل التوليد (lesson/lecture/text/ai).
     const source = parseWhiteboardSource(body);
     if (!source.ok) return badRequest(source.error, source.code);
+    // 🎛️ تحكيم الطالب (نمط مفصّل/عمق/فصول/تركيز) — بدري عشان التكلفة.
+    const steer = parseSteer(body);
 
     const limited = await checkRateLimit(`lesson-whiteboard:${user.id}`, 10, 60_000, "message");
     if (limited) return limited;
@@ -355,11 +358,12 @@ export async function POST(req: Request) {
     const usage = resolveUsageRequestContext(req, user.id);
 
     /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
-        والتكلفة حسب المصدر: مادة/محاضرة/نص = 3 كريدت،
-        شرح بالذكاء الاصطناعي (🤖 نداء إضافي يكتب الشرح أولًا) = 5 كريدت.
-        التفاصيل بترجع للكلاينت عشان يعرضها للمستخدم قبل وبعد العملية. ── */
+        والتكلفة حسب النمط والمصدر: عادي 3، شرح AI ‏5،
+        🎬 شرح مفصّل (~5 دقايق) 12 — يغطي أي مصدر. التفاصيل بترجع للكلاينت. ── */
     const tier = await resolveServiceTier(supabase, user.id);
-    const cost = getCreditCost(source.kind === "ai" ? "whiteboard-ai" : "whiteboard");
+    const cost = getCreditCost(
+      steer?.mode === "deep" ? "whiteboard-deep" : source.kind === "ai" ? "whiteboard-ai" : "whiteboard"
+    );
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
     const candidates = routeCandidates("chat");
@@ -416,9 +420,9 @@ export async function POST(req: Request) {
         level,
       });
 
-      /* 🖼️ كتالوج صور الملف الأصلي + 🎛️ تحكيم الطالب — نفس النداء، صفر تكلفة. */
+      /* 🖼️ كتالوج صور الملف الأصلي — نفس النداء، صفر تكلفة.
+         (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
       const imageCatalog = buildImageCatalog(materialRow);
-      const steer = parseSteer(body);
 
       const baseMessages = buildWhiteboardMessages({
         topic,
@@ -431,10 +435,13 @@ export async function POST(req: Request) {
         steer,
       });
 
+      // 🎬 النمط المفصّل JSON أطول ⇒ سقف رد أعلى (المزود بيقبل لحد 65k).
+      const maxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
+
       const completion = await aiRouter.completeChat("chat", {
         messages: baseMessages,
         temperature: 0.2,
-        maxTokens: 6000,
+        maxTokens,
         usage,
       });
 
@@ -458,7 +465,7 @@ export async function POST(req: Request) {
         const retry = await aiRouter.completeChat("chat", {
           messages: retryMessages,
           temperature: 0.2,
-          maxTokens: 6000,
+          maxTokens,
           usage,
         });
         const retryParsed = parseWhiteboardGeneration(retry.content ?? "");

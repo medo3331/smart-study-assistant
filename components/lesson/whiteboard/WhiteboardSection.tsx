@@ -40,14 +40,25 @@ type LectureOption = { id: string; title: string; hasTranscript: boolean };
 type Pending = { force: boolean; source: SourceChoice; lectureId: string; text: string };
 
 /** 🎛️ تحكيم الطالب قبل التوليد — بيتحقن في البرومبت (صفر تكلفة). */
-type Steer = { depth: "standard" | "quick" | "deep"; chapters: number | null; focus: string };
-const DEFAULT_STEER: Steer = { depth: "standard", chapters: null, focus: "" };
-
-/** رسالة تفاصيل العملية — التكلفة والباقة بيرجعوا من السيرفر نفسه. */
-type OperationNotice = { text: string; tone: "ok" | "warn" };
+type Steer = {
+  mode: "standard" | "deep";
+  depth: "standard" | "quick" | "deep";
+  chapters: number | null;
+  focus: string;
+};
+const DEFAULT_STEER: Steer = { mode: "standard", depth: "standard", chapters: null, focus: "" };
 
 const WB_COST = getCreditCost("whiteboard");
 const WB_AI_COST = getCreditCost("whiteboard-ai");
+const WB_DEEP_COST = getCreditCost("whiteboard-deep");
+/** التكلفة حسب النمط والمصدر — المفصّل بيغطي أي مصدر. */
+function costFor(steer: Steer): number {
+  if (steer.mode === "deep") return WB_DEEP_COST;
+  return WB_COST;
+}
+
+/** رسالة تفاصيل العملية — التكلفة والباقة بيرجعوا من السيرفر نفسه. */
+type OperationNotice = { text: string; tone: "ok" | "warn" };
 
 export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: string }) {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -135,8 +146,9 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               : { kind: "lesson" };
       // 🎛️ تحكيم الطالب — بنبته للسيرفر بس لما يكون فيه اختيار فعلي.
       const steerBody =
-        steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim()
+        steer.mode === "deep" || steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim()
           ? {
+              ...(steer.mode === "deep" ? { mode: "deep" } : {}),
               depth: steer.depth,
               ...(steer.chapters !== null ? { chapters: steer.chapters } : {}),
               ...(steer.focus.trim() ? { focus: steer.focus.trim() } : {}),
@@ -163,7 +175,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         if (res.ok && lesson) {
           setState({ kind: "ready", lesson: layoutWhiteboardLesson(lesson) });
           setExpanded(true);
-          const cost = typeof data?.cost === "number" ? data.cost : p.source === "ai" ? WB_AI_COST : WB_COST;
+          const cost = typeof data?.cost === "number" ? data.cost : costFor(steer);
           const tier = typeof data?.tier === "string" ? data.tier : null;
           const saved = data?.saved !== false;
           setNotice({
@@ -426,10 +438,46 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             />
           )}
 
+          {/* 🎬 نمط الشرح — عادي أم مفصّل */}
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { mode: "standard", label: "📚 عادي", hint: "شرح عام مضغوط 2-4 دقايق" },
+                { mode: "deep", label: "🎬 شرح مفصّل", hint: "شرح 5+ دقايق — خطوات وأمثلة وأعماق، ويقدر يستهدف جزء بعينه من التركيز" },
+              ] as const
+            ).map((opt) => {
+              const active = steer.mode === opt.mode;
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  onClick={() => setSteer({ ...steer, mode: opt.mode })}
+                  aria-pressed={active}
+                  title={opt.hint}
+                  className={`rounded-lg border px-2 py-1.5 text-[11.5px] transition-colors ${
+                    active
+                      ? "border-[var(--wb-amber,#D97706)] bg-[color-mix(in_srgb,var(--wb-amber,#D97706)_15%,transparent)] font-bold text-[var(--wb-ink)]"
+                      : "border-[var(--wb-bg-edge)] text-[var(--wb-ink)] opacity-80 hover:opacity-100"
+                  }`}
+                >
+                  {opt.label}
+                  <span className="ms-1 text-[10.5px] opacity-70">
+                    ({opt.mode === "deep" ? WB_DEEP_COST : WB_COST} كريدت)
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {steer.mode === "deep" && (
+            <p className="mt-1 text-[11px] text-[var(--wb-ink)] opacity-70">
+              💡 اكتب في «تركيز خاص» الجزء اللي عايز شرحه بالتفصيل (مثلاً: الطبقات الجرثومية في الشريحة 4).
+            </p>
+          )}
+
           {/* 🎛️ تحكّم في الشرح — اختياري، مطوي افتراضيًا */}
           <details className="mt-2 rounded-lg border border-[var(--wb-bg-edge)] px-2.5 py-1.5">
             <summary className="cursor-pointer text-[12px] font-bold text-[var(--wb-ink)]">
-              🎛️ تحكّم في الشرح (اختياري)
+              🎛️ تحكّم إضافي (اختياري)
             </summary>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <label className="text-[11.5px] text-[var(--wb-ink)]">
@@ -475,8 +523,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
 
           <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
             <li>
-              💳 التوليد: <b>{pending.source === "ai" ? WB_AI_COST : WB_COST} كريدت</b>
-              {pending.source === "ai" ? " — أغلى لأن Magic بيكتب الشرح من الصفر أولًا." : " — مرة واحدة، مهما طال الشرح."}
+              💳 التوليد: <b>{costFor(steer)} كريدت</b>
+              {steer.mode === "deep"
+                ? " — شرح مفصّل 5+ دقايق من أي مصدر."
+                : pending.source === "ai"
+                  ? " — أغلى لأن Magic بيكتب الشرح من الصفر أولًا."
+                  : " — مرة واحدة، مهما طال الشرح."}
             </li>
             <li>🔊 الصوت (اختياري): كريدت لكل 500 حرف لكل فصل — أول تشغيل بس، وبعدها مجاني للأبد.</li>
             <li>▶️ التشغيل والرسم والتصدير PNG/PDF: مجاني تمامًا.</li>
@@ -492,7 +544,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               onClick={() => void generate(pending)}
               className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
             >
-              ✅ أكّد وولّد ({pending.source === "ai" ? WB_AI_COST : WB_COST} كريدت)
+              ✅ أكّد وولّد ({costFor(steer)} كريدت)
             </button>
             <button
               type="button"
@@ -507,7 +559,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
 
       {generating && (
         <p className="mt-2 rounded-lg border border-dashed px-3 py-2 text-[12px] text-ink-soft" aria-live="polite">
-          🎨 بنرسم الشرح… (بتحسب {WB_COST} كريدت — لو فشل بيرجع لوحده)
+          🎨 بنرسم الشرح… ({steer.mode === "deep" ? "نمط مفصّل — ممكن ياخد وقت أطول" : ""} بتحسب{" "}
+          {costFor(steer)} كريدت — لو فشل بيرجع لوحده)
         </p>
       )}
 

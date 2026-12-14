@@ -150,7 +150,44 @@ describe("سؤال الفصل (quiz) — تحقق الأسئلة", () => {
       chapters: [{ title: "فصل", segments: [{ narration: "شرح.", draws: [] }] }],
     });
     expect(lesson?.chapters).toHaveLength(1);
-    expect(lesson?.quiz ?? null).toBeNull();
+    expect(lesson?.chapters[0].quiz ?? null).toBeNull();
     expect(lesson?.imageFileId ?? null).toBeNull();
+  });
+});
+
+describe("🎬 نمط الشرح المفصّل — التحكيم والتسعير", () => {
+  it("deep mode بيتحقن في البرومبت كبلوك تحكيم + الجزء المستهدف", async () => {
+    const { buildWhiteboardMessages } = await import("../generate");
+    const messages = buildWhiteboardMessages({
+      topic: "الطبقات الجرثومية",
+      subject: "أحياء",
+      slidesText: "سلايد 1: نص",
+      contextText: "",
+      lang: "ar",
+      steer: { mode: "deep", focus: "الطبقات الجرثومية في الشريحة 4" },
+    });
+    const text = messages[1].content;
+    expect(text).toContain("نمط مفصّل");
+    expect(text).toContain("الطبقات الجرثومية في الشريحة 4");
+  });
+
+  it("النمط العادي مفيش فيه بلوك المفصّل", async () => {
+    const { buildWhiteboardMessages } = await import("../generate");
+    const messages = buildWhiteboardMessages({
+      topic: "ت",
+      subject: "م",
+      slidesText: "سلايد 1: نص",
+      contextText: "",
+      lang: "ar",
+      steer: { mode: "standard" },
+    });
+    expect(messages[1].content).not.toContain("نمط مفصّل");
+  });
+
+  it("التسعير: deep = 12 وفوق 3 و ai = 5", async () => {
+    const { getCreditCost } = await import("@/lib/ai/credit-pricing");
+    expect(getCreditCost("whiteboard")).toBe(3);
+    expect(getCreditCost("whiteboard-ai")).toBe(5);
+    expect(getCreditCost("whiteboard-deep")).toBe(12);
   });
 });

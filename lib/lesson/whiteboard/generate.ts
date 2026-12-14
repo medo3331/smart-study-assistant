@@ -118,12 +118,14 @@ export type WhiteboardImageCatalog = {
   pages: { page: number; label: string; hint: string }[];
 };
 
-/** تحكيم الطالب: عمق الشرح + عدد الفصول + تركيز خاص. */
+/** تحكيم الطالب: نمط الشرح + عمقه + عدد الفصول + تركيز خاص. */
 export type WhiteboardSteer = {
+  /** 🎬 deep = شرح مفصّل ~5 دقايق (نمط مدفوع — pricing منفصل). */
+  mode?: "standard" | "deep";
   depth?: "quick" | "standard" | "deep";
   /** عدد الفصول المطلوب (3..8) — غير موجود = الموديل يقرر. */
   chapters?: number;
-  /** تركيز خاص بنص الطالب (≤300 حرف). */
+  /** تركيز خاص بنص الطالب (≤300 حرف) — في deep بيبقى الجزء المستهدف. */
   focus?: string;
 };
 
@@ -154,11 +156,24 @@ export function buildWhiteboardMessages(context: WhiteboardSourceContext) {
   /* 🎛️ تحكيم الطالب — أعلى من الخطة التكيفية (طلب صريح). */
   const steer = context.steer;
   const steerLines: string[] = [];
-  if (steer?.depth === "quick") steerLines.push("العمق: مراجعة سريعة — فصول مختصرة وجمل مضغوطة.");
-  else if (steer?.depth === "deep") steerLines.push("العمق: شرح عميق — تفاصيل وربط بين المفاهيم وأمثلة إضافية.");
+  if (steer?.mode === "deep") {
+    steerLines.push(
+      "🎬 **نمط مفصّل (شرح 5 دقايق متواصلة)** — ده أهم تعليمات: " +
+        "كل مقطع narration من 3 إلى 4 جمل غنية (الحد المسموح 500 حرف للمقطع — استغله)، " +
+        "اشرح ببطء وترتيب: تعريف → تفكيك الجزئيات → خطوات مرقمة → مثال محلول → تنبيه لغلط شائع. " +
+        "الرسم أكثف وأدق: ضيف تفاصيل أكثر للبورد (قيم، أسماء، أسهم توضيحية)، " +
+        "وفصل «خلاصة» آخر الدرس بيراجع كل النقاط كخريطة مراجعة."
+    );
+    if (steer.focus?.trim()) {
+      steerLines.push(`الجزء المطلوب شرحه بالتفصيل: «${steer.focus.trim().slice(0, 300)}» — ركّز الفصول كلها عليه من المادة.`);
+    }
+  } else {
+    if (steer?.depth === "quick") steerLines.push("العمق: مراجعة سريعة — فصول مختصرة وجمل مضغوطة.");
+    else if (steer?.depth === "deep") steerLines.push("العمق: شرح عميق — تفاصيل وربط بين المفاهيم وأمثلة إضافية.");
+    if (steer?.focus?.trim()) steerLines.push(`تركيز الطالب: ${steer.focus.trim().slice(0, 300)}`);
+  }
   if (typeof steer?.chapters === "number" && steer.chapters >= 3)
     steerLines.push(`عدد الفصول: ${Math.min(8, Math.round(steer.chapters))} بالظبط.`);
-  if (steer?.focus?.trim()) steerLines.push(`تركيز الطالب: ${steer.focus.trim().slice(0, 300)}`);
   const steerBlock = steerLines.length > 0 ? ["", "【تحكيم الطالب — التزم به فوق خطة المدرّس】", ...steerLines].join("\n") : "";
   return [
     { role: "system" as const, content: SYSTEM_PROMPT },
