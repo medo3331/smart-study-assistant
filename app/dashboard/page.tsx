@@ -19,6 +19,7 @@ import { MagicWeeklyReport } from "@/components/magic/MagicWeeklyReport";
 import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 import type {
   ActivityLog,
@@ -517,15 +518,19 @@ export default function DashboardPage() {
         }
 
         if (!existingConfig) {
-          const { data: newest } = await supabase
+          // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
+          //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
+          const { data: newestBatch } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(20);
 
-          existingConfig = newest;
+          existingConfig =
+            (newestBatch ?? []).find(
+              (row: Record<string, any>) => !isWorkspaceLibraryCategory(row?.category),
+            ) ?? null;
         }
 
         let activeConfig: StudyConfig;
@@ -1169,7 +1174,7 @@ export default function DashboardPage() {
           </Link>
           {/* 🔓 بدل شاشة زرار واحد — الطالب يقدر يستكشف من غير خطة */}
           <Link href="/dashboard/hub" className="btn btn-quiet btn-block text-sm">
-            استكشف المركز الموحد الأول
+            استكشف المركز التعليمي الموحد الأول
           </Link>
           <Link href="/dashboard/workspace" className="btn btn-quiet btn-block text-sm">
             أو ارفع مصادرك في مركز المصادر
@@ -1645,7 +1650,7 @@ export default function DashboardPage() {
             context={personalAssistantContext}
             onStart={handleOpenAiAssistant}
           />
-          {/* 🏛️ كرت المركز الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
+          {/* 🏛️ كرت المركز التعليمي الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
           <div className="flex flex-col gap-4">
             <HubCard />
             {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}

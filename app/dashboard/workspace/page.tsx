@@ -270,6 +270,32 @@ export default function WorkspacePage() {
   // ✦ «ماذا تحب نعمل بيه؟» — بتظهر بعد الرفع (أو بتفتحها يدويًا).
   const [actionSheetId, setActionSheetId] = useState<string | null>(null);
 
+  // ✏️ إعادة تسمية inline — id العنصر اللي بيتعدل + المسوّدة (ملفات ومحاضرات).
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [isRenaming, setIsRenaming] = useState(false);
+
+  const startRename = (id: string, currentTitle: string) => {
+    setRenamingId(id);
+    setRenameDraft(currentTitle);
+  };
+
+  const cancelRename = () => {
+    setRenamingId(null);
+    setRenameDraft("");
+  };
+
+  const commitRename = async (kind: "material" | "lecture", id: string) => {
+    if (isRenaming) return;
+    setIsRenaming(true);
+    const ok =
+      kind === "material"
+        ? await handleRenameMaterial(materials.find((m) => m.id === id) as Material, renameDraft)
+        : await handleRenameLecture(lectures.find((l) => l.id === id) as LectureItem, renameDraft);
+    setIsRenaming(false);
+    if (ok) cancelRename();
+  };
+
   // 📄 المستندات (معاينة + حالة) — بالـ material id.
   const [documents, setDocuments] = useState<
     Map<
@@ -732,6 +758,50 @@ export default function WorkspacePage() {
       setOpenId(null);
       syncUrl("files", null);
     }
+  };
+
+  /* ---- ✏️ إعادة تسمية مادة (ملف) ---- */
+  const handleRenameMaterial = async (material: Material, newTitle: string): Promise<boolean> => {
+    const title = newTitle.trim().slice(0, 200);
+    if (!title || title === material.title) return false;
+    const { error } = await updateMaterial(supabase, material.id, { title });
+    if (error) {
+      setNotice(error.message);
+      return false;
+    }
+    setMaterials((prev) => prev.map((m) => (m.id === material.id ? { ...m, title } : m)));
+    return true;
+  };
+
+  /* ---- ✏️ إعادة تسمية محاضرة — lectures RLS owner full access (db/14) ---- */
+  const handleRenameLecture = async (lecture: LectureItem, newTitle: string): Promise<boolean> => {
+    const title = newTitle.trim().slice(0, 200);
+    if (!title || title === lecture.title) return false;
+    const { error } = await supabase.from("lectures").update({ title }).eq("id", lecture.id);
+    if (error) {
+      setNotice(error.message);
+      return false;
+    }
+    setLectures((prev) => prev.map((l) => (l.id === lecture.id ? { ...l, title } : l)));
+    return true;
+  };
+
+  /* ---- 🗑 حذف محاضرة — RLS owner full access؛ التخزين بيتنضف بbest-effort ---- */
+  const handleDeleteLecture = async (lecture: LectureItem) => {
+    if (!confirm(`متأكد إنك عايز تحذف «${lecture.title}»؟ الخطوة دي لا يمكن التراجع عنها.`)) return;
+    const { error } = await supabase.from("lectures").delete().eq("id", lecture.id);
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+    setLectures((prev) => prev.filter((l) => l.id !== lecture.id));
+    setLectureCount((prev) => Math.max(0, prev - 1));
+    setSelectedSourceIds((prev) => {
+      if (!prev.has(lecture.id)) return prev;
+      const next = new Set(prev);
+      next.delete(lecture.id);
+      return next;
+    });
   };
 
   /* ---- تلخيص بالمساعد ---- */
@@ -1212,11 +1282,42 @@ export default function WorkspacePage() {
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {group.items.map((lecture) => (
-                <Link
+                <div
                   key={lecture.id}
-                  href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
-                  className="sheet-card p-4 block text-right transition hover:bg-paper-3 card-interactive"
+                  className="sheet-card p-4 space-y-3"
                 >
+                  {renamingId === lecture.id ? (
+                    /* ✏️ وضع إعادة التسمية */
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void commitRename("lecture", lecture.id);
+                          if (e.key === "Escape") cancelRename();
+                        }}
+                        aria-label="اسم المحاضرة"
+                        className="field py-1.5 text-sm font-bold flex-1"
+                        disabled={isRenaming}
+                      />
+                      <button
+                        onClick={() => void commitRename("lecture", lecture.id)}
+                        disabled={isRenaming}
+                        className="btn btn-marker text-xs px-2.5 py-1.5 shrink-0"
+                        title="حفظ الاسم"
+                      >
+                        ✓
+                      </button>
+                      <button onClick={cancelRename} className="btn btn-quiet text-xs px-2 py-1.5 shrink-0" title="إلغاء">
+                        ✕
+                      </button>
+                    </div>
+                  ) : (
+                  <Link
+                    href={`/workspace/lesson/${lecture.id}`}
+                    className="block text-right"
+                  >
                   <div className="flex items-start gap-3">
                     <span className="w-10 h-10 shrink-0 rounded-[var(--r-sm)] bg-paper-3 border border-rule flex items-center justify-center text-ink-soft">
                       <Mic size={17} aria-hidden />
@@ -1241,11 +1342,36 @@ export default function WorkspacePage() {
                       </p>
                       <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
                         <CheckCircle2 size={12} aria-hidden />
-                        افتح المحاضرة
+                        افتح مساحة الدرس 🚀
                       </span>
                     </div>
                   </div>
-                </Link>
+                  </Link>
+                  )}
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
+                    {/* 🎧 أدوات التفريغ والمراجعة — ستوديو المحاضرة في صفحة التسجيلات */}
+                    <Link
+                      href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
+                      className="btn btn-quiet text-xs px-3 py-1.5"
+                    >
+                      🎧 أدوات التفريغ
+                    </Link>
+                    <button
+                      onClick={() => startRename(lecture.id, lecture.title)}
+                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs"
+                      title="تعديل الاسم"
+                    >
+                      ✏️ اسم
+                    </button>
+                    <button
+                      onClick={() => void handleDeleteLecture(lecture)}
+                      className="mono text-ink-soft hover:text-redpen px-2 py-1.5 rounded-[6px] transition text-xs"
+                      title="حذف المحاضرة"
+                    >
+                      🗑 حذف
+                    </button>
+                  </div>
+                </div>
               ))}
                   </div>
                 </div>
@@ -1468,6 +1594,62 @@ export default function WorkspacePage() {
                   className="sheet-card p-4 space-y-3"
                   style={{ borderInlineStartColor: spine }}
                 >
+                  {/* 🚀 الفتح الأساسي = مساحة الدرس (ستوديو الدرس الموحد) —
+                      العارض التفصيلي بقا زرار ثانوي. */}
+                  {material.content.trim() ? (
+                    <Link
+                      href={`/workspace/lesson/${material.id}`}
+                      className="w-full flex items-start gap-3 min-w-0 text-right"
+                    >
+                    {doc?.thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={doc.thumbnail}
+                        alt=""
+                        className="h-14 w-11 shrink-0 rounded-md border border-rule object-cover object-top"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="grid h-12 w-12 shrink-0 place-items-center rounded-xl"
+                        style={{
+                          background: `color-mix(in srgb, ${fileKindTint(kind)} 14%, transparent)`,
+                          color: fileKindTint(kind),
+                        }}
+                      >
+                        <FileKindIcon kind={kind} size={20} />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-ink truncate">{material.title}</span>
+                      <span className="tag mt-1">
+                        {doc ? (
+                          <>
+                            <span>{kindLabel(kind)}</span>
+                            <span>
+                              {doc.source_unit === "segment"
+                                ? `${doc.page_count} مقطع`
+                                : `${doc.page_count} ${kindUnitLabel(kind)}`}
+                            </span>
+                            {doc.unread_pages.length > 0 && (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                {doc.unread_pages.length} متقراش
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span>{formatArabicDate(material.createdAt)}</span>
+                        )}
+                        {material.summary && <span>ملخّصة</span>}
+                        {material.note.trim() && <span>عليها ملاحظات</span>}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
+                        <CheckCircle2 size={12} aria-hidden />
+                        افتح مساحة الدرس 🚀
+                      </span>
+                    </span>
+                    </Link>
+                  ) : (
                   <button
                     onClick={() => openFile(material.id)}
                     className="w-full flex items-start gap-3 min-w-0 text-right"
@@ -1517,6 +1699,7 @@ export default function WorkspacePage() {
                       </span>
                     </span>
                   </button>
+                  )}
 
                   {/* ✦ action sheet — بتظهر بعد الرفع مباشرة */}
                   {actionSheetId === material.id && (
@@ -1538,21 +1721,49 @@ export default function WorkspacePage() {
                     />
                   )}
 
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
-                    {/* 🚀 كل ملف له نص مستخرج → درس في مساحة التعلّم */}
-                    {material.content.trim() && (
-                      <Link
-                        href={`/workspace/lesson/${material.id}`}
-                        className="btn btn-quiet text-xs px-3 py-1.5"
+                  {/* ✏️ وضع إعادة التسمية */}
+                  {renamingId === material.id && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        autoFocus
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void commitRename("material", material.id);
+                          if (e.key === "Escape") cancelRename();
+                        }}
+                        aria-label="اسم الملف"
+                        className="field py-1.5 text-sm font-bold flex-1"
+                        disabled={isRenaming}
+                      />
+                      <button
+                        onClick={() => void commitRename("material", material.id)}
+                        disabled={isRenaming}
+                        className="btn btn-marker text-xs px-2.5 py-1.5 shrink-0"
+                        title="حفظ الاسم"
                       >
-                        🚀 مساحة الدرس
-                      </Link>
-                    )}
+                        ✓
+                      </button>
+                      <button onClick={cancelRename} className="btn btn-quiet text-xs px-2 py-1.5 shrink-0" title="إلغاء">
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
+                    {/* 📄 العارض التفصيلي — الملخص والملاحظات ومستكشف الصفحات */}
                     <button
                       onClick={() => openFile(material.id)}
                       className="btn btn-quiet text-xs px-3 py-1.5"
                     >
-                      افتح
+                      📄 العارض
+                    </button>
+                    <button
+                      onClick={() => startRename(material.id, material.title)}
+                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs"
+                      title="تعديل الاسم"
+                    >
+                      ✏️ اسم
                     </button>
                     <button
                       onClick={() => handleAskAssistant(material)}

@@ -24,7 +24,9 @@ import {
   diffDaysISO,
 } from "@/lib/exam-plans";
 import { normalizeSubjectKey } from "@/lib/final-survival";
-import { buildJourneyPhases, type JourneyNodeStatus } from "@/lib/journey";
+import { buildJourneyPhases, buildLibraryLectureNodes, type JourneyNodeStatus } from "@/lib/journey";
+import { magicMood } from "@/lib/magic/mood";
+import { weekWindowStart } from "@/lib/weekly-report";
 
 export const metadata: Metadata = {
   title: "خريطة الرحلة — زنقة الفاينل ⚡",
@@ -137,10 +139,105 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   }
 
   const phases = buildJourneyPhases({ plan, today, titles, hasDiagnostic });
+
+  // 🧠 Journey v2 — خطة من غير محاضرات مربوطة ⇒ المستويات من مكتبة الطالب
+  //    نفسها (lectures بعناوينها المتستخرجة تلقائيًا)، والإتمام من اختبارات
+  //    الدروس الناجحة على أيام مساحة العمل. مفيش إتمام وهمي: اللي مافتحهاش
+  //    يظهر «لم تبدأ».
+  const planLectures = phases.flatMap((p) => p.lectures);
+  let libraryNodes: ReturnType<typeof buildLibraryLectureNodes> = [];
+  if (planLectures.length === 0) {
+    const { data: libRows } = await supabase
+      .from("lectures")
+      .select("id, title, status, workspace_day_id")
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: true })
+      .limit(60);
+    const lib = ((libRows ?? []) as Array<{
+      id: string;
+      title: string | null;
+      status: string;
+      workspace_day_id: string | null;
+    }>).map((r) => ({
+      id: r.id,
+      title: r.title,
+      status: r.status,
+      workspaceDayId: r.workspace_day_id,
+    }));
+    const dayIds = lib.map((l) => l.workspaceDayId).filter((id): id is string => id !== null);
+    const { data: passedRows } = dayIds.length
+      ? await supabase
+          .from("lesson_quiz_attempts")
+          .select("day_id")
+          .eq("user_id", user.id)
+          .eq("status", "passed")
+          .in("day_id", dayIds)
+          .limit(200)
+      : { data: [] };
+    const passedDays = new Set(
+      ((passedRows ?? []) as Array<{ day_id: string }>).map((r) => r.day_id)
+    );
+    libraryNodes = buildLibraryLectureNodes(lib, passedDays);
+    if (libraryNodes.length > 0) {
+      const libDone = libraryNodes.filter((n) => n.status === "done").length;
+      phases.splice(1, 0, {
+        key: "lectures",
+        title: "محاضراتك",
+        description: "كل محاضراتك من مكتبتك كمستويات — افتح، افهم، واختبر نفسك.",
+        status:
+          libDone === libraryNodes.length
+            ? "done"
+            : libraryNodes.some((n) => n.status === "current")
+              ? "current"
+              : "pending",
+        lectures: libraryNodes,
+        days: [],
+      });
+    }
+  }
   const allLectures = phases.flatMap((p) => p.lectures);
   const doneLectures = allLectures.filter((n) => n.status === "done").length;
   const journeyProgress =
     allLectures.length > 0 ? Math.round((doneLectures / allLectures.length) * 100) : 0;
+
+  // 🎭 مزاج ماجيك على الخريطة — بيفحص تأخر المراحل وخلّص النهاردة.
+  const { data: todayDoneRow } = await supabase
+    .from("exam_plan_days")
+    .select("id")
+    .eq("user_id", user.id)
+    .in(
+      "id",
+      plan.days.map((d) => d.id)
+    )
+    .eq("is_done", true)
+    .gte("study_date", today)
+    .limit(1);
+  const { data: minutesRow } = await supabase
+    .from("study_day_sessions")
+    .select("active_seconds")
+    .eq("user_id", user.id)
+    .gte("started_at", weekWindowStart())
+    .limit(200);
+  const overdue = allLectures.reduce(
+    (max, n) =>
+      n.status !== "done" && n.studyDate && n.studyDate < today
+        ? Math.max(max, Math.round((new Date(`${today}T00:00:00Z`).getTime() - new Date(`${n.studyDate}T00:00:00Z`).getTime()) / 86400000))
+        : max,
+    0
+  );
+  const weekMinutes =
+    ((minutesRow ?? []) as Array<{ active_seconds: number | null }>).reduce(
+      (sum, r) => sum + (r.active_seconds ?? 0),
+      0
+    ) / 60;
+  const journeyMood = magicMood({
+    daysLeft,
+    completedToday: (todayDoneRow?.length ?? 0) > 0 ? 1 : 0,
+    overdueDays: overdue,
+    minutesThisWeek: weekMinutes,
+    progressPct: journeyProgress,
+  });
 
   return (
     <PageShell
@@ -177,6 +274,17 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </div>
       </section>
 
+      {/* 🎭 مزاج ماجيك — بيتذاكر معاك على الخريطة */}
+      <section className="sheet-card p-4 flex items-start gap-3" aria-label={`مزاج ماجيك — ${journeyMood.kind}`}>
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-xl" aria-hidden>
+          {journeyMood.emoji}
+        </span>
+        <div className="min-w-0">
+          <p className="mono text-[10px] font-bold text-ink-soft">ماجيك 🪄</p>
+          <p className="text-sm leading-relaxed text-ink">{journeyMood.message}</p>
+        </div>
+      </section>
+
       {/* 🌙 وضع ليلة الامتحان */}
       {isExamEve && (
         <section className="rounded-2xl border border-red-500/30 bg-red-500/5 p-4" aria-label="وضع ليلة الامتحان">
@@ -187,7 +295,25 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </section>
       )}
 
-      {/* خريطة المستويات */}
+      {/* 🔗 خطة من غير محاضرات مربوطة ومكتبة فاضية — نبّه الطالب بصدق */}
+      {allLectures.length === 0 && plan.days.some((d) => d.kind === "content") && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="خطة من غير محاضرات مربوطة">
+          <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+            🔗 الخطة دي متعملة من غير محاضرات مربوطة
+          </p>
+          <p className="text-sm text-ink leading-relaxed">
+            تقدر تفتح أي يوم كدرس من الخريطة عادي — بس لو عايز الشرح والزتونة والاختبار يتولدوا من محاضراتك الفعلية وتربطها بالتقدم، اعتمد خطة جديدة وهتتربط بمحاضراتك تلقائيًا.
+          </p>
+          <Link
+            href="/exams/prep"
+            className="inline-block rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+          >
+            اعتمد خطة جديدة بمحاضراتك
+          </Link>
+        </section>
+      )}
+
+      {/* 🪜 أيام الخطة — المستويات */}
       <ol className="m-0 list-none space-y-0 p-0">
         {phases.map((phase, phaseIdx) => {
           const badge = PHASE_STATUS_BADGE[phase.status];
@@ -236,7 +362,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                               {node.title ?? "محاضرة بلا عنوان — الملف لسه بيتعالج"}
                             </p>
                             <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
-                              {node.status === "current" ? "ابدأ ←" : style.label}
+                              {node.status === "current" ? "افتح الدرس ←" : style.label}
                             </span>
                           </div>
                           {node.studyDate !== null && node.status !== "done" && (
@@ -252,12 +378,16 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                 </ol>
               )}
 
-              {/* أيام المراجعة/الاختبار */}
+              {/* أيام المراجعة/الاختبار — كل يوم لينك: الدرس يفتح مساحة الدرس
+                  بتاع يومه (شغال حتى لو الخطة متعملة من غير محاضرات مربوطة)،
+                  ويوم الاختبار يفتح المحاكاة النهائية. */}
               {phase.days.length > 0 && (
                 <ol className="relative mr-[17px] m-0 list-none space-y-0 border-r-2 border-rule p-0 pr-6">
                   {phase.days.map((day) => {
                     const style = NODE_STYLE[day.status];
                     const late = day.status !== "done" && day.studyDate < today;
+                    const href = day.kind === "quiz" ? "/diagnostic?mode=sim" : `/lesson/${day.dayId}`;
+                    const cta = day.status === "done" ? style.label : day.kind === "quiz" ? "ابدأ المحاكاة ←" : "افتح الدرس ←";
                     return (
                       <li key={day.dayId} className="relative pb-4">
                         <span
@@ -266,20 +396,19 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         >
                           {day.status === "done" ? "✓" : day.status === "current" ? "▶" : ""}
                         </span>
-                        <div
-                          className={`rounded-xl border p-3 ${day.status === "current" ? "border-marker/50 bg-marker/5" : "border-rule bg-paper-2"}`}
+                        <Link
+                          href={href}
+                          className={`block rounded-xl border p-3 transition ${day.status === "current" ? "border-marker/50 bg-marker/5 hover:bg-marker/10" : "border-rule bg-paper-2 hover:border-rule-strong"}`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <p className="min-w-0 truncate font-bold text-sm text-ink">{day.title}</p>
-                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
-                              {day.status === "current" && phase.key === "final" ? "ابدأ ←" : style.label}
-                            </span>
+                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>{cta}</span>
                           </div>
                           <p className={`mt-1 mono text-[11px] ${late ? "text-red-600 dark:text-red-400" : "text-ink-soft"}`}>
                             {relativeDayLabel(day.studyDate, today)}
                             {late ? " · متأخر" : ""}
                           </p>
-                        </div>
+                        </Link>
                       </li>
                     );
                   })}
