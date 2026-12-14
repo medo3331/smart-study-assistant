@@ -1951,19 +1951,33 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* زرار ماجيك العايم: نفس أخضر المونوجرام اللي في كارت المدرّب
-          وترويسة المحادثة، عشان يتقرا كإنه نفس الشخصية مش زرار تاني */}
-      {days.length > 0 && (
-        <button
-          onClick={handleOpenAiAssistant}
-          className={`fixed left-6 z-40 bg-emerald-500 hover:opacity-90 text-onmarker text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center gap-2.5 transition active:scale-95 ${
-            activeTrack ? "bottom-40 lg:bottom-24" : "bottom-24 lg:bottom-6"
-          }`}
+      {/* 🎛️ الأزرار العايمة (شمال تحت): ماجيك + مساحة العمل — عمود واحد
+          عشان مفيش تراكيب في كل حالات الشاشة. مساحة العمل متاحة دايمًا
+          (حتى من غير خطة) عشان الطالب ميتوهش — طريق مباشر لنظام النوت بوك. */}
+      <div
+        className={`fixed left-6 z-40 flex flex-col items-stretch gap-2 ${
+          activeTrack ? "bottom-40 lg:bottom-24" : "bottom-24 lg:bottom-6"
+        }`}
+      >
+        {days.length > 0 && (
+          <button
+            onClick={handleOpenAiAssistant}
+            className="bg-emerald-500 hover:opacity-90 text-onmarker text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center justify-center gap-2.5 transition active:scale-95"
+          >
+            <MagicAvatar size="sm" />
+            <span>اسأل {PERSONA_NAME}</span>
+          </button>
+        )}
+        <Link
+          href="/dashboard/workspace"
+          className="bg-[var(--card-primary)] hover:bg-paper-3 text-[var(--text)] border border-[var(--rule)] text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center justify-center gap-2.5 transition active:scale-95"
+          title="مساحة العمل — مصادرك وأدواتك في مكان واحد (نمط NotebookLM)"
+          aria-label="افتح مساحة العمل"
         >
-          <MagicAvatar size="sm" />
-          <span>اسأل {PERSONA_NAME}</span>
-        </button>
-      )}
+          <span aria-hidden>📚</span>
+          <span>مساحة العمل</span>
+        </Link>
+      </div>
 
       {/* لحظة الإنجاز = ختم المدرّس على الورقة. الختم هو الحاجة الصفرا
           الوحيدة هنا، والنقاط مكتوبة جوّاه زي درجة، فبدل ٣ عناصر بقى واحد. */}
