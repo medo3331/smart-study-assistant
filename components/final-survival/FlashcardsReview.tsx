@@ -15,6 +15,8 @@ import { useMemo, useState } from "react";
 import type { Flashcard } from "@/lib/ai/lecture-study";
 
 export interface ReviewCard extends Flashcard {
+  /** المحاضرة اللي البطاقة منها — لربط أولوية الضعف والرابط. */
+  lectureId: string;
   lectureTitle: string;
   /** رابط مساحة الدرس — لو الطالب مش عارف الإجابة يروح يتعلمها. */
   lectureHref: string;
@@ -30,8 +32,22 @@ const shuffle = (cards: ReviewCard[]): ReviewCard[] => {
   return arr;
 };
 
-export function FlashcardsReview({ cards }: { cards: ReviewCard[] }) {
-  const [deck, setDeck] = useState<ReviewCard[]>(() => shuffle(cards));
+export function FlashcardsReview({
+  cards,
+  priorityLectures = [],
+}: {
+  cards: ReviewCard[];
+  /** محاضرات ضعف الطالب (من أخطاء اختباراته) — بطاقاتها تيجي الأول. */
+  priorityLectures?: string[];
+}) {
+  const priority = new Set(priorityLectures);
+  /** خلط جوه مجموعتين: بطاقات الضعف الأول، والباقي بعدها. */
+  const groupedShuffle = (source: ReviewCard[]): ReviewCard[] => [
+    ...shuffle(source.filter((c) => priority.has(c.lectureId))),
+    ...shuffle(source.filter((c) => !priority.has(c.lectureId))),
+  ];
+
+  const [deck, setDeck] = useState<ReviewCard[]>(() => groupedShuffle(cards));
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [known, setKnown] = useState<ReviewCard[]>([]);
@@ -40,6 +56,7 @@ export function FlashcardsReview({ cards }: { cards: ReviewCard[] }) {
 
   const card = deck[index];
   const total = deck.length;
+  const isPriority = card ? priority.has(card.lectureId) : false;
 
   const grade = (ok: boolean) => {
     if (!card) return;
@@ -53,8 +70,7 @@ export function FlashcardsReview({ cards }: { cards: ReviewCard[] }) {
   };
 
   const restart = (onlyAgain: boolean) => {
-    const next = onlyAgain ? shuffle(again) : shuffle(cards);
-    setDeck(next);
+    setDeck(groupedShuffle(onlyAgain ? again : cards));
     setIndex(0);
     setRevealed(false);
     setKnown([]);
@@ -146,7 +162,9 @@ export function FlashcardsReview({ cards }: { cards: ReviewCard[] }) {
 
       {/* البطاقة */}
       <div className="sheet-card min-h-56 p-6 flex flex-col items-center justify-center text-center gap-4">
-        <p className="mono text-[10px] text-ink-soft truncate max-w-full">{card.lectureTitle}</p>
+        <p className={`mono text-[10px] truncate max-w-full ${isPriority ? "text-amber-600 dark:text-amber-400 font-bold" : "text-ink-soft"}`}>
+          {isPriority ? "🎯 من نقاط ضعفك — " : ""}{card.lectureTitle}
+        </p>
         <p className="font-display font-extrabold text-xl leading-relaxed text-ink">{card.question}</p>
         {revealed ? (
           <div className="space-y-3 w-full">
