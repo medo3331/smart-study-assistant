@@ -32,6 +32,7 @@ import {
 } from "@/lib/final-survival";
 import { academicRisk, examReadiness } from "@/lib/academic-risk";
 import { buildLectureMastery } from "@/lib/lecture-evidence";
+import { weeklyReport, weekWindowStart, weekWindowStartDate } from "@/lib/weekly-report";
 import { DaySourceChips } from "@/components/exams/DaySourceChips";
 import { DAY_KIND_LABEL } from "@/lib/exam-intent";
 
@@ -87,6 +88,52 @@ export default async function FinalSurvivalPage() {
   const titles = await fetchSourceTitles(
     supabase,
     overview.subjects.flatMap((s) => s.plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]))
+  );
+
+  // 📊 التقرير الأسبوعي — آخر 7 أيام من مصادرها الحقيقية (Pure في lib/weekly-report.ts).
+  const weekAgoIso = weekWindowStart();
+  const weekStartIso = weekWindowStartDate();
+  const [weekSessions, weekAttempts, weekDaysDone] = await Promise.all([
+    supabase
+      .from("study_day_sessions")
+      .select("started_at, active_seconds, status")
+      .eq("user_id", user.id)
+      .gte("started_at", weekAgoIso)
+      .limit(200),
+    supabase
+      .from("lesson_quiz_attempts")
+      .select("score, total, passed, status, completed_at")
+      .eq("user_id", user.id)
+      .in("status", ["passed", "failed"])
+      .gte("completed_at", weekAgoIso)
+      .limit(200),
+    overview.subjects.length > 0
+      ? supabase
+          .from("exam_plan_days")
+          .select("id", { count: "exact", head: true })
+          .in(
+            "plan_id",
+            overview.subjects.map((s) => s.plan.id)
+          )
+          .eq("is_done", true)
+          .gte("study_date", weekStartIso)
+      : Promise.resolve({ count: 0 }),
+  ]);
+  const weekReport = weeklyReport(
+    {
+      sessions: ((weekSessions.data ?? []) as Array<{ started_at: string; active_seconds: number; status: string }>).map(
+        (r) => ({ startedAt: r.started_at, activeSeconds: r.active_seconds, status: r.status })
+      ),
+      attempts: ((weekAttempts.data ?? []) as Array<{ score: number | null; total: number | null; passed: boolean | null; completed_at: string }>).map(
+        (r) => ({
+          passed: Boolean(r.passed),
+          scorePct: r.total && r.total > 0 && typeof r.score === "number" ? Math.round((r.score / r.total) * 100) : null,
+          completedAt: r.completed_at,
+        })
+      ),
+      daysCompleted: typeof weekDaysDone.count === "number" ? weekDaysDone.count : 0,
+    },
+    new Date()
   );
 
   // تقرير الجاهزية — قياسات التشخيص المكتملة (أحدث أولاً) جنب تقدم الخطة.
@@ -252,13 +299,21 @@ export default async function FinalSurvivalPage() {
                   <div className="meter-fill bg-ink" style={{ width: `${s.progress}%` }} />
                 </div>
 
-                {/* 🗺️ خريطة الرحلة — المستويات من التشخيص للامتحان */}
-                <Link
-                  href={`/final-survival/journey/${s.plan.id}`}
-                  className="inline-flex items-center gap-1.5 self-start rounded-full border border-rule bg-paper-2 px-3 py-1 mono text-[11px] font-bold text-ink transition hover:border-emerald-500/50 hover:bg-marker/10"
-                >
-                  <span aria-hidden>🗺️</span> خريطة الرحلة
-                </Link>
+                {/* 🗺️ خريطة الرحلة + 🃏 البطاقات */}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Link
+                    href={`/final-survival/journey/${s.plan.id}`}
+                    className="inline-flex items-center gap-1.5 self-start rounded-full border border-rule bg-paper-2 px-3 py-1 mono text-[11px] font-bold text-ink transition hover:border-emerald-500/50 hover:bg-marker/10"
+                  >
+                    <span aria-hidden>🗺️</span> خريطة الرحلة
+                  </Link>
+                  <Link
+                    href={`/final-survival/flashcards/${s.plan.id}`}
+                    className="inline-flex items-center gap-1.5 self-start rounded-full border border-rule bg-paper-2 px-3 py-1 mono text-[11px] font-bold text-ink transition hover:border-emerald-500/50 hover:bg-marker/10"
+                  >
+                    <span aria-hidden>🃏</span> البطاقات
+                  </Link>
+                </div>
 
                 {/* 📊 قياس التشخيص — رقم صادق جنب تقدم الخطة */}
                 {(() => {
@@ -430,6 +485,37 @@ export default async function FinalSurvivalPage() {
           })}
         </div>
       )}
+
+      {/* 📊 التقرير الأسبوعي — آخر 7 أيام بأرقام صادقة ومصدرها واضح */}
+      <section className="sheet-card mt-6 p-5 space-y-3" aria-label="التقرير الأسبوعي">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <h2 className="font-display font-extrabold text-base text-ink">📊 تقرير الأسبوع</h2>
+          <p className="mono text-[10px] text-ink-soft">آخر ٧ أيام · من جلسات مذاكرتك واختباراتك الفعلية</p>
+        </div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="rounded-xl border border-rule bg-paper-2 p-3 text-center">
+            <p className="font-display font-extrabold text-xl text-ink ltr-num">{toArabicNum(weekReport.minutesStudied)}</p>
+            <p className="mono mt-1 text-[10px] text-ink-soft">دقيقة مذاكرة فعلية</p>
+          </div>
+          <div className="rounded-xl border border-rule bg-paper-2 p-3 text-center">
+            <p className="font-display font-extrabold text-xl text-ink ltr-num">{toArabicNum(weekReport.daysActive)}</p>
+            <p className="mono mt-1 text-[10px] text-ink-soft">أيام فيها مذاكرة</p>
+          </div>
+          <div className="rounded-xl border border-rule bg-paper-2 p-3 text-center">
+            <p className="font-display font-extrabold text-xl text-ink ltr-num">{toArabicNum(weekReport.quizzesTaken)}</p>
+            <p className="mono mt-1 text-[10px] text-ink-soft">اختبارات دروس</p>
+          </div>
+          <div className="rounded-xl border border-rule bg-paper-2 p-3 text-center">
+            <p className="font-display font-extrabold text-xl text-ink ltr-num">
+              {weekReport.quizPassRate !== null ? `${toArabicNum(weekReport.quizPassRate)}%` : "—"}
+            </p>
+            <p className="mono mt-1 text-[10px] text-ink-soft">نسبة النجاح</p>
+          </div>
+        </div>
+        <p className="text-sm text-ink leading-relaxed rounded-xl border border-rule bg-paper-2/60 p-3">
+          {weekReport.verdict}
+        </p>
+      </section>
     </PageShell>
   );
 }

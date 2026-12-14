@@ -148,12 +148,20 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
       title={plan.subject}
       lede={`فاضل ${toArabicNum(daysLeft)} يوم على الامتحان · ${toArabicNum(doneLectures)} من ${toArabicNum(allLectures.length)} محاضرات مكتملة`}
       action={
-        <Link
-          href="/final-survival"
-          className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
-        >
-          ← لوحة الإنقاذ
-        </Link>
+        <>
+          <Link
+            href={`/final-survival/flashcards/${plan.id}`}
+            className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
+          >
+            🃏 البطاقات
+          </Link>
+          <Link
+            href="/final-survival"
+            className="rounded-xl border border-rule px-4 py-2 text-sm font-bold text-ink transition hover:border-emerald-500/50"
+          >
+            ← لوحة الإنقاذ
+          </Link>
+        </>
       }
     >
       {/* إنجاز الرحلة — رقم صادق من المحاضرات المكتملة فعليًا */}
