@@ -464,7 +464,7 @@ export default function LessonQuiz({
                 <h3 className="h3">
                   خلّصت الدرس {typeof dayNumber === "number" && <span className="ltr-num tnum">{dayNumber}</span>}
                 </h3>
-                <p className="text-xs text-ink-soft mt-1.5">السلسلة مستمرة. متقطعهاش بكرة.</p>
+                <p className="text-xs text-ink-soft mt-1.5">🔥 يلاااا! ماجيك مبسوط بيك النهاردة — المستوى ده اتقفل والمستوى اللي بعده مستنيك. متوقّفش هنا، الزخم هو السر!</p>
 
                 {/* الكوينز لما تنزل بس. صفر معناها السقف اليومي خلص (أو المتجر
                     لسه مش متسطّب) — والسكوت أحسن من «+0 كوين». */}
