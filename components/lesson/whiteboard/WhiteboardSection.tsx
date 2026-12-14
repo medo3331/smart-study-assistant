@@ -39,6 +39,10 @@ type LectureOption = { id: string; title: string; hasTranscript: boolean };
 /** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ. */
 type Pending = { force: boolean; source: SourceChoice; lectureId: string; text: string };
 
+/** 🎛️ تحكيم الطالب قبل التوليد — بيتحقن في البرومبت (صفر تكلفة). */
+type Steer = { depth: "standard" | "quick" | "deep"; chapters: number | null; focus: string };
+const DEFAULT_STEER: Steer = { depth: "standard", chapters: null, focus: "" };
+
 /** رسالة تفاصيل العملية — التكلفة والباقة بيرجعوا من السيرفر نفسه. */
 type OperationNotice = { text: string; tone: "ok" | "warn" };
 
@@ -57,6 +61,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   /** 🎙️ محاضرات مساحة العمل — بتتجلب أول ما الطالب يفتح اختيار المحاضرة. */
   const [lectureOptions, setLectureOptions] = useState<LectureOption[] | null>(null);
   const [lecturesLoading, setLecturesLoading] = useState(false);
+  /** 🎛️ تحكيم الشرح — بيتصفّر مع كل لوحة جديدة. */
+  const [steer, setSteer] = useState<Steer>(DEFAULT_STEER);
   const { sendTutorPrompt, openDock } = useLessonStudio();
 
   // جلب المحاضرات عند الطلب (lazy) — من GET الدرس نفسه (lectures + otherLectures).
@@ -127,6 +133,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             : p.source === "ai"
               ? { kind: "ai", text: p.text }
               : { kind: "lesson" };
+      // 🎛️ تحكيم الطالب — بنبته للسيرفر بس لما يكون فيه اختيار فعلي.
+      const steerBody =
+        steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim()
+          ? {
+              depth: steer.depth,
+              ...(steer.chapters !== null ? { chapters: steer.chapters } : {}),
+              ...(steer.focus.trim() ? { focus: steer.focus.trim() } : {}),
+            }
+          : undefined;
       const sourceLabel =
         p.source === "lecture"
           ? "من محاضرة"
@@ -139,7 +154,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         const res = await fetch("/api/lesson/whiteboard", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dayId, force: p.force, source }),
+          body: JSON.stringify({ dayId, force: p.force, source, ...(steerBody ? { steer: steerBody } : {}) }),
         });
         const data = (await res.json().catch(() => null)) as
           | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; error?: { message?: string } }
@@ -171,7 +186,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         setGenerating(false);
       }
     },
-    [dayId, generating]
+    [dayId, generating, steer]
   );
 
   /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
@@ -411,6 +426,53 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             />
           )}
 
+          {/* 🎛️ تحكّم في الشرح — اختياري، مطوي افتراضيًا */}
+          <details className="mt-2 rounded-lg border border-[var(--wb-bg-edge)] px-2.5 py-1.5">
+            <summary className="cursor-pointer text-[12px] font-bold text-[var(--wb-ink)]">
+              🎛️ تحكّم في الشرح (اختياري)
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="text-[11.5px] text-[var(--wb-ink)]">
+                العمق
+                <select
+                  value={steer.depth}
+                  onChange={(e) => setSteer({ ...steer, depth: e.target.value as Steer["depth"] })}
+                  className="mt-0.5 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1 text-[12px] text-[var(--wb-ink)]"
+                >
+                  <option value="quick">⚡ مراجعة سريعة</option>
+                  <option value="standard">📚 عادي</option>
+                  <option value="deep">🔬 عميق</option>
+                </select>
+              </label>
+              <label className="text-[11.5px] text-[var(--wb-ink)]">
+                عدد الفصول
+                <select
+                  value={steer.chapters ?? ""}
+                  onChange={(e) =>
+                    setSteer({ ...steer, chapters: e.target.value ? Number(e.target.value) : null })
+                  }
+                  className="mt-0.5 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1 text-[12px] text-[var(--wb-ink)]"
+                >
+                  <option value="">تلقائي</option>
+                  {[3, 4, 5, 6, 7, 8].map((n) => (
+                    <option key={n} value={n}>
+                      {n} فصول
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <input
+              type="text"
+              value={steer.focus}
+              onChange={(e) => setSteer({ ...steer, focus: e.target.value })}
+              maxLength={300}
+              placeholder="تركيز خاص — مثلاً: ركّز على أسئلة الامتحان في الفصل الأخير"
+              aria-label="تركيز خاص"
+              className="mt-2 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 text-[12px] text-[var(--wb-ink)]"
+            />
+          </details>
+
           <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
             <li>
               💳 التوليد: <b>{pending.source === "ai" ? WB_AI_COST : WB_COST} كريدت</b>
@@ -488,5 +550,7 @@ function kindName(kind: DrawElement["kind"]): string {
       return "سهم منحني";
     case "icon":
       return "رسمة توضيحية";
+    case "image":
+      return "صورة من ملفك";
   }
 }

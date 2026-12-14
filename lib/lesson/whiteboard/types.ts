@@ -63,6 +63,12 @@ export type FrameDraw = DrawBase & { kind: "frame"; x: number; y: number; w: num
 export type CurveDraw = DrawBase & { kind: "curve"; x1: number; y1: number; cx: number; cy: number; x2: number; y2: number };
 /** أيقونة معرفة مسبقًا (أعضاء/خلية/فيروس...) داخل مربع. */
 export type IconDraw = DrawBase & { kind: "icon"; icon: IconName; x: number; y: number; w: number; h: number };
+/**
+ * 🖼️ صورة من ملف الطالب الأصلي — صفحة من PDF/PPTX بتترندر عبر
+ * /api/files/[id]/pages/[page]/image (الملف معرّف على lesson.imageFileId).
+ * الموديل بيختار الصفحة من كتالوج الصور اللي بيتبعث في البرومبت.
+ */
+export type ImageDraw = DrawBase & { kind: "image"; page: number; x: number; y: number; w: number; h: number };
 
 export type DrawElement =
   | RectDraw
@@ -73,10 +79,14 @@ export type DrawElement =
   | DiamondDraw
   | FrameDraw
   | CurveDraw
-  | IconDraw;
+  | IconDraw
+  | ImageDraw;
 
-export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line", "diamond", "frame", "curve", "icon"] as const;
+export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line", "diamond", "frame", "curve", "icon", "image"] as const;
 export type DrawKind = (typeof DRAW_KINDS)[number];
+
+/** أقصى عدد صور من الملف الأصلي في الدرس كله — حماية من صفحات عرض عشوائية. */
+export const MAX_IMAGES_PER_LESSON = 4;
 
 function isDrawKind(value: unknown): value is DrawKind {
   return typeof value === "string" && (DRAW_KINDS as readonly string[]).includes(value);
@@ -180,6 +190,17 @@ function parseDraw(value: unknown): DrawElement | null {
         ...base,
       };
     }
+    case "image":
+      // الصفحة بتتحقق ضد الكتالوج في الراوت (sanitize) — هنا حدود الشكل بس.
+      return {
+        kind: "image",
+        page: boundedNumber(raw.page, 1, 500, 1),
+        x: boundedNumber(raw.x, 0, WHITEBOARD_W - 120, 240),
+        y: boundedNumber(raw.y, 0, WHITEBOARD_H - 120, 100),
+        w: boundedNumber(raw.w, 120, 700, 320),
+        h: boundedNumber(raw.h, 90, 560, 240),
+        ...base,
+      };
   }
 }
 
@@ -200,12 +221,28 @@ export type WhiteboardSegment = {
   draws: DrawElement[];
 };
 
+/**
+ * 🧠 سؤال تفاعلي بعد الفصل — بيتولّد في نفس نداء التوليد وبيتصحح محليًا
+ * في المتصفح — صفر تكلفة على التشغيل.
+ */
+export type ChapterQuiz = {
+  question: string;
+  /** 2-4 اختيارات. */
+  options: string[];
+  /** index الإجابة الصحيحة في options. */
+  answer: number;
+  /** تعليل قصير يظهر بعد الإجابة. */
+  explain?: string;
+};
+
 export type WhiteboardChapter = {
   title: string;
   segments: WhiteboardSegment[];
   audio?: ChapterAudio;
   /** مصدر الفصل — التوليد بيقسم الشرح نصين: من المحاضرة ومن ملفات الطالب. */
   source?: ChapterSource;
+  /** 🧠 سؤال تفاعلي بعد الفصل (اختياري). */
+  quiz?: ChapterQuiz;
 };
 
 export const CHAPTER_SOURCES = ["lecture", "files"] as const;
@@ -218,6 +255,11 @@ export type WhiteboardLesson = {
   chapters: WhiteboardChapter[];
   /** عنوان المحاضرة المربوطة — موجود لو الشرح من محاضرة مساحة العمل. */
   lectureTitle?: string;
+  /**
+   * 🖼️ معرّف ملف المادة الأصلي (جدول files) — موجود لو فيه صور صفحات
+   * على البورد؛ العارض بيبنى روابط /api/files/[id]/pages/[page]/image عليه.
+   */
+  imageFileId?: string;
 };
 
 export type ParsedWhiteboard =
@@ -277,6 +319,25 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
           };
         }
       }
+      // 🧠 سؤال الفصل (اختياري) — شكل تالف ⇒ نتجاهله، الفصل يشتغل من غير سؤال.
+      const quizRaw = chapterObj.quiz;
+      if (quizRaw && typeof quizRaw === "object" && !Array.isArray(quizRaw)) {
+        const q = quizRaw as Record<string, unknown>;
+        const question = typeof q.question === "string" ? q.question.trim().slice(0, 300) : "";
+        const options = Array.isArray(q.options)
+          ? q.options
+              .filter((o): o is string => typeof o === "string" && o.trim().length > 0)
+              .map((o) => o.trim().slice(0, 120))
+              .slice(0, 4)
+          : [];
+        const answerRaw = typeof q.answer === "number" ? Math.round(q.answer) : -1;
+        if (question && options.length >= 2 && answerRaw >= 0 && answerRaw < options.length) {
+          const quiz: ChapterQuiz = { question, options, answer: answerRaw };
+          const explain = typeof q.explain === "string" ? q.explain.trim().slice(0, 300) : "";
+          if (explain) quiz.explain = explain;
+          chapter.quiz = quiz;
+        }
+      }
       chapters.push(chapter);
     }
   }
@@ -291,6 +352,7 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     lang,
     chapters,
     lectureTitle: optionalString(root, "lectureTitle", 200),
+    imageFileId: optionalString(root, "imageFileId", 64),
   };
 }
 

@@ -30,16 +30,17 @@ import {
   buildWhiteboardMessages,
   buildWhiteboardAiSourceMessages,
   parseWhiteboardGeneration,
+  type WhiteboardSteer,
 } from "@/lib/lesson/whiteboard/generate";
 import {
   parseWhiteboardSource,
   slidesFromText,
   type WhiteboardSourceSlide,
 } from "@/lib/lesson/whiteboard/sources";
+import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
-
 export const maxDuration = 60;
 
 function badRequest(message: string, code: string) {
@@ -183,6 +184,21 @@ function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
     .join("\n\n");
 }
 
+/* ── 🎛️ تحكيم الطالب — قراءة و验证 من جسم الطلب ── */
+
+function parseSteer(body: Record<string, unknown> | null): WhiteboardSteer | null {
+  const raw = body?.steer;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const steer: WhiteboardSteer = {};
+  if (s.depth === "quick" || s.depth === "standard" || s.depth === "deep") steer.depth = s.depth;
+  if (typeof s.chapters === "number" && Number.isFinite(s.chapters)) {
+    steer.chapters = Math.min(8, Math.max(3, Math.round(s.chapters)));
+  }
+  if (typeof s.focus === "string" && s.focus.trim()) steer.focus = s.focus.trim().slice(0, 300);
+  return Object.keys(steer).length > 0 ? steer : null;
+}
+
 export async function GET(req: Request) {
   try {
     const { user, supabase, response: authError } = await requireUser("message");
@@ -258,6 +274,8 @@ export async function POST(req: Request) {
     let lectureTitle: string | null = null;
     let transcriptText = "";
     let aiHint = "";
+    /** 🖼️ صف الدرس المخزّن — لكتالوج الصور (مصدر lesson فقط). */
+    let materialRow: Record<string, unknown> | null = null;
 
     if (source.kind === "lesson") {
       // 📎 مصادر الدرس المخزّنة (السلوك الأصلي).
@@ -267,8 +285,9 @@ export async function POST(req: Request) {
         .eq("user_id", user.id)
         .eq("day_id", dayId)
         .maybeSingle();
+      materialRow = (row ?? null) as Record<string, unknown> | null;
 
-      slides = slidesFromRow((row ?? null) as Record<string, unknown> | null, topic);
+      slides = slidesFromRow(materialRow, topic);
 
       // تفريغ المحاضرة المربوطة: من الصف — ولو فاضي، من مساحة العمل.
       transcriptText = extractSegments(row?.transcript)
@@ -397,6 +416,10 @@ export async function POST(req: Request) {
         level,
       });
 
+      /* 🖼️ كتالوج صور الملف الأصلي + 🎛️ تحكيم الطالب — نفس النداء، صفر تكلفة. */
+      const imageCatalog = buildImageCatalog(materialRow);
+      const steer = parseSteer(body);
+
       const baseMessages = buildWhiteboardMessages({
         topic,
         subject,
@@ -404,6 +427,8 @@ export async function POST(req: Request) {
         contextText: transcriptText,
         lang: "ar",
         teachingPlan: plan.planText,
+        imageCatalog,
+        steer,
       });
 
       const completion = await aiRouter.completeChat("chat", {
@@ -454,6 +479,9 @@ export async function POST(req: Request) {
       const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
+      // 🖼️ صور الملف الأصلي: تنقية ضد الكتالوج + ربط الملف بالدرس.
+      sanitizeWhiteboardImages(lesson, imageCatalog);
+      if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
       void recordAiOperation(supabase, {
         userId: user.id,

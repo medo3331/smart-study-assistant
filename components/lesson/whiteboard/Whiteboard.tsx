@@ -80,6 +80,12 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   const browserSpeechRef = useRef(false);
   const spokenChapterRef = useRef<number>(-1);
 
+  /** 🧠 إجابات الطالب على أسئلة الفصول — { chapterIndex: optionIndex }. */
+  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
+  const answerQuiz = useCallback((chapterIndex: number, option: number) => {
+    setQuizAnswers((prev) => (prev[chapterIndex] === undefined ? { ...prev, [chapterIndex]: option } : prev));
+  }, []);
+
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const lastFrameRef = useRef<number | null>(null);
@@ -427,6 +433,7 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
               t={t}
               index={i}
               onClick={onElementClick}
+              imageFileId={effectiveLesson.imageFileId}
             />
           ))}
         </svg>
@@ -439,6 +446,57 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       >
         {state.narration ?? "—"}
       </p>
+
+      {/* 🧠 سؤال الفصل — بيظهر لما الفصل يبدأ، تصحيح فوري محلي (صفر تكلفة) */}
+      {(() => {
+        const quiz = effectiveLesson.chapters[state.chapterIndex]?.quiz;
+        if (!quiz) return null;
+        const answered = quizAnswers[state.chapterIndex];
+        return (
+          <div
+            dir="rtl"
+            className="rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)] p-3"
+            aria-label="سؤال الفصل"
+          >
+            <p className="text-[13px] font-bold text-foreground">
+              🧠 سؤال سريع: {quiz.question}
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {quiz.options.map((option, i) => {
+                const isCorrect = i === quiz.answer;
+                const chosen = answered === i;
+                const revealed = answered !== undefined;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={revealed}
+                    onClick={() => answerQuiz(state.chapterIndex, i)}
+                    className={`rounded-lg border px-3 py-1.5 text-right text-[12.5px] transition-colors ${
+                      revealed
+                        ? isCorrect
+                          ? "border-green-600 bg-[color-mix(in_srgb,green_12%,transparent)] font-bold text-foreground"
+                          : chosen
+                            ? "border-red-500 bg-[color-mix(in_srgb,red_10%,transparent)] text-foreground/70 line-through"
+                            : "border-[var(--rule)] text-foreground/60"
+                        : "border-[var(--rule)] hover:bg-muted"
+                    }`}
+                  >
+                    {revealed && isCorrect ? "✅ " : revealed && chosen ? "❌ " : ""}
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+            {answered !== undefined && (
+              <p className="mt-2 rounded-lg bg-muted px-2.5 py-1.5 text-[11.5px] text-foreground/80">
+                {answered === quiz.answer ? "🎉 إجابة صحيحة! " : "الإجابة الصحيحة معلّمة فوق. "}
+                {quiz.explain}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* رسائل الصوت */}
       {(audioPreparing || audioMessage) && (
@@ -543,16 +601,26 @@ function WhiteboardElement({
   t,
   index,
   onClick,
+  imageFileId,
 }: {
   timed: TimedDraw;
   t: number;
   index: number;
   onClick?: (draw: DrawElement) => void;
+  imageFileId?: string;
 }) {
   const { draw } = timed;
   // نسبة اكتمال الرسم — محسوبة من t مش CSS، فالـ Seek بيستنسخ الإطار بالظبط.
   const reveal = Math.min(1, Math.max(0, (t - timed.start) / Math.max(0.1, timed.drawnAt - timed.start)));
   const paths = roughPathsFor(draw, index, CSS_SCHEME);
+
+  /* 🖼️ صورة من ملف الطالب — <image> جوه الـ SVG + إطار يدوي + كابشن.
+     فشل التحميل ⇒ بلايسهولدر بدل صورة مكسورة. */
+  const [imageFailed, setImageFailed] = useState(false);
+  const imageUrl =
+    draw.kind === "image" && imageFileId
+      ? `/api/files/${imageFileId}/pages/${draw.page}/image`
+      : null;
 
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
@@ -577,7 +645,54 @@ function WhiteboardElement({
       className={interactive ? "wb-el" : undefined}
       style={{ cursor: interactive ? "pointer" : undefined, opacity: reveal < 1 ? Math.min(1, 0.35 + reveal) : 1 }}
     >
-      {paths.map((path, i) => (
+      {/* 🖼️ الصورة بتترندر مباشرة — من غير rough paths (المسارات فاضية للـ image) */}
+      {draw.kind === "image" && (
+        <>
+          {imageUrl && !imageFailed ? (
+            <image
+              href={imageUrl}
+              x={draw.x}
+              y={draw.y}
+              width={draw.w}
+              height={draw.h}
+              preserveAspectRatio="xMidYMid meet"
+              onError={() => setImageFailed(true)}
+              style={{ opacity: reveal }}
+            />
+          ) : (
+            <>
+              <rect x={draw.x} y={draw.y} width={draw.w} height={draw.h} fill="none" stroke={INK} strokeWidth={2} strokeDasharray="8 6" />
+              <text
+                x={draw.x + draw.w / 2}
+                y={draw.y + draw.h / 2}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={20}
+                fill={INK}
+                style={{ direction: "rtl" }}
+                opacity={reveal}
+              >
+                {imageFailed ? "🖼️ الصورة مش متاحة" : `🖼️ صفحة ${draw.page} من الملف`}
+              </text>
+            </>
+          )}
+          {/* إطار يدوي حوالين الصورة — بيتكشف مع الأنيميشن */}
+          <rect
+            x={draw.x}
+            y={draw.y}
+            width={draw.w}
+            height={draw.h}
+            fill="none"
+            stroke={INK}
+            strokeWidth={3}
+            pathLength={100}
+            strokeDasharray={100}
+            strokeDashoffset={100 * (1 - reveal)}
+          />
+        </>
+      )}
+      {draw.kind !== "image" &&
+        paths.map((path, i) => (
         <path
           key={i}
           d={path.d}
