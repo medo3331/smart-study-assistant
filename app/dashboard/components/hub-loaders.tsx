@@ -64,7 +64,7 @@ export function withComps(groups: HubLinkGroup[]): { id: string; label: string; 
   }));
 }
 
-/** مجموعات المركز الموحد (الدراسة) جاهزة بالكومبوننتات */
+/** مجموعات المركز التعليمي الموحد (التعليم) جاهزة بالكومبوننتات */
 export const HUB_CORE_TABS = withComps(HUB_CORE_GROUPS);
 
 /** مجموعات المجتمع والترفيه جاهزة بالكومبوننتات */
