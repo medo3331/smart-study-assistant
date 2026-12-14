@@ -14,6 +14,9 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { FILE_BUCKET, MAX_FILE_BYTES } from "@/lib/files/storage";
+import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { resolveServiceTier } from "@/lib/ai/service-registry";
@@ -346,6 +349,54 @@ export async function POST(req: Request) {
           "المحاضرة دي مالهاش تفريغ نصّي — ارفع محاضرة متفصّحة أو اختار مصدر تاني.",
           "NO_SOURCE"
         );
+      }
+    } else if (source.kind === "file") {
+      // 📄 ملف من مكتبة الطالب (مرفوع الآن أو من قبل) — استخراج نص فوري
+      //    بنفس خط معالجة /api/files/complete، والنتيجة بتبقى سلايدات.
+      const { data: fileRow } = await supabase
+        .from("files")
+        .select("original_name, file_type, storage_path")
+        .eq("id", source.fileId)
+        .eq("user_id", user.id)
+        .eq("stage", "ready")
+        .maybeSingle();
+      if (!fileRow?.storage_path) {
+        return NextResponse.json(
+          { error: { message: "الملف غير موجود في مكتبتك أو لسه مكتملش رفعه.", code: "FILE_NOT_FOUND" } },
+          { status: 404 }
+        );
+      }
+      const admin = createServiceClient();
+      const { data: blob, error: downloadError } = await admin.storage
+        .from(FILE_BUCKET)
+        .download(fileRow.storage_path);
+      if (downloadError || !blob) {
+        console.warn(`lesson-whiteboard: تحميل الملف فشل — ${downloadError?.message ?? "فاضي"}`);
+        return NextResponse.json(
+          { error: { message: "المتاح قراية الملف من التخزين فشل — جرّب تاني.", code: "FILE_DOWNLOAD_FAILED" } },
+          { status: 502 }
+        );
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const fileKind = detectFileKind(fileRow.file_type ?? "", fileRow.original_name ?? "");
+      if (!fileKind) {
+        return badRequest("نوع الملف ده مش مدعوم للشرح — ارفع PDF أو Word أو نص أو صور.", "UNSUPPORTED_FILE");
+      }
+      const extracted = await extractDocument(new File([bytes], fileRow.original_name ?? "file"), {
+        maxFileBytes: MAX_FILE_BYTES.pdf,
+        maxImageBytes: 1024 * 1024,
+        maxTextChars: 200_000,
+      });
+      transcriptText = extracted.text;
+      if (transcriptText.trim().length < 40) {
+        return badRequest(
+          "المتاح من الملف ده مش كفاية للشرح (ملف مصوّر أو فاضي) — اختار مصدر تاني.",
+          "NO_SOURCE"
+        );
+      }
+      slides = slidesFromText(transcriptText, topic, "files");
+      if (slides.length === 0) {
+        return badRequest("مقدرش أقسّم محتوى الملف لسلايدات — جرّب ملف تاني.", "NO_SOURCE");
       }
     } else if (source.kind === "text") {
       // 📝 نص ملصوق — الطالب هو مصدر المادة.

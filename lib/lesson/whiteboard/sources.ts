@@ -11,7 +11,7 @@
  * كل الدوال هنا pure — القص والتقسيم والتحقق فقط، أي نداء شبكة/AI في الراوت.
  */
 
-export type WhiteboardSourceKind = "lesson" | "lecture" | "text" | "ai";
+export type WhiteboardSourceKind = "lesson" | "lecture" | "file" | "text" | "ai";
 
 export type WhiteboardSourceSlide = { title: string; text: string; source: "lecture" | "files" | "ai" | "text" };
 
@@ -24,14 +24,14 @@ export const SLIDES_MAX = 8;
 const SLIDE_TEXT_MAX = 500;
 
 export type ParsedSource =
-  | { ok: true; kind: WhiteboardSourceKind; text: string; lectureId: string }
+  | { ok: true; kind: WhiteboardSourceKind; text: string; lectureId: string; fileId: string }
   | { ok: false; error: string; code: string };
 
 /** قراءة والتحقق من حقل source في جسم الطلب — كل التحقق على السيرفر. */
 export function parseWhiteboardSource(body: Record<string, unknown> | null): ParsedSource {
   const raw = body?.source;
   // الغياب = السلوك القديم (مصادر الدرس المخزّنة).
-  if (raw === undefined || raw === null) return { ok: true, kind: "lesson", text: "", lectureId: "" };
+  if (raw === undefined || raw === null) return { ok: true, kind: "lesson", text: "", lectureId: "", fileId: "" };
 
   if (typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, error: "مصدر الشرح غير صالح.", code: "BAD_SOURCE" };
@@ -39,12 +39,19 @@ export function parseWhiteboardSource(body: Record<string, unknown> | null): Par
   const src = raw as Record<string, unknown>;
   const kind = typeof src.kind === "string" ? src.kind : "";
 
-  if (kind === "lesson") return { ok: true, kind: "lesson", text: "", lectureId: "" };
+  if (kind === "lesson") return { ok: true, kind: "lesson", text: "", lectureId: "", fileId: "" };
 
   if (kind === "lecture") {
     const lectureId = typeof src.lectureId === "string" ? src.lectureId.trim().slice(0, 64) : "";
     if (!lectureId) return { ok: false, error: "اختار محاضرة الأول.", code: "BAD_SOURCE" };
-    return { ok: true, kind: "lecture", text: "", lectureId };
+    return { ok: true, kind: "lecture", text: "", lectureId, fileId: "" };
+  }
+
+  if (kind === "file") {
+    // 📄 ملف من مكتبة الطالب (مرفوع الآن أو من قبل) — النص بيتستخرج على السيرفر.
+    const fileId = typeof src.fileId === "string" ? src.fileId.trim().slice(0, 64) : "";
+    if (!fileId) return { ok: false, error: "اختار ملف الأول.", code: "BAD_SOURCE" };
+    return { ok: true, kind: "file", text: "", lectureId: "", fileId };
   }
 
   if (kind === "text" || kind === "ai") {
@@ -53,7 +60,7 @@ export function parseWhiteboardSource(body: Record<string, unknown> | null): Par
     if (kind === "text" && text.length < 40) {
       return { ok: false, error: "النص قصير جدًا — اكتب 40 حرف على الأقل عن الدرس.", code: "BAD_SOURCE" };
     }
-    return { ok: true, kind, text, lectureId: "" };
+    return { ok: true, kind, text, lectureId: "", fileId: "" };
   }
 
   return { ok: false, error: "نوع مصدر الشرح غير معروف.", code: "BAD_SOURCE" };

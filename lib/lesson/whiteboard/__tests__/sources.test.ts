@@ -11,9 +11,23 @@ import {
 
 describe("parseWhiteboardSource — قراءة المصدر المختار", () => {
   it("الغياب أو lesson = السلوك القديم (مصادر الدرس)", () => {
-    expect(parseWhiteboardSource(null)).toEqual({ ok: true, kind: "lesson", text: "", lectureId: "" });
+    expect(parseWhiteboardSource(null)).toEqual({
+      ok: true,
+      kind: "lesson",
+      text: "",
+      lectureId: "",
+      fileId: "",
+    });
     expect(parseWhiteboardSource({ dayId: "d1" })).toMatchObject({ ok: true, kind: "lesson" });
     expect(parseWhiteboardSource({ source: { kind: "lesson" } })).toMatchObject({ ok: true, kind: "lesson" });
+  });
+
+  it("file لازم fileId — وبيتقص لـ 64", () => {
+    expect(parseWhiteboardSource({ source: { kind: "file" } })).toMatchObject({ ok: false, code: "BAD_SOURCE" });
+    const ok = parseWhiteboardSource({ source: { kind: "file", fileId: "  F1  " } });
+    expect(ok).toMatchObject({ ok: true, kind: "file", fileId: "F1" });
+    const long = parseWhiteboardSource({ source: { kind: "file", fileId: "F".repeat(100) } });
+    if (long.ok) expect(long.fileId.length).toBe(64);
   });
 
   it("lecture لازم lectureId — وبيتقص لـ 64", () => {

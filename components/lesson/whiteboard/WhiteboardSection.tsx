@@ -25,20 +25,24 @@ type LoadState =
   | { kind: "ready"; lesson: WhiteboardLesson }
   | { kind: "error"; message: string };
 
-/** مصدر الشرح — الطالب بيختاره قبل التوليد (مطابق لراوت السبورة). */
-type SourceChoice = "lesson" | "lecture" | "text" | "ai";
+/** مصدر الشرح — الطالب بيختاره قبل التوليد (مطابق لراوت السبورة).
+ *  «record» مش بيتبعت للسيرفر — بيتحول لنص متفصّل بعد التسجيل. */
+type SourceChoice = "lesson" | "lecture" | "file" | "text" | "ai" | "record";
 
 const SOURCE_OPTIONS: { kind: SourceChoice; label: string; hint: string }[] = [
   { kind: "lesson", label: "📎 ملفات الدرس", hint: "المادة المرفوعة والشرح المحفوظ للدرس" },
   { kind: "lecture", label: "🎙️ محاضرة من مساحة العمل", hint: "تفريغ محاضرة عندك في المنصة" },
+  { kind: "file", label: "📄 ملف", hint: "ارفع ملف جديد أو اختار من مكتبتك — بنقراه ونشرحه" },
+  { kind: "record", label: "🎙️ سجّل", hint: "سجّل صوتك وانت بتشرح — يتفصّل تلقائي ويولّد منه" },
   { kind: "text", label: "📝 نص أكتبه", hint: "الصق ملخص أو محتوى الدرس بنفسك" },
   { kind: "ai", label: "🤖 شرح بالذكاء الاصطناعي", hint: "Magic يكتب شرح المدرّس للموضوع من الصفر — أغلى" },
 ];
 
 type LectureOption = { id: string; title: string; hasTranscript: boolean };
+type WorkspaceFileOption = { id: string; name: string };
 
 /** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ. */
-type Pending = { force: boolean; source: SourceChoice; lectureId: string; text: string };
+type Pending = { force: boolean; source: SourceChoice; lectureId: string; fileId: string; text: string };
 
 /** 🎛️ تحكيم الطالب قبل التوليد — بيتحقن في البرومبت (صفر تكلفة). */
 type Steer = {
@@ -132,6 +136,149 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       .finally(() => setLecturesLoading(false));
   }, [pending?.source, lectureOptions, lecturesLoading, dayId]);
 
+  /* ── 📄 ملفات المكتبة — lazy زي المحاضرات + رفع مباشر من اللوحة ── */
+  const [fileOptions, setFileOptions] = useState<WorkspaceFileOption[] | null>(null);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [uploadStep, setUploadStep] = useState<string | null>(null);
+  useEffect(() => {
+    if (pending?.source !== "file" || fileOptions || filesLoading) return;
+    setFilesLoading(true);
+    fetch("/api/files")
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+      .then((data: { files?: { id: string; original_name: string }[] }) => {
+        setFileOptions((data?.files ?? []).map((f) => ({ id: f.id, name: f.original_name })));
+      })
+      .catch(() => setFileOptions([]))
+      .finally(() => setFilesLoading(false));
+  }, [pending?.source, fileOptions, filesLoading, dayId]);
+
+  /** 📤 رفع ملف جديد من اللوحة — نفس خط مساحة العمل: تذكرة → PUT → تأكيد. */
+  const uploadAndPick = useCallback(async (file: File) => {
+    setUploadStep("بيجهّز الرفع…");
+    try {
+      const ticketRes = await fetch("/api/files/upload-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      const ticket = (await ticketRes.json().catch(() => null)) as
+        | { ok?: boolean; fileId?: string; signedUrl?: string; error?: { message?: string } }
+        | null;
+      if (!ticketRes.ok || !ticket?.ok || !ticket.signedUrl) {
+        setNotice({ text: ticket?.error?.message ?? "فشل تجهيز الرفع — جرّب تاني.", tone: "warn" });
+        return;
+      }
+      setUploadStep("بيرفع الملف…");
+      const put = await fetch(ticket.signedUrl, {
+        method: "PUT",
+        body: file,
+        headers: { "content-type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) {
+        setNotice({ text: "فشل رفع الملف للتخزين — جرّب تاني.", tone: "warn" });
+        return;
+      }
+      setUploadStep("بيقرا الملف…");
+      const completeRes = await fetch("/api/files/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: ticket.fileId }),
+      });
+      const complete = (await completeRes.json().catch(() => null)) as
+        | { ok?: boolean; error?: { message?: string } }
+        | null;
+      if (!completeRes.ok || !complete?.ok) {
+        setNotice({ text: complete?.error?.message ?? "الملف اترفع بس التأكيد فشل — جرّب تاني.", tone: "warn" });
+        return;
+      }
+      setFileOptions(null); // يعاد الجلب المرة الجاية
+      setPending((prev) => (prev ? { ...prev, fileId: ticket.fileId ?? "" } : prev));
+      setNotice({ text: "✅ الملف اترفع واتقرا — دوس «أكّد وولّد».", tone: "ok" });
+    } catch {
+      setNotice({ text: "حصل خطأ في الاتصال أثناء الرفع — جرّب تاني.", tone: "warn" });
+    } finally {
+      setUploadStep(null);
+    }
+  }, []);
+
+  /* ── 🎙️ التسجيل من المايك — MediaRecorder ثم تفريغ تلقائي ── */
+  const [recordState, setRecordState] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [recordError, setRecordError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  /** بعد وقف التسجيل: تفريغ → تحويله لنص مصدر (بدون أي رفع يدوي). */
+  const finishRecording = useCallback(async (blob: Blob) => {
+    setRecordState("transcribing");
+    try {
+      const form = new FormData();
+      form.append("file", blob, "recording.webm");
+      const res = await fetch("/api/lecture-transcription", { method: "POST", body: form });
+      const data = (await res.json().catch(() => null)) as
+        | { transcript?: { text?: string }; error?: { message?: string } }
+        | null;
+      const text = typeof data?.transcript?.text === "string" ? data.transcript.text.trim() : "";
+      if (!res.ok || text.length < 40) {
+        setRecordError(data?.error?.message ?? "التفريغ طلع قصير أو فاضي — سجّل تاني واتكلم أوطى.");
+        setRecordState("idle");
+        return;
+      }
+      setRecordState("idle");
+      setPending((prev) => (prev ? { ...prev, source: "text", text } : prev));
+      setNotice({ text: "✅ التسجيل اترفع واتفصّل — راجع النص وولّد الشرح.", tone: "ok" });
+    } catch {
+      setRecordError("التفريغ فشل — جرّب تسجّل تاني.");
+      setRecordState("idle");
+    }
+  }, []);
+
+  const startRecording = useCallback(async () => {
+    setRecordError(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordError("المتصفح ده مش بيدعم التسجيل — استخدم كروم.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recordChunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordChunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        void finishRecording(new Blob(recordChunksRef.current, { type: recorder.mimeType || "audio/webm" }));
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordState("recording");
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => {
+          // سقف لطيف 10 دقايق — بعدها بنوقف لوحنا (حد المنصّة على جسم الطلب).
+          if (s >= 600) {
+            if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+            mediaRecorderRef.current?.stop();
+            mediaRecorderRef.current = null;
+            return s;
+          }
+          return s + 1;
+        });
+      }, 1_000);
+    } catch {
+      setRecordError("مش قادر أوصل للمايك — اسمح بالوصول للميكروفون من المتصفح.");
+    }
+  }, [finishRecording]);
+
+  const stopRecording = useCallback(() => {
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    mediaRecorderRef.current?.stop();
+    mediaRecorderRef.current = null;
+  }, []);
+
   const runExport = useCallback(
     async (kind: "png" | "pdf" | "video", lesson: WhiteboardLesson) => {
       if (exporting) return;
@@ -189,11 +336,13 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       const source =
         p.source === "lecture"
           ? { kind: "lecture", lectureId: p.lectureId }
-          : p.source === "text"
-            ? { kind: "text", text: p.text }
-            : p.source === "ai"
-              ? { kind: "ai", text: p.text }
-              : { kind: "lesson" };
+          : p.source === "file"
+            ? { kind: "file", fileId: p.fileId }
+            : p.source === "text"
+              ? { kind: "text", text: p.text }
+              : p.source === "ai"
+                ? { kind: "ai", text: p.text }
+                : { kind: "lesson" };
       // 🎛️ تحكيم الطالب — بنبته للسيرفر بس لما يكون فيه اختيار فعلي.
       const steerBody =
         steer.mode === "deep" || steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim()
@@ -207,11 +356,13 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       const sourceLabel =
         p.source === "lecture"
           ? "من محاضرة"
-          : p.source === "text"
-            ? "من نصك"
-            : p.source === "ai"
-              ? "بشرح الذكاء الاصطناعي"
-              : "من ملفات الدرس";
+          : p.source === "file"
+            ? "من الملف المختار"
+            : p.source === "text"
+              ? "من نصك"
+              : p.source === "ai"
+                ? "بشرح الذكاء الاصطناعي"
+                : "من ملفات الدرس";
       try {
         const res = await fetch("/api/lesson/whiteboard", {
           method: "POST",
@@ -342,7 +493,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </button>
               <button
                 type="button"
-                onClick={() => setPending({ force: true, source: "lesson", lectureId: "", text: "" })}
+                onClick={() => setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "" })}
                 disabled={generating}
                 className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
                 title="توليد رسمة جديدة — بتحل مكان الحالية"
@@ -453,7 +604,9 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                     key={opt.kind}
                     type="button"
                     disabled={disabled}
-                    onClick={() => setPending({ ...pending, source: opt.kind, lectureId: "", text: "" })}
+                    onClick={() =>
+                      setPending({ ...pending, source: opt.kind, lectureId: "", fileId: "", text: "" })
+                    }
                     aria-pressed={active}
                     title={opt.hint}
                     className={`rounded-lg border px-2 py-1.5 text-right text-[11.5px] transition-colors disabled:opacity-50 ${
@@ -496,6 +649,82 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                   ))}
                 </select>
               )}
+            </div>
+          )}
+
+          {/* 📄 ملف — رفع جديد أو اختيار من المكتبة */}
+          {pending.source === "file" && (
+            <div className="mt-2 space-y-1.5">
+              {uploadStep && (
+                <p className="text-[11.5px] text-[var(--wb-ink)] opacity-80" aria-live="polite">
+                  ⏳ {uploadStep}
+                </p>
+              )}
+              <label className="btn btn-quiet inline-block cursor-pointer text-[11px] px-2.5 py-1.5">
+                📤 ارفع ملف جديد (PDF / Word / نص)
+                <input
+                  type="file"
+                  className="hidden"
+                  accept=".pdf,.doc,.docx,.txt,.md"
+                  disabled={uploadStep !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void uploadAndPick(f);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
+              {filesLoading || fileOptions === null ? (
+                <p className="text-[11.5px] text-[var(--wb-ink)] opacity-70">… بنجيب ملفات مكتبتك</p>
+              ) : fileOptions.length === 0 ? (
+                <p className="text-[11.5px] text-[var(--wb-ink)] opacity-70">
+                  مكتبتك فاضية — ارفع ملف من الزر اللي فوق أو اختار مصدر تاني.
+                </p>
+              ) : (
+                <select
+                  value={pending.fileId}
+                  onChange={(e) => setPending({ ...pending, fileId: e.target.value })}
+                  aria-label="اختار الملف"
+                  className="w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 text-[12px] text-[var(--wb-ink)]"
+                >
+                  <option value="">— اختار ملف من مكتبتك —</option>
+                  {fileOptions.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
+          {/* 🎙️ تسجيل صوتي — بدل ما ترفع ملف، سجّل وانت بتشرح */}
+          {pending.source === "record" && (
+            <div className="mt-2 space-y-1.5">
+              {recordState === "idle" && (
+                <button type="button" onClick={() => void startRecording()} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                  ⏺️ ابدأ التسجيل
+                </button>
+              )}
+              {recordState === "recording" && (
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--danger-ink)]" aria-live="polite">
+                    ⏺️ بيسجّل… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
+                  </span>
+                  <button type="button" onClick={stopRecording} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                    ⏹️ وقف وفصّل
+                  </button>
+                </div>
+              )}
+              {recordState === "transcribing" && (
+                <p className="text-[11.5px] text-[var(--wb-ink)] opacity-80" aria-live="polite">
+                  🎙️ بيرفع التسجيل ويفصّله… (ثواني لدقايق حسب الطول)
+                </p>
+              )}
+              {recordError && <p className="text-[11.5px] text-[var(--danger-ink)]">{recordError}</p>}
+              <p className="text-[11px] text-[var(--wb-ink)] opacity-70">
+                💡 اتكلم وانت بتشرح الدرس بصوتك — بعد الوقف بيتفصّل تلقائي ويبقى هو نص الشرح.
+              </p>
             </div>
           )}
 
@@ -627,7 +856,11 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={pending.source === "lecture" && !pending.lectureId}
+              disabled={
+                (pending.source === "lecture" && !pending.lectureId) ||
+                (pending.source === "file" && !pending.fileId) ||
+                pending.source === "record"
+              }
               onClick={() => void generate(pending)}
               className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
             >
@@ -655,7 +888,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         <div className="mt-2">
           <button
             type="button"
-            onClick={() => setPending({ force: false, source: "lesson", lectureId: "", text: "" })}
+            onClick={() => setPending({ force: false, source: "lesson", lectureId: "", fileId: "", text: "" })}
             disabled={state.kind === "loading"}
             className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
           >
