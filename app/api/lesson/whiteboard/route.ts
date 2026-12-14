@@ -17,7 +17,7 @@ import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { resolveServiceTier } from "@/lib/ai/service-registry";
-import { routeCandidates } from "@/lib/ai/routing";
+import { routeCandidates, AiRouteError } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
@@ -356,7 +356,7 @@ export async function POST(req: Request) {
     }
 
     const { subject, level } = await loadSubject(supabase, day.config_id);
-    const usage = resolveUsageRequestContext(req, user.id);
+    const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
 
     /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
         والتكلفة حسب النمط والمصدر: عادي 3، شرح AI ‏5،
@@ -451,12 +451,51 @@ export async function POST(req: Request) {
         );
       }
 
-      const completion = await aiRouter.completeChat("chat", {
-        messages: baseMessages,
-        temperature: 0.2,
-        maxTokens,
-        usage,
-      });
+      /* 🛟 Fallback داخل الميزة — لما كل المفاتيح/الموديلات ترفض (429 كوتة
+         أو 413 الطلب تقيل): نستنى نافذة الـ TPM تفضى ونعيد محاولة أخيرة
+         ببرومبت مضغوط (سلايدات نص + بدون سياق/صور/نمط مفصّل). لو الميزة
+         هتقف، بتقف بعد محاولتين مش من أول ضغطة. */
+      let degraded = false;
+      let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
+      try {
+        completion = await aiRouter.completeChat("chat", {
+          messages: baseMessages,
+          temperature: 0.2,
+          maxTokens,
+          usage,
+        });
+      } catch (error) {
+        const status = error instanceof AiProviderError ? error.status : 0;
+        const reasonText =
+          error instanceof AiRouteError ? error.reasons.map((r) => r.reason).join(", ") : "";
+        const transient = status === 429 || status === 413 || /HTTP (413|429)/.test(reasonText);
+        if (!transient) throw error;
+        degraded = true;
+        console.warn(
+          `lesson-whiteboard: التوليد فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — محاولة أخيرة ببرومبت مضغوط بعد انتظار نافذة الـ TPM.`
+        );
+        await new Promise((resolve) => setTimeout(resolve, status === 429 ? 15_000 : 2_000));
+        const shrunkMessages = buildWhiteboardMessages({
+          topic,
+          subject,
+          slidesText: slidesToPromptText(slides).slice(0, 2_000),
+          contextText: "",
+          lang: "ar",
+          teachingPlan: plan.planText,
+          imageCatalog: null,
+          steer: steer ? { ...steer, mode: "standard" } : null,
+        });
+        const shrunkMax = Math.max(
+          2_500,
+          Math.min(4_000, FREE_TPM_BUDGET - estimateMessagesTokens(shrunkMessages))
+        );
+        completion = await aiRouter.completeChat("chat", {
+          messages: shrunkMessages,
+          temperature: 0.2,
+          maxTokens: shrunkMax,
+          usage,
+        });
+      }
 
       let parsed = parseWhiteboardGeneration(completion.content ?? "");
       let finalCompletion = completion;
@@ -536,12 +575,29 @@ export async function POST(req: Request) {
         cost,
         tier,
         sourceKind: source.kind,
+        /** 🛟 true = التوليد نجح من محاولة Fallback ببرومبت مضغوط بعد رفض المزوّدين. */
+        degraded,
       });
     } catch (e) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       throw e;
     }
   } catch (error) {
+    if (error instanceof AiRouteError) {
+      // 🛟 الـ Fallback نفسه فشل — كل المزودين/المفاتيح مشغولين. رسالة واضحة
+      // بدل 500 غامضة، والكريدت بيرجع تلقائي (الاسترجاع في الـ throw أعلاه).
+      console.error("lesson-whiteboard: كل مرشحي الـ AI فشلوا:", error.reasons);
+      return NextResponse.json(
+        {
+          error: {
+            message:
+              "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+            code: "PROVIDERS_BUSY",
+          },
+        },
+        { status: 429 }
+      );
+    }
     if (error instanceof AiProviderError) {
       const isRate = error.status === 429;
       return NextResponse.json(

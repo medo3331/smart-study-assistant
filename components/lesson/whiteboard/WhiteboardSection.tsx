@@ -219,7 +219,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           body: JSON.stringify({ dayId, force: p.force, source, ...(steerBody ? { steer: steerBody } : {}) }),
         });
         const data = (await res.json().catch(() => null)) as
-          | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; error?: { message?: string } }
+          | { whiteboard?: unknown; cost?: unknown; tier?: unknown; saved?: unknown; degraded?: unknown; error?: { message?: string } }
           | null;
         const lesson = readWhiteboardLesson(data?.whiteboard);
         if (res.ok && lesson) {
@@ -228,12 +228,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           const cost = typeof data?.cost === "number" ? data.cost : costFor(steer);
           const tier = typeof data?.tier === "string" ? data.tier : null;
           const saved = data?.saved !== false;
+          const degraded = data?.degraded === true;
           setNotice({
             text:
               `✅ الشرح المرئي اتولّد ${sourceLabel} — اتحسب ${cost} كريدت` +
               (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
-              (saved ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح."),
-            tone: saved ? "ok" : "warn",
+              (saved ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح.") +
+              // 🛟 Fallback — الخدمة كانت مضغوطة فاتولّد بوضع مضغوط.
+              (degraded ? " ⚠️ الخدمة كانت مشغولة — الشرح اتولّد بوضع مضغوط، ولّده تاني لو عايزه مفصّل أكتر." : ""),
+            tone: saved && !degraded ? "ok" : "warn",
           });
         } else {
           setState({
