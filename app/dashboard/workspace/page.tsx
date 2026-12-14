@@ -312,6 +312,20 @@ export default function WorkspacePage() {
       .catch(() => {});
   }, [notesBoot]);
 
+  // ✦ التحديد المتعدد للمصادر (ملفات بس) — أدوات الاستوديو بتشتغل على المحدد
+  const [selectedSourceIds, setSelectedSourceIds] = useState<ReadonlySet<string>>(new Set());
+  const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
+  const [selectionResult, setSelectionResult] = useState("");
+
+  const toggleSourceSelection = (fileId: string) => {
+    setSelectedSourceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(fileId)) next.delete(fileId);
+      else next.add(fileId);
+      return next;
+    });
+  };
+
   const openMaterial = materials.find((material) => material.id === openId) ?? null;
   const account = session.status === "ready" ? railAccountFromUser(session.user) : null;
   const displayName = account?.displayName ?? "بطل";
@@ -855,6 +869,68 @@ export default function WorkspacePage() {
   const filesGrouped = materialGroups.some((group) => group.key !== "");
   const lecturesGrouped = lectureGroups.some((group) => group.key !== "");
 
+  /* ✦ أدوات على المصادر المحددة (نمط NotebookLM):
+     التلخيص بيمر على /api/ai/generate بمحتوى مدمج من المصادر،
+     والسؤال بيبعت المحدد للشات الموحد بسياقه. */
+  const selectedMaterials = materials.filter((m) => selectedSourceIds.has(m.id));
+
+  const handleSummarizeSelection = async () => {
+    if (selectedMaterials.length === 0 || isSummarizingSelection) return;
+    setIsSummarizingSelection(true);
+    setSelectionResult("");
+    setNotice(null);
+    try {
+      const combined = selectedMaterials
+        .map((m) => `### ${m.title}\n${m.content.slice(0, 3000)}`)
+        .join("\n\n")
+        .slice(0, 12000);
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction:
+            "أنت معلم خبير. لخّص المصادر المبعوتة مع بعض في نقاط عربية واضحة ومرتّبة: الفكرة الأساسية، أهم النقاط من كل مصدر، والروابط بينهم، وفي الآخر إيه المفروض المتعلّم يعرفه. من غير حشو ومن غير مقدمات.",
+          messages: [
+            {
+              role: "user",
+              content: `عدد المصادر: ${selectedMaterials.length}\n\n--- المصادر ---\n${combined}\n--- نهاية المصادر ---`,
+            },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg =
+          (data?.reasonAr as string | undefined) ||
+          (data?.message as string | undefined) ||
+          (data?.error?.message as string | undefined) ||
+          (res.status === 429
+            ? "وصلت للحد الأقصى للرسائل في خطتك الحالية. جرّب بعدين."
+            : "ما قدرناش نلخّص المحدد دلوقتي. حاول تاني.");
+        setNotice(msg);
+        return;
+      }
+      const summary: string = data?.choices?.[0]?.message?.content || "";
+      setSelectionResult(summary.trim() || "رجع ملخص فاضي. حاول تاني.");
+    } catch (err) {
+      console.error("summarize selection failed:", err);
+      setNotice("حصل خطأ أثناء التلخيص. حاول تاني.");
+    } finally {
+      setIsSummarizingSelection(false);
+    }
+  };
+
+  const handleAskSelection = () => {
+    if (selectedMaterials.length === 0) return;
+    const combined = selectedMaterials
+      .map((m) => `### ${m.title}\n${m.content.slice(0, 1500)}`)
+      .join("\n\n");
+    const params = new URLSearchParams();
+    params.set("subject", `أسئلة على: ${selectedMaterials.map((m) => m.title).join("، ")}`.slice(0, 120));
+    params.set("content", combined.slice(0, 4000));
+    router.push(`/chat?${params.toString()}`);
+  };
+
   /* 🧠 قايمة المصادر الموحدة (نمط NotebookLM): ملفات + تسجيلات + نوتات +
      محادثات — عمود المصادر على يمين مساحة العمل. ملف = يفتح في العارض،
      والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض. */
@@ -925,6 +1001,8 @@ export default function WorkspacePage() {
           <WorkspaceSourcesPanel
             sources={unifiedSources}
             activeId={openId ? `file:${openId}` : null}
+            selectedIds={selectedSourceIds}
+            onToggleSelect={toggleSourceSelection}
             onOpenFile={(s) => openFile(s.id.replace(/^file:/, ""))}
             onUploadClick={() => fileInputRef.current?.click()}
             isUploading={isUploading}
@@ -1470,6 +1548,11 @@ export default function WorkspacePage() {
           <WorkspaceToolsPanel
             hasOpenFile={Boolean(openMaterial)}
             onAskAssistant={() => openMaterial && handleAskAssistant(openMaterial)}
+            selectedCount={selectedMaterials.length}
+            onSummarizeSelection={() => void handleSummarizeSelection()}
+            onAskSelection={handleAskSelection}
+            isSummarizingSelection={isSummarizingSelection}
+            selectionResult={selectionResult}
           />
         </aside>
       </div>

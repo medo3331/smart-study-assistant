@@ -48,13 +48,19 @@ const KIND_ORDER: WorkspaceSource["kind"][] = ["file", "lecture", "note", "chat"
 function SourceRow({
   source,
   active,
+  selected,
+  onToggleSelect,
   onOpenFile,
 }: {
   source: WorkspaceSource;
   active: boolean;
+  selected: boolean;
+  onToggleSelect?: (id: string) => void;
   onOpenFile: (s: WorkspaceSource) => void;
 }) {
   const { Icon } = KIND_META[source.kind];
+  const selectable = source.kind === "file" && Boolean(onToggleSelect);
+
   const body = (
     <>
       <span
@@ -66,15 +72,45 @@ function SourceRow({
         <Icon size={14} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block truncate text-xs font-bold ${active ? "text-ink" : "text-ink"}`}>
-          {source.title}
-        </span>
+        <span className="block truncate text-xs font-bold text-ink">{source.title}</span>
         {source.subtitle ? (
           <span className="block truncate text-[10px] text-ink-soft">{source.subtitle}</span>
         ) : null}
       </span>
     </>
   );
+
+  /* ملفات المادة قابلة للتحديد (checkbox) — الضغطة على الاسم بتفتح العارض */
+  if (selectable) {
+    return (
+      <div
+        className={`flex items-center gap-1.5 rounded-lg border px-1.5 py-1.5 transition ${
+          active
+            ? "border-rule-strong bg-paper-3 shadow-sm"
+            : selected
+              ? "border-rule bg-paper-3"
+              : "border-transparent hover:border-rule hover:bg-paper-3"
+        }`}
+      >
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelect?.(source.id)}
+          aria-label={`تحديد ${source.title}`}
+          className="shrink-0 accent-[var(--accent)]"
+        />
+        <button
+          type="button"
+          onClick={() => onOpenFile(source)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-right"
+          title={source.title}
+        >
+          {body}
+        </button>
+      </div>
+    );
+  }
+
   const cls = `flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-right transition ${
     active
       ? "border-rule-strong bg-paper-3 shadow-sm"
@@ -95,6 +131,8 @@ function SourceRow({
 export function WorkspaceSourcesPanel({
   sources,
   activeId,
+  selectedIds,
+  onToggleSelect,
   onOpenFile,
   onUploadClick,
   isUploading,
@@ -104,6 +142,9 @@ export function WorkspaceSourcesPanel({
   sources: WorkspaceSource[];
   /** id الملف المفتوح بصيغة «file:<id>» */
   activeId: string | null;
+  /** الملفات المحددة بصيغة «file:<id>» — اختيار متعدد لأدوات الاستوديو */
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string) => void;
   onOpenFile: (s: WorkspaceSource) => void;
   onUploadClick: () => void;
   isUploading: boolean;
@@ -139,7 +180,14 @@ export function WorkspaceSourcesPanel({
                 </p>
                 <div className="space-y-1">
                   {items.map((s) => (
-                    <SourceRow key={s.id} source={s} active={s.id === activeId} onOpenFile={onOpenFile} />
+                    <SourceRow
+                      key={s.id}
+                      source={s}
+                      active={s.id === activeId}
+                      selected={selectedIds?.has(s.id) ?? false}
+                      onToggleSelect={onToggleSelect}
+                      onOpenFile={onOpenFile}
+                    />
                   ))}
                 </div>
               </div>
@@ -161,13 +209,64 @@ const TOOLS: { href: string; label: string; Icon: typeof Wand2 }[] = [
 export function WorkspaceToolsPanel({
   hasOpenFile,
   onAskAssistant,
+  selectedCount = 0,
+  onSummarizeSelection,
+  onAskSelection,
+  isSummarizingSelection = false,
+  selectionResult = "",
 }: {
   hasOpenFile: boolean;
   onAskAssistant: () => void;
+  /** عدد المصادر المحددة (ملفات) — بصفر القسم بيختفي */
+  selectedCount?: number;
+  onSummarizeSelection?: () => void;
+  onAskSelection?: () => void;
+  isSummarizingSelection?: boolean;
+  /** ناتج آخر عملية على المحدد — بيتعرض جوه اللوحة */
+  selectionResult?: string;
 }) {
   return (
     <div className="sheet-card p-2">
       <p className="mb-2 px-2 text-[10px] font-black text-ink-soft">🛠️ أدوات الاستوديو</p>
+
+      {/* ✦ أدوات على المصادر المحددة — نمط NotebookLM */}
+      {selectedCount > 0 ? (
+        <div className="mb-2 space-y-1.5 rounded-lg border border-rule-strong bg-paper-3 p-2">
+          <p className="text-[10px] font-black text-ink">
+            المحدّد · <span className="ltr-num">{selectedCount.toLocaleString("ar-EG")}</span> مصدر
+          </p>
+          {onSummarizeSelection ? (
+            <button
+              type="button"
+              onClick={onSummarizeSelection}
+              disabled={isSummarizingSelection}
+              className="flex w-full items-center gap-2 rounded-lg border border-rule bg-paper px-2 py-1.5 text-right text-xs font-bold text-ink transition hover:bg-paper-3 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSummarizingSelection ? (
+                <Loader2 size={14} className="animate-spin" aria-hidden />
+              ) : (
+                <FileText size={14} aria-hidden className="text-ink-soft" />
+              )}
+              {isSummarizingSelection ? "بيلخّص…" : "لخّص المحدّد"}
+            </button>
+          ) : null}
+          {onAskSelection ? (
+            <button
+              type="button"
+              onClick={onAskSelection}
+              className="flex w-full items-center gap-2 rounded-lg border border-rule bg-paper px-2 py-1.5 text-right text-xs font-bold text-ink transition hover:bg-paper-3"
+            >
+              <MessageCircle size={14} aria-hidden className="text-ink-soft" />
+              اسأل عن المحدّد
+            </button>
+          ) : null}
+          {selectionResult ? (
+            <div className="max-h-52 overflow-y-auto border-t border-rule pt-1.5 text-[11px] leading-relaxed whitespace-pre-wrap text-ink">
+              {selectionResult}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {hasOpenFile ? (
         <button
@@ -193,9 +292,11 @@ export function WorkspaceToolsPanel({
         ))}
       </div>
 
-      <p className="mt-2 px-2 text-[10px] leading-relaxed text-ink-soft">
-        المرحلة الجاية: الأدوات تشتغل على المصادر المحددة مباشرة.
-      </p>
+      {selectedCount === 0 ? (
+        <p className="mt-2 px-2 text-[10px] leading-relaxed text-ink-soft">
+          حدّد ملفين أو أكتر من قايمة المصادر عشان الأدوات تشتغل عليهم مع بعض.
+        </p>
+      ) : null}
     </div>
   );
 }
