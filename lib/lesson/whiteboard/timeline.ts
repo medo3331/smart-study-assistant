@@ -38,6 +38,11 @@ export type TimedDraw = {
   start: number;
   /** نهاية أنيميشن رسم العنصر. */
   drawnAt: number;
+  /**
+   * 🎥 إزاحة منطقة الفصل في «العالم الواسع» — كل فصل بورده 1000×600،
+   * والكاميرا بتتحرك بين المناطق دي ورا القلم. العارض بيترجم بيها.
+   */
+  offsetX: number;
 };
 
 export type TimedSegment = {
@@ -77,7 +82,8 @@ function drawStartsInSegment(
   narration: string,
   draws: DrawElement[],
   segmentStart: number,
-  segmentDuration: number
+  segmentDuration: number,
+  chapterOffsetX: number
 ): TimedDraw[] {
   if (draws.length === 0) return [];
 
@@ -114,6 +120,7 @@ function drawStartsInSegment(
       draw,
       start,
       drawnAt: start + DRAW_ANIMATION_SECONDS,
+      offsetX: chapterOffsetX,
     };
   });
 }
@@ -149,7 +156,7 @@ export function buildWhiteboardTimeline(
           ? (segment.narration.length / narrationsTotal) * audio
           : estimateSegmentSeconds(segment.narration);
 
-      const draws = drawStartsInSegment(segment.narration, segment.draws, t, duration);
+      const draws = drawStartsInSegment(segment.narration, segment.draws, t, duration, chapterIndex * WHITEBOARD_W);
       segments.push({
         narration: segment.narration,
         start: t,

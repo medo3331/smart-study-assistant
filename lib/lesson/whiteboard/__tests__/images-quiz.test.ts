@@ -191,3 +191,39 @@ describe("🎬 نمط الشرح المفصّل — التحكيم والتسع�
     expect(getCreditCost("whiteboard-deep")).toBe(12);
   });
 });
+
+describe("🎥 العالم الواسع + الترتيب ضد التراكب", () => {
+  it("كل فصل ليه منطقة على البورد الواسع — offsetX = index × 1000", async () => {
+    const { buildWhiteboardTimeline } = await import("../timeline");
+    const { WHITEBOARD_W } = await import("../types");
+    const lesson = {
+      version: 1 as const,
+      topic: "ت",
+      lang: "ar" as const,
+      chapters: [
+        { title: "أ", segments: [{ narration: "شرح أول.", draws: [{ kind: "rect" as const, x: 10, y: 10, w: 100, h: 60 }] }] },
+        { title: "ب", segments: [{ narration: "شرح تاني.", draws: [{ kind: "rect" as const, x: 10, y: 10, w: 100, h: 60 }] }] },
+        { title: "ج", segments: [{ narration: "شرح تالت.", draws: [{ kind: "rect" as const, x: 10, y: 10, w: 100, h: 60 }] }] },
+      ],
+    };
+    const timeline = buildWhiteboardTimeline(lesson);
+    const offsets = timeline.chapters.map((c) => c.segments[0].draws[0].offsetX);
+    expect(offsets).toEqual([0, WHITEBOARD_W, 2 * WHITEBOARD_W]);
+  });
+
+  it("الفصل المزدحم (≥5 كتل) بيتنظم في شبكة حتى لو مفيش تراكب فعلي", async () => {
+    const { layoutWhiteboardLesson } = await import("../layout");
+    // 6 مربعات كلها في نفس المكان تقريبًا (تشابك واضح) — لازم تتفك في صفوف.
+    const draws = Array.from({ length: 6 }, (_, i) => ({ kind: "rect" as const, x: 100 + i, y: 100 + i, w: 150, h: 70 }));
+    const lesson = {
+      version: 1 as const,
+      topic: "ت",
+      lang: "ar" as const,
+      chapters: [{ title: "فصل", segments: [{ narration: "نص.", draws }] }],
+    };
+    const laid = layoutWhiteboardLesson(lesson);
+    const ys = new Set(laid.chapters[0].segments[0].draws.map((d) => (d.kind === "rect" ? d.y : -1)));
+    // التوزيع الشبكي بيوزع على أكثر من صف — مش كلة فوق بعض.
+    expect(ys.size).toBeGreaterThan(1);
+  });
+});

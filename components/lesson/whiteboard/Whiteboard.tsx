@@ -29,6 +29,7 @@ import {
 import {
   buildWhiteboardTimeline,
   whiteboardStateAt,
+  drawBounds,
   type TimedDraw,
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
@@ -109,6 +110,82 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
   );
 
   const state = useMemo(() => whiteboardStateAt(timeline, t), [timeline, t]);
+
+  /* ── 🎥 الكاميرا — بتتبع القلم على «العالم الواسع» (كل فصل بورد 1000×600) ──
+     الهدف من غير صوت ولا DOM imperative: هدف الكاميرا بيتحسب من t نفسه،
+     والتنعيم (lerp) بيحصل في نفس حلقة rAF بتاعة التشغيل — فالـ Seek
+     بيرجّع نفس الكادر بالظبط. المستخدم يقدر يعمل zoom/سحب — والسحب
+     بيوقف التتبع مؤقتًا (زر 🎯 بيرجّعه). */
+  const [zoom, setZoom] = useState(1);
+  const [followPen, setFollowPen] = useState(true);
+  const cameraRef = useRef({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
+  const [camera, setCamera] = useState({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
+  const targetRef = useRef({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
+  /** هدف الكاميرا — بيتحسب من t كل رندر (قلم بيرسم ⇒ القلم، غير كده ⇒ مركز الفصل). */
+  const cameraTarget = useMemo(() => {
+    if (state.drawing) {
+      const b = drawBounds(state.drawing.draw);
+      return {
+        x: state.drawing.offsetX + b.x + b.w / 2,
+        y: b.y + b.h / 2,
+      };
+    }
+    // مش بيرسم دلوقتي ⇒ مركز منطقة الفصل النشطة.
+    return { x: state.chapterIndex * WHITEBOARD_W + WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 };
+  }, [state.drawing, state.chapterIndex]);
+  targetRef.current = cameraTarget;
+  /** التتبع بيتقري في التشغيل بس — ref عشان حلقة rAF تقراه. */
+  const followPenRef = useRef(true);
+  followPenRef.current = followPen;
+
+  /* التنعيم بيحصل بره الرندر — snap لما واقفين، lerp جوه التشغيل. */
+  useEffect(() => {
+    if (playing) return;
+    cameraRef.current = { ...cameraTarget };
+    setCamera({ ...cameraTarget });
+  }, [playing, cameraTarget]);
+
+  /* ── zoom بحدود أمان + تصفير ── */
+  const zoomBy = useCallback((factor: number) => {
+    setZoom((z) => Math.min(2.5, Math.max(0.5, Math.round(z * factor * 100) / 100)));
+  }, []);
+  const resetView = useCallback(() => {
+    setZoom(1);
+    setFollowPen(true);
+    cameraRef.current = { ...targetRef.current };
+    setCamera({ ...targetRef.current });
+  }, []);
+
+  /* ── ✋ السحب اليدوي — بيوقف التتبع لحد ما الطالب يرجّعه ── */
+  const panStartRef = useRef<{ px: number; py: number; cam: { x: number; y: number } } | null>(null);
+  const onBoardPointerDown = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      if (!e.isPrimary) return;
+      panStartRef.current = { px: e.clientX, py: e.clientY, cam: { ...cameraRef.current } };
+      (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
+    },
+    []
+  );
+  const onBoardPointerMove = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      const start = panStartRef.current;
+      if (!start) return;
+      const svg = e.currentTarget;
+      const rect = svg.getBoundingClientRect();
+      const scale = rect.width / WHITEBOARD_W || 1;
+      const dxWorld = (e.clientX - start.px) / (scale * zoom);
+      const dyWorld = (e.clientY - start.py) / (scale * zoom);
+      const next = { x: start.cam.x - dxWorld, y: start.cam.y - dyWorld };
+      cameraRef.current = next;
+      setCamera(next);
+      setFollowPen(false); // لمسة يد ⇒ التتبع بيقف
+    },
+    [zoom]
+  );
+  const onBoardPointerUp = useCallback(() => {
+    panStartRef.current = null;
+  }, []);
+
 
   /* ── الاستكمال من آخر نقطة (localStorage لكل درس) ──
      قراءة التخزين المحلي بعد الماونت مزامنة مقصودة مع نظام خارجي —
@@ -316,6 +393,17 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
           setT(next);
         }
       }
+      /* 🎥 تنعيم الكاميرا ورا القلم — lerp خفيف كل فريم (من t نفسه، مش CSS). */
+      if (followPenRef.current) {
+        const target = targetRef.current;
+        const cam = cameraRef.current;
+        const eased = {
+          x: cam.x + (target.x - cam.x) * 0.07,
+          y: cam.y + (target.y - cam.y) * 0.07,
+        };
+        cameraRef.current = eased;
+        setCamera(eased);
+      }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -419,24 +507,79 @@ export function Whiteboard({ lesson, onElementClick, dayId }: WhiteboardProps) {
       tabIndex={0}
       onKeyDown={handleKey}
     >
-      {/* البورد */}
+      {/* البورد — نافذة على «العالم الواسع»: كل فصل منطقة 1000×600 والكاميرا بتتحرك بينها */}
       <div className="relative w-full overflow-hidden rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)]">
         <svg
           viewBox={`0 0 ${WHITEBOARD_W} ${WHITEBOARD_H}`}
-          className="block w-full"
-          style={{ aspectRatio: `${WHITEBOARD_W} / ${WHITEBOARD_H}` }}
+          className={`block w-full ${panStartRef.current ? "cursor-grabbing" : "cursor-grab"}`}
+          style={{ aspectRatio: `${WHITEBOARD_W} / ${WHITEBOARD_H}`, touchAction: "none" }}
+          onPointerDown={onBoardPointerDown}
+          onPointerMove={onBoardPointerMove}
+          onPointerUp={onBoardPointerUp}
+          onPointerCancel={onBoardPointerUp}
         >
-          {state.visible.map((td, i) => (
-            <WhiteboardElement
-              key={`${td.start}-${i}`}
-              timed={td}
-              t={t}
-              index={i}
-              onClick={onElementClick}
-              imageFileId={effectiveLesson.imageFileId}
-            />
-          ))}
+          <g
+            transform={`translate(${WHITEBOARD_W / 2} ${WHITEBOARD_H / 2}) scale(${zoom}) translate(${-camera.x} ${-camera.y})`}
+          >
+            {/* 🖼️ الصور طبقة خلفية — بتترندر الأول عشان الرسم اليدوي يفضل فوقها واضح */}
+            {[...state.visible]
+              .sort((a, b) => (a.draw.kind === "image" ? 0 : 1) - (b.draw.kind === "image" ? 0 : 1))
+              .map((td, i) => (
+                <WhiteboardElement
+                  key={`${td.start}-${i}`}
+                  timed={td}
+                  t={t}
+                  index={i}
+                  onClick={onElementClick}
+                  imageFileId={effectiveLesson.imageFileId}
+                />
+              ))}
+          </g>
         </svg>
+
+        {/* 🎥 أدوات الكاميرا — تكبير/تصغير/تصفير/تتبع القلم */}
+        <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-lg bg-[color-mix(in_srgb,var(--wb-bg)_75%,transparent)] p-1 backdrop-blur-sm">
+          <button
+            type="button"
+            onClick={() => zoomBy(1.25)}
+            className="rounded px-2 py-0.5 text-sm font-bold text-foreground hover:bg-muted"
+            aria-label="تكبير"
+          >
+            ＋
+          </button>
+          <span className="min-w-[3rem] text-center text-[11px] text-foreground/70">{Math.round(zoom * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => zoomBy(0.8)}
+            className="rounded px-2 py-0.5 text-sm font-bold text-foreground hover:bg-muted"
+            aria-label="تصغير"
+          >
+            －
+          </button>
+          <button
+            type="button"
+            onClick={resetView}
+            className="rounded px-2 py-0.5 text-[11px] text-foreground hover:bg-muted"
+            aria-label="تصفير العرض"
+          >
+            ⟲
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFollowPen((v) => !v);
+              if (!followPen) {
+                cameraRef.current = { ...targetRef.current };
+                setCamera({ ...targetRef.current });
+              }
+            }}
+            className={`rounded px-2 py-0.5 text-[11px] ${followPen ? "font-bold text-[var(--wb-amber,#D97706)]" : "text-foreground/70"} hover:bg-muted`}
+            aria-pressed={followPen}
+            title="الكاميرا بتتحرك ورا القلم أثناء الشرح"
+          >
+            {followPen ? "🎯 تتبع القلم" : "✋ تتبع متوقف"}
+          </button>
+        </div>
       </div>
 
       {/* التعليق الحالي */}
@@ -644,6 +787,8 @@ function WhiteboardElement({
       onClick={handleClick}
       className={interactive ? "wb-el" : undefined}
       style={{ cursor: interactive ? "pointer" : undefined, opacity: reveal < 1 ? Math.min(1, 0.35 + reveal) : 1 }}
+      /* 🎥 كل عنصر بيعيش في منطقة فصله على العالم الواسع — الكاميرا هي اللي بتتنقل */
+      transform={`translate(${timed.offsetX} 0)`}
     >
       {/* 🖼️ الصورة بتترندر مباشرة — من غير rough paths (المسارات فاضية للـ image) */}
       {draw.kind === "image" && (
