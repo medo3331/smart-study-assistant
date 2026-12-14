@@ -76,12 +76,16 @@ describe("clampDrawToBoard — العنصر يفضل جوه بورد فصله", 
   const OFFSET = 1000; // بورد الفصل الثاني
   it("rect خارج البورد بيتسحب جوه", () => {
     const clamped = clampDrawToBoard({ kind: "rect", x: OFFSET - 200, y: -50, w: 100, h: 80 }, OFFSET);
+    expect(clamped.kind).toBe("rect");
+    if (clamped.kind !== "rect") return;
     expect(clamped.x).toBeGreaterThanOrEqual(OFFSET);
     expect(clamped.y).toBeGreaterThanOrEqual(0);
   });
 
   it("ellipse جوه البورد بيتقيد بالمركز", () => {
     const clamped = clampDrawToBoard({ kind: "ellipse", cx: OFFSET + 1200, cy: 700, rx: 50, ry: 40 }, OFFSET);
+    expect(clamped.kind).toBe("ellipse");
+    if (clamped.kind !== "ellipse") return;
     expect(clamped.cx).toBeLessThanOrEqual(OFFSET + 1000);
     expect(clamped.cy).toBeLessThanOrEqual(600);
   });
