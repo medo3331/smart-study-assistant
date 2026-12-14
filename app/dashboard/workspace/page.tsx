@@ -1315,7 +1315,7 @@ export default function WorkspacePage() {
                     </div>
                   ) : (
                   <Link
-                    href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
+                    href={`/workspace/lesson/${lecture.id}`}
                     className="block text-right"
                   >
                   <div className="flex items-start gap-3">
@@ -1342,18 +1342,19 @@ export default function WorkspacePage() {
                       </p>
                       <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
                         <CheckCircle2 size={12} aria-hidden />
-                        افتح المحاضرة
+                        افتح مساحة الدرس 🚀
                       </span>
                     </div>
                   </div>
                   </Link>
                   )}
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
+                    {/* 🎧 أدوات التفريغ والمراجعة — ستوديو المحاضرة في صفحة التسجيلات */}
                     <Link
-                      href={`/workspace/lesson/${lecture.id}`}
+                      href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
                       className="btn btn-quiet text-xs px-3 py-1.5"
                     >
-                      🚀 مساحة الدرس
+                      🎧 أدوات التفريغ
                     </Link>
                     <button
                       onClick={() => startRename(lecture.id, lecture.title)}
@@ -1593,6 +1594,62 @@ export default function WorkspacePage() {
                   className="sheet-card p-4 space-y-3"
                   style={{ borderInlineStartColor: spine }}
                 >
+                  {/* 🚀 الفتح الأساسي = مساحة الدرس (ستوديو الدرس الموحد) —
+                      العارض التفصيلي بقا زرار ثانوي. */}
+                  {material.content.trim() ? (
+                    <Link
+                      href={`/workspace/lesson/${material.id}`}
+                      className="w-full flex items-start gap-3 min-w-0 text-right"
+                    >
+                    {doc?.thumbnail ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={doc.thumbnail}
+                        alt=""
+                        className="h-14 w-11 shrink-0 rounded-md border border-rule object-cover object-top"
+                      />
+                    ) : (
+                      <span
+                        aria-hidden
+                        className="grid h-12 w-12 shrink-0 place-items-center rounded-xl"
+                        style={{
+                          background: `color-mix(in srgb, ${fileKindTint(kind)} 14%, transparent)`,
+                          color: fileKindTint(kind),
+                        }}
+                      >
+                        <FileKindIcon kind={kind} size={20} />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-ink truncate">{material.title}</span>
+                      <span className="tag mt-1">
+                        {doc ? (
+                          <>
+                            <span>{kindLabel(kind)}</span>
+                            <span>
+                              {doc.source_unit === "segment"
+                                ? `${doc.page_count} مقطع`
+                                : `${doc.page_count} ${kindUnitLabel(kind)}`}
+                            </span>
+                            {doc.unread_pages.length > 0 && (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                {doc.unread_pages.length} متقراش
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span>{formatArabicDate(material.createdAt)}</span>
+                        )}
+                        {material.summary && <span>ملخّصة</span>}
+                        {material.note.trim() && <span>عليها ملاحظات</span>}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
+                        <CheckCircle2 size={12} aria-hidden />
+                        افتح مساحة الدرس 🚀
+                      </span>
+                    </span>
+                    </Link>
+                  ) : (
                   <button
                     onClick={() => openFile(material.id)}
                     className="w-full flex items-start gap-3 min-w-0 text-right"
@@ -1642,6 +1699,7 @@ export default function WorkspacePage() {
                       </span>
                     </span>
                   </button>
+                  )}
 
                   {/* ✦ action sheet — بتظهر بعد الرفع مباشرة */}
                   {actionSheetId === material.id && (
@@ -1693,20 +1751,12 @@ export default function WorkspacePage() {
                   )}
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
-                    {/* 🚀 كل ملف له نص مستخرج → درس في مساحة التعلّم */}
-                    {material.content.trim() && (
-                      <Link
-                        href={`/workspace/lesson/${material.id}`}
-                        className="btn btn-quiet text-xs px-3 py-1.5"
-                      >
-                        🚀 مساحة الدرس
-                      </Link>
-                    )}
+                    {/* 📄 العارض التفصيلي — الملخص والملاحظات ومستكشف الصفحات */}
                     <button
                       onClick={() => openFile(material.id)}
                       className="btn btn-quiet text-xs px-3 py-1.5"
                     >
-                      افتح
+                      📄 العارض
                     </button>
                     <button
                       onClick={() => startRename(material.id, material.title)}
