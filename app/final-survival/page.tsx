@@ -347,13 +347,13 @@ export default async function FinalSurvivalPage() {
                   <div className="meter-fill bg-ink" style={{ width: `${s.progress}%` }} />
                 </div>
 
-                {/* 🗺️ خريطة الرحلة + 🃏 البطاقات */}
+                {/* 🎮 رحلة اللعبة + 🃏 البطاقات */}
                 <div className="flex items-center gap-2 flex-wrap">
                   <Link
                     href={`/final-survival/journey/${s.plan.id}`}
-                    className="inline-flex items-center gap-1.5 self-start rounded-full border border-rule bg-paper-2 px-3 py-1 mono text-[11px] font-bold text-ink transition hover:border-emerald-500/50 hover:bg-marker/10"
+                    className="inline-flex items-center gap-1.5 self-start rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 mono text-[11px] font-bold text-red-600 dark:text-red-400 transition hover:bg-red-500/20"
                   >
-                    <span aria-hidden>🗺️</span> خريطة الرحلة
+                    <span aria-hidden>🎮</span> ابدأ الرحلة
                   </Link>
                   <Link
                     href={`/final-survival/flashcards/${s.plan.id}`}
