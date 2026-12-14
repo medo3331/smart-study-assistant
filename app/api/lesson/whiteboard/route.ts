@@ -35,6 +35,7 @@ import {
   estimateMessagesTokens,
   parseWhiteboardGeneration,
   type WhiteboardSteer,
+  type WhiteboardImageCatalog,
 } from "@/lib/lesson/whiteboard/generate";
 import {
   parseWhiteboardSource,
@@ -192,33 +193,88 @@ function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
 
 /** سقف ميزانية التوكنز — تحت الـ 8000 TPM بتاع Groq المجاني بهامش. */
 const FREE_TPM_BUDGET = 7_500;
+/** أرضية سقف الرد — تحتها الـ JSON مابيتقطعش بشكل مفيد. */
+const MIN_REPLY_TOKENS = 2_000;
+
+type WhiteboardPromptCtx = {
+  topic: string;
+  subject: string;
+  slidesText: string;
+  contextText: string;
+  lang: "ar" | "en";
+  teachingPlan?: string | null;
+  imageCatalog?: WhiteboardImageCatalog | null;
+  steer?: WhiteboardSteer | null;
+};
+
+/**
+ * 💰 بناء برومبت السبورة **جوه ميزانية التوكنز** — بدل ما نضغط سقف الرد
+ * لتحت الأرضية (وبكده نضمن 429 من Groq)، بنضغط البرومبت نفسه خطوة خطوة:
+ * السياق ← الكتالوج ← الخطة ← نص السلايدات ← نمط مفصّل. أول مستوى
+ * اللي البرومبت + سقف الرد بتاعه يمّوا تحت السقف هو اللي بيتبعت.
+ */
+function fitWhiteboardPrompt(
+  ctx: WhiteboardPromptCtx,
+  startLevel = 0
+): { messages: AiChatMessage[]; maxTokens: number; level: number } {
+  const desired = ctx.steer?.mode === "deep" ? 10_000 : 5_000;
+  const variants: WhiteboardPromptCtx[] = [
+    ctx,
+    { ...ctx, contextText: "" },
+    { ...ctx, contextText: "", imageCatalog: null },
+    { ...ctx, contextText: "", imageCatalog: null, teachingPlan: null },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 2_500),
+    },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 1_500),
+      steer: ctx.steer ? { ...ctx.steer, mode: "standard" } : null,
+    },
+  ];
+  let last: { messages: AiChatMessage[]; level: number } = {
+    messages: buildWhiteboardMessages(variants[variants.length - 1]),
+    level: variants.length - 1,
+  };
+  for (let level = Math.min(startLevel, variants.length - 1); level < variants.length; level++) {
+    const messages = buildWhiteboardMessages(variants[level]);
+    last = { messages, level };
+    const promptTokens = estimateMessagesTokens(messages as { content: string }[]);
+    const maxTokens = Math.min(desired, FREE_TPM_BUDGET - promptTokens);
+    if (maxTokens >= MIN_REPLY_TOKENS) return { messages, maxTokens, level };
+  }
+  // آخر احتياطي — أضيق نسخة مع أرضية الرد (ممكن تضرب الكوتة، بس الفرصة أحسن).
+  return { messages: last.messages, maxTokens: MIN_REPLY_TOKENS, level: last.level };
+}
 
 /**
  * توليد درس سبورة واحد (فصول قليلة) مع الـ Fallback المضغوط —
  * بيستخدمه وضع المراحل. بيحاول بالمستوى الكامل، ولو كل المزودين
- * رفضوا (429 كوتة / 413 تقيل) بيستنى نافذة الـ TPM ويعيد ببرومبت مضغوط.
+ * رفضوا (429 كوتة / 413 تقيل) بيستنى نافذة الـ TPM ويعيد ببرومبت مضغوط،
+ * ولو الرد رجع فاضي أو JSON بايظ بيعيد بأضيق برومبت (من غير ما يحمّل
+ * الرد الفاشل في السياق — ده كان بيضاعف الضغط ويفشل هو كمان).
  */
 async function generateWhiteboardCompletion(args: {
-  messages: AiChatMessage[];
-  topic: string;
-  subject: string;
-  slides: WhiteboardSourceSlide[];
-  teachingPlan: string | null;
-  imageCatalog: Parameters<typeof sanitizeWhiteboardImages>[1];
-  steer: WhiteboardSteer | null;
+  ctx: WhiteboardPromptCtx;
   usage: ReturnType<typeof resolveUsageRequestContext>;
 }) {
-  const desiredMaxTokens = args.steer?.mode === "deep" ? 12_000 : 6_000;
-  const promptTokens = estimateMessagesTokens(args.messages as { content: string }[]);
-  const maxTokens = Math.max(2_500, Math.min(desiredMaxTokens, FREE_TPM_BUDGET - promptTokens));
+  const first = fitWhiteboardPrompt(args.ctx);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  let degraded = false;
+  let degraded = first.level > 0;
   let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
   try {
     completion = await aiRouter.completeChat("chat", {
-      messages: args.messages,
+      messages: first.messages,
       temperature: 0.2,
-      maxTokens,
+      maxTokens: first.maxTokens,
       usage: args.usage,
     });
   } catch (error) {
@@ -227,23 +283,16 @@ async function generateWhiteboardCompletion(args: {
     const transient = status === 429 || status === 413 || /HTTP (413|429)/.test(reasonText);
     if (!transient) throw error;
     degraded = true;
-    console.warn(`lesson-whiteboard: المرحلة فشلت على كل المرشحين (${reasonText || `HTTP ${status}`}) — محاولة مضغوطة.`);
-    await new Promise((resolve) => setTimeout(resolve, status === 429 ? 15_000 : 2_000));
-    const shrunkMessages = buildWhiteboardMessages({
-      topic: args.topic,
-      subject: args.subject,
-      slidesText: slidesToPromptText(args.slides).slice(0, 2_000),
-      contextText: "",
-      lang: "ar",
-      teachingPlan: args.teachingPlan,
-      imageCatalog: null,
-      steer: args.steer ? { ...args.steer, mode: "standard" } : null,
-    });
-    const shrunkMax = Math.max(2_500, Math.min(4_000, FREE_TPM_BUDGET - estimateMessagesTokens(shrunkMessages)));
+    // بنحترم «try again in Xs» لو Groq قالها — بس سقف 15s عشان مهلة الفانكشن.
+    const retryAfter = /try again in ([\d.]+)s/.exec(reasonText);
+    const waitMs = status === 429 ? Math.min(15_000, retryAfter ? Math.ceil(Number(retryAfter[1]) * 1000) + 1_000 : 15_000) : 2_000;
+    console.warn(`lesson-whiteboard: فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — انتظار ${Math.round(waitMs / 1000)}s ومحاولة مضغوطة.`);
+    await wait(waitMs);
+    const shrunk = fitWhiteboardPrompt(args.ctx, Math.max(2, first.level + 1));
     completion = await aiRouter.completeChat("chat", {
-      messages: shrunkMessages,
+      messages: shrunk.messages,
       temperature: 0.2,
-      maxTokens: shrunkMax,
+      maxTokens: shrunk.maxTokens,
       usage: args.usage,
     });
   }
@@ -251,28 +300,22 @@ async function generateWhiteboardCompletion(args: {
   let parsed = parseWhiteboardGeneration(completion.content ?? "");
   let finalCompletion = completion;
   if (!parsed.ok) {
-    // محاولة تصحيح واحدة — نفس نمط المسار المفرد.
-    const retryMessages: AiChatMessage[] = [
-      ...args.messages,
-      { role: "assistant", content: completion.content ?? "" },
-      {
-        role: "user",
-        content:
-          "الـ JSON اللي فات فيه مشاكل: " +
-          parsed.error +
-          " — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد، وتأكد إن كل cue موجودة حرفيًا في narration مقطعها.",
-      },
-    ];
+    // الرد رجع بايظ (فاضي أو JSON مقطوع) — انتظار قصير وإعادة **بأضيق**
+    // برومبت من الصفر: الرد الفاشل مابيتحمّلش في السياق عشان الميزانية.
+    console.warn(`lesson-whiteboard: الرد مش JSON صالح (${parsed.error}) — إعادة بأضيق برومبت بعد انتظار قصير.`);
+    await wait(6_000);
+    const retryFit = fitWhiteboardPrompt(args.ctx, Math.max(3, first.level + 2));
     const retry = await aiRouter.completeChat("chat", {
-      messages: retryMessages,
+      messages: retryFit.messages,
       temperature: 0.2,
-      maxTokens,
+      maxTokens: retryFit.maxTokens,
       usage: args.usage,
     });
     const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
     if (retryParsed.ok) {
       parsed = retryParsed;
       finalCompletion = retry;
+      degraded = true;
     }
   }
 
@@ -604,29 +647,22 @@ export async function POST(req: Request) {
           level,
         });
         const imageCatalog = buildImageCatalog(materialRow);
-        const messages = buildWhiteboardMessages({
-          topic: stageTopic,
-          subject,
-          slidesText: slidesToPromptText(stageSlides),
-          // ربط بسيط بباقي الشرح — المرحلة اللي بعد الأولى بتبدأ من غير مقدمة عامة.
-          contextText:
-            stageIndex === 0
-              ? ""
-              : `دي تكملة لشرح «${topic}» — الجزء ${stageIndex + 1} من ${total}. ابدأ الشرح مباشرة من غير مقدمة عامة.`,
-          lang: "ar",
-          teachingPlan: plan.planText,
-          imageCatalog,
-          steer,
-        });
 
         const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
-          messages,
-          topic: stageTopic,
-          subject,
-          slides: stageSlides,
-          teachingPlan: plan.planText,
-          imageCatalog,
-          steer,
+          ctx: {
+            topic: stageTopic,
+            subject,
+            slidesText: slidesToPromptText(stageSlides),
+            // ربط بسيط بباقي الشرح — المرحلة اللي بعد الأولى بتبدأ من غير مقدمة عامة.
+            contextText:
+              stageIndex === 0
+                ? ""
+                : `دي تكملة لشرح «${topic}» — الجزء ${stageIndex + 1} من ${total}. ابدأ الشرح مباشرة من غير مقدمة عامة.`,
+            lang: "ar",
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+          },
           usage,
         });
         if (!parsed.ok) {
@@ -756,107 +792,22 @@ export async function POST(req: Request) {
          (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
       const imageCatalog = buildImageCatalog(materialRow);
 
-      const baseMessages = buildWhiteboardMessages({
-        topic,
-        subject,
-        slidesText: slidesToPromptText(slides),
-        contextText: transcriptText,
-        lang: "ar",
-        teachingPlan: plan.planText,
-        imageCatalog,
-        steer,
-      });
-
-      // 🎬 النمط المفصّل JSON أطول ⇒ سقف رد أعلى (المزود بيقبل لحد 65k).
-      const desiredMaxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
-
-      // 💰 ميزانية التوكنز — Groq المجاني ليه TPM 8000 والطلب (برومبت + سقف
-      // الرد) لازم يمّ تحت السقف وإلا HTTP 413/429. بنقيس البرومبت الفعلي
-      // ونضغط سقف الرد ليتسع — مع أرضية 2500 عشان الـ JSON ميتقطعش.
-      const FREE_TPM_BUDGET = 7_500; // هامش أمان 500 تحت الـ 8000
-      const promptTokens = estimateMessagesTokens(baseMessages);
-      const maxTokens = Math.max(2_500, Math.min(desiredMaxTokens, FREE_TPM_BUDGET - promptTokens));
-      if (maxTokens < desiredMaxTokens) {
-        console.info(
-          `lesson-whiteboard: البرومبت تقيل (${promptTokens} توكن تقديريًا) — سقف الرد اتضغط من ${desiredMaxTokens} لـ ${maxTokens}.`
-        );
-      }
-
-      /* 🛟 Fallback داخل الميزة — لما كل المفاتيح/الموديلات ترفض (429 كوتة
-         أو 413 الطلب تقيل): نستنى نافذة الـ TPM تفضى ونعيد محاولة أخيرة
-         ببرومبت مضغوط (سلايدات نص + بدون سياق/صور/نمط مفصّل). لو الميزة
-         هتقف، بتقف بعد محاولتين مش من أول ضغطة. */
-      let degraded = false;
-      let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
-      try {
-        completion = await aiRouter.completeChat("chat", {
-          messages: baseMessages,
-          temperature: 0.2,
-          maxTokens,
-          usage,
-        });
-      } catch (error) {
-        const status = error instanceof AiProviderError ? error.status : 0;
-        const reasonText =
-          error instanceof AiRouteError ? error.reasons.map((r) => r.reason).join(", ") : "";
-        const transient = status === 429 || status === 413 || /HTTP (413|429)/.test(reasonText);
-        if (!transient) throw error;
-        degraded = true;
-        console.warn(
-          `lesson-whiteboard: التوليد فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — محاولة أخيرة ببرومبت مضغوط بعد انتظار نافذة الـ TPM.`
-        );
-        await new Promise((resolve) => setTimeout(resolve, status === 429 ? 15_000 : 2_000));
-        const shrunkMessages = buildWhiteboardMessages({
+      /* 🧮 التوليد بميزانية التوكنز + الـ Fallback — نفس خط وضع المراحل:
+         بنضغط البرومبت تدريجيًا جوه سقف الـ TPM، ولو الرد رجع بايظ
+         بيعيد بأضيق برومبت من غير ما يحمّل الرد الفاشل في السياق. */
+      const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
+        ctx: {
           topic,
           subject,
-          slidesText: slidesToPromptText(slides).slice(0, 2_000),
-          contextText: "",
+          slidesText: slidesToPromptText(slides),
+          contextText: transcriptText,
           lang: "ar",
           teachingPlan: plan.planText,
-          imageCatalog: null,
-          steer: steer ? { ...steer, mode: "standard" } : null,
-        });
-        const shrunkMax = Math.max(
-          2_500,
-          Math.min(4_000, FREE_TPM_BUDGET - estimateMessagesTokens(shrunkMessages))
-        );
-        completion = await aiRouter.completeChat("chat", {
-          messages: shrunkMessages,
-          temperature: 0.2,
-          maxTokens: shrunkMax,
-          usage,
-        });
-      }
-
-      let parsed = parseWhiteboardGeneration(completion.content ?? "");
-      let finalCompletion = completion;
-
-      // محاولة تصحيح واحدة — نفس نمط cited retry في lesson-content.
-      if (!parsed.ok) {
-        console.warn("lesson-whiteboard: رفض التحقق — إعادة محاولة واحدة:", parsed.error);
-        const retryMessages: AiChatMessage[] = [
-          ...baseMessages,
-          { role: "assistant", content: completion.content ?? "" },
-          {
-            role: "user",
-            content:
-              "الـ JSON اللي فات فيه مشاكل: " +
-              parsed.error +
-              " — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد، وتأكد إن كل cue موجودة حرفيًا في narration مقطعها.",
-          },
-        ];
-        const retry = await aiRouter.completeChat("chat", {
-          messages: retryMessages,
-          temperature: 0.2,
-          maxTokens,
-          usage,
-        });
-        const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
-        if (retryParsed.ok) {
-          parsed = retryParsed;
-          finalCompletion = retry;
-        }
-      }
+          imageCatalog,
+          steer,
+        },
+        usage,
+      });
 
       if (!parsed.ok) {
         console.error("lesson-whiteboard: فشل التحقق بعد المحاولتين:", parsed.error);
