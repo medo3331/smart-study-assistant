@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ReadAloud } from "@/components/ReadAloud";
 import { SpecializationTools } from "@/components/lesson/SpecializationTools";
@@ -42,10 +43,12 @@ type ToolId =
   | "compare"
   | "labs"
   | "srs"
-  | "resources";
+  | "resources"
+  | "sources";
 
 const TOOLS: { id: ToolId; label: string; icon: string; hint: string; /** الظهور الذكي (المرحلة 3) — الطريقة اللي suitableFor بتستبعد من المادة المش مناسبة. */ method?: TeachingMethodId }[] = [
   { id: "notebook", label: "النوتة", icon: "📝", hint: "افتح نوتتك الجنب الشرح" },
+  { id: "sources", label: "مصادري", icon: "📚", hint: "ملفاتك وتسجيلاتك لمادة الدرس — في مركز المصادر" },
   { id: "summaries", label: "الملخصات", icon: "📋", hint: "ملخص الدرس بأشكاله — جاهز للمراجعة" },
   { id: "flashcards", label: "كروت المراجعة", icon: "🃏", hint: "كروت سؤال وجواب من الشرح" },
   { id: "srs", label: "مراجعة ذكية", icon: "🔁", hint: "الكروت اللي محتاجاها النهاردة" },
@@ -336,6 +339,7 @@ export default function StudyToolsDock({
   specToolsCtx: SpecializationContext;
 }) {
   const studio = useLessonStudio();
+  const router = useRouter();
   const { dockId, closeDock, openNotebook, requestStudySession, sendTutorPrompt } = studio;
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
 
@@ -357,6 +361,13 @@ export default function StudyToolsDock({
       setActiveTool(null);
       closeDock();
       requestStudySession();
+      return;
+    }
+    /* 🔗 مصادري — مركز المصادر في مساحة العمل، مفلتًر على مادة الدرس. */
+    if (id === "sources") {
+      setActiveTool(null);
+      closeDock();
+      router.push(`/dashboard/workspace?subject=${encodeURIComponent(studio.lesson.subject || "")}`);
       return;
     }
     setActiveTool((prev) => (prev === id ? null : id));

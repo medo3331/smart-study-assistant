@@ -42,6 +42,7 @@ import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkel
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
+import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import {
   FileKindIcon,
   fileKindFor,
@@ -316,6 +317,24 @@ export default function WorkspacePage() {
   const [selectedSourceIds, setSelectedSourceIds] = useState<ReadonlySet<string>>(new Set());
   const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
   const [selectionResult, setSelectionResult] = useState("");
+
+  /* 🔗 ربط الدرس بمركز المصادر: ?subject=<اسم المادة> — بيفتح من أداة
+     «مصادري» في ستوديو الدرس، والقايمة بتتفلتر على مادة الدرس. */
+  const [subjectFilter, setSubjectFilter] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("subject") ?? "";
+  });
+
+  const clearSubjectFilter = () => {
+    setSubjectFilter("");
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("subject");
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      /* URL مش متاح — الفلتر اتشال من الحالة وبس */
+    }
+  };
 
   const toggleSourceSelection = (fileId: string) => {
     setSelectedSourceIds((prev) => {
@@ -933,15 +952,25 @@ export default function WorkspacePage() {
 
   /* 🧠 قايمة المصادر الموحدة (نمط NotebookLM): ملفات + تسجيلات + نوتات +
      محادثات — عمود المصادر على يمين مساحة العمل. ملف = يفتح في العارض،
-     والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض. */
+     والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض.
+     ?subject= بيفلتر الملفات والتسجيلات على مادة الدرس الجاي منه. */
+  const filterSubjectId = subjectFilter
+    ? ([...subjectNames.entries()].find(([, name]) => name === subjectFilter)?.[0] ?? null)
+    : null;
+  const visibleMaterials = filterSubjectId
+    ? materials.filter((m) => materialSubjects.get(m.id) === filterSubjectId)
+    : materials;
+  const visibleLectures = filterSubjectId
+    ? lectures.filter((l) => l.subjectId === filterSubjectId)
+    : lectures;
   const unifiedSources: WorkspaceSource[] = [
-    ...materials.slice(0, 30).map((m) => ({
+    ...visibleMaterials.slice(0, 30).map((m) => ({
       id: `file:${m.id}`,
       kind: "file" as const,
       title: m.title,
       subtitle: formatArabicDate(m.createdAt),
     })),
-    ...lectures.slice(0, 30).map((l) => ({
+    ...visibleLectures.slice(0, 30).map((l) => ({
       id: `lecture:${l.id}`,
       kind: "lecture" as const,
       title: l.title,
@@ -1013,6 +1042,18 @@ export default function WorkspacePage() {
 
         {/* الوسط — المحتوى الحالي زي ما هو */}
         <div className="min-w-0 space-y-4">
+          {/* 🔗 فلتر مادة الدرس — جاي من أداة «مصادري» في ستوديو الدرس */}
+          {subjectFilter ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="tag">
+                📚 مصادر مادة: <span className="font-bold">{subjectFilter}</span>
+              </span>
+              <button type="button" onClick={clearSubjectFilter} className="btn btn-quiet text-xs">
+                كل المصادر ✕
+              </button>
+            </div>
+          ) : null}
+
 
       {/* ملخص سريع */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="ملخص مساحة العمل">
@@ -1359,11 +1400,29 @@ export default function WorkspacePage() {
                 //    مفتاحها material_id لكن قيمة الصف تحمل id المستند نفسه.
                 const docRow = documents.get(openMaterial.id);
                 return docRow ? (
-                  <DocumentPageExplorer
-                    key={docRow.id}
-                    documentId={docRow.id}
-                    title={openMaterial.title}
-                  />
+                  <div id="doc-page-explorer" className="space-y-3">
+                    <DocumentPageExplorer
+                      key={docRow.id}
+                      documentId={docRow.id}
+                      title={openMaterial.title}
+                    />
+                    {/* 🧪 امتحان ذاتي من صفحات الملف — نفس أداة الدرس */}
+                    <details className="sheet-card p-5">
+                      <summary className="eyebrow eyebrow-flush cursor-pointer">
+                        🧪 اختبر نفسك على الملف
+                      </summary>
+                      <div className="mt-3">
+                        <DocumentSelfQuiz
+                          documentId={docRow.id}
+                          onJumpToPage={() => {
+                            document
+                              .getElementById("doc-page-explorer")
+                              ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        />
+                      </div>
+                    </details>
+                  </div>
                 ) : null;
               })()}
 
