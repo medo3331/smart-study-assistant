@@ -238,7 +238,25 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </section>
       )}
 
-      {/* خريطة المستويات */}
+      {/* 🔗 خطة قديمة من غير محاضرات مربوطة — نبّه الطالب بصدق */}
+      {allLectures.length === 0 && plan.days.some((d) => d.kind === "content") && (
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="خطة من غير محاضرات مربوطة">
+          <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+            🔗 الخطة دي متعملة من غير محاضرات مربوطة
+          </p>
+          <p className="text-sm text-ink leading-relaxed">
+            تقدر تفتح أي يوم كدرس من الخريطة عادي — بس لو عايز الشرح والزتونة والاختبار يتولدوا من محاضراتك الفعلية وتربطها بالتقدم، اعتمد خطة جديدة وهتتربط بمحاضراتك تلقائيًا.
+          </p>
+          <Link
+            href="/exams/prep"
+            className="inline-block rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+          >
+            اعتمد خطة جديدة بمحاضراتك
+          </Link>
+        </section>
+      )}
+
+      {/* 🪜 أيام الخطة — المستويات */}
       <ol className="m-0 list-none space-y-0 p-0">
         {phases.map((phase, phaseIdx) => {
           const badge = PHASE_STATUS_BADGE[phase.status];
@@ -287,7 +305,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                               {node.title ?? "محاضرة بلا عنوان — الملف لسه بيتعالج"}
                             </p>
                             <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
-                              {node.status === "current" ? "ابدأ ←" : style.label}
+                              {node.status === "current" ? "افتح الدرس ←" : style.label}
                             </span>
                           </div>
                           {node.studyDate !== null && node.status !== "done" && (
@@ -303,12 +321,16 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                 </ol>
               )}
 
-              {/* أيام المراجعة/الاختبار */}
+              {/* أيام المراجعة/الاختبار — كل يوم لينك: الدرس يفتح مساحة الدرس
+                  بتاع يومه (شغال حتى لو الخطة متعملة من غير محاضرات مربوطة)،
+                  ويوم الاختبار يفتح المحاكاة النهائية. */}
               {phase.days.length > 0 && (
                 <ol className="relative mr-[17px] m-0 list-none space-y-0 border-r-2 border-rule p-0 pr-6">
                   {phase.days.map((day) => {
                     const style = NODE_STYLE[day.status];
                     const late = day.status !== "done" && day.studyDate < today;
+                    const href = day.kind === "quiz" ? "/diagnostic?mode=sim" : `/lesson/${day.dayId}`;
+                    const cta = day.status === "done" ? style.label : day.kind === "quiz" ? "ابدأ المحاكاة ←" : "افتح الدرس ←";
                     return (
                       <li key={day.dayId} className="relative pb-4">
                         <span
@@ -317,20 +339,19 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         >
                           {day.status === "done" ? "✓" : day.status === "current" ? "▶" : ""}
                         </span>
-                        <div
-                          className={`rounded-xl border p-3 ${day.status === "current" ? "border-marker/50 bg-marker/5" : "border-rule bg-paper-2"}`}
+                        <Link
+                          href={href}
+                          className={`block rounded-xl border p-3 transition ${day.status === "current" ? "border-marker/50 bg-marker/5 hover:bg-marker/10" : "border-rule bg-paper-2 hover:border-rule-strong"}`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <p className="min-w-0 truncate font-bold text-sm text-ink">{day.title}</p>
-                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>
-                              {day.status === "current" && phase.key === "final" ? "ابدأ ←" : style.label}
-                            </span>
+                            <span className={`shrink-0 mono text-[10px] ${style.labelCls}`}>{cta}</span>
                           </div>
                           <p className={`mt-1 mono text-[11px] ${late ? "text-red-600 dark:text-red-400" : "text-ink-soft"}`}>
                             {relativeDayLabel(day.studyDate, today)}
                             {late ? " · متأخر" : ""}
                           </p>
-                        </div>
+                        </Link>
                       </li>
                     );
                   })}

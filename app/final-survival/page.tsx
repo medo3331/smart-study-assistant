@@ -363,7 +363,8 @@ export default async function FinalSurvivalPage() {
                   </Link>
                 </div>
 
-                {/* 🪜 سلم الدروس — كل محاضرة مستوى بروابطها: مكتمل ✓ / جارية ▶ / لم تبدأ */}
+                {/* 🪜 سلم الدروس — كل محاضرة مستوى بروابطها: مكتمل ✓ / جارية ▶ / لم تبدأ.
+                    خطة من غير محاضرات مربوطة (قديمة) ⇒ السلم بيقع على أيام الخطة نفسها. */}
                 {(() => {
                   const signal = signalsBySubject.get(s.plan.subject);
                   const phases = buildJourneyPhases({
@@ -373,31 +374,45 @@ export default async function FinalSurvivalPage() {
                     hasDiagnostic: signal?.latest !== null && signal?.latest !== undefined,
                   });
                   const lectures = phases.find((p) => p.key === "lectures")?.lectures ?? [];
-                  if (lectures.length === 0) return null;
-                  const shown = lectures.slice(0, 14);
-                  const rest = lectures.length - shown.length;
+                  // fallback: الخطط القديمة اللي lecture_ids فاضية — أيام المحتوى هي الدروس.
+                  const dayLadder = s.plan.days
+                    .filter((d) => d.kind === "content")
+                    .map((d) => ({
+                      key: d.id,
+                      href: `/lesson/${d.id}`,
+                      title: d.title,
+                      done: d.isDone,
+                      current: !d.isDone && d.studyDate <= today,
+                    }));
+                  if (lectures.length === 0 && dayLadder.length === 0) return null;
+                  const usingDays = lectures.length === 0;
+                  const shown = (usingDays ? dayLadder : lectures.map((n) => ({
+                    key: n.lectureId,
+                    href: `/workspace/lesson/${n.lectureId}`,
+                    title: n.title ?? "محاضرة بلا عنوان",
+                    done: n.status === "done",
+                    current: n.status === "current",
+                  }))).slice(0, 14);
+                  const total = usingDays ? dayLadder.length : lectures.length;
+                  const rest = Math.max(0, total - shown.length);
                   return (
                     <div className="flex items-center gap-1.5 flex-wrap" aria-label={`سلم دروس ${s.plan.subject}`}>
-                      {shown.map((n, li) => {
-                        const done = n.status === "done";
-                        const current = n.status === "current";
-                        return (
-                          <Link
-                            key={n.lectureId}
-                            href={`/workspace/lesson/${n.lectureId}`}
-                            title={n.title ?? "محاضرة بلا عنوان"}
-                            className={`grid size-7 place-items-center rounded-lg border text-[11px] font-bold transition ${
-                              done
-                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
-                                : current
-                                  ? "border-marker bg-marker text-[var(--on-accent)] hover:opacity-90"
-                                  : "border-rule bg-paper-2 text-ink-soft hover:text-ink hover:border-rule-strong"
-                            }`}
-                          >
-                            {done ? "✓" : current ? "▶" : <span className="mono ltr-num">{toArabicNum(li + 1)}</span>}
-                          </Link>
-                        );
-                      })}
+                      {shown.map((n) => (
+                        <Link
+                          key={n.key}
+                          href={n.href}
+                          title={n.title}
+                          className={`grid size-7 place-items-center rounded-lg border text-[11px] font-bold transition ${
+                            n.done
+                              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                              : n.current
+                                ? "border-marker bg-marker text-[var(--on-accent)] hover:opacity-90"
+                                : "border-rule bg-paper-2 text-ink-soft hover:text-ink hover:border-rule-strong"
+                          }`}
+                        >
+                          {n.done ? "✓" : n.current ? "▶" : ""}
+                        </Link>
+                      ))}
                       {rest > 0 && (
                         <Link
                           href={`/final-survival/journey/${s.plan.id}`}
