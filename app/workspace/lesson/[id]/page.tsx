@@ -19,6 +19,8 @@ import { INTENSIVE_CHUNK_CHARS } from "@/lib/ai/lecture-intensive-prompts";
 import type { Flashcard, Mcq } from "@/lib/ai/lecture-study";
 import type { IntensiveExplanation } from "@/lib/ai/lecture-intensive";
 import type { TimedSegment } from "@/lib/ai/lecture-intensive-prompts";
+import { lectureExamPressure } from "@/lib/exam-pressure";
+import { todayISO } from "@/lib/exam-plans";
 
 export const metadata: Metadata = {
   title: "مساحة الدرس — Magicly",
@@ -95,6 +97,9 @@ export default async function LessonWorkspacePage({ params }: { params: Promise<
     planParts(segments, INTENSIVE_CHUNK_CHARS),
   );
 
+  // ⏳ ضغط الامتحان — شارة الوضع في الشرح (fail-open: مفيش خطة ⇒ عادي).
+  const pressure = await lectureExamPressure(supabase, user.id, lecture.id, todayISO());
+
   return (
     <PageShell
       eyebrow="مساحة التعلم"
@@ -116,6 +121,7 @@ export default async function LessonWorkspacePage({ params }: { params: Promise<
         transcriptText={lecture.transcript_text}
         reviewedText={lecture.transcript_reviewed_text}
         reviewStatus={lecture.review_status}
+        examPressure={pressure.mode !== "normal" ? { mode: pressure.mode, label: pressure.label, message: pressure.message, daysLeft: pressure.daysLeft } : null}
       />
     </PageShell>
   );

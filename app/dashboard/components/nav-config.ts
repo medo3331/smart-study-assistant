@@ -121,12 +121,15 @@ export const NAV_GROUPS: NavGroupDef[] = [
   {
     // 🏛️ المركز الموحد — صفحات الدراسة والخدمات الأساسية في صفحة واحدة
     // بتابات وفلتر تصنيف حسب الخدمة (/dashboard/hub).
+    // المواد والدروس لينكات مباشرة — أسرع طريق للطالب لدروسه من غير ما يفتح المركز.
     id: "hub",
     title: "المركز الموحد",
     latin: "Hub",
     icon: "dashboard",
     items: [
       { id: "hub", icon: "dashboard", label: "المركز الموحد", latin: "Hub", href: "/dashboard/hub" },
+      { id: "subjects", icon: "subjects", label: "المواد", latin: "Subjects", href: "/dashboard/hub?g=learning&t=courses" },
+      { id: "lessons", icon: "lessons", label: "الدروس", latin: "Lessons", href: "/dashboard/hub?g=learning&t=lessons" },
     ],
   },
   {

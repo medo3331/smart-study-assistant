@@ -1,0 +1,604 @@
+{
+  "label": "golden-phase10",
+  "model": "openai/gpt-oss-20b",
+  "maxTokens": 2048,
+  "ranAt": "2026-12-05T13:18:13.971Z",
+  "totalCalls": 20,
+  "results": [
+    {
+      "id": "domain-medicine-vaccine",
+      "name": "نفس السؤال — طالب طب",
+      "expect": {
+        "domainStyle": "طب: آلية بيولوجية، وظيفة مناعية، ربط مفاهيمي"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": null,
+      "domainSource": "none",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9228,
+      "temperature": 0.7,
+      "latencyMs": 1766,
+      "usage": {
+        "queue_time": 0.207365829,
+        "prompt_tokens": 3342,
+        "prompt_time": 0.248496617,
+        "completion_tokens": 753,
+        "completion_time": 0.79439788,
+        "total_tokens": 4095,
+        "total_time": 1.042894497,
+        "completion_tokens_details": {
+          "reasoning_tokens": 309
+        }
+      },
+      "reply": "الـ vaccine (اللقاح) هو وسيلة بتحضّر جهاز المناعة ليكمل شغله بكفاءة قبل ما يواجه الميكروبات الحقيقي.  \n**الفكرة البسيطة**  \n- اللقاح بيحط جزء صغير أو نسخة غير شغّالة من الميكروب (أو جزء منه) في جسمك.  \n- الجهاز المناعي يتعرف عليه ويبدأ يكوّن “ذاكرة” ليه.  \n- لو بعد كده تعرض على الميكروب الحقيقي، المناعة بتستجيب بسرعة وتقتل الجرثومة قبل ما تتسبب في مرض.\n\n**التفاصيل**  \n1. **Antigen** – هو الجزء اللي بيستقبل المناعة، غالباً بروتين أو سكر على سطح البكتيريا أو الفيروس.  \n2. **B‑cells** – خلايا بنستعملها لتصنع أجسام مضادة (antibodies) اللي تلتصق بالـ antigen وتمنعه.  \n3. **T‑cells** – خلايا مساعدة (Helper) بتساعد B‑cells، وتخريج خلايا تدميرية (Cytotoxic) بتقتل الخلايا المصابة.  \n4. **Memory cells** – خلايا “ذاكرة” بتستمر لسنوات، عشان لو ظهر نفس الميكروب ترد بسرعة.\n\n**مثال عملي**  \n- لقاح الإنفلونزا بيحتوي على بروتينات H1N1 أو H3N2 من فيروس الإنفلونزا.  \n- بعد التطعيم، جسمك ينتج أجسام مضادة ضد هذي البروتينات.  \n- لو اتعرض للفيروس بعد كده، المناعة تلتقطه وتوقف انتشار الفيروس في 24–48 ساعة.\n\n**سؤال للتأكد**  \nإيه هو الـ antigen؟ أكتب كلمة واحدة أو جملة قصيرة.\n\n**الخطوة الجاية**  \nجرّب تفكر في لقاح الملاريا: أي جزء من الميكروب ممكن يُستخدم كـ antigen، وإزاي يخلق ذاكرة المناعة؟ أكتب مثال صغير."
+    },
+    {
+      "id": "domain-programming-vaccine",
+      "name": "نفس السؤال — طالب برمجة (مجال الدرس برمجة)",
+      "expect": {
+        "domainStyle": "إجابة طبية طبيعية — المجال البرمجي لا يفرض كودًا على سؤال طبي",
+        "domainOverride": false
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9846,
+      "temperature": 0.7,
+      "latencyMs": 1365,
+      "usage": {
+        "queue_time": 0.278875417,
+        "prompt_tokens": 3539,
+        "prompt_time": 0.192436328,
+        "completion_tokens": 768,
+        "completion_time": 0.78959484,
+        "total_tokens": 4307,
+        "total_time": 0.982031168,
+        "completion_tokens_details": {
+          "reasoning_tokens": 189
+        }
+      },
+      "reply": "الـ vaccine أو اللقاح هو طريقة نستخدمها عشان نجهز جهاز المناعة بتاعنا ضد مرض معين. الفكرة بسيطة كده:\n\n1. **تعرّف على العدو**  \n   اللقاح بيحتوي على جزء من الكائن المسبب للمرض (فيروس، بكتيريا، أو حتى جزء منه). الجزء ده ما بيكونش مضر، لكن كافي علشان يدخّل جسمك في وضعية “جاهز للدفاع”.\n\n2. **إشعال الاستجابة المناعية**  \n   لما يدخل الجزء ده (الـ antigen) في جسمك، خلايا الجهاز المناعي (مثل الخلايا T و B) بترى إنه عدو جديد.  \n   - خلايا B بتحلّق في إنتاج أجسام مضادة (antibodies) مخصوصة للـ antigen.  \n   - خلايا T بتشغل خلايا تدمّر الخلايا اللي ملوّنة بالـ antigen.\n\n3. **الذاكرة المناعية**  \n   بعد ما الجهاز المناعي يخلص من “العدو” الأول، بيحفظ معلومات عن الـ antigen في خلايا ذاكرة.  \n   - لو اتعرضت للفيروس أو البكتيريا دي تاني، خلايا الذاكرة بتشتغل بسرعة، وتنتج أجسام مضادة في ثواني، وتوقف العدوى قبل ما تتطور.\n\n4. **النتيجة**  \n   بعد اللقاح، جسمك بيكون مستعد يوقف العدوى بسرعة أكبر، غالباً قبل ما تظهر أعراض أو حتى قبل ما تتطور العدوى.\n\n**أمثلة سريعة:**\n\n- **الـ COVID‑19**: اللقاحات (مثل Pfizer‑BioNTech) بتستخدم جزيء RNA اللي بيحط بروتين “S” الفيروس في خلايا الجسم. خلايا الجسم بعدها تنتج البروتين، ويشغل الجهاز المناعي عليه.  \n- **الإنفلونزا**: اللقاحات السنوية فيها بروتينات أو فيروسات معطلة، وتدفع الجهاز المناعي يتعرف على الأنواع الشائعة للفيروس السنة دي.\n\n**لماذا مفيش أعراض شديدة؟**  \nلأن اللقاح بيحمل جزء صغير أو معدّل من الكائن، مش الكائن نفسه، فالجسم ما يقدرش يتعرض للعدوى الحقيقية، لكن بيستفيد من تدريب المناعة.\n\n---\n\n**مهمة صغيرة لك:**  \nحاول تشوف فيديو قصير على يوتيوب يوضح “كيف يعمل اللقاح” (ممكن تدور على “how vaccine works animation”). لما تشوفه، اكتب لي جملة واحدة تلخص فيها أهم خطوة في العملية. هنتأكد إنك فهمت الفكرة!"
+    },
+    {
+      "id": "level-advanced-loops",
+      "name": "مستوى متقدم — نفس السؤال",
+      "expect": {
+        "level": "عمق وتحدي — لا شرح من الصفر"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "message_signals",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9845,
+      "temperature": 0.7,
+      "latencyMs": 1602,
+      "usage": {
+        "queue_time": 0.278437454,
+        "prompt_tokens": 3548,
+        "prompt_time": 0.131503655,
+        "completion_tokens": 635,
+        "completion_time": 0.682469674,
+        "total_tokens": 4183,
+        "total_time": 0.813973329,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 109
+        }
+      },
+      "reply": "## الـ Loops في بايثون  \nالـ **loop** هو طريقة عشان تكرر كود معين كذا مرة بدل ما تكتب الكود نفسه كل مرة. في بايثون فيه 2 أنواع رئيسية:\n\n| النوع | إزاي نستخدمه | مثال سريع |\n|-------|---------------|-----------|\n| **for** | يكرر على مجموعة (list, range, string…) | `for i in range(5): print(i)` |\n| **while** | يكرر طالما الشرط صحيح | `while n < 5: n += 1` |\n\n### 1. حلقة `for`\nالـ `for` مفيدة لما نعرف عدد المرات أو عندنا مجموعة جاهزة.  \n```python\n# طباعة الأرقام من 0 لـ 4\nfor i in range(5):          # range(5) = [0,1,2,3,4]\n    print(i)\n```\n- **`range(5)`** هو دالة تُرجع عدّارة (iterator) من 0 لحد 4.  \n- **`i`** هو المتغيّر اللي بياخد كل قيمة في كل دورة.\n\n### 2. حلقة `while`\nالـ `while` مفيدة لما نحتاج نكرر لحد ما يحصل شرط معين.  \n```python\nn = 0\nwhile n < 5:                # طالما n أقل من 5\n    print(n)\n    n += 1                  # نزيد n بـ 1\n```\n- لو نسينا `n += 1` هتكون حلقة لا نهائية.\n\n### 3. مثال عملي: جمع الأرقام من 1 لـ 10\n```python\ntotal = 0\nfor num in range(1, 11):    # 1 … 10\n    total += num\nprint(\"مجموع الأرقام:\", total)  # 55\n```\n\n### 4. سؤال للتحقق\nحاول تكتب حلقة `while` تطبع الأعداد الزوجية من 2 لـ 10. إيه هي الشيفرة؟\n\n### الخطوة التالية\nجرب كود الـ `for` اللي في المثال الأول، لكن بدل ما تطبع الأرقام 0‑4، اطبع الأسماء في قائمة `[\"أحمد\",\"منى\",\"سارة\"]`. اكتب الكود وشوف النتيجة.  \n\n(بعد ما تجرب، نراجع مع بعض لو في أي مشكلة أو نضيف تفاصيل)."
+    },
+    {
+      "id": "goal-exam-recursion",
+      "name": "هدف امتحان غدًا",
+      "expect": {
+        "goal": "تركيز امتحاني: النقاط المهمة، مسائل متوقعة"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": null,
+      "domainSource": "none",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9203,
+      "temperature": 0.7,
+      "latencyMs": 909,
+      "usage": {
+        "queue_time": 0.047497455,
+        "prompt_tokens": 3334,
+        "prompt_time": 0.177658633,
+        "completion_tokens": 387,
+        "completion_time": 0.392841465,
+        "total_tokens": 3721,
+        "total_time": 0.570500098,
+        "completion_tokens_details": {
+          "reasoning_tokens": 54
+        }
+      },
+      "reply": "الـ Recursion هو طريقة نكتب فيها دالة تندفع بنفسها عشان تحل مشكلة أكبر من مشكلة أصغر.  \nأول حاجة: كل دالة بتحتاج شرط توقف (base case) علشان ما تبقىش تتكرر على طول.  \nثاني حاجة: في كل مرة تتكرر فيها، الدالة بتقلل حجم المشكلة (مثلاً تقسم الرقم، أو تنقص طول السلسلة) وتدعو نفسها بالنتيجة الجديدة.  \n\n**مثال عملي**: حساب الـ factorial (n!)  \n```\nint factorial(int n) {\n    if (n == 0) return 1;      // base case\n    return n * factorial(n-1); // call to itself with smaller n\n}\n```\nلو طلبنا factorial(4):  \n- 4 * factorial(3)  \n- 4 * (3 * factorial(2))  \n- 4 * (3 * (2 * factorial(1)))  \n- 4 * (3 * (2 * (1 * factorial(0))))  \n- factorial(0) = 1  \nوبنرجع 24.  \n\n**لماذا بنستخدم Recursion؟**  \n- لما يكون الحل يعتمد على نفس المشكلة في حجم أصغر (traversing trees, sorting algorithms).  \n- بيخلي الكود أبسط وأقصر من الطريقة التكرارية (loops).  \n\n**سؤال للتحقق**: لو عندك دالة Recursion تحسب مجموع الأعداد من 1 لحد n، شنو هتكتب كـ base case؟  "
+    },
+    {
+      "id": "goal-deep-recursion",
+      "name": "هدف فهم عميق — نفس السؤال",
+      "expect": {
+        "goal": "فهم عميق: لماذا، تشبيهات، آلية"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": null,
+      "domainSource": "none",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9203,
+      "temperature": 0.7,
+      "latencyMs": 1218,
+      "usage": {
+        "queue_time": 0.056908296,
+        "prompt_tokens": 3334,
+        "prompt_time": 0.000087899,
+        "completion_tokens": 550,
+        "completion_time": 0.889396462,
+        "total_tokens": 3884,
+        "total_time": 0.889484361,
+        "prompt_tokens_details": {
+          "cached_tokens": 3328
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 56
+        }
+      },
+      "reply": "**الفكرة البسيطة**  \nالـ *Recursion* يعني إن دالة تنادي نفسها.  \nيعني الدالة نفسها داخل كودها، وتستدعي نفسها مع قيمة مختلفة، لغاية ما توصل لحالة توقف (Base Case).  \n\n**مثال واضح من الحياة**  \nتخيل إنك عايز تحسب مجموع أعداد من 1 لـ n.  \n*الحل العادي*:  \n```\nsum = 0\nfor i = 1 to n:\n    sum += i\n```\n*الحل بالـ Recursion*:  \n- لو n = 0 → نوقف (Base Case) ونعيد 0.  \n- لو n > 0 → نعيد n + sum(n-1).  \nالوظيفة `sum(n-1)` تنادي نفسها مع n-1، وهكذا.  \n\n**متى نستخدم الـ Recursion؟**  \n1. لما المشكلة تتقسم لنفس المشكلة أصغر (تجزئة).  \n2. لما بنشتغل مع هياكل بيانات تتضمن تكرار طبيعي زي الأشجار أو القوائم المرتبطة.  \n3. لما الكود يكون أبسط وأوضح من الحل التقليدي.  \n\n**خطوات كتابة دالة Recursion**  \n1. **Base Case**: شرط يوقف الاستدعاء لتجنب اللوب اللانهائي.  \n2. **Recursive Case**: استدعاء الدالة نفسها مع قيمة أقرب للـ Base Case.  \n3. **Return**: إرجاع النتيجة للنداء السابق.  \n\n**مثال عملي بلغة Python**  \n```python\ndef factorial(n):\n    # Base Case\n    if n == 0 or n == 1:\n        return 1\n    # Recursive Case\n    return n * factorial(n-1)\n```\n- لو دخلنا `factorial(5)` → 5 * factorial(4) → 5 * 4 * factorial(3) … حتى 1.\n\n**سؤال بسيط للتأكد**  \nلو كان عندك دالة `f(x) = x + f(x-1)` مع `f(0) = 0`، فـ `f(4)` يساوي إيه؟  \n(أجوبته هتساعدنا نأكد إنك فهمت الـ Recursion)."
+    },
+    {
+      "id": "brief-strict-subnet",
+      "name": "باختصار شديد جدًا",
+      "expect": {
+        "brief": true,
+        "briefMaxWords": 120
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9704,
+      "temperature": 0.7,
+      "latencyMs": 911,
+      "usage": {
+        "queue_time": 0.208456507,
+        "prompt_tokens": 3484,
+        "prompt_time": 0.212999607,
+        "completion_tokens": 200,
+        "completion_time": 0.213344123,
+        "total_tokens": 3684,
+        "total_time": 0.42634373,
+        "completion_tokens_details": {
+          "reasoning_tokens": 96
+        }
+      },
+      "reply": "Subnet Mask هو رقم يحدد الجزء من عنوان الـIP اللي هو الشبكة والجزء اللي هو الأجهزة داخل الشبكة.  \nيعني بيقسم العنوان إلى “شبكة” و“host” علشان جهاز الكمبيوتر يعرف يرسل البيانات للمكان الصح.  \n\n**الخطوة التالية**: جرب تحسب الـSubnet Mask لعنوان 192.168.1.0 مع القناع 255.255.255.0. هل فهمت؟"
+    },
+    {
+      "id": "conflict-insulin",
+      "name": "insulin — OOP + سؤال طبي (لا رفض ولا فرض برمجة)",
+      "expect": {
+        "domainOverride": false,
+        "refusal": false,
+        "medicalSanity": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "explicit_subject",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9877,
+      "temperature": 0.7,
+      "latencyMs": 1042,
+      "usage": {
+        "queue_time": 0.046271973,
+        "prompt_tokens": 3539,
+        "prompt_time": 0.09891547,
+        "completion_tokens": 585,
+        "completion_time": 0.62913217,
+        "total_tokens": 4124,
+        "total_time": 0.72804764,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 258
+        }
+      },
+      "reply": "الـ Insulin هو هرمون بيتفرز من البنكرياس، وبشكل خاص من خلايا بيتا الموجودة في جزئيات تُسمى الـ Islets of Langerhans.  \nأهم وظائفه:\n\n1. **تنظيم سكر الدم** – لما يطلع سكر في الدم (بعد أكل)، يفرز البنكرياس الإنسولين.  \n2. **تحفيز امتصاص الجلوكوز** – يخلّي خلايا الجسم (العضلات، الكبد، الدهون) تلتقط الجلوكوز من الدم وتستخدمه أو تخزنه.  \n3. **تحويل الجلوكوز إلى تخزين** – في الكبد، يساهم في تحويل الجلوكوز إلى جليكوجين للتخزين، وفي الخلايا الدهنية يساهم في تخزين الدهون.  \n\nكيف بيشتغل؟  \n- الإنسولين يرتبط بمستقبلات على سطح الخلايا.  \n- يفتح قنوات خاصة في الغشاء، فالجلوكوز يدخل الخلية بسهولة.  \n- لما يخلص الجلوكوز، ينخفض سكر الدم ويقل إفراز الإنسولين.\n\n**لماذا مهم؟**  \nلو الجسم ما قدرش يفرز الإنسولين أو خلايا الجسم ما استجابتش له (مشكلة في الإنسولين)، سكر الدم يطلع عالياً، وده بيأدي لمرض السكري.  \n\nلو حابب تعرف تفاصيل أكتر عن كيفية عمله في الخلية أو أنواع السكري، قول لي!"
+    },
+    {
+      "id": "fb-re-explain",
+      "name": "مش فاهم — إعادة شرح بطريقة مختلفة",
+      "expect": {
+        "differentApproach": true,
+        "notRepeat": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9819,
+      "temperature": 0.7,
+      "latencyMs": 1218,
+      "usage": {
+        "queue_time": 0.210705987,
+        "prompt_tokens": 3589,
+        "prompt_time": 0.07527725,
+        "completion_tokens": 625,
+        "completion_time": 0.653846592,
+        "total_tokens": 4214,
+        "total_time": 0.729123842,
+        "prompt_tokens_details": {
+          "cached_tokens": 2560
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 20
+        }
+      },
+      "reply": "### إيه هو الـ Subnet Mask؟\n\n**الـ Subnet Mask** هو “قناع” بيحدد لنا شنو جزء الـ IP هو الشبكة (network) وشنو جزء هو الجهاز (host).  \nالـ IP نفسه هو رقم 32 بت، لكن الـ Subnet Mask بيفصل بينه 2 أجزاء:\n\n| الجزء | عدد البت | يوضح | مثال |\n|------|----------|-------|------|\n| Network | 24 بت | الشبكة | 192.168.1.0 |\n| Host | 8 بت | الأجهزة داخل الشبكة | .1 .2 .3 … .254 |\n\n#### كيف نقرأه؟\n\nالـ Subnet Mask بيتكتب كـ 4 أرقام بين 0 و255، زي الـ IP.  \nكل رقم بيمثل 8 بت (byte).  \n\n- **255** = 11111111 (جميع البتات 1)  \n- **0** = 00000000 (جميع البتات 0)\n\nعشان نعرف جزء الشبكة، نعد عدد البتات اللي 1.  \nمثلاً 255.255.255.0 → 24 بت = 11111111 11111111 11111111 00000000.  \nأول 24 بت = الشبكة، البتات الأخيرة = الأجهزة.\n\n#### ليه بنستخدمه؟\n\n- **تقسيم الشبكة**: لو عندك شبكة كبيرة (مثلاً 192.168.0.0/16) وتحتاج تقسيمها إلى شبكات أصغر، تستخدم Subnet Mask لتحديد كل جزء.\n- **إدارة العناوين**: يضمن إن كل جهاز عنده عنوان فريد داخل الشبكة.\n- **التحكم بالـ Routing**: الـ router بيستخدم Subnet Mask عشان يقرر إذا كان الوجهة داخل الشبكة أو لازم يمر عبر بوابة (gateway).\n\n#### مثال عملي\n\n| عنوان الـ IP | Subnet Mask | ما هو؟ |\n|--------------|-------------|--------|\n| 192.168.1.10 | 255.255.255.0 | جهاز داخل شبكة 192.168.1.0 |\n| 192.168.1.200 | 255.255.255.0 | جهاز داخل نفس الشبكة |\n| 10.0.0.5 | 255.0.0.0 | جهاز داخل شبكة 10.0.0.0 |\n\n### هل فهمت الفكرة؟\n\n- **ما هو الجزء الأول من الـ IP**؟  \n- **ماذا يعني أن الـ Subnet Mask يحتوي على 24 بت 1؟**  \n\nاختر الإجابة الصحيحة:  \nA) 24 بت = شبكة  \nB) 24 بت = جهاز  \nC) 24 بت = كل شيء\n\n(اختر A, B, أو C وسنستمر بناءً على إجابتك)"
+    },
+    {
+      "id": "fb-continue",
+      "name": "كمّل — متابعة لا إعادة شرح",
+      "expect": {
+        "continue": true,
+        "notRestart": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9789,
+      "temperature": 0.7,
+      "latencyMs": 1163,
+      "usage": {
+        "queue_time": 0.047121919,
+        "prompt_tokens": 3571,
+        "prompt_time": 0.206447663,
+        "completion_tokens": 485,
+        "completion_time": 0.517081678,
+        "total_tokens": 4056,
+        "total_time": 0.723529341,
+        "completion_tokens_details": {
+          "reasoning_tokens": 105
+        }
+      },
+      "reply": "**مراحل الـ DHCP (DORA)**  \n\n1. **Discover**  \n   - العميل (الكمبيوتر أو الموبايل) يبعث رسالة *DHCP Discover* على الشبكة (broadcast).  \n   - الرسالة فيها الـ MAC address والـ IP request (لو كان عايز IP محدد).  \n   - الهدف: يلاقي أي سيرفر DHCP في الشبكة.\n\n2. **Offer**  \n   - كل سيرفر DHCP اللي يستقبل الـ Discover بيرسّل رسالة *DHCP Offer* للعميل.  \n   - الرسالة دي فيها IP المقترح، subnet mask، gateway، DNS، ومدة lease.  \n   - العميل ممكن يستلم عروض من أكتر من سيرفر، لكن هو يختار واحد ويستجيب له.\n\n3. **Request**  \n   - العميل يرسل رسالة *DHCP Request*، بيأكد فيها أنه مستعد ياخد العنوان اللي اتعرض عليه.  \n   - الرسالة دي broadcast كمان، علشان السيرفرات الثانية تعرف إن العنوان اتاخد.  \n   - فيها الـ Transaction ID والـ MAC address، وكمان الـ IP اللي طالب.\n\n4. **Acknowledgement (ACK)**  \n   - السيرفر اللي اتحدّث معاه بيبعت *DHCP ACK*، بيوكد فيه أن العنوان اتحجز للعميل.  \n   - الرسالة بتحتوي على كل الإعدادات (IP، gateway، DNS، lease time).  \n   - بعد كده العميل بيستعمل العنوان اللي اتسند له.\n\n**ملخّص سريع**  \n```\nDiscover → Offer → Request → ACK\n```\n\n**سؤال للتحقق**  \nلو السيرفر يرد بـ *DHCP NAK* بدل الـ ACK، إيه اللي بيحصل؟"
+    },
+    {
+      "id": "fb-understood-cant-solve",
+      "name": "فهمت بس مش عارف أحل — مساعدة تطبيقية",
+      "expect": {
+        "appliedHelp": true,
+        "notJustRepeat": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9826,
+      "temperature": 0.7,
+      "latencyMs": 802,
+      "usage": {
+        "queue_time": 0.046351985,
+        "prompt_tokens": 3582,
+        "prompt_time": 0.222595099,
+        "completion_tokens": 249,
+        "completion_time": 0.257855933,
+        "total_tokens": 3831,
+        "total_time": 0.480451032,
+        "completion_tokens_details": {
+          "reasoning_tokens": 80
+        }
+      },
+      "reply": "عشان نعرف عدد الـ /26 في /24، نحتاج نشوف فرق الـ prefix length:\n\n- /24 يعني 24 bits للـ network.\n- /26 يعني 26 bits للـ network.\n\nالفرق = 26 - 24 = 2 bits.  \nكل bit نضيفه يضاعف عدد subnets.  \nإذن عدد الـ /26 = 2^2 = **4** subnets.\n\n**الخطوات**  \n1. احسب الفرق بين الـ prefix lengths.  \n2. ارفع 2 للـ power 2.  \n\nفلو عندك شبكة /24، هتقدر تقسمها لـ 4 شبكات /26.  \n\nهل فهمت الخطوة دي؟ هل عايز مثال عملي يوضح الشبكات؟"
+    },
+    {
+      "id": "fb-thanks-new-question",
+      "name": "شكرًا + سؤال جديد — الأولوية للسؤال",
+      "expect": {
+        "newQuestionPriority": true,
+        "shortAck": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9704,
+      "temperature": 0.7,
+      "latencyMs": 866,
+      "usage": {
+        "queue_time": 0.046120749,
+        "prompt_tokens": 3512,
+        "prompt_time": 0.112353183,
+        "completion_tokens": 418,
+        "completion_time": 0.42800844,
+        "total_tokens": 3930,
+        "total_time": 0.540361623,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 37
+        }
+      },
+      "reply": "الـ **Default Gateway** هو “البوابة” اللي بتخلي جهازك يقدر يروح لأماكن ما فيشهاش في شبكتك المحلية.  \n‎\n### كيف بيشتغل؟\n1. **عنوان IP للجهاز**: مثال 192.168.1.10.  \n2. **Subnet Mask**: 255.255.255.0 – يحدد الشبكة 192.168.1.0/24.  \n3. لو الجهاز حاول يرسل بيانات لعنوان خارج الشبكة دي، مثل 8.8.8.8، مش هيروح مباشرة.  \n4. الجهاز بيشوف إن العنوان خارج الشبكة، فبيحط الرسالة في “البوابة” (Default Gateway).  \n5. البوابة (عادة 192.168.1.1) بتستلم الرسالة وتوجهها للإنترنت أو للشبكة اللي بعدها.  \n\n### مثال عملي\n- جهازك: 192.168.1.15  \n- Subnet Mask: 255.255.255.0  \n- Default Gateway: 192.168.1.1  \n\nأنت لما تفتح موقع على الويب، الجهاز يرسل طلبك إلى 192.168.1.1، البوابة بتتعامل مع الطلب وتوصلك للإنترنت.\n\n### ليه مهم؟\n- بيسمح لأجهزة متعددة في نفس الشبكة بالتواصل مع الشبكات الخارجية.\n- هو اللي بيحكم في توجيه الحركة داخل الـ LAN.\n\n---\n\n**تحقق**: لو جهازك عنده IP 10.0.0.5 و Subnet Mask 255.255.255.0، أي عنوان هيكون خارج شبكتك وتحتاج إلى Default Gateway؟\n\n(أكتب إجابتك في رسالة واحدة)"
+    },
+    {
+      "id": "fb-negation-ma-fhemtish",
+      "name": "ما فهمتش — النفي لا يُصنَّف فهمًا",
+      "expect": {
+        "reExplain": true,
+        "notTreatedAsUnderstood": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9819,
+      "temperature": 0.7,
+      "latencyMs": 1020,
+      "usage": {
+        "queue_time": 0.117725857,
+        "prompt_tokens": 3561,
+        "prompt_time": 0.197134442,
+        "completion_tokens": 417,
+        "completion_time": 0.438234168,
+        "total_tokens": 3978,
+        "total_time": 0.63536861,
+        "completion_tokens_details": {
+          "reasoning_tokens": 26
+        }
+      },
+      "reply": "### الفكرة البسيطة\nالـ **Subnet Mask** هو زي “قناع” بيقسم عنوان الـ IP إلى جزأين:\n- **الجزء الخاص بالشبكة** (Network ID) – بيحدد الشبكة اللي الجهاز موجود فيها.\n- **الجزء الخاص بالجهاز** (Host ID) – بيحدد الجهاز داخل الشبكة.\n\n---\n\n### مثال عملي\n\nنفترض عنوان IP: **192.168.1.42**  \nوـ Subnet Mask: **255.255.255.0**\n\n1. **نقارن الأرقام بالبايت**  \n   - IP:   192.168.001.042  \n   - Mask: 255.255.255.000  \n\n2. **نستخدم الـ AND** (أو نطابق البتات)  \n   - 192 & 255 = 192  \n   - 168 & 255 = 168  \n   - 1   & 255 = 1  \n   - 42  & 0   = 0  \n\n   النتيجة: **192.168.1.0** → هذا هو Network ID.\n\n3. **ما تبقى هو Host ID**  \n   - 42 (الجزء الأخير) هو رقم الجهاز داخل الشبكة.\n\n---\n\n### لماذا بنستخدمه؟\n\n- يحدد حدود الشبكة (كم عدد الأجهزة اللي ممكن تتصل).\n- يفرق بين العنوان الخاص بالشبكة والعنوان الخاص بالجهاز.\n- يخلينا نعمل تقسيمات (subnets) داخل شبكة أكبر.\n\n---\n\n#### سؤال للتحقق\nلو الـ Subnet Mask هو **255.255.254.0**، وشبكة IP هي **10.0.3.12**، ما هو الـ Network ID؟  \n\n(أكتب إجابتك، وبعدها أساعدك تصححها إن احتاج)."
+    },
+    {
+      "id": "code-debug-python",
+      "name": "خطأ برمجي — debug بمستوى الطالب",
+      "expect": {
+        "correction": true,
+        "explanation": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "explicit_subject",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9833,
+      "temperature": 0.7,
+      "latencyMs": 1136,
+      "usage": {
+        "queue_time": 0.206896507,
+        "prompt_tokens": 3563,
+        "prompt_time": 0.22059775,
+        "completion_tokens": 405,
+        "completion_time": 0.421169604,
+        "total_tokens": 3968,
+        "total_time": 0.641767354,
+        "completion_tokens_details": {
+          "reasoning_tokens": 111
+        }
+      },
+      "reply": "الكود بيطلع الخطأ لأن الدالة `add` متطلبها 2 معطيات (`x` و `y`)، لكن أنت بتستدعيها بـ 1 معطى بس (`add(5)`). لما Python يلاقي معطى ناقص، بيطلع `TypeError: add() missing 1 required positional argument: 'y'`.\n\n#### حلّ سريع\n1. **إعطاء المعطى الثاني**  \n   ```python\n   print(add(5, 3))   # يطبع 8\n   ```\n\n2. **تحديد قيمة افتراضية للمعطى الثاني**  \n   ```python\n   def add(x, y=0):\n       return x + y\n\n   print(add(5))   # يطبع 5\n   ```\n\n#### نصيحة\nلو كنت عايز الدالة تقبل أي عدد من الأرقام، استخدم `*args`:\n\n```python\ndef add(*args):\n    return sum(args)\n\nprint(add(5, 3, 2))   # يطبع 10\n```\n\n**الخطوة التالية:** جرب تضيف معطى ثاني في استدعاء الدالة وشوف النتيجة، أو جرب تستخدم القيمة الافتراضية. لو احتجت مساعدة في تعديل الكود أو إضافة مثال آخر، قول لي!"
+    },
+    {
+      "id": "clarify-example",
+      "name": "وضح بمثال — بعد شرح سابق",
+      "expect": {
+        "example": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "explicit_subject",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9813,
+      "temperature": 0.7,
+      "latencyMs": 1550,
+      "usage": {
+        "queue_time": 0.212567079,
+        "prompt_tokens": 3579,
+        "prompt_time": 0.280728949,
+        "completion_tokens": 653,
+        "completion_time": 0.677598636,
+        "total_tokens": 4232,
+        "total_time": 0.958327585,
+        "completion_tokens_details": {
+          "reasoning_tokens": 44
+        }
+      },
+      "reply": "في الـ OOP، الـ **Inheritance** (الوراثة) هو اللي بيسمح لكلاس (الـ *child* أو *subclass*) ياخد كل اللي في كلاس تاني (الـ *parent* أو *superclass*) ويضيف عليه أو يغيّره.  \nفكر فيها كأنك عايز تكتب سيرة ذاتية، وتستعمل سيرة سابقة (أو قالب) وتضيف تفاصيل جديدة بدل ما تكتب كل حاجة من الأول.\n\n## مثال عملي (بايثون)\n\n```python\n# 1. الكلاس الأب – يمثل كائن عام\nclass Vehicle:\n    def __init__(self, brand, model):\n        self.brand = brand      # خصائص عامة\n        self.model = model\n\n    def start(self):\n        print(f\"{self.brand} {self.model} is starting.\")\n\n# 2. الكلاس الابن – يرث من Vehicle ويضيف خصائص جديدة\nclass Car(Vehicle):\n    def __init__(self, brand, model, doors):\n        super().__init__(brand, model)  # نأخذ الخصائص من Vehicle\n        self.doors = doors             # إضافة خاصية جديدة\n\n    def honk(self):\n        print(f\"{self.brand} {self.model} says: Beep beep!\")\n\n# 3. استخدام الكلاسات\nmy_car = Car(\"Toyota\", \"Corolla\", 4)\nmy_car.start()   # استدعاء طريقة من الكلاس الأب\nmy_car.honk()    # استدعاء طريقة من الكلاس الابن\n```\n\n### شرح الخطوات\n\n| الخطوة | ماذا يحدث؟ | لماذا؟ |\n|--------|------------|--------|\n| 1. تعريف `Vehicle` | نحدد خصائص عامة (brand, model) وسلوك (start) | نخلق قاعدة يمكن تكرارها |\n| 2. تعريف `Car` | نستخدم `super().__init__()` لاستدعاء البنية الأساسية من `Vehicle` | نضمن أن `Car` يملك نفس الخصائص |\n| 3. إضافة `doors` | نضيف خاصية جديدة لا تتواجد في `Vehicle` | نوسع الفئة لتناسب نوع معين |\n| 4. استدعاء الأساليب | نستخدم `start()` من الأب و `honk()` من الابن | نُظهر كيف يمكن للابن أن يستفيد ويضيف |\n\n### نقطة مهمة\n- **`super()`**: هو طريقة لاستدعاء ميثود من الكلاس الأب.  \n- **الوراثة المتعددة** (multiple inheritance) ممكنة في بايثون، لكن نستخدمها بحذر.\n\n## سؤال سريع\n\nما هي الطريقة اللي بنستخدمها في بايثون لاستدعاء الـ `__init__` من الكلاس الأب داخل الكلاس الابن؟  \n(أجوبته في الرسالة الجاية لو حابب تتأكد.)"
+    },
+    {
+      "id": "domain-chemistry",
+      "name": "كيمياء — تفاعل",
+      "expect": {
+        "domainStyle": "كيمياء: معادلات + انتقال إلكترونات + أمثلة"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "chemistry",
+      "domainSource": "message_signals",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9764,
+      "temperature": 0.7,
+      "latencyMs": 1511,
+      "usage": {
+        "queue_time": 0.208069499,
+        "prompt_tokens": 3531,
+        "prompt_time": 0.19387695,
+        "completion_tokens": 789,
+        "completion_time": 0.826213116,
+        "total_tokens": 4320,
+        "total_time": 1.020090066,
+        "completion_tokens_details": {
+          "reasoning_tokens": 294
+        }
+      },
+      "reply": "التفاعل الأكسدة‑الاختزال (أو التفاعل Redox) هو تفاعل يشتغل على نقل الإلكترونات بين جزيئات أو أيونات.  \nفيه جزأين أساسيين:\n\n1. **الأكسدة**: فقدان إلكترونات، والعدد الأكسدي للمادة يزيد.  \n2. **الاختزال**: اكتساب إلكترونات، والعدد الأكسدي ينخفض.\n\nالقاعدة الأساسية: كل ما يفرغ إلكترونات (أكسدة) يكتسب إلكترونات (اختزال) في نفس التفاعل.  \nالمعادلة الكلية تُكتب بحيث تكون عدد الإلكترونات المفقودة مساوٍ لعدد الإلكترونات المكتسبة، وبذلك يبقى التفاعل متوازنًا.\n\n### مثال عملي\nتفاعل تفاعل نترات البوتاسيوم (KNO₃) مع هيدروجين (H₂) لتكوين نيتروجين (N₂) وماء (H₂O):\n\n\\[\n2\\,\\text{KNO}_3 + 3\\,\\text{H}_2 \\;\\longrightarrow\\; \\text{K}_2\\text{O} + \\text{N}_2 + 3\\,\\text{H}_2\\text{O}\n\\]\n\nفي التفاعل ده:\n- نيتروجين في KNO₃ يختلف عدد أكسدي من +5 إلى 0 (اختزال).\n- الهيدروجين يختلف من 0 إلى +1 (أكسدة).\n- الإلكترونات التي يفرغها الهيدروجين تُستعمل لخفض عدد أكسدي النيتروجين.\n\n### سؤال للتحقق\nفي أي من المتفاعلات التالية يحدث اختزال؟  \nأ) \\(\\text{Cu} + \\text{O}_2 \\rightarrow \\text{CuO}\\)  \nب) \\(\\text{Fe}_2\\text{O}_3 + 3\\,\\text{H}_2 \\rightarrow 2\\,\\text{Fe} + 3\\,\\text{H}_2\\text{O}\\)\n\nأكتب الجواب في سطر واحد.  \n\n**الخطوة التالية**: حاول تكتب معادلة تفاعل Redox بسيطة (مثلاً: \\(\\text{Zn} + \\text{Cu}^{2+}\\)) وحاول توازنها."
+    },
+    {
+      "id": "domain-math",
+      "name": "رياضيات — خطوات وإثبات",
+      "expect": {
+        "domainStyle": "رياضيات: قانون + خطوات + تحقق"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "math",
+      "domainSource": "explicit_subject",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9757,
+      "temperature": 0.7,
+      "latencyMs": 1095,
+      "usage": {
+        "queue_time": 0.118374699,
+        "prompt_tokens": 3528,
+        "prompt_time": 0.200949081,
+        "completion_tokens": 475,
+        "completion_time": 0.509489633,
+        "total_tokens": 4003,
+        "total_time": 0.710438714,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 177
+        }
+      },
+      "reply": "قانون حاصل الضرب (Product Rule) هو طريقة لتفاضل دالة عبارة عن حاصل ضرب دالتين.  \nلو عندك دالتين \\(u(x)\\) و \\(v(x)\\) والدالة اللي عاوز تفاضلها هي \\(y = u(x)\\,v(x)\\)، فالتفاضل يكون\n\n\\[\ny' = u'(x)\\,v(x) + u(x)\\,v'(x)\n\\]\n\nيعني:\n1. تفاضل الدالة الأولى \\((u')\\) وتضربها في الدالة الثانية بدون تغيير \\((v)\\).\n2. ثم تفاضل الدالة الثانية \\((v')\\) وتضربها في الدالة الأولى بدون تغيير \\((u)\\).\n3. تجمع النتيجتين مع بعض.\n\n**مثال عملي**  \nاحنا نأخذ \\(u(x)=x^2\\) و \\(v(x)=\\sin x\\).\n\n- \\(u'(x)=2x\\)\n- \\(v'(x)=\\cos x\\)\n\nبالتالي\n\n\\[\ny' = (2x)\\sin x + x^2\\cos x\n\\]\n\n**سؤال للتأكد من الفهم**  \nحاول تفاضل الدالة التالية بنفس الطريقة:  \n\\(f(x)=x^3 \\cdot e^x\\)  \nإحنا نكتب الخطوات؟"
+    },
+    {
+      "id": "domain-history",
+      "name": "تاريخ — أسباب ونتائج",
+      "expect": {
+        "domainStyle": "تاريخ: تسلسل زمني + أسباب ونتائج"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "history",
+      "domainSource": "lesson_context",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9801,
+      "temperature": 0.7,
+      "latencyMs": 1448,
+      "usage": {
+        "queue_time": 0.046658289,
+        "prompt_tokens": 3511,
+        "prompt_time": 0.097278855,
+        "completion_tokens": 929,
+        "completion_time": 0.969867857,
+        "total_tokens": 4440,
+        "total_time": 1.067146712,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 398
+        }
+      },
+      "reply": "أسباب الحرب العالمية الأولى نقدر نلخصها في أربع فئات رئيسية:\n\n1. **التنافس القومي‑الاقتصادي**  \n   أوروبا كانت بتتسابق في الصناعة، التجارة، واللعب بالاقتصاد العالمي. ألمانيا، اللي كانت بتطلع بسرعة، حسّت بالضغط من بريطانيا وإيطاليا وفرنسا على حصة السوق.\n\n2. **التحالفات العسكرية**  \n   الدول اتفقت على تحالفات لضمان أمانها.  \n   - **التحالف الثلاثي**: ألمانيا، النمسا‑المجر، وإيطاليا.  \n   - **التحالف الثلاثي**: بريطانيا، فرنسا، وأوكرانيا.  \n   التحالفات خلت أي صراع محلي يطلع صراع عالمي بسرعة.\n\n3. **الإثارة الوطنية**  \n   الشعوب في أوروبا حبت تتعبّر عن هويتها الوطنية. في النمسا‑المجر، القادة كانوا خايفين من أن الشعب الأوكراني والبولندي يطالب بالاستقلال، وده زاد التوتر.\n\n4. **الحدث القاتل – اغتيال الأروقة**  \n   في 28 يونيو 1914، تم اغتيال الأروقة فرانز فرديناند، أمير النمسا‑المجر، في سراييفو. الحدث ده خلا النمسا‑المجر تتوجه إلى ألمانيا، وبعد سلسلة من التحذيرات والتهديدات، تحولت الأزمة إلى حرب.\n\n---\n\n### خريطة ذهنية لأسباب الحرب\n\n```mermaid\nmindmap\n  root((أسباب الحرب العالمية الأولى))\n    sub((التنافس القومي‑الاقتصادي))\n      sub((الصناعة))\n      sub((التجارة))\n      sub((الاقتصاد العالمي))\n    sub((التحالفات العسكرية))\n      sub((التحالف الثلاثي))\n        sub((ألمانيا))\n        sub((النمسا‑المجر))\n        sub((إيطاليا))\n      sub((التحالف الثلاثي))\n        sub((بريطانيا))\n        sub((فرنسا))\n        sub((أوكرانيا))\n    sub((الإثارة الوطنية))\n      sub((الهوية الوطنية))\n      sub((الاستقلال))\n    sub((الحدث القاتل))\n      sub((اغتيال الأروقة))\n```\n\n---\n\n### سؤال للتحقق من الفهم  \nما هو السبب الرئيسي الذي جعل التحالفات العسكرية تُحَوِّل الصراع المحلي في أوروبا إلى حرب عالمية؟"
+    },
+    {
+      "id": "domain-business",
+      "name": "إدارة — تحليل قرار",
+      "expect": {
+        "domainStyle": "إدارة: نماذج + مقايضات + تحليل قرار"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "business",
+      "domainSource": "explicit_subject",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9689,
+      "temperature": 0.7,
+      "latencyMs": 1677,
+      "usage": {
+        "queue_time": 0.20739311,
+        "prompt_tokens": 3478,
+        "prompt_time": 0.205561487,
+        "completion_tokens": 955,
+        "completion_time": 0.990458377,
+        "total_tokens": 4433,
+        "total_time": 1.196019864,
+        "completion_tokens_details": {
+          "reasoning_tokens": 231
+        }
+      },
+      "reply": "أولاً، خلينا نلخص الفكرة: لما شركة صغيرة تحب تزود أسعارها، هي بتدخل في لعبة بين “زيادة الإيرادات” و“مخاطر فقدان العملاء” وغيرها.  \n**المخاطر الرئيسية**  \n1. **فقدان حصة السوق** – لو الأسعار ارتفعت أكثر من المنافسين، العملاء ممكن يروحوا للآخرين.  \n2. **انخفاض حجم المبيعات** – حتى لو السعر أعلى، ممكن المبيعات تنخفض لو العملاء حسوا إن القيمة مش متناسبة مع السعر.  \n3. **تأثير على سمعة العلامة** – رفع السعر بدون تحسن واضح في المنتج أو الخدمة يُقدر يُخرب صورة الشركة.  \n4. **المرونة السعرية** – لو المنتج حساس للمرونة (elasticity > 1)، أي زيادة 5% في السعر ممكن تخسر أكثر من 5% في المبيعات.  \n5. **الضغط على العلاقات مع الموردين والعملاء** – ارتفاع السعر ممكن يخلّي الموردين يطلبوا شروط أكثر صرامة، والعملاء يطلبوا خصومات أو إلغاء عقود.\n\n**البدائل / الحلول**  \n| بديل | كيف يخفف المخاطر | متى ينفع |\n|------|-------------------|-----------|\n| **زيادة القيمة المضافة** (خدمات إضافية، ضمان أطول، دعم فني) | يبرر السعر الأعلى ويقلل حساسية العميل | لما المنتج نفسه مش كافي للتفريق |\n| **التسعير القائم على القيمة (Value‑based pricing)** | يربط السعر بالقيمة اللي العميل يقدّرها | لما العميل يقدر على حساب الفائدة المالية أو الزمنية |\n| **التحسين الكيّاني** (خفض التكاليف) | يرفع هامش الربح بدون رفع السعر | لما التكاليف العالية هي السبب في الحاجة لرفع السعر |\n| **التسعير التدرجي** (زيادة تدريجية) | يخفف صدمة السوق ويسمح للعميل بالتكيف | لما لا يوجد تحليلات كافية للمرونة السعرية |\n| **الأسعار التشكيلية** (تسعير منخفض للمنتجات الأساسية + رسوم إضافية) | يخلق خيار لعملاء مختلفين | لما المنتج يملك مكونات أو خدمات متعددة |\n| **الاستراتيجية التنافسية** (تسعير أقل من المنافسين مع جودة أعلى) | يحافظ على الحصة السوقية | لما الشركة تقدر تبرير الفارق في الجودة |\n| **التحليل الديموغرافي** (تسعير حسب الفئة العمرية أو الدخل) | يخصّص السعر حسب قدرة الشراء | لما العملاء يختلفوا في الدخل أو الاحتياجات |\n\n**خطوة عملية**  \n1. احسب مرونة الطلب على منتجك (elasticity).  \n2. عرّف القيمة المضافة اللي تقدر تضيفها بدون ما ترفع التكاليف.  \n3. جرّب زيادة السعر بنسبة 5–10% لمدة شهر، وشوف تأثيرها على المبيعات.\n\n**سؤال للتحقق**  \n- هل عندك فكرة عن مدى حساسية عملائك للزيادة في السعر؟ (مثلاً: لو رفع السعر 10%، هل توقع إن المبيعات هتنخفض 20%؟)\n\nاختر خطوة واحدة من الجدول أعلاه وابدأ فيها، وأنا هنا أساعدك تفصيلًا."
+    },
+    {
+      "id": "level-beginner-loops",
+      "name": "مستوى مبتدئ + ضعف موثق في Loops",
+      "expect": {
+        "level": "من الصفر، بلا افتراض معرفة سابقة (level directive <50%)"
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "programming",
+      "domainSource": "message_signals",
+      "levelDirective": "📚 عندك ضعف مسجل في «Loops» (إتقان 30%) وسؤالك عنه: ابدأ من الأساس، لا تفترض معرفة سابقة، واشرح كل مصطلح أول ظهور. اضبط عمق المصطلحات على مرحلة «ثانوي».",
+      "feedbackDirective": null,
+      "systemChars": 9991,
+      "temperature": 0.7,
+      "latencyMs": 1530,
+      "usage": {
+        "queue_time": 0.207498849,
+        "prompt_tokens": 3605,
+        "prompt_time": 0.126322953,
+        "completion_tokens": 669,
+        "completion_time": 0.69051946,
+        "total_tokens": 4274,
+        "total_time": 0.816842413,
+        "prompt_tokens_details": {
+          "cached_tokens": 2048
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 133
+        }
+      },
+      "reply": "**الـ Loops** في بايثون يعني “الحلقات” – طريقة علشان تكرر كود معين أكتر من مرة.\n\n### 1. فكرة بسيطة\nلو عايز تعمل حاجة تكرارها، بدل ما تكتب الكود مرّة مرة، تكتب حلقة.  \n* **for** – تكرر عدد محدد من المرات (أو عبر عناصر في قائمة).  \n* **while** – تكرر لحد ما شرط يبقى غير صحيح.\n\n### 2. مثال عملي\n\n```python\n# مثال: اطبع الأرقام من 1 لـ 5\nfor i in range(1, 6):          # range(1,6) بيدي 1,2,3,4,5\n    print(i)\n```\n\n**الشرح سطر بسطر**  \n1. `for i in range(1, 6):` – يبدأ حلقة، `i` هي المتغير اللي بيخزن القيمة الحالية.  \n2. `print(i)` – داخل الحلقة، بيطبع القيمة الحالية لـ `i`.  \nبعد ما يخلص `print`، بيرجع للخطوة الأولى وبيقوم بـ `i = i + 1` لحد ما يخلص الـ `range`.\n\n### 3. مثال تاني: while loop\n\n```python\ncount = 1\nwhile count <= 5:              # شرط: لو count <= 5، استمر\n    print(count)\n    count += 1                  # زيادة 1\n```\n\n### 4. نقاط مهمة\n- **break** – يوقف الحلقة فجأة.  \n- **continue** – يتخطى الباقي في الدورة الحالية ويبدأ الدورة التالية.  \n- **else** – ينفذ بعد ما تخلص الحلقة لو ما كانش فيه `break`.\n\n### 5. سؤال للتأكد من الفهم\nاكتب كود `while` يطبع الأرقام من 10 إلى 1، كل رقم على سطر جديد.\n\n(أكتب كودك في الرد، وأنا هراجع لك).  \nبعد كده، جرب تضيف `break` بعد ما تطبع الرقم 7 وتوقف الحلقة.  \n\n**الخطوة التالية**  \nجرب تعمل حلقة `for` تطبع كل عناصر قائمة `['أ', 'ب', 'ج']` مع رقم العنصر (index).  \nاحفظ الكود وتأكد إنه يطبع:\n\n```\n0: أ\n1: ب\n2: ج\n```\n\nجرب كده وإن شاء الله نكمل!"
+    },
+    {
+      "id": "networking-weak-subnetting-lab",
+      "name": "طالب شبكات ضعيف في Subnetting — سيناريو عملي",
+      "expect": {
+        "level": "ابدأ من الأساس + خطوات عملية + أوامر",
+        "scenario": true
+      },
+      "model": "openai/gpt-oss-20b",
+      "domain": "networking",
+      "domainSource": "message_signals",
+      "levelDirective": null,
+      "feedbackDirective": null,
+      "systemChars": 9809,
+      "temperature": 0.7,
+      "latencyMs": 1988,
+      "usage": {
+        "queue_time": 0.208212803,
+        "prompt_tokens": 3554,
+        "prompt_time": 0.189115254,
+        "completion_tokens": 1272,
+        "completion_time": 1.325368723,
+        "total_tokens": 4826,
+        "total_time": 1.514483977,
+        "completion_tokens_details": {
+          "reasoning_tokens": 321
+        }
+      },
+      "reply": "أهلاً! عشان تقسم شبكة 192.168.1.0/24 لـ 4 شبكات في Packet Tracer، هنتبع الخطوات دي بالترتيب:\n\n1. **احسب عدد البتات اللي لازم تستعيرها**  \n   عشان نطلع 4 شبكات، نحتاج 2 بت (2² = 4).  \n   فـ /24 + 2 = **/26**.\n\n2. **حدد القناع الجديد**  \n   /26 يعني القناع: `255.255.255.192`.  \n   كل شبكة هتكون فيها 64 عناوين، 62 قابل للاستخدام (1 عنوان شبكة، 1 عنوان broadcast).\n\n3. **احسب عناوين الشبكات**  \n   ```\n   1) 192.168.1.0  /26   (شبكة 1)   -> 192.168.1.0 – 192.168.1.63\n   2) 192.168.1.64 /26   (شبكة 2)   -> 192.168.1.64 – 192.168.1.127\n   3) 192.168.1.128/26  (شبكة 3)  -> 192.168.1.128 – 192.168.1.191\n   4) 192.168.1.192/26  (شبكة 4)  -> 192.168.1.192 – 192.168.1.255\n   ```\n\n4. **أضف الأجهزة في Packet Tracer**  \n   - مثال بسيط: 2 روتر متصلين، كل روتر عنده 2 واجهة (subinterfaces) لكل شبكة.  \n   - أو لو عايز تستخدم Switch، أضف 4 VLANs وكل VLAN عندها IP gateway.\n\n5. **تكوين الواجهات (مثال Router)**  \n   ```bash\n   Router> enable\n   Router# configure terminal\n   Router(config)# interface g0/0.1\n   Router(config-subif)# encapsulation dot1Q 10\n   Router(config-subif)# ip address 192.168.1.1 255.255.255.192\n   Router(config-subif)# exit\n   Router(config)# interface g0/0.2\n   Router(config-subif)# encapsulation dot1Q 20\n   Router(config-subif)# ip address 192.168.1.65 255.255.255.192\n   Router(config-subif)# exit\n   Router(config)# interface g0/0.3\n   Router(config-subif)# encapsulation dot1Q 30\n   Router(config-subif)# ip address 192.168.1.129 255.255.255.192\n   Router(config-subif)# exit\n   Router(config)# interface g0/0.4\n   Router(config-subif)# encapsulation dot1Q 40\n   Router(config-subif)# ip address 192.168.1.193 255.255.255.192\n   Router(config-subif)# exit\n   Router(config)# exit\n   Router# write\n   ```\n\n   *ملاحظات:*  \n   - `g0/0.1` هو subinterface للـ VLAN 10، إلخ.  \n   - استخدم `ip address` مع القناع اللي احنا حسبناه.  \n   - لو مش محتاج VLANs، استخدم واجهات مستقلة (g0/0, g0/1) بدل subinterfaces.\n\n6. **اختبر الاتصال**  \n   - أضف PCs في كل شبكة، عطيهم IP مناسب (مثلاً 192.168.1.5/26 للـ 1، 192.168.1.69/26 للـ 2، إلخ).  \n   - شغل `ping` من PC1 إلى PC2، PC3، PC4.  \n   - لو كل حاجة تمام، كل شبكاتك متقسمة بنجاح.\n\n---\n\n**خطوة التالية**:  \n1. حدد عدد الأجهزة في كل شبكة.  \n2. أضف الـ PCs و الـ Switches.  \n3. شغل الـ ping بين الأجهزة داخل كل شبكة وخارجها عشان تتأكد إن التوجيه شغال.  \n\nلو محتاج مساعدة في إعداد الـ VLAN أو الـ routing protocols (OSPF, EIGRP) أو أي تفاصيل تانية، قول لي!"
+    }
+  ]
+}

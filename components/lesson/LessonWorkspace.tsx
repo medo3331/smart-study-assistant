@@ -70,6 +70,8 @@ export interface LessonWorkspaceProps {
   transcriptText: string | null;
   reviewedText: string | null;
   reviewStatus: string | null;
+  /** ⏳ وضع ضغط الامتحان — null = الوضع العادي (مفيش شارة ولا رسالة). */
+  examPressure?: { mode: string; label: string | null; message: string | null; daysLeft: number | null } | null;
 }
 
 export function LessonWorkspace(props: LessonWorkspaceProps) {
@@ -102,6 +104,7 @@ function LessonShell({
   transcriptText,
   reviewedText,
   reviewStatus,
+  examPressure,
 }: LessonWorkspaceProps) {
   const { open } = useWorkspace();
   const [tab, setTab] = useState<LessonTab>("explain");
@@ -262,6 +265,12 @@ function LessonShell({
                   lede="شرح مبسّط ومنظّم يسهّل الفهم."
                   toolbar={<LectureToolbar lectureId={lectureId} />}
                 >
+                  {examPressure?.label && (
+                    <p className="mb-3 rounded-xl border border-amber-300/60 bg-amber-100/50 px-3 py-2 text-xs font-bold text-ink">
+                      {examPressure.label}
+                      {examPressure.message ? <span className="font-normal text-ink-soft"> — {examPressure.message}</span> : null}
+                    </p>
+                  )}
                   <LectureNote kind="explanation" content={explanation} />
                 </LectureSection>
               )}
@@ -273,6 +282,12 @@ function LessonShell({
                   title="شرح مكثف مع المصادر"
                   lede="شرح مفصّل، وكل معلومة لها توقيتها في المحاضرة."
                 >
+                  {examPressure?.label && (
+                    <p className="mb-3 rounded-xl border border-amber-300/60 bg-amber-100/50 px-3 py-2 text-xs font-bold text-ink">
+                      {examPressure.label}
+                      {examPressure.message ? <span className="font-normal text-ink-soft"> — {examPressure.message}</span> : null}
+                    </p>
+                  )}
                   <LectureIntensive
                     lectureId={lectureId}
                     explanation={intensive}

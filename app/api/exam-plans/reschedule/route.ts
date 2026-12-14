@@ -15,10 +15,11 @@ import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import {
   applyReschedule,
   fetchAllExamPlans,
-  rescheduleOverdueDays,
   todayISO,
   type ExamPlan,
 } from "@/lib/exam-plans";
+import { buildLectureMastery } from "@/lib/lecture-evidence";
+import { adaptiveReschedule } from "@/lib/exam-plan-replanner";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -48,7 +49,10 @@ export async function POST(req: Request) {
     }
 
     const today = todayISO();
-    const result = rescheduleOverdueDays(plan.days, plan.examDate, today);
+    // 🧠 التوزيع التكيفي: فشل قراءة الإتقان مش بيفشل التوزيع — mastery
+    // فاضية ⇒ نفس سلوك التوزيع الأصلي بالدرجات (بلا ترتيب حسب النتايج).
+    const { mastery, titles } = await buildLectureMastery(supabase, user.id, plan);
+    const result = adaptiveReschedule(plan.days, plan.examDate, today, mastery, titles);
     if (!result.changed) {
       return NextResponse.json(
         { changed: false, message: result.message ?? "مفيش أيام متأخرة محتاجة إعادة توزيع." },
@@ -60,7 +64,12 @@ export async function POST(req: Request) {
     if (applied.error) {
       return NextResponse.json({ error: { message: applied.error.message } }, { status: 500 });
     }
-    return NextResponse.json({ changed: true, message: result.message, days: result.days });
+    return NextResponse.json({
+      changed: true,
+      message: result.message,
+      days: result.days,
+      reasons: result.reasons,
+    });
   } catch (err) {
     console.error("plan reschedule error:", err);
     return NextResponse.json({ error: { message: "حصل خطأ غير متوقع." } }, { status: 500 });

@@ -31,6 +31,13 @@ import {
 import { DOCUMENT_UPLOAD_ACCEPT, MAX_FILE_BYTES, fileCategory } from "@/lib/files/limits";
 import { prepareFileForUpload, isImageFile } from "@/lib/image-compress";
 import { DeckPanel } from "@/components/workspace/DeckPanel";
+import {
+  WorkspaceSourcesPanel,
+  WorkspaceToolsPanel,
+  type WorkspaceSource,
+} from "@/components/workspace/StudioPanels";
+import { useNoteRepository } from "@/hooks/useNoteRepository";
+import type { StorageNotebook } from "@/lib/notes/types";
 import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkeletons";
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
@@ -288,6 +295,22 @@ export default function WorkspacePage() {
   const [fileQuestion, setFileQuestion] = useState("");
   const [fileAction, setFileAction] = useState<"summarize" | "extract" | "analyze" | "question">("analyze");
   const [isGeminiAnalyzing, setIsGeminiAnalyzing] = useState(false);
+
+  // 📚 نوتات الطالب (IndexedDB) — جزء قايمة المصادر الموحدة (نمط NotebookLM)
+  const { boot: notesBoot } = useNoteRepository();
+  const [notebooks, setNotebooks] = useState<StorageNotebook[]>([]);
+  const notesLoadedRef = useRef(false);
+  useEffect(() => {
+    if (notesLoadedRef.current || notesBoot.phase !== "ready") return;
+    notesLoadedRef.current = true;
+    notesBoot.repo
+      .listNotebooks()
+      .then((all) => {
+        const sorted = [...all].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 20);
+        setNotebooks(sorted);
+      })
+      .catch(() => {});
+  }, [notesBoot]);
 
   const openMaterial = materials.find((material) => material.id === openId) ?? null;
   const account = session.status === "ready" ? railAccountFromUser(session.user) : null;
@@ -832,6 +855,37 @@ export default function WorkspacePage() {
   const filesGrouped = materialGroups.some((group) => group.key !== "");
   const lecturesGrouped = lectureGroups.some((group) => group.key !== "");
 
+  /* 🧠 قايمة المصادر الموحدة (نمط NotebookLM): ملفات + تسجيلات + نوتات +
+     محادثات — عمود المصادر على يمين مساحة العمل. ملف = يفتح في العارض،
+     والباقي لينكات مباشرة. كل قايمة مقفولة على 30 مصدر للعرض. */
+  const unifiedSources: WorkspaceSource[] = [
+    ...materials.slice(0, 30).map((m) => ({
+      id: `file:${m.id}`,
+      kind: "file" as const,
+      title: m.title,
+      subtitle: formatArabicDate(m.createdAt),
+    })),
+    ...lectures.slice(0, 30).map((l) => ({
+      id: `lecture:${l.id}`,
+      kind: "lecture" as const,
+      title: l.title,
+      subtitle: STATUS_LABEL[l.status] ?? l.status,
+      href: l.subjectId ? `/lectures?subject=${l.subjectId}` : "/lectures",
+    })),
+    ...notebooks.map((n) => ({
+      id: `note:${n.id}`,
+      kind: "note" as const,
+      title: n.title,
+      href: `/notes/${n.id}`,
+    })),
+    ...chats.slice(0, 30).map((c) => ({
+      id: `chat:${c.id}`,
+      kind: "chat" as const,
+      title: c.title,
+      href: `/chat?conversation=${c.id}`,
+    })),
+  ];
+
   if (isLoading) {
     return (
       <PageShell
@@ -861,6 +915,26 @@ export default function WorkspacePage() {
       <FeatureGuide {...guides.workspace} storageKey="guide:workspace" />
 
       {notice && <DataNotice message={notice} />}
+
+      {/* 🧠 هيكل «مركز المصادر» — ٣ أعمدة بنمط NotebookLM:
+          المصادر يمين، المحتوى في الوسط، أدوات الاستوديو شمال.
+          على الموبايل الأعمدة بتترص فوق بعض. */}
+      <div className="grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)_205px]">
+        {/* 📚 عمود المصادر (يمين) */}
+        <aside className="lg:sticky lg:top-4" aria-label="مصادري">
+          <WorkspaceSourcesPanel
+            sources={unifiedSources}
+            activeId={openId ? `file:${openId}` : null}
+            onOpenFile={(s) => openFile(s.id.replace(/^file:/, ""))}
+            onUploadClick={() => fileInputRef.current?.click()}
+            isUploading={isUploading}
+            uploadStep={uploadStep}
+            canUpload={session.status === "ready"}
+          />
+        </aside>
+
+        {/* الوسط — المحتوى الحالي زي ما هو */}
+        <div className="min-w-0 space-y-4">
 
       {/* ملخص سريع */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="ملخص مساحة العمل">
@@ -1389,6 +1463,16 @@ export default function WorkspacePage() {
           )}
         </section>
       )}
+        </div>
+
+        {/* 🛠️ عمود أدوات الاستوديو (شمال) */}
+        <aside className="lg:sticky lg:top-4" aria-label="أدوات الاستوديو">
+          <WorkspaceToolsPanel
+            hasOpenFile={Boolean(openMaterial)}
+            onAskAssistant={() => openMaterial && handleAskAssistant(openMaterial)}
+          />
+        </aside>
+      </div>
     </PageShell>
   );
 }

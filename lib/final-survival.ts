@@ -266,3 +266,134 @@ export function weakLecturesFromBreakdown(
   }
   return out.sort((a, b) => a.accuracy - b.accuracy);
 }
+
+/* ============================================================================
+   🧠 إتقان المحاضرة الموحّد — Phase 1: Adaptive Intelligence
+   ----------------------------------------------------------------------------
+   درجة واحدة صادقة لكل محاضرة من مصدرين حقيقيين:
+     • اختبارات الدروس (lesson_quiz_attempts عبر أيام الخطة)
+     • تشخيص AI (ai_diagnostic_sessions: مصادرها + نسبتها)
+   الحكم مش مجرد آخر درجة: **نمط الفشل** بيدخل في القرار — محاضرة نجح فيها
+   61% بعد فشلين بتتعامل مختلف عن محاضرة متقنها من أول مرة.
+   ========================================================================== */
+
+export const SOLID_THRESHOLD = 80;
+
+/** قياس واحد على محاضرة — الترتيب في المصدر أحدث أولاً. */
+export interface LectureEvidence {
+  lectureId: string;
+  /** 0..100 */
+  scorePct: number;
+  kind: "lesson_quiz" | "ai_diagnostic";
+}
+
+export type MasteryStatus = "no_evidence" | "weak" | "shaky" | "solid";
+export type MasteryNeed = "extra_training" | "review" | "none";
+
+export interface LectureMastery {
+  lectureId: string;
+  /** آخر قياس — null لو مفيش. */
+  latest: number | null;
+  /** متوسط كل القياسات — null لو مفيش. */
+  average: number | null;
+  attempts: number;
+  /** قياسات تحت عتبة الضعف. */
+  failedAttempts: number;
+  status: MasteryStatus;
+  /**
+   * النية التكيفية: فشل متكرر أو آخر قياس ضعيف ⇒ تدريب إضافي؛
+   * دون المستوى المتين ⇒ مراجعة؛ متين ⇒ مفيش تدخل.
+   */
+  need: MasteryNeed;
+}
+
+/** حكم واحد لكل محاضرة — pure وصادق: مفيش قياس ⇒ مفيش ادعاء إتقان. */
+export function lectureMastery(
+  evidence: LectureEvidence[],
+  lectureIds: readonly string[],
+  weakThreshold: number = WEAK_THRESHOLD,
+  solidThreshold: number = SOLID_THRESHOLD
+): LectureMastery[] {
+  return lectureIds.map((lectureId) => {
+    const scores = evidence
+      .filter((e) => e.lectureId === lectureId && Number.isFinite(e.scorePct))
+      .map((e) => e.scorePct);
+    if (scores.length === 0) {
+      return {
+        lectureId,
+        latest: null,
+        average: null,
+        attempts: 0,
+        failedAttempts: 0,
+        status: "no_evidence" as const,
+        need: "none" as const,
+      };
+    }
+    const latest = scores[0];
+    const average = Math.round(scores.reduce((s, x) => s + x, 0) / scores.length);
+    const failedAttempts = scores.filter((s) => s < weakThreshold).length;
+
+    const status: MasteryStatus =
+      latest < weakThreshold ? "weak" : latest < solidThreshold ? "shaky" : "solid";
+    // النمط يحكم: فشل متكرر ⇒ تدريب حتى لو آخر قياس عدي (61%) —
+    // نجاح واحد فوق العتبة بعد فشلين مش إتقان.
+    const need: MasteryNeed =
+      failedAttempts >= 2 || status === "weak"
+        ? "extra_training"
+        : status === "shaky"
+          ? "review"
+          : "none";
+
+    return { lectureId, latest, average, attempts: scores.length, failedAttempts, status, need };
+  });
+}
+
+/** محاولة كويز دروس — من lesson_quiz_attempts (مكتملة). */
+export interface QuizAttemptRow {
+  dayId: string | null;
+  score: number;
+  total: number;
+}
+
+/**
+ * يترجم محاولات الكويز لإثبات لكل محاضرة — كويز اليوم بيقيس محاضرات اليوم
+ * كلها فبيوزّع على المحاضرات المرتبطة باليوم (dayLectureMap من أيام الخطة).
+ * المحاولات الأحدث أولاً في rows — الترتيب بيحافظ عليه.
+ */
+export function lectureEvidenceFromQuizzes(
+  rows: QuizAttemptRow[],
+  dayLectureMap: ReadonlyMap<string, string[]>
+): LectureEvidence[] {
+  const out: LectureEvidence[] = [];
+  for (const r of rows) {
+    if (!r.dayId || r.total <= 0) continue;
+    const lectures = dayLectureMap.get(r.dayId);
+    if (!lectures || lectures.length === 0) continue;
+    const scorePct = Math.round((r.score / r.total) * 100);
+    if (!Number.isFinite(scorePct)) continue;
+    for (const lectureId of lectures) {
+      out.push({ lectureId, scorePct, kind: "lesson_quiz" });
+    }
+  }
+  return out;
+}
+
+/** جلسة تشخيص AI — مصادرها ونسبتها (مكتملة). */
+export interface AiSessionEvidenceRow {
+  lectureIds: string[];
+  scorePct: number | null;
+}
+
+/** جلسة التشخيص الواحدة بتقيس محاضراتها المصدرية كلها. */
+export function lectureEvidenceFromAiSessions(
+  rows: AiSessionEvidenceRow[]
+): LectureEvidence[] {
+  const out: LectureEvidence[] = [];
+  for (const r of rows) {
+    if (r.scorePct === null || !Number.isFinite(r.scorePct)) continue;
+    for (const lectureId of r.lectureIds) {
+      out.push({ lectureId, scorePct: r.scorePct, kind: "ai_diagnostic" });
+    }
+  }
+  return out;
+}

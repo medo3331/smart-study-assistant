@@ -839,6 +839,20 @@ export default function DashboardPage() {
     openUnifiedChat(current ?? null);
   };
 
+  /* ⏯️ «كمل من حيث وقفت» — أقصر طريق للدرس الحالي في الخطة:
+     درس كامل لو متاح، وإلا الشات الموحد بسياق الخطوة، ولو مفيش خطة
+     أصلاً يروح للمواد يبدأ منها. */
+  const handleContinueWhereLeft = () => {
+    const current = days.find((d) => d.day === currentDayNumber) || days[0];
+    if (current?.id && !String(current.id).startsWith("primary-")) {
+      router.push(`/lesson/${current.id}`);
+    } else if (current) {
+      openUnifiedChat(current);
+    } else {
+      router.push("/dashboard/hub?g=learning&t=courses");
+    }
+  };
+
   /* ًں“‘ كل بند آ«مودالآ» في القايمة الجانبية بيوصل هنا.
      âڑ ï¸ڈ الطوارئ مفتاح مش مودال: من القايمة بيتقلب، وبييجي إجباري `true` لما
      المستخدم يدوس عليه وهو في صفحة فرعية (شوف استهلاك النية تحت) — عشان
@@ -1623,9 +1637,16 @@ export default function DashboardPage() {
           {/* 🏛️ كرت المركز الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
           <div className="flex flex-col gap-4">
             <HubCard />
-            {/* 🎯 رحلة التركيز — الطالب بيحدد هدف ووقت، والشاشة بتقفل على رحلته */}
-            <div className="flex justify-center">
-              <FocusJourneyButton className="btn btn-primary" />
+            {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleContinueWhereLeft}
+                className="btn btn-primary"
+              >
+                ▶️ كمل من حيث وقفت
+              </button>
+              <FocusJourneyButton className="btn btn-secondary" />
             </div>
           </div>
 

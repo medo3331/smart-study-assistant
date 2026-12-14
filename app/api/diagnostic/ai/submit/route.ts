@@ -115,6 +115,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "رد التصحيح غير متوقع." }, { status: 500 });
   }
 
+  // 🧠 Phase 3 — دليل مهارة من تشخيص AI (نوع diagnostic في skill_evidence):
+  // الدرجة من الـRPC المصحّح سيرفر-سايد والموضوع من الجلسة (subject_name) —
+  // مفيش حاجة من العميل. وضع final_sim محاكاة امتحان مش تشخيص نظيف ⇒ لا دليل.
+  // ⚠️ best-effort: فشل الدليل مايوقفش تسليم النتيجة.
+  const diagMode = (sessionRow as { mode?: string | null } | null)?.mode;
+  if (diagMode === "diagnostic" && result.total > 0) {
+    const evidenceTopic = (sessionRow as { subject_name?: string | null } | null)?.subject_name?.trim();
+    if (evidenceTopic) {
+      try {
+        const admin = createServiceClient();
+        await admin.rpc("record_skill_evidence", {
+          p_user: user.id,
+          p_evidence_type: "diagnostic",
+          p_source_id: sessionId,
+          p_topic: evidenceTopic,
+          p_attempts: result.total,
+          p_correct: result.correct_count,
+        });
+        await admin.rpc("refresh_user_skill_mastery", { p_user: user.id });
+      } catch (e) {
+        console.warn("ai diagnostic skill evidence failed (متجاهَل):", e);
+      }
+    }
+  }
+
   // ⏱️ المحاكاة النهائية: هل تسليم الطالب عدّى المدة + سماحية دقيقة؟
   let timeExceeded = false;
   if (

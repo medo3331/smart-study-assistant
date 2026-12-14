@@ -18,7 +18,7 @@
 
 import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open" | "exam_prep";
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open" | "exam_prep" | "survival_status" | "study_day";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -33,6 +33,8 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "create_path",
   "lab_open",
   "exam_prep",
+  "survival_status",
+  "study_day",
 ];
 
 export interface WebSearchAction {
@@ -198,7 +200,26 @@ export type MagicAction =
   | SaveMemoryAction
   | CreatePathAction
   | LabOpenAction
-  | ExamPrepAction;
+  | ExamPrepAction
+  | SurvivalStatusAction
+  | StudyDayAction;
+
+/**
+ * 🧭 قراءة وضع زنقة الفاينل — بدون مدخلات: بيرجّع لكل مادة نشطة
+ * تاريخ الامتحان والأيام المتبقية والإنجاز والتأخر ومهمة الحالية.
+ * قراءة فقط — مفيش تأثير على أي بيانات.
+ */
+export interface SurvivalStatusAction {
+  tool: "survival_status";
+}
+
+/**
+ * ⏱️ فتح «يوم مذاكرتي» — يوجّه الطالب لشاشة التنفيذ اليومية (/study-day)
+ * اللي بتديره خطوة خطوة: المهمة الحالية، المؤقت، الاستراحات، والاستئناف.
+ */
+export interface StudyDayAction {
+  tool: "study_day";
+}
 
 /* -------------------------------------------------------------------------- */
 /* حدود الأمان                                                                 */
@@ -424,6 +445,14 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
     };
   }
 
+  if (tool === "survival_status") {
+    return { tool };
+  }
+
+  if (tool === "study_day") {
+    return { tool };
+  }
+
   return null;
 }
 
@@ -591,7 +620,39 @@ export type AgentArtifact =
   | MemorySavedArtifact
   | PathCreatedArtifact
   | LabOpenedArtifact
-  | ExamPrepCreatedArtifact;
+  | ExamPrepCreatedArtifact
+  | SurvivalStatusArtifact
+  | StudyDayOpenedArtifact;
+
+/**
+ * 🧭 وضع زنقة الفاينل — أرقام حقيقية لكل مادة نشطة. الوكيل بيقراها وبيعلّق
+ * عليها في كلامه؛ الفشل = error لطيف بلا أرقام مختلقة.
+ */
+export interface SurvivalStatusArtifact {
+  kind: "survival_status";
+  subjects: Array<{
+    subject: string;
+    /** YYYY-MM-DD */
+    examDate: string;
+    /** كام يوم فاضل — سالب = التاريخ فات. */
+    daysLeft: number;
+    /** 0..100 */
+    progressPct: number;
+    overdueDays: number;
+    nextTask: string | null;
+  }>;
+  error?: string;
+}
+
+/** ⏱️ يوم مذاكرتي — التوجيه لشاشة التنفيذ (/study-day). */
+export interface StudyDayOpenedArtifact {
+  kind: "study_day_opened";
+  /** مادة مهمة اليوم لو متاحة. */
+  subject: string | null;
+  /** عنوان مهمة اليوم لو متاحة. */
+  nextTask: string | null;
+  error?: string;
+}
 
 /**
  * ⚡ مقترح خطة استعداد اتعمل بأداة exam_prep — دايمًا `proposed`:
@@ -636,6 +697,8 @@ export const AGENT_ACTION_INSTRUCTIONS = [
   "- للبحث في محتوى ملفات الطالب نفسه اعتمد على السياق المرفق — أداة web_search للإنترنت فقط.",
   "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",  "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
   "- 🛤️ بناء مسار تعلم: {\"tool\":\"create_path\",\"title\":\"عنوان المسار\",\"subject\":\"المادة\",\"steps\":[{\"title\":\"الخطوة\",\"kind\":\"lesson|quiz|practice|review\"}]} — لما الطالب يطلب تطوير مادة أو هدف متعدد الخطوات («عايز أقوي الرياضيات»، «وريني الطريق أذاكر بيولوجي») — ناقشه الأول واتفقوا على الخطة، وبعدها ابنِ مسار من 3 لـ 6 خطوات مرتبة منطقيًا (اشرح/درس ← اختبار ← تمرين ← مراجعة). قل له إن المسار هيتسجل في مخططه وهيمشي عليه خطوة خطوة، وتابعه لاحقًا بأداة list_tasks («وصلت لفين في مسار الفيزياء؟»).",
+  "- 🧭 وضع زنقة الفاينل: {\"tool\":\"survival_status\"} — لما الطالب يسأل عن وضع مذاكرته أو خطط امتحاناته أو إمتى الامتحان («إزاي وضعي؟»، «فاضل إيه على الفيزياء؟»). بترجّع لكل مادة نشطة: تاريخ الامتحان والأيام المتبقية والإنجاز والتأخر ومهمة الحالية — اقراها وعلّق عليها بصدق: لو متأخر شجّعه بلطف وركّز معاه على مهمة الحالية، ولو مستقر حافظ على الزخم. قبل ما تنشئ exam_prep لمادة، اسأل نفسك: لو الوضع فيه خطة نشطة للمادة دي، متكررش — ساعده يكمل الموجودة.",
+  "- ⏱️ بدء مذاكرة اليوم: {\"tool\":\"study_day\"} — لما الطالب يبقى جاهز يبدأ («يلا نذاكر»، «إيه أول خطوة؟»). بتفتحه على شاشة «يوم مذاكرتي» اللي بتديره خطوة خطوة بمؤقت واستراحات وكل مهمة بتفتح مساحة الدرس مباشرة. اقترحها بعد ما تتفقوا على المهمة مش قبلها.",
 ].join("\n");
 
 /** توجيه طلب الامتحان الصريح — اختبار داخل الشات بدل رابط المولّد. */

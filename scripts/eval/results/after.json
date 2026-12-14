@@ -1,0 +1,328 @@
+{
+  "label": "after",
+  "model": "openai/gpt-oss-20b",
+  "maxTokens": 2048,
+  "ranAt": "2026-12-04T13:48:48.883Z",
+  "results": [
+    {
+      "case": "concept-from-zero",
+      "name": "مفهوم من الصفر",
+      "temperature": 0.7,
+      "systemChars": 9158,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "teaching",
+        "isReExplain": true,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3307,
+      "completionTokens": 804,
+      "latencyMs": 1434,
+      "finishReason": "stop",
+      "answer": "الـ Network Protocol هو مجموعة قواعد وإجراءات بتحدد **إزاي** الأجهزة على الشبكة تتواصل مع بعض.  \nفكر فيه كأنك بتكتب رسالة على واتساب:  \n1. أولاً بتختار مين اللي هتستلمه (العنوان).  \n2. بعدين بتأكد إن الرسالة مش متقطعة ولا فيها أخطاء.  \n3. وفي الأخير بيأكد إن الرسالة وصلت بالضبط زي ما انت عايزها.  \nالبروتوكولات هي اللي بتنظم كل الخطوات دي وتخلي كل الجهاز يعرف إيه يعمل.\n\n**مثال عملي**  \nلو جهازك (الكمبيوتر) عايز يبعث صورة لموبايلك، البروتوكول الأول هو IP اللي يحدد عنوان الموبايل داخل الشبكة. بعد كده TCP (أو UDP) بيهتم إن الصورة توصل سليمة، وفي النهاية التطبيق (مثلاً واتساب) بيقرأ الصورة.\n\n**سؤال بسيط**  \nما هو البروتوكول المسؤول عن تحديد عنوان الجهاز على الشبكة؟\n\n**خطوة تانية**  \nبعد ما ترد، جرّب تشوف في جهازك عنوان الـ IP على الشبكة (في الإعدادات > الشبكة) وتلاحظ الفرق بين IPv4 وIPv6.",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 135
+      }
+    },
+    {
+      "case": "deep-explanation",
+      "name": "شرح عميق",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "teaching",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3313,
+      "completionTokens": 806,
+      "latencyMs": 28951,
+      "finishReason": "stop",
+      "answer": "**الـ DHCP (Dynamic Host Configuration Protocol)** هو بروتوكول بيخلي الأجهزة (كالكمبيوتر، الموبايل، الراوتر) تحصل على عنوان IP وتفاصيل الشبكة (gateway، DNS، subnet mask) من غير ما تدخلها يدويًا.\n\n### 1. فكرة بسيطة\n- جهاز جديد يربط بالشبكة، يطلب عنوان IP.\n- الـ DHCP server بيأمن له عنوان ويعيده مع باقي الإعدادات.\n- العنوان بيكون مؤقت (lease) وبعدين يـتجدد أو يتخلص.\n\n### 2. الخطوات بالتفصيل\n\n| الخطوة | ماذا يحدث | الرسالة | ملاحظات |\n|--------|-----------|---------|----------|\n| **1. Discover** | الجهاز يرسل طلب “أحتاج عنوان IP” إلى كل الشبكة (broadcast). | `DHCPDISCOVER` | يُرسل على port 67 (server) → 68 (client). |\n| **2. Offer** | الـ DHCP server يرد بـ “إليك عنوان IP X مع تفاصيل Y”. | `DHCPOFFER` | يُرسل مرة واحدة، لكن ممكن أكثر من server يرد. |\n| **3. Request** | الجهاز يختار أحد العروض ويرسل طلب “أريد هذا العنوان”. | `DHCPREQUEST` | يرسل إلى server المختار. |\n| **4. Acknowledgement** | الـ server يوافق ويؤكد العنوان. | `DHCPACK` | العنوان يصبح ثابت في الجهاز، lease time يُعطى. |\n| **5. Lease Renewal** | قبل انتهاء lease (عادة 50٪ من المدة) يرسل الجهاز طلب تجديد. | `DHCPREQUEST` (renew) | يُرسل مباشرة إلى نفس server. |\n| **6. Lease Release** | لما يخرج الجهاز من الشبكة، يرسل إشارة “أطلق العنوان”. | `DHCPRELEASE` | يُرسل إلى server. |\n\n#### تفاصيل الـ lease\n- **Lease Time**: مدة العنوان صالحة (مثلاً 86400 ثانية = 24 ساعة).\n- **Renew Time**: يطلب تجديد بعد 50٪ من الـ lease.\n- **Rebind Time**: إذا ما قدرش يواصل مع server الأصلي بعد 87.5٪، يطلب تجديد مع أي server.\n\n### 3. مثال عملي\n- **الراوتر** في البيت يعمل DHCP server.\n- جهازك (هاتف أو كمبيوتر) يربط بالواي فاي.\n- الجهاز يبعث `DHCPDISCOVER` على الشبكة.\n- الراوتر يرد بـ `DHCPOFFER`: عنوان 192.168.1.10، gateway 192.168.1.1، DNS 8.8.8.8.\n- الجهاز يختار العنوان ويرسل `DHCPREQUEST`.\n- الراوتر يرسل `DHCPACK` ويكمل الإعدادات.\n\n### 4. لماذا نستخدم DHCP؟\n- **سهولة الإدارة**: لا تحتاج لتعيين يدوي لعناوين لكل جهاز.\n- **تجنب التعارض**: Server يضمن عدم تكرار العناوين.\n- **مرونة**: يقدر يبدل العناوين أو يضيف إعدادات جديدة بسهولة.\n\n### 5. سؤال التحقق\n> لما يرسل جهازك `DHCPDISCOVER`، هل هو broadcast ولا unicast؟\n\n(أجب بـ “broadcast” أو “unicast”، وبعدها نكمل).",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 364
+      }
+    },
+    {
+      "case": "practical-example",
+      "name": "مثال عملي",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3302,
+      "completionTokens": 586,
+      "latencyMs": 1214,
+      "finishReason": "stop",
+      "answer": "**DNS** هو نظام بيحوّل أسماء المواقع (زي `google.com`) إلى عناوين IP اللي الشبكة تستخدمها.  \nالخطوات العملية لما تفتح موقع:\n\n1. **تكتب العنوان** في المتصفح: `http://google.com`.  \n2. المتصفح يرسل طلب **DNS query** للـ **resolver** (غالباً من مزود الإنترنت).  \n3. الـ resolver يشيك في الـ **cache** لو عنده العنوان. لو مش موجود، يبعث طلب للـ **root servers**.  \n4. Root server يرد على resolver بـ “الـ nameserver لتشغيل google.com” (مثلاً `ns1.google.com`).  \n5. Resolver يرسل طلب للـ **nameserver** المذكور.  \n6. Nameserver بيرد بـ IP الحقيقي للموقع (مثلاً `142.250.190.78`).  \n7. المتصفح يستلم الـ IP ويبدأ يرسل طلب HTTP للـ IP، وبكده يفتح الصفحة.\n\n**مثال عملي**  \nافتح موجه الأوامر (Command Prompt أو Terminal) واكتب:\n\n```\nnslookup google.com\n```\n\nالنتيجة هتكون شبه كده:\n\n```\nNon-authoritative answer:\nName:    google.com\nAddress: 142.250.190.78\n```\n\nيعني DNS قدر يحوّل `google.com` إلى العنوان `142.250.190.78`.\n\n**سؤال للتأكد**  \nلما تكتب `nslookup wikipedia.org`، هتلاقي أي عنوان IP؟  \n(جرب وشوف النتيجة).",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 145
+      }
+    },
+    {
+      "case": "solving",
+      "name": "مسألة رياضية خطوة بخطوة",
+      "temperature": 0.25,
+      "systemChars": 9171,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "solving",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3332,
+      "completionTokens": 481,
+      "latencyMs": 1245,
+      "finishReason": "stop",
+      "answer": "**الحل خطوة بخطوة**\n\n1. **نبدأ بالمعادلة**  \n   \\[\n   2x + 6 = 18\n   \\]\n\n2. **نزيل العدد 6 من الطرفين**  \n   السبب: نريد أن نترك المتغير \\(x\\) وحده على جانب واحد، فنطرح 6 من الطرفين لنحافظ على تساوي المعادلة.  \n   \\[\n   2x + 6 - 6 = 18 - 6 \\quad\\Rightarrow\\quad 2x = 12\n   \\]\n\n3. **نقسم الطرفين على 2**  \n   السبب: المتغير مضروب في 2، فنقسم على 2 لنحصل على قيمة \\(x\\).  \n   \\[\n   \\frac{2x}{2} = \\frac{12}{2} \\quad\\Rightarrow\\quad x = 6\n   \\]\n\n**التحقق**\n\nنضع \\(x = 6\\) في المعادلة الأصلية:\n\\[\n2(6) + 6 = 12 + 6 = 18\n\\]\nالمساواة صحيحة، فالحل \\(x = 6\\) هو الصحيح.\n\n**النتيجة**  \n\\(x = 6\\) ✅",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": false,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 110
+      }
+    },
+    {
+      "case": "code",
+      "name": "خطأ برمجي وتصحيح",
+      "temperature": 0.25,
+      "systemChars": 9153,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "code",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3335,
+      "completionTokens": 494,
+      "latencyMs": 1406,
+      "finishReason": "stop",
+      "answer": "الخطأ اللي بيظهر هو **ArrayIndexOutOfBoundsException**.  \nليه؟  \n- في جافا، مؤشرات المصفوفة (indices) بتبدأ من 0 وتخلص عند `arr.length - 1`.  \n- لما تكتب `i <= arr.length`، في آخر دورة `i` يساوي `arr.length`، فـ `arr[i]` بيحاول يقرأ عنصر خارج حدود المصفوفة، وده بيخلي البرنامج يرفع الاستثناء.\n\n**الإصلاح**  \nبدّل الشرط بـ `<` بدل `<=`:\n\n```java\nint sum = 0;          // لازم نعلن المتغير\nfor (int i = 0; i < arr.length; i++) {   // < بدل <=\n    sum += arr[i];\n}\n```\n\n**مثال عملي**  \n```java\nint[] arr = {1, 2, 3, 4, 5};\nint sum = 0;\nfor (int i = 0; i < arr.length; i++) {\n    sum += arr[i];\n}\nSystem.out.println(\"المجموع = \" + sum);   // يطبع 15\n```\n\n**خطوة بعد كده؟**  \n- جرب الكود مع مصفوفة مختلفة.  \n- لو احتجت شرح عن كيفية حساب مجموع عناصر مصفوفة باستخدام `for-each` بدل `for`، قول لي.",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": true,
+        "hasTable": false,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 143
+      }
+    },
+    {
+      "case": "why-not-memorize",
+      "name": "فهم لا حفظ",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "teaching",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3317,
+      "completionTokens": 703,
+      "latencyMs": 1231,
+      "finishReason": "stop",
+      "answer": "الـ OSI Model هو “خريطة طريق” للطبقات اللي بتخلي أجهزة الشبكة تتكلم مع بعض.  \nمفيش حاجة لازم تحفظها، المهم تعرف الفكرة:\n\n1. **تقسيم المسؤوليات**  \n   كل طبقة بتحمل دور محدد، زي إنك تبني بيت:  \n   - الطبقة 1 (Physical) = الأساسات (الكابلات، الإشارات).  \n   - الطبقة 2 (Data Link) = الجدران اللي بتحافظ على سلامة الجدران الداخلية.  \n   - الطبقة 3 (Network) = خريطة الطريق (IP routing).  \n   - الطبقة 4 (Transport) = خدمة التوصيل (TCP/UDP).  \n   - الطبقة 5-7 = التطبيقات، التوثيق، الأمان، إلخ.  \n\n   لما كل طبقة تكون مسؤولة عن حاجة واحدة، بيبقى سهل التعديل أو استبدال تقنية في طبقة معينة من غير ما تأثر على الباقي.\n\n2. **التوافق بين الأجهزة**  \n   لو كل شركة عملت بروتوكولها الخاص في طبقة معينة، ما كانش ممكن الأجهزة تتكلم مع بعض. OSI حط معايير مشتركة، فـ Cisco وHP وMicrosoft وكلهم يشتغلوا مع بعض لأنهم اتفقوا على نفس “اللغة” في كل طبقة.\n\n3. **التصحيح والاختبار**  \n   لو حصل مشكلة، تقدر تروح للطبقة اللي المشكلة فيها وتعرف إن المشكلة في الإشارة، أو في routing، أو في التوصيل.  \n   زي ما لو البيت فيه مشكلة كهرباء، تروح للطبقة الأولى (الأساسات) وتشوف الأسلاك.\n\n4. **التعليم والبحث**  \n   النموذج بيسهل شرح الشبكات للطلبة والمهندسين الجدد، وبيخلّصهم يفهموا كيف البروتوكولات تتفاعل مع بعض.\n\n**ملخص سريع**  \n- OSI Model = “قائمة تشغيل” للطبقات.  \n- كل طبقة مسؤولة عن مهمة معينة.  \n- بيخلي الشبكة قابلة للتطوير، التوافق، والاختبار.\n\n---\n\n**سؤال التحقق**  \nلو عندك جهاز يرسل رسالة من جهاز A إلى جهاز B عبر شبكة، في أي طبقة بتحصل عملية “تجزئة الرسالة” (fragmentation)؟\n\n(أ) الطبقة 2  \n(ب) الطبقة 3  \n(ج) الطبقة 4\n\nأكتب الجواب، وبعدها نعمل تمرين عملي: حط رسالة بسيطة وخطوة خطوة إزاي هتتسلم في كل طبقة.",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": false,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": true,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 267
+      }
+    },
+    {
+      "case": "re-explain",
+      "name": "لم يفهم الشرح السابق (إعادة شرح بطريقة مختلفة)",
+      "temperature": 0.7,
+      "systemChars": 9158,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "teaching",
+        "isReExplain": true,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3374,
+      "completionTokens": 457,
+      "latencyMs": 1037,
+      "finishReason": "stop",
+      "answer": "**الـ Subnet Mask هو “قناع” بيقسم عنوان الـ IP إلى جزئين:**\n\n1. **الجزء اللي يحدد الشبكة**  \n   كل البتات اللي قيمتها 1 (أو 255 في الشكل العشري) بتمثل الشبكة.  \n   يعني لو الـ mask هو 255.255.255.0 (أو /24)، أول 24 بت بتشيلها عشان تعرف أي شبكة انت فيها.\n\n2. **الجزء اللي يحدد الأجهزة (hosts)**  \n   البتات اللي قيمتها 0 (أو 0 في العشري) بتمثل الأجهزة داخل الشبكة.  \n   مع الـ /24، آخر 8 بت (255.255.255.0) بتمثل 256 عنوان ممكن تستخدمه للأجهزة.\n\n**مثال عملي:**\n\n- عنوان IP: **192.168.1.42**  \n- Subnet Mask: **255.255.255.0**  (أو /24)\n\n  - **الجزء الشبكي**: 192.168.1 (أو 192.168.1.0/24).  \n  - **الجزء الهوست**: 42.\n\n  أي جهاز داخل نفس الـ 192.168.1.x هو في نفس الشبكة، وأي عنوان يختلف في الأرقام 3 و4 (مثلاً 192.168.2.5) هو في شبكة مختلفة.\n\n**كيف تتأكد إذا كان عنوان في نفس الشبكة؟**\n\n1. اضرب الـ IP مع الـ mask (AND).  \n2. اضرب الـ IP الهدف مع الـ mask.  \n3. لو النتيجة نفسها، العنوانين في نفس الشبكة.\n\n**التحقق السريع:**  \nلو عندك عنوان IP 10.0.5.12 و Subnet Mask 255.255.0.0 (أو /16)، هل العنوان 10.0.8.20 في نفس الشبكة؟  \n(أجاوب بالتحقق خطوة بخطوة).",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 177
+      }
+    },
+    {
+      "case": "continue",
+      "name": "متابعة إكمال («كمّل» — ليست إعادة شرح)",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": true,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3349,
+      "completionTokens": 669,
+      "latencyMs": 1209,
+      "finishReason": "stop",
+      "answer": "**مراحل الـ DORA في بروتوكول الـ DHCP**  \n(Discover → Offer → Request → Acknowledgement)\n\n---\n\n### 1️⃣ Discover  \n- **شنو بيحصل؟**  \n  العميل (الـ PC أو الموبايل) يبعث رسالة Broadcast على الشبكة علشان يدور على سيرفر DHCP.  \n- **محتوى الرسالة**  \n  - نوع الرسالة: `DHCP Discover`  \n  - يحتوي على: عنوان MAC للعميل، رقم طلب (Transaction ID) عشان يتطابق مع الردود، وبعض الخيارات (مثل طلب DNS، gateway، إلخ).\n\n---\n\n### 2️⃣ Offer  \n- **شنو بيحصل؟**  \n  سيرفر DHCP يستلم الـ Discover ويستجيب برسالة `DHCP Offer`.  \n- **محتوى الرسالة**  \n  - عنوان الـ IP المقترح للعميل.  \n  - مدة lease (مدة صلاحية الـ IP).  \n  - خيارات إضافية: gateway، DNS، subnet mask، وغيرها.  \n  - نفس رقم الـ Transaction ID زي الـ Discover علشان يربط الرد بالطلب.\n\n---\n\n### 3️⃣ Request  \n- **شنو بيحصل؟**  \n  العميل يختار واحد من العروض (عادة الأول) ويرسل `DHCP Request` إلى السيرفر.  \n- **محتوى الرسالة**  \n  - يذكر الـ IP اللي بيطلبه.  \n  - يطلب تأكيد من السيرفر على العنوان.  \n  - يكرر الـ Transaction ID.\n\n---\n\n### 4️⃣ Acknowledgement (ACK)  \n- **شنو بيحصل؟**  \n  السيرفر يرسل `DHCP ACK` لتأكيد منح الـ IP للعميل.  \n- **محتوى الرسالة**  \n  - تأكيد العنوان، مدة lease، و الخيارات.  \n  - بعد كده العميل يثبت الـ IP ويستعمله في الشبكة.\n\n---\n\n### ملخّص سريع  \n| مرحلة | نوع الرسالة | ما بيحصل | ما بيحصل على التوالي |\n|-------|-------------|----------|----------------------|\n| 1 | Discover | العميل يدور على سيرفر | |\n| 2 | Offer | السيرفر يقدّم IP | |\n| 3 | Request | العميل يطلب الـ IP | |\n| 4 | ACK | السيرفر يوافق ويمن الـ IP | |\n\n---\n\n**الخطوة التالية**  \nجرب تفتح Terminal (أو CMD) على جهازك وشغل `ipconfig /all` (Windows) أو `ifconfig` (Linux/macOS) وشوف إذا ظهر عنوان IP جديد بعد ما شغّلت DHCP. لو لقيت أي مشكلة، قوللي عايز أساعدك في إيه.",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": false,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 294
+      }
+    },
+    {
+      "case": "comparison",
+      "name": "مقارنة مفهومين",
+      "temperature": 0.7,
+      "systemChars": 9100,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "comparison",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3278,
+      "completionTokens": 451,
+      "latencyMs": 1245,
+      "finishReason": "stop",
+      "answer": "TCP (Transmission Control Protocol) و UDP (User Datagram Protocol) هما بروتوكولين بيشتغلوا في طبقة النقل (Transport Layer) وتختلف في شوية نقاط أساسية:\n\n| خاصية | TCP | UDP |\n|-------|-----|-----|\n| **الاتصال** | اتّصال موثوق (Connection‑oriented) – لازم يتم إنشاء اتصال قبل تبادل البيانات | غير موثوق (Connection‑less) – يبعث البيانات من غير إنشاء اتصال |\n| **التحقق من الأخطاء** | يضمن تسليم كل الباكتات بالترتيب، وبيدير إعادة الإرسال لو اتضيع أي حزمة | ما بيشوفش الأخطاء، لو حزمة ضاعت مافيش إعادة إرسال |\n| **السرعة** | أبطأ بسبب الميكانيزمات دي (handshake، ack، retransmission) | أسرع لأن مفيش overhead |\n| **الاستخدام** | التطبيقات اللي محتاجة دقة، زي HTTP, FTP, SMTP, SSH | التطبيقات اللي تقدر تتقبل فقدان حزمة، زي VoIP, Streaming, DNS, الألعاب |\n\n**مثال عملي:**  \nلو إنت بترسل رسالة نصية عبر واتساب، بيتأكد واتساب إن كل الحزمة وصلت بالترتيب – ده بيستخدم TCP. أما لو بتشوف فيديو على يوتيوب أو بتلعب لعبة على الإنترنت، بيستعملوا UDP عشان يقدروا يديك تجربة أسرع حتى لو اتضاعت شوية حزم.\n\n**سؤال للتأكد:**  \nلو عندك تطبيق بيوصل بيانات حساسة ولازم تكون متسلسلة ومتأكدة إنها وصلت كلها، أي بروتوكول هتختار؟ (TCP أو UDP)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 189
+      }
+    },
+    {
+      "case": "direct",
+      "name": "سؤال مباشر قصير",
+      "temperature": 0.7,
+      "systemChars": 9043,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": "direct",
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3258,
+      "completionTokens": 263,
+      "latencyMs": 1163,
+      "finishReason": "stop",
+      "answer": "HTTP شغال على الـ **port 80** بشكل افتراضي.  \nوبالنسبة لـ HTTPS (النسخة المشفرة) بيستخدم الـ **port 443**.\n\nأحياناً ممكن تُشغّل HTTP على أي port يختاره المطور، لكن لو ما حددش حاجة، المتصفح يروح على 80.\n\n**مثال عملي:**  \nلو عندك خادم ويب على جهازك، جرب `curl http://localhost:80` أو `curl http://localhost:8080` لو خدمتك شغّالة على 8080.\n\n**سؤال بسيط:**  \nلو كنت شغّلت خادم ويب على الـ port 8080، ايه الأوامر اللي هتستخدمها عشان تتأكد إن الـ HTTP شغال؟",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 75
+      }
+    }
+  ]
+}
