@@ -271,7 +271,7 @@ async function generateWhiteboardCompletion(args: {
   let degraded = first.level > 0;
   let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
   try {
-    completion = await aiRouter.completeChat("chat", {
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
       messages: first.messages,
       temperature: 0.2,
       maxTokens: first.maxTokens,
@@ -289,7 +289,7 @@ async function generateWhiteboardCompletion(args: {
     console.warn(`lesson-whiteboard: فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — انتظار ${Math.round(waitMs / 1000)}s ومحاولة مضغوطة.`);
     await wait(waitMs);
     const shrunk = fitWhiteboardPrompt(args.ctx, Math.max(2, first.level + 1));
-    completion = await aiRouter.completeChat("chat", {
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
       messages: shrunk.messages,
       temperature: 0.2,
       maxTokens: shrunk.maxTokens,
@@ -305,7 +305,7 @@ async function generateWhiteboardCompletion(args: {
     console.warn(`lesson-whiteboard: الرد مش JSON صالح (${parsed.error}) — إعادة بأضيق برومبت بعد انتظار قصير.`);
     await wait(6_000);
     const retryFit = fitWhiteboardPrompt(args.ctx, Math.max(3, first.level + 2));
-    const retry = await aiRouter.completeChat("chat", {
+    const retry = await aiRouter.completeChat("whiteboard_tutor", {
       messages: retryFit.messages,
       temperature: 0.2,
       maxTokens: retryFit.maxTokens,
@@ -618,7 +618,7 @@ export async function POST(req: Request) {
 
       let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>> | null = null;
       if (stageIndex === 0) {
-        const candidates = routeCandidates("chat");
+        const candidates = routeCandidates("whiteboard_tutor");
         const hasEnt = async (k: string, v: string) => {
           const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
           return Boolean(data);
@@ -682,7 +682,7 @@ export async function POST(req: Request) {
           userId: user.id,
           provider: finalCompletion.provider,
           model: finalCompletion.model,
-          taskType: "chat",
+          taskType: "whiteboard_tutor",
           status: "completed",
           usage: finalCompletion.usage,
           contentLength: finalCompletion.content?.length ?? 0,
@@ -734,7 +734,7 @@ export async function POST(req: Request) {
     );
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
-    const candidates = routeCandidates("chat");
+    const candidates = routeCandidates("whiteboard_tutor");
     const hasEnt = async (k: string, v: string) => {
       const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
       return Boolean(data);
@@ -755,7 +755,7 @@ export async function POST(req: Request) {
       /* 🤖 مصدر «شرح بالذكاء الاصطناعي»: نداء أول يكتب شرح المدرّس للموضوع
          (داخل نفس الحجز — التكلفة 5 بتغطي النداءين)، وبعده يتحول لسلايدات. */
       if (source.kind === "ai") {
-        const aiSource = await aiRouter.completeChat("chat", {
+        const aiSource = await aiRouter.completeChat("whiteboard_tutor", {
           messages: buildWhiteboardAiSourceMessages({ topic, subject, level, hint: aiHint }),
           temperature: 0.3,
           maxTokens: 3_000,
@@ -772,7 +772,7 @@ export async function POST(req: Request) {
           userId: user.id,
           provider: aiSource.provider,
           model: aiSource.model,
-          taskType: "chat",
+          taskType: "whiteboard_tutor",
           status: "completed",
           usage: aiSource.usage,
           contentLength: aiSource.content?.length ?? 0,
@@ -828,7 +828,7 @@ export async function POST(req: Request) {
         userId: user.id,
         provider: finalCompletion.provider,
         model: finalCompletion.model,
-        taskType: "chat",
+        taskType: "whiteboard_tutor",
         status: "completed",
         usage: finalCompletion.usage,
         contentLength: finalCompletion.content?.length ?? 0,

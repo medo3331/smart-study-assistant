@@ -19,6 +19,7 @@ import {
   MAX_SEGMENTS_PER_CHAPTER,
   type WhiteboardLesson,
 } from "./types";
+import { WHITEBOARD_TUTOR_PERSONA } from "./tutor-persona";
 
 const SCHEMA_HINT = `{
   "topic": "عنوان الدرس",
@@ -48,13 +49,10 @@ const SCHEMA_HINT = `{
   ]
 }`;
 
+/** 🎨 هوية المولّد — شخصية «مدرّس ماجيك» + قاعدة الخرج الصارم. */
 const SYSTEM_PROMPT =
-  "أنت مدرّس خبير بيشرح على سبورة بيضاء قدام الطالب — مش مولّد ملخصات. " +
-  "أسلوبك: بتبدأ بالفكرة العامة، بتشرح من المعروف للمجهول خطوة خطوة، " +
-  "بتعلّق على كل رسمة وأنت بترسمها («لاحظ هنا…»، «تعالوا نتتبع…»)، " +
-  "بتضرب مثال من الحياة، وبتقفل بمراجعة سريعة. " +
-  "المصطلحات التقنية والعلمية تُكتب بالإنجليزية داخل النصوص العربية. " +
-  "أعد **JSON فقط** بدون أي نص خارج الـ JSON أو code fences.";
+  WHITEBOARD_TUTOR_PERSONA +
+  "\n\nقاعدة خرج صارمة: أعد **JSON فقط** بدون أي نص خارج الـ JSON أو code fences.";
 
 export const WHITEBOARD_GENERATION_INSTRUCTION = `حوّل مادة الدرس الآتية إلى درس شرح مرئي على سبورة (whiteboard lesson) بصيغة JSON بالمخطط الآتي بالظبط:
 

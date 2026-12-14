@@ -63,12 +63,31 @@ export const EXAM_GENERATION_TASK: AiTaskDefinition = {
   temperature: 0.3,
 };
 
+/**
+ * 🎨 **مدرّس ماجيك للسبورة** — مهمة مستقلة عن `chat`.
+ *
+ * ⚠️ **ليه مش `chat`**: السبورة بتطلب موديل استدلال قوي يفهم أي محتوى
+ *    تعليمي (ثانوي/جامعي) ويحوّله لدرس JSON بأسلوب مدرّس — شوف
+ *    TASK_MODEL_PREFERENCE.whiteboard_tutor (القوة أولًا).
+ *
+ * ⚠️ **مافيش buildSystemPrompt**: راوت السبورة بيبعت شخصية «مدرّس ماجيك»
+ *    الخاصة بيه (tutor-persona.ts) + تعليمات التوليد — أي رسالة نظام
+ *    عامة هنا كانت هتتعارض معاها.
+ */
+export const WHITEBOARD_TUTOR_TASK: AiTaskDefinition = {
+  id: "whiteboard_tutor",
+  label: "مدرّس ماجيك للسبورة",
+  implemented: true,
+  temperature: 0.2,
+};
+
 /** السجل الكامل — أي مهمة جديدة بتتمركز هنا الأول قبل أي استخدام. */
 export const AI_TASK_REGISTRY = {
   chat: CHAT_TASK,
   explain: EXPLAIN_TASK,
   tutor: TUTOR_TASK,
   exam_generation: EXAM_GENERATION_TASK,
+  whiteboard_tutor: WHITEBOARD_TUTOR_TASK,
 } as const satisfies Record<string, AiTaskDefinition>;
 
 export type ImplementedAiTaskId = keyof typeof AI_TASK_REGISTRY;
