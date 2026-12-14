@@ -44,6 +44,8 @@ function bbox(d: DrawElement): { x: number; y: number; w: number; h: number } {
       const size = d.size ?? 26;
       return { x: d.x - 80, y: d.y - size, w: 160, h: size * 1.7 };
     }
+    case "image":
+      return { x: d.x, y: d.y, w: d.w, h: d.h };
     default:
       return { x: d.x1, y: d.y1, w: 0, h: 0 };
   }

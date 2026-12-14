@@ -188,6 +188,10 @@ export function roughPathsFor(draw: DrawElement, index: number, scheme: ColorSch
     case "text":
       perDraw.set(key, []);
       return [];
+    case "image":
+      // 🖼️ الصورة بتترندر <image> في العارض — مفيش paths يدوية (الإطار بيرسمه العارض).
+      perDraw.set(key, []);
+      return [];
   }
   perDraw.set(key, paths);
   return paths;
@@ -209,6 +213,9 @@ export function labelPosition(draw: DrawElement): { x: number; y: number } | nul
     case "frame":
       return { x: draw.x + draw.w / 2, y: draw.y + 16 };
     case "icon":
+      return { x: draw.x + draw.w / 2, y: draw.y + draw.h + 16 };
+    case "image":
+      // كابشن الصورة — تحت الإطار.
       return { x: draw.x + draw.w / 2, y: draw.y + draw.h + 16 };
     default:
       return null;

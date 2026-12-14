@@ -28,12 +28,19 @@ import { readSourceMaterial } from "@/lib/lesson/source-material";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
   buildWhiteboardMessages,
+  buildWhiteboardAiSourceMessages,
   parseWhiteboardGeneration,
+  type WhiteboardSteer,
 } from "@/lib/lesson/whiteboard/generate";
+import {
+  parseWhiteboardSource,
+  slidesFromText,
+  type WhiteboardSourceSlide,
+} from "@/lib/lesson/whiteboard/sources";
+import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
-
 export const maxDuration = 60;
 
 function badRequest(message: string, code: string) {
@@ -67,12 +74,11 @@ async function loadSubject(
 }
 
 /**
- * سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد).
+ * سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد) من مصادر الدرس المخزّنة.
  * الترتيب: شرح الوحدات (مادة مرفوعة، 📎) ← الشرح الم citied (محاضرة، 🎙️)
  * ← الشرح النصي markdown (تقسيم بالعناوين، 📎). كل سلايد ≈ 500 حرف.
+ * (مصدر lesson فقط — المصادر المختارة دي في sources.ts + مصدر 🤖 في الراوت.)
  */
-type WhiteboardSourceSlide = { title: string; text: string; source: "lecture" | "files" };
-
 function slidesFromRow(row: Record<string, unknown> | null, topic: string): WhiteboardSourceSlide[] {
   const slides: WhiteboardSourceSlide[] = [];
 
@@ -178,6 +184,22 @@ function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
     .join("\n\n");
 }
 
+/* ── 🎛️ تحكيم الطالب — قراءة و验证 من جسم الطلب ── */
+
+function parseSteer(body: Record<string, unknown> | null): WhiteboardSteer | null {
+  const raw = body?.steer;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const steer: WhiteboardSteer = {};
+  if (s.mode === "deep" || s.mode === "standard") steer.mode = s.mode;
+  if (s.depth === "quick" || s.depth === "standard" || s.depth === "deep") steer.depth = s.depth;
+  if (typeof s.chapters === "number" && Number.isFinite(s.chapters)) {
+    steer.chapters = Math.min(8, Math.max(3, Math.round(s.chapters)));
+  }
+  if (typeof s.focus === "string" && s.focus.trim()) steer.focus = s.focus.trim().slice(0, 300);
+  return Object.keys(steer).length > 0 ? steer : null;
+}
+
 export async function GET(req: Request) {
   try {
     const { user, supabase, response: authError } = await requireUser("message");
@@ -222,6 +244,12 @@ export async function POST(req: Request) {
     if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
     const force = body?.force === true;
 
+    // 🎯 مصدر الشرح — الطالب بيختاره قبل التوليد (lesson/lecture/text/ai).
+    const source = parseWhiteboardSource(body);
+    if (!source.ok) return badRequest(source.error, source.code);
+    // 🎛️ تحكيم الطالب (نمط مفصّل/عمق/فصول/تركيز) — بدري عشان التكلفة.
+    const steer = parseSteer(body);
+
     const limited = await checkRateLimit(`lesson-whiteboard:${user.id}`, 10, 60_000, "message");
     if (limited) return limited;
 
@@ -232,7 +260,8 @@ export async function POST(req: Request) {
     const topic = typeof day.topic === "string" && day.topic.trim() ? day.topic.trim().slice(0, 200) : "الدرس";
 
     // كاش: درس مرئي محفوظ من غير force ⇒ رجّعه بلا أي تكلفة.
-    if (!force) {
+    // استثناء: مصدر مختار يدويًا (lecture/text/ai) ⇒ الطالب عايز سبورة من المصدر الجديد.
+    if (!force && source.kind === "lesson") {
       const { data: cached } = await supabase
         .from("lesson_content")
         .select("whiteboard")
@@ -240,58 +269,101 @@ export async function POST(req: Request) {
         .eq("day_id", dayId)
         .maybeSingle();
       const saved = readWhiteboardLesson(cached?.whiteboard);
-      if (saved) return NextResponse.json({ ok: true, whiteboard: saved, cached: true });
+      if (saved) return NextResponse.json({ ok: true, whiteboard: saved, cached: true, sourceKind: "lesson" });
     }
 
-    // مصدر الشرح لازم يكون موجود — مفيش شرح مرئي من الهوا.
-    const { data: row } = await supabase
-      .from("lesson_content")
-      .select("explanation, cited_explanation, unit_explanations, transcript, source_material, source_lecture_id")
-      .eq("user_id", user.id)
-      .eq("day_id", dayId)
-      .maybeSingle();
-
-    /* ── سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد) ── */
-    const slides = slidesFromRow((row ?? null) as Record<string, unknown> | null, topic);
-
-    /* ── تفريغ المحاضرة: من الصف — ولو فاضي والدرس مربوط بمحاضرة، من مساحة العمل ── */
+    /* ── سلايدات الشرح حسب المصدر المختار — مستقلين عن الشرح النصي ── */
+    let slides: WhiteboardSourceSlide[] = [];
     let lectureTitle: string | null = null;
-    let transcriptText = extractSegments(row?.transcript)
-      .slice(0, 80)
-      .map((s) => s.text)
-      .join(" ");
-    const lectureId = typeof row?.source_lecture_id === "string" ? row.source_lecture_id : "";
-    if (!transcriptText && lectureId) {
+    let transcriptText = "";
+    let aiHint = "";
+    /** 🖼️ صف الدرس المخزّن — لكتالوج الصور (مصدر lesson فقط). */
+    let materialRow: Record<string, unknown> | null = null;
+
+    if (source.kind === "lesson") {
+      // 📎 مصادر الدرس المخزّنة (السلوك الأصلي).
+      const { data: row } = await supabase
+        .from("lesson_content")
+        .select("explanation, cited_explanation, unit_explanations, transcript, source_material, source_lecture_id")
+        .eq("user_id", user.id)
+        .eq("day_id", dayId)
+        .maybeSingle();
+      materialRow = (row ?? null) as Record<string, unknown> | null;
+
+      slides = slidesFromRow(materialRow, topic);
+
+      // تفريغ المحاضرة المربوطة: من الصف — ولو فاضي، من مساحة العمل.
+      transcriptText = extractSegments(row?.transcript)
+        .slice(0, 80)
+        .map((s) => s.text)
+        .join(" ");
+      const lectureId = typeof row?.source_lecture_id === "string" ? row.source_lecture_id : "";
+      if (!transcriptText && lectureId) {
+        const { data: lecture } = await supabase
+          .from("lectures")
+          .select("title, transcript_data")
+          .eq("id", lectureId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (lecture) {
+          lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
+          transcriptText = extractSegments(lecture.transcript_data)
+            .slice(0, 80)
+            .map((s) => s.text)
+            .join(" ");
+        }
+      }
+
+      if (slides.length === 0 && transcriptText.trim().length < 60) {
+        return badRequest(
+          "الدرس مالوش محتوى كافي — اختار مصدر تاني للسبورة: محاضرة من مساحة العمل، أو نص تكتبه، أو شرح بالذكاء الاصطناعي.",
+          "NO_SOURCE"
+        );
+      }
+    } else if (source.kind === "lecture") {
+      // 🎙️ محاضرة يختارها الطالب من مساحة العمل.
       const { data: lecture } = await supabase
         .from("lectures")
         .select("title, transcript_data")
-        .eq("id", lectureId)
+        .eq("id", source.lectureId)
         .eq("user_id", user.id)
         .maybeSingle();
-      if (lecture) {
-        lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
-        transcriptText = extractSegments(lecture.transcript_data)
-          .slice(0, 80)
-          .map((s) => s.text)
-          .join(" ");
+      if (!lecture) {
+        return NextResponse.json(
+          { error: { message: "المحاضرة غير موجودة في مساحة عملك.", code: "LECTURE_NOT_FOUND" } },
+          { status: 404 }
+        );
       }
-    }
-
-    if (slides.length === 0 && transcriptText.trim().length < 60) {
-      return badRequest(
-        "الدرس لسه مالوش محتوى كافي للشرح المرئي — ولّد الشرح النصي الأول أو اربط الدرس بمحاضرة ليها تفريغ.",
-        "NO_SOURCE"
-      );
+      lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
+      transcriptText = extractSegments(lecture.transcript_data)
+        .slice(0, 120)
+        .map((s) => s.text)
+        .join(" ");
+      slides = slidesFromText(transcriptText, lectureTitle ?? topic, "lecture");
+      if (slides.length === 0) {
+        return badRequest(
+          "المحاضرة دي مالهاش تفريغ نصّي — ارفع محاضرة متفصّحة أو اختار مصدر تاني.",
+          "NO_SOURCE"
+        );
+      }
+    } else if (source.kind === "text") {
+      // 📝 نص ملصوق — الطالب هو مصدر المادة.
+      slides = slidesFromText(source.text, topic, "text");
+    } else {
+      // 🤖 شرح بالذكاء الاصطناعي — الموديل يكتب الشرح بعد حجز الكريديت (تكلفة أعلى).
+      aiHint = source.text;
     }
 
     const { subject, level } = await loadSubject(supabase, day.config_id);
     const usage = resolveUsageRequestContext(req, user.id);
 
     /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
-        وكل الباقات بتستهلك 3 كريديت للتوليد — التفاصيل بترجع للكلاينت
-        عشان يعرضها للمستخدم قبل وبعد العملية. ── */
+        والتكلفة حسب النمط والمصدر: عادي 3، شرح AI ‏5،
+        🎬 شرح مفصّل (~5 دقايق) 12 — يغطي أي مصدر. التفاصيل بترجع للكلاينت. ── */
     const tier = await resolveServiceTier(supabase, user.id);
-    const cost = getCreditCost("whiteboard");
+    const cost = getCreditCost(
+      steer?.mode === "deep" ? "whiteboard-deep" : source.kind === "ai" ? "whiteboard-ai" : "whiteboard"
+    );
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
     const candidates = routeCandidates("chat");
@@ -312,6 +384,33 @@ export async function POST(req: Request) {
     if (!guard.ok) return guard.response;
 
     try {
+      /* 🤖 مصدر «شرح بالذكاء الاصطناعي»: نداء أول يكتب شرح المدرّس للموضوع
+         (داخل نفس الحجز — التكلفة 5 بتغطي النداءين)، وبعده يتحول لسلايدات. */
+      if (source.kind === "ai") {
+        const aiSource = await aiRouter.completeChat("chat", {
+          messages: buildWhiteboardAiSourceMessages({ topic, subject, level, hint: aiHint }),
+          temperature: 0.3,
+          maxTokens: 3_000,
+          usage,
+        });
+        slides = slidesFromText(aiSource.content ?? "", topic, "ai");
+        if (slides.length === 0) {
+          return NextResponse.json(
+            { error: { message: "شرح الذكاء الاصطناعي طلع فاضي — جرّب تاني أو اختار مصدر تاني.", code: "INVALID_AI_OUTPUT" } },
+            { status: 502 }
+          );
+        }
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: aiSource.provider,
+          model: aiSource.model,
+          taskType: "chat",
+          status: "completed",
+          usage: aiSource.usage,
+          contentLength: aiSource.content?.length ?? 0,
+        });
+      }
+
       /* 🎓 خطة المدرّس التكيفية — أسلوب المادة + نوع المحتوى + المرحلة،
          من عينة السلايدات والتفريغ (نفس نداء التوليد — صفر تكلفة إضافية). */
       const plan = buildWhiteboardTeachingPlan({
@@ -321,6 +420,10 @@ export async function POST(req: Request) {
         level,
       });
 
+      /* 🖼️ كتالوج صور الملف الأصلي — نفس النداء، صفر تكلفة.
+         (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
+      const imageCatalog = buildImageCatalog(materialRow);
+
       const baseMessages = buildWhiteboardMessages({
         topic,
         subject,
@@ -328,12 +431,17 @@ export async function POST(req: Request) {
         contextText: transcriptText,
         lang: "ar",
         teachingPlan: plan.planText,
+        imageCatalog,
+        steer,
       });
+
+      // 🎬 النمط المفصّل JSON أطول ⇒ سقف رد أعلى (المزود بيقبل لحد 65k).
+      const maxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
 
       const completion = await aiRouter.completeChat("chat", {
         messages: baseMessages,
         temperature: 0.2,
-        maxTokens: 6000,
+        maxTokens,
         usage,
       });
 
@@ -357,7 +465,7 @@ export async function POST(req: Request) {
         const retry = await aiRouter.completeChat("chat", {
           messages: retryMessages,
           temperature: 0.2,
-          maxTokens: 6000,
+          maxTokens,
           usage,
         });
         const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
@@ -378,6 +486,9 @@ export async function POST(req: Request) {
       const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
+      // 🖼️ صور الملف الأصلي: تنقية ضد الكتالوج + ربط الملف بالدرس.
+      sanitizeWhiteboardImages(lesson, imageCatalog);
+      if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
       void recordAiOperation(supabase, {
         userId: user.id,
@@ -404,7 +515,15 @@ export async function POST(req: Request) {
         console.warn("lesson-whiteboard: الحفظ فشل (migration ناقصة؟):", saveError.message);
       }
 
-      return NextResponse.json({ ok: true, whiteboard: lesson, cached: false, saved: !saveError, cost, tier });
+      return NextResponse.json({
+        ok: true,
+        whiteboard: lesson,
+        cached: false,
+        saved: !saveError,
+        cost,
+        tier,
+        sourceKind: source.kind,
+      });
     } catch (e) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       throw e;

@@ -53,6 +53,7 @@ function itemSize(draw: DrawElement): { w: number; h: number } {
     case "diamond":
     case "frame":
     case "icon":
+    case "image":
       return { w: draw.w, h: draw.h };
     case "ellipse":
       return { w: draw.rx * 2, h: draw.ry * 2 };
@@ -72,6 +73,7 @@ function boxOf(draw: DrawElement): Box {
     case "diamond":
     case "frame":
     case "icon":
+    case "image":
       return { x: draw.x, y: draw.y, w: size.w, h: size.h };
     case "ellipse":
       return { x: draw.cx - draw.rx, y: draw.cy - draw.ry, w: size.w, h: size.h };

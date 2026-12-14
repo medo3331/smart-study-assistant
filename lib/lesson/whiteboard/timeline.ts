@@ -258,6 +258,8 @@ export function drawBounds(draw: DrawElement): { x: number; y: number; w: number
     }
     case "icon":
       return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
+    case "image":
+      return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
   }
 }
 
