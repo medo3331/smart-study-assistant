@@ -177,13 +177,10 @@ export async function ensureWorkspaceLessonDay(
   }
   const dayId = (createdDay as { id: string }).id;
 
-  // ٥) مفتوح دايمًا — صف فتح بلا تمن (القفل التسلسلي بيحترمه). best-effort.
-  await supabase
-    .from("study_day_unlocks")
-    .upsert(
-      { user_id: userId, day_id: dayId, cost_paid: 0 },
-      { onConflict: "user_id,day_id" },
-    );
+  // ٥) مفتوح دايمًا — RPC مخصوصة (security definer): جدول study_day_unlocks
+  //    مفيهوش سياسة INSERT للكلاينت، والفتح المبكر العادي بيتمنّ ١٥٠ XP.
+  //    best-effort: فشلها معناه الدرس التاني في المكتبة ممكن يتقفل تسلسليًا.
+  await supabase.rpc("grant_workspace_library_unlock", { p_day_id: dayId });
 
   // ٦) الـ mapping على المصدر — لو فشل، الدرس اتبني والنداء الجاي هيبني واحد جديد. best-effort.
   await supabase.from(table).update({ workspace_day_id: dayId }).eq("id", row.id);
