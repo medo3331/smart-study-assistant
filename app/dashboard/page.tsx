@@ -65,6 +65,7 @@ import { CurrentStepCard } from "./components/CurrentStepCard";
 import { ExamCountdownCard } from "./components/ExamCountdownCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
+import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
 import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
@@ -1653,6 +1654,8 @@ export default function DashboardPage() {
           {/* 🏛️ كرت المركز التعليمي الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
           <div className="flex flex-col gap-4">
             <HubCard />
+            {/* 📚 كرت مساحة العمل السريع — شات ومصادر وأدوات، نمط NotebookLM */}
+            <WorkspaceQuickCard />
             {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
@@ -1951,33 +1954,19 @@ export default function DashboardPage() {
         )}
       </div>
 
-      {/* 🎛️ الأزرار العايمة (شمال تحت): ماجيك + مساحة العمل — عمود واحد
-          عشان مفيش تراكيب في كل حالات الشاشة. مساحة العمل متاحة دايمًا
-          (حتى من غير خطة) عشان الطالب ميتوهش — طريق مباشر لنظام النوت بوك. */}
-      <div
-        className={`fixed left-6 z-40 flex flex-col items-stretch gap-2 ${
-          activeTrack ? "bottom-40 lg:bottom-24" : "bottom-24 lg:bottom-6"
-        }`}
-      >
-        {days.length > 0 && (
-          <button
-            onClick={handleOpenAiAssistant}
-            className="bg-emerald-500 hover:opacity-90 text-onmarker text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center justify-center gap-2.5 transition active:scale-95"
-          >
-            <MagicAvatar size="sm" />
-            <span>اسأل {PERSONA_NAME}</span>
-          </button>
-        )}
-        <Link
-          href="/dashboard/workspace"
-          className="bg-[var(--card-primary)] hover:bg-paper-3 text-[var(--text)] border border-[var(--rule)] text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center justify-center gap-2.5 transition active:scale-95"
-          title="مساحة العمل — مصادرك وأدواتك في مكان واحد (نمط NotebookLM)"
-          aria-label="افتح مساحة العمل"
+      {/* زرار ماجيك العايم: نفس أخضر المونوجرام اللي في كارت المدرّب
+          وترويسة المحادثة، عشان يتقرا كإنه نفس الشخصية مش زرار تاني */}
+      {days.length > 0 && (
+        <button
+          onClick={handleOpenAiAssistant}
+          className={`fixed left-6 z-40 bg-emerald-500 hover:opacity-90 text-onmarker text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center gap-2.5 transition active:scale-95 ${
+            activeTrack ? "bottom-40 lg:bottom-24" : "bottom-24 lg:bottom-6"
+          }`}
         >
-          <span aria-hidden>📚</span>
-          <span>مساحة العمل</span>
-        </Link>
-      </div>
+          <MagicAvatar size="sm" />
+          <span>اسأل {PERSONA_NAME}</span>
+        </button>
+      )}
 
       {/* لحظة الإنجاز = ختم المدرّس على الورقة. الختم هو الحاجة الصفرا
           الوحيدة هنا، والنقاط مكتوبة جوّاه زي درجة، فبدل ٣ عناصر بقى واحد. */}
