@@ -62,7 +62,7 @@ export async function moderateTestimonial(id: string, publish: boolean): Promise
     result: "PASS",
   });
   revalidatePath("/");
-  revalidatePath("/admin/testimonials");
+  revalidatePath("/admin/communications?tab=testimonials");
   return { ok: true, message: publish ? "تم نشر التقييم." : "تم إخفاء التقييم." };
 }
 
@@ -88,6 +88,6 @@ export async function deleteTestimonial(id: string): Promise<ActionResult> {
     result: "PASS",
   });
   revalidatePath("/");
-  revalidatePath("/admin/testimonials");
+  revalidatePath("/admin/communications?tab=testimonials");
   return { ok: true, message: "تم حذف التقييم." };
 }

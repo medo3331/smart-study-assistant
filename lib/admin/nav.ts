@@ -32,14 +32,14 @@ export const ADMIN_NAV: AdminNavItem[] = [
     permission: "users.read",
     icon: "Users",
   },
-  {
+{
     href: "/admin/ai-assistant",
     label: "مساعد الأدمن الذكي",
     description: "بحث الطلبة وملفاتهم، تجهيز طلبات الاشتراكات وترتيبها، وردود جاهزة للطلبة — التنفيذ بموافقتك",
     permission: "users.read",
     icon: "LifeBuoy",
   },
-  {
+{
     href: "/admin/ai",
     label: "مراقبة AI",
     description: "حالة الموديلات والمزودين، الاستخدام، التكاليف، المحاولات التقنية، وأخطاء الإنتاج — في تابات",
@@ -103,27 +103,6 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: "Settings",
   },
 {
-    href: "/admin/announcements",
-    label: "الإعلانات",
-    description: "إنشاء وتعديل وحذف إعلانات المستخدمين (metadata + scheduling)",
-    permission: "announcements.manage",
-    icon: "Megaphone",
-  },
-{
-    href: "/admin/testimonials",
-    label: "آراء المستخدمين",
-    description: "مراجعة تقييمات المنصة والموافقة على نشرها",
-    permission: "announcements.manage",
-    icon: "ScrollText",
-  },
-{
-    href: "/admin/announcement-emails",
-    label: "إرسال إعلان بالبريد",
-    description: "حملات بريد يدوية للإعلانات — اختيار مستلمين، مراجعة، تأكيد",
-    permission: "announcements.manage",
-    icon: "Megaphone",
-  },
-{
     href: "/admin/support",
     label: "الدعم",
     description: "صندوق بريد الدعم والتذاكر",
@@ -152,18 +131,18 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: "ScrollText",
   },
 {
-    href: "/admin/messaging",
-    label: "الرسائل والإعلانات",
-    description: "إرسال إعلانات أو رسائل للمستخدمين",
-    permission: "announcements.manage",
-    icon: "Megaphone",
-  },
-{
     href: "/admin/community/moderation",
     label: "إشراف المجتمع",
     description: "تقارير المجتمع والعقوبات والاعتراضات والكلمات الممنوعة وفريق الإشراف",
     permission: "community.moderate",
     icon: "ShieldAlert",
+  },
+  {
+    href: "/admin/communications",
+    label: "الاتصالات",
+    description: "إشعارات المنصة، رسائل موجهة بالبريد، حملات بريدية، ومراجعة آراء المستخدمين — في تابات",
+    permission: "announcements.manage",
+    icon: "Megaphone",
   },
 ];
 
