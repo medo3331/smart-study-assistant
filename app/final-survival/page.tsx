@@ -252,6 +252,14 @@ export default async function FinalSurvivalPage() {
                   <div className="meter-fill bg-ink" style={{ width: `${s.progress}%` }} />
                 </div>
 
+                {/* 🗺️ خريطة الرحلة — المستويات من التشخيص للامتحان */}
+                <Link
+                  href={`/final-survival/journey/${s.plan.id}`}
+                  className="inline-flex items-center gap-1.5 self-start rounded-full border border-rule bg-paper-2 px-3 py-1 mono text-[11px] font-bold text-ink transition hover:border-emerald-500/50 hover:bg-marker/10"
+                >
+                  <span aria-hidden>🗺️</span> خريطة الرحلة
+                </Link>
+
                 {/* 📊 قياس التشخيص — رقم صادق جنب تقدم الخطة */}
                 {(() => {
                   const signal = signalsBySubject.get(s.plan.subject);
