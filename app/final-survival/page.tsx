@@ -34,6 +34,8 @@ import { academicRisk, examReadiness } from "@/lib/academic-risk";
 import { buildLectureMastery } from "@/lib/lecture-evidence";
 import { weeklyReport, weekWindowStart, weekWindowStartDate } from "@/lib/weekly-report";
 import { DaySourceChips } from "@/components/exams/DaySourceChips";
+import { buildJourneyPhases } from "@/lib/journey";
+import { magicMood } from "@/lib/magic/mood";
 import { DAY_KIND_LABEL } from "@/lib/exam-intent";
 
 export const metadata: Metadata = {
@@ -135,6 +137,36 @@ export default async function FinalSurvivalPage() {
     },
     new Date()
   );
+
+  // 🎭 مزاج ماجيك — من بيانات حقيقية: خلّص النهاردة؟ متأخر؟ مذاكر أسبوعه؟
+  const { count: doneTodayCount } = overview.subjects.length
+    ? await supabase
+        .from("exam_plan_days")
+        .select("id", { count: "exact", head: true })
+        .in(
+          "plan_id",
+          overview.subjects.map((s) => s.plan.id)
+        )
+        .eq("is_done", true)
+        .eq("study_date", today)
+    : { count: 0 };
+  const maxOverdue = overview.subjects.reduce((max, s) => {
+    const task = s.todaysTask;
+    if (!task || task.isDone) return max;
+    const late = Math.max(0, Math.round((new Date(`${today}T00:00:00Z`).getTime() - new Date(`${task.studyDate}T00:00:00Z`).getTime()) / 86400000));
+    return Math.max(max, late);
+  }, 0);
+  const avgProgress =
+    overview.subjects.length > 0
+      ? Math.round(overview.subjects.reduce((sum, s) => sum + s.progress, 0) / overview.subjects.length)
+      : 0;
+  const mood = magicMood({
+    daysLeft: overview.nearest?.daysLeft ?? null,
+    completedToday: typeof doneTodayCount === "number" ? doneTodayCount : 0,
+    overdueDays: maxOverdue,
+    minutesThisWeek: weekReport.minutesStudied,
+    progressPct: avgProgress,
+  });
 
   // تقرير الجاهزية — قياسات التشخيص المكتملة (أحدث أولاً) جنب تقدم الخطة.
   // تشخيص AI فقط — المحاكاة النهائية (final_sim) ليها مؤشرها المستقل تحت.
@@ -244,6 +276,22 @@ export default async function FinalSurvivalPage() {
         </>
       }
     >
+      {/* 🎭 مزاج ماجيك — بيتذاكر معاك: مبسوط لما تخلّص، وقلق لما تتأخر */}
+      {overview.subjects.length > 0 && (
+        <section
+          className="sheet-card p-4 flex items-start gap-3"
+          aria-label={`مزاج ماجيك — ${mood.kind}`}
+        >
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-xl" aria-hidden>
+            {mood.emoji}
+          </span>
+          <div className="min-w-0">
+            <p className="mono text-[10px] font-bold text-ink-soft">ماجيك 🪄</p>
+            <p className="text-sm leading-relaxed text-ink">{mood.message}</p>
+          </div>
+        </section>
+      )}
+
       {overview.subjects.length === 0 ? (
         <div className="mx-auto max-w-lg rounded-2xl border border-rule bg-paper-2 p-8 text-center space-y-3">
           <p className="text-3xl" aria-hidden>⚡</p>
@@ -314,6 +362,53 @@ export default async function FinalSurvivalPage() {
                     <span aria-hidden>🃏</span> البطاقات
                   </Link>
                 </div>
+
+                {/* 🪜 سلم الدروس — كل محاضرة مستوى بروابطها: مكتمل ✓ / جارية ▶ / لم تبدأ */}
+                {(() => {
+                  const signal = signalsBySubject.get(s.plan.subject);
+                  const phases = buildJourneyPhases({
+                    plan: s.plan,
+                    today,
+                    titles,
+                    hasDiagnostic: signal?.latest !== null && signal?.latest !== undefined,
+                  });
+                  const lectures = phases.find((p) => p.key === "lectures")?.lectures ?? [];
+                  if (lectures.length === 0) return null;
+                  const shown = lectures.slice(0, 14);
+                  const rest = lectures.length - shown.length;
+                  return (
+                    <div className="flex items-center gap-1.5 flex-wrap" aria-label={`سلم دروس ${s.plan.subject}`}>
+                      {shown.map((n, li) => {
+                        const done = n.status === "done";
+                        const current = n.status === "current";
+                        return (
+                          <Link
+                            key={n.lectureId}
+                            href={`/workspace/lesson/${n.lectureId}`}
+                            title={n.title ?? "محاضرة بلا عنوان"}
+                            className={`grid size-7 place-items-center rounded-lg border text-[11px] font-bold transition ${
+                              done
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20"
+                                : current
+                                  ? "border-marker bg-marker text-[var(--on-accent)] hover:opacity-90"
+                                  : "border-rule bg-paper-2 text-ink-soft hover:text-ink hover:border-rule-strong"
+                            }`}
+                          >
+                            {done ? "✓" : current ? "▶" : <span className="mono ltr-num">{toArabicNum(li + 1)}</span>}
+                          </Link>
+                        );
+                      })}
+                      {rest > 0 && (
+                        <Link
+                          href={`/final-survival/journey/${s.plan.id}`}
+                          className="mono text-[10px] text-ink-soft hover:text-ink transition-colors"
+                        >
+                          +{toArabicNum(rest)} في الخريطة
+                        </Link>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* 📊 قياس التشخيص — رقم صادق جنب تقدم الخطة */}
                 {(() => {

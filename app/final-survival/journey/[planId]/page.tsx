@@ -25,6 +25,8 @@ import {
 } from "@/lib/exam-plans";
 import { normalizeSubjectKey } from "@/lib/final-survival";
 import { buildJourneyPhases, type JourneyNodeStatus } from "@/lib/journey";
+import { magicMood } from "@/lib/magic/mood";
+import { weekWindowStart } from "@/lib/weekly-report";
 
 export const metadata: Metadata = {
   title: "خريطة الرحلة — زنقة الفاينل ⚡",
@@ -142,6 +144,44 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   const journeyProgress =
     allLectures.length > 0 ? Math.round((doneLectures / allLectures.length) * 100) : 0;
 
+  // 🎭 مزاج ماجيك على الخريطة — بيفحص تأخر المراحل وخلّص النهاردة.
+  const { data: todayDoneRow } = await supabase
+    .from("exam_plan_days")
+    .select("id")
+    .eq("user_id", user.id)
+    .in(
+      "id",
+      plan.days.map((d) => d.id)
+    )
+    .eq("is_done", true)
+    .gte("study_date", today)
+    .limit(1);
+  const { data: minutesRow } = await supabase
+    .from("study_day_sessions")
+    .select("active_seconds")
+    .eq("user_id", user.id)
+    .gte("started_at", weekWindowStart())
+    .limit(200);
+  const overdue = allLectures.reduce(
+    (max, n) =>
+      n.status !== "done" && n.studyDate && n.studyDate < today
+        ? Math.max(max, Math.round((new Date(`${today}T00:00:00Z`).getTime() - new Date(`${n.studyDate}T00:00:00Z`).getTime()) / 86400000))
+        : max,
+    0
+  );
+  const weekMinutes =
+    ((minutesRow ?? []) as Array<{ active_seconds: number | null }>).reduce(
+      (sum, r) => sum + (r.active_seconds ?? 0),
+      0
+    ) / 60;
+  const journeyMood = magicMood({
+    daysLeft,
+    completedToday: (todayDoneRow?.length ?? 0) > 0 ? 1 : 0,
+    overdueDays: overdue,
+    minutesThisWeek: weekMinutes,
+    progressPct: journeyProgress,
+  });
+
   return (
     <PageShell
       eyebrow={`زنقة الفاينل ⚡ · ${relativeDayLabel(plan.examDate, today)}`}
@@ -174,6 +214,17 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </div>
         <div className="meter" role="progressbar" aria-valuenow={journeyProgress} aria-valuemin={0} aria-valuemax={100} aria-label={`إنجاز رحلة ${plan.subject}`}>
           <div className="meter-fill bg-ink" style={{ width: `${journeyProgress}%` }} />
+        </div>
+      </section>
+
+      {/* 🎭 مزاج ماجيك — بيتذاكر معاك على الخريطة */}
+      <section className="sheet-card p-4 flex items-start gap-3" aria-label={`مزاج ماجيك — ${journeyMood.kind}`}>
+        <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-500 text-xl" aria-hidden>
+          {journeyMood.emoji}
+        </span>
+        <div className="min-w-0">
+          <p className="mono text-[10px] font-bold text-ink-soft">ماجيك 🪄</p>
+          <p className="text-sm leading-relaxed text-ink">{journeyMood.message}</p>
         </div>
       </section>
 
