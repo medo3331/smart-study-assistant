@@ -32,6 +32,20 @@ export const ADMIN_NAV: AdminNavItem[] = [
     permission: "users.read",
     icon: "Users",
   },
+  {
+    href: "/admin/ai-assistant",
+    label: "مساعد الأدمن الذكي",
+    description: "بحث الطلبة وملفاتهم، تجهيز طلبات الاشتراكات وترتيبها، وردود جاهزة للطلبة — التنفيذ بموافقتك",
+    permission: "users.read",
+    icon: "LifeBuoy",
+  },
+  {
+    href: "/admin/ai",
+    label: "مراقبة AI",
+    description: "حالة الموديلات والمزودين، الاستخدام، التكاليف، المحاولات التقنية، وأخطاء الإنتاج — في تابات",
+    permission: "users.read",
+    icon: "Cpu",
+  },
 {
     href: "/admin/plans",
     label: "الخطط والحصص",
@@ -89,20 +103,6 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: "Settings",
   },
 {
-    href: "/admin/ai-usage",
-    label: "استخدام الذكاء الاصطناعي",
-    description: "تقرير Shadow لاستخدام AI (ai_usage_events) — قراءة فقط",
-    permission: "audit.read",
-    icon: "ScrollText",
-  },
-{
-    href: "/admin/runtime-errors",
-    label: "أخطاء Runtime",
-    description: "مراقبة أخطاء الإنتاج (قراءة فقط)",
-    permission: "audit.read",
-    icon: "ScrollText",
-  },
-{
     href: "/admin/announcements",
     label: "الإعلانات",
     description: "إنشاء وتعديل وحذف إعلانات المستخدمين (metadata + scheduling)",
@@ -131,20 +131,6 @@ export const ADMIN_NAV: AdminNavItem[] = [
     icon: "LifeBuoy",
   },
 {
-    href: "/admin/ai-overview",
-    label: "نظرة عامة AI",
-    description: "ملخص طلبات AI و entitlements (قراءة فقط)",
-    permission: "audit.read",
-    icon: "Cpu",
-  },
-{
-    href: "/admin/ai-costs",
-    label: "تكاليف AI",
-    description: "CREDIT_COSTS per operation (قراءة فقط)",
-    permission: "plans.manage",
-    icon: "Cpu",
-  },
-{
     href: "/admin/db-backup",
     label: "نسخة قاعدة البيانات",
     description: "تصدير جداول قاعدة البيانات (JSON) — للمالك فقط",
@@ -164,13 +150,6 @@ export const ADMIN_NAV: AdminNavItem[] = [
     description: "مراقبة أعطال مزوّدي الذكاء الاصطناعي",
     permission: "users.read",
     icon: "ScrollText",
-  },
-{
-    href: "/admin/ai-telemetry",
-    label: "مراقبة AI التقنية",
-    description: "تفصيل المحاولات حسب المزوّد والنموذج والحالة",
-    permission: "users.read",
-    icon: "Cpu",
   },
 {
     href: "/admin/messaging",

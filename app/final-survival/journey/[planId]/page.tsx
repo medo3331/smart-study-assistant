@@ -132,7 +132,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
       .eq("mode", "diagnostic")
       .limit(200);
     hasDiagnostic = (allDiag ?? []).some(
-      (r) => normalizeSubjectKey(r.subject_name) === normalizeSubjectKey(plan.subject)
+      (r: { subject_name: string | null }) => normalizeSubjectKey(r.subject_name ?? "") === normalizeSubjectKey(plan.subject)
     );
   }
 
