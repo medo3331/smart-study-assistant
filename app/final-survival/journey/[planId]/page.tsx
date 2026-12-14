@@ -25,17 +25,12 @@ import {
   toArabicNum,
   diffDaysISO,
 } from "@/lib/exam-plans";
-import { buildLibraryLectureNodes, type JourneyLectureNode } from "@/lib/journey";
 import {
-  buildGameLevels,
-  bossState,
   bossMagicLine,
   journeyBadges,
-  journeyXp,
-  streakFromDates,
-  type GameLevelInput,
   type BossState,
 } from "@/lib/journey-game";
+import { readJourneyGameState } from "@/lib/journey-game-server";
 import { magicMood } from "@/lib/magic/mood";
 import { STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
 import { weekWindowStart } from "@/lib/weekly-report";
@@ -119,182 +114,16 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   const daysLeft = Math.max(0, diffDaysISO(today, plan.examDate));
   const isExamEve = daysLeft <= 2;
 
-  /* ── ١) عناوين المحاضرات من السجلات الفعلية ── */
-  const sourceIds = plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]);
-  const [lecturesRes, materialsRes] = sourceIds.length
-    ? await Promise.all([
-        supabase.from("lectures").select("id,title").in("id", sourceIds),
-        supabase.from("materials").select("id,title").in("id", sourceIds),
-      ])
-    : [{ data: [] }, { data: [] }];
-  const titles: Record<string, string> = {};
-  for (const row of lecturesRes.data ?? []) titles[row.id] = row.title || "محاضرة";
-  for (const row of materialsRes.data ?? []) titles[row.id] = row.title || "مستند";
-
-  /* ── ٢) مستويات المحاضرات — من الخطة المربوطة أو مكتبة الطالب ── */
-  // (أ) خطة مربوطة: أول يوم content بيغطي المحاضرة هو يوم درسها.
-  const dayByLecture = new Map<string, { dayId: string; done: boolean }>();
-  for (const d of plan.days) {
-    if (d.kind !== "content") continue;
-    for (const lectureId of d.lectureIds) {
-      if (!dayByLecture.has(lectureId)) dayByLecture.set(lectureId, { dayId: d.id, done: d.isDone });
-    }
-  }
-  const planLectureNodes: JourneyLectureNode[] = dayByLecture.size > 0
-    ? [...dayByLecture.keys()].map((lectureId) => ({
-        lectureId,
-        title: titles[lectureId] ?? null,
-        status: dayByLecture.get(lectureId)!.done ? "done" : "current",
-        studyDate: null,
-      }))
-    : [];
-
-  // (ب) fallback: مكتبة الطالب نفسها (خطة من غير محاضرات مربوطة).
-  let libraryNodes: JourneyLectureNode[] = [];
-  if (planLectureNodes.length === 0) {
-    const { data: libRows } = await supabase
-      .from("lectures")
-      .select("id, title, status, workspace_day_id")
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: true })
-      .limit(60);
-    const lib = ((libRows ?? []) as Array<{
-      id: string; title: string | null; status: string; workspace_day_id: string | null;
-    }>).map((r) => ({
-      id: r.id, title: r.title, status: r.status, workspaceDayId: r.workspace_day_id,
-    }));
-    libraryNodes = buildLibraryLectureNodes(
-      lib,
-      new Set() // القفل والتقدم بيتحسبوا تبع درجات المحاولات تحت — مش من passedDays.
-    );
-  }
-
-  const levelNodes = planLectureNodes.length > 0 ? planLectureNodes : libraryNodes;
-
-  /* ── ٣) درجات و XP حقيقية لكل يوم درس ── */
-  const lessonDayIds = levelNodes
-    .map((n) =>
-      planLectureNodes.length > 0
-        ? dayByLecture.get(n.lectureId)?.dayId ?? null
-        : null // مكتبة: workspace_day_id جاي من السجل — مش موجود هنا فبنستخدم الـ id كمرجع
-    )
-    .filter((id): id is string => id !== null);
-
-  // مكتبة الطالب: يوم الدرس هو workspace_day_id في سجل المحاضرة.
-  let workspaceDayByLecture = new Map<string, string>();
-  if (planLectureNodes.length === 0 && levelNodes.length > 0) {
-    const { data: wsRows } = await supabase
-      .from("lectures")
-      .select("id, workspace_day_id")
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .limit(60);
-    workspaceDayByLecture = new Map(
-      ((wsRows ?? []) as Array<{ id: string; workspace_day_id: string | null }>)
-        .filter((r) => r.workspace_day_id !== null)
-        .map((r) => [r.id, r.workspace_day_id as string])
-    );
-  }
-  const allDayIds = [
-    ...lessonDayIds,
-    ...levelNodes.map((n) => workspaceDayByLecture.get(n.lectureId) ?? null).filter((id): id is string => id !== null),
-  ];
-  const uniqueDayIds = [...new Set(allDayIds)];
-
-  const [attemptsRes, daysRes, activityRes, simRes, diagRes] = await Promise.all([
-    uniqueDayIds.length
-      ? supabase
-          .from("lesson_quiz_attempts")
-          .select("day_id, score, total")
-          .eq("user_id", user.id)
-          .eq("status", "passed")
-          .in("day_id", uniqueDayIds)
-          .limit(400)
-      : Promise.resolve({ data: [] as Array<{ day_id: string; score: number | null; total: number | null }> }),
-    uniqueDayIds.length
-      ? supabase.from("study_days").select("id, xp_reward").in("id", uniqueDayIds)
-      : Promise.resolve({ data: [] as Array<{ id: string; xp_reward: number | null }> }),
-    supabase
-      .from("activity_log")
-      .select("activity_date")
-      .eq("user_id", user.id)
-      .gt("tasks_completed", 0)
-      .order("activity_date", { ascending: false })
-      .limit(120),
-    supabase
-      .from("ai_diagnostic_sessions")
-      .select("id")
-      .eq("user_id", user.id)
-      .eq("status", "completed")
-      .eq("mode", "final_sim")
-      .ilike("subject_name", plan.subject)
-      .limit(1),
-    supabase
-      .from("ai_diagnostic_sessions")
-      .select("id")
-      .eq("user_id", user.id)
-      .eq("status", "completed")
-      .eq("mode", "diagnostic")
-      .ilike("subject_name", plan.subject)
-      .limit(1),
-  ]);
-
-  // أفضل نسبة ناجحة لكل يوم درس — مصدر النجوم الحقيقي.
-  const bestPctByDay = new Map<string, number>();
-  for (const a of (attemptsRes.data ?? []) as Array<{ day_id: string; score: number | null; total: number | null }>) {
-    if (typeof a.score !== "number" || typeof a.total !== "number" || a.total <= 0) continue;
-    const pct = Math.round((a.score / a.total) * 100);
-    bestPctByDay.set(a.day_id, Math.max(bestPctByDay.get(a.day_id) ?? 0, pct));
-  }
-  // XP الفعلي الممنوح — من study_days (السيرفر هو اللي سجله).
-  const xpByDay = new Map<string, number>();
-  for (const d of (daysRes.data ?? []) as Array<{ id: string; xp_reward: number | null }>) {
-    if (typeof d.xp_reward === "number") xpByDay.set(d.id, d.xp_reward);
-  }
-
-  /* ── ٤) بناء مستويات اللعبة (قفل متسلسل) ── */
-  const levelInputs: GameLevelInput[] = levelNodes.map((n) => {
-    if (planLectureNodes.length > 0) {
-      const dayId = dayByLecture.get(n.lectureId)?.dayId ?? null;
-      const planDone = dayByLecture.get(n.lectureId)?.done ?? false;
-      return {
-        lectureId: n.lectureId,
-        dayId,
-        title: n.title,
-        bestPct: dayId ? bestPctByDay.get(dayId) ?? null : null,
-        xpEarned: dayId ? xpByDay.get(dayId) ?? null : null,
-        doneByPlan: planDone && (!dayId || !bestPctByDay.has(dayId)),
-      };
-    }
-    const dayId = workspaceDayByLecture.get(n.lectureId) ?? null;
-    return {
-      lectureId: n.lectureId,
-      dayId,
-      title: n.title,
-      bestPct: dayId ? bestPctByDay.get(dayId) ?? null : null,
-      xpEarned: dayId ? xpByDay.get(dayId) ?? null : null,
-    };
-  });
-  const levels = buildGameLevels(levelInputs);
-
-  const doneCount = levels.filter((l) => l.status === "done").length;
-  const totalLevels = levels.length;
+  /* ── حالة اللعبة — مصدر واحد مشترك مع ماجيك الوكيل (lib/journey-game-server) ── */
+  const game = await readJourneyGameState(supabase, user.id, plan, today);
+  const levels = game.levels;
+  const doneCount = game.levelsDone;
+  const totalLevels = game.levelsTotal;
   const progressPct = totalLevels > 0 ? Math.round((doneCount / totalLevels) * 100) : 0;
-  const xp = journeyXp(levels);
-
-  /* ── ٥) Streak من سجل النشاط الحقيقي ── */
-  const activityDates = ((activityRes.data ?? []) as Array<{ activity_date: string }>).map(
-    (r) => r.activity_date
-  );
-  const streak = streakFromDates(activityDates, today);
-
-  /* ── ٦) التشخيص والـ Final Boss ── */
-  const hasDiagnostic = (diagRes.data?.length ?? 0) > 0;
-  const quizDayDone = plan.days.some((d) => d.kind === "quiz" && d.isDone);
-  const simSessionDone = (simRes.data?.length ?? 0) > 0;
-  const allLevelsDone = totalLevels > 0 && doneCount === totalLevels;
-  const boss = bossState(allLevelsDone, quizDayDone || simSessionDone);
+  const xp = game.xp;
+  const streak = game.streak;
+  const hasDiagnostic = game.hasDiagnostic;
+  const boss = game.boss;
   const badges = journeyBadges(doneCount, totalLevels, boss === "defeated");
 
   /* ── ٧) مزاج ماجيك على الخريطة ── */
@@ -311,7 +140,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
     ) / 60;
   const journeyMood = magicMood({
     daysLeft,
-    completedToday: streak > 0 && activityDates.includes(today) ? 1 : 0,
+    completedToday: game.completedToday ? 1 : 0,
     overdueDays: levels.some((l) => l.status === "current" && isExamEve) ? 1 : 0,
     minutesThisWeek: weekMinutes,
     progressPct,
