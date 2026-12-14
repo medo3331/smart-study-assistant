@@ -130,8 +130,18 @@ export type WhiteboardSteer = {
 };
 
 /** سقوف النص — داخل حد TPM للمزوّدات المجانية (Groq مجاني = 8k tokens/دقيقة). */
-const SLIDES_MAX_CHARS = 6_000;
-const CONTEXT_MAX_CHARS = 2_000;
+const SLIDES_MAX_CHARS = 4_000;
+const CONTEXT_MAX_CHARS = 1_200;
+
+/**
+ * 💰 تقدير توكنز البرومبت — خشن (عربي/إنجليزي مختلط ≈ 2.8 حرف/توكن).
+ * الراوت بيستخدمه يضغط سقف الرد بحيث البرومبت + الرد يمّوا تحت 8k TPM
+ * بتاع Groq المجاني — وإلا الطلب بيرجع HTTP 413.
+ */
+export function estimateMessagesTokens(messages: { content: string }[]): number {
+  const chars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  return Math.ceil(chars / 2.8);
+}
 
 export function buildWhiteboardMessages(context: WhiteboardSourceContext) {
   const slides = context.slidesText.trim() || "غير متوفرة — رتّب فصول منطقية من السياق.";

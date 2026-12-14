@@ -83,6 +83,8 @@ export async function GET() {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle()
+        /* PostgrestBuilder thenable مش Promise كامل — .catch لازم بعد .then() */
+        .then((r: { data: { title: string | null; subject: string | null; plan_data: unknown } | null }) => r.data)
         .catch(() => null),
     ]);
 

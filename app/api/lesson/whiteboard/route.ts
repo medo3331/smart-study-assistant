@@ -29,6 +29,7 @@ import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
   buildWhiteboardMessages,
   buildWhiteboardAiSourceMessages,
+  estimateMessagesTokens,
   parseWhiteboardGeneration,
   type WhiteboardSteer,
 } from "@/lib/lesson/whiteboard/generate";
@@ -436,7 +437,19 @@ export async function POST(req: Request) {
       });
 
       // 🎬 النمط المفصّل JSON أطول ⇒ سقف رد أعلى (المزود بيقبل لحد 65k).
-      const maxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
+      const desiredMaxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
+
+      // 💰 ميزانية التوكنز — Groq المجاني ليه TPM 8000 والطلب (برومبت + سقف
+      // الرد) لازم يمّ تحت السقف وإلا HTTP 413/429. بنقيس البرومبت الفعلي
+      // ونضغط سقف الرد ليتسع — مع أرضية 2500 عشان الـ JSON ميتقطعش.
+      const FREE_TPM_BUDGET = 7_500; // هامش أمان 500 تحت الـ 8000
+      const promptTokens = estimateMessagesTokens(baseMessages);
+      const maxTokens = Math.max(2_500, Math.min(desiredMaxTokens, FREE_TPM_BUDGET - promptTokens));
+      if (maxTokens < desiredMaxTokens) {
+        console.info(
+          `lesson-whiteboard: البرومبت تقيل (${promptTokens} توكن تقديريًا) — سقف الرد اتضغط من ${desiredMaxTokens} لـ ${maxTokens}.`
+        );
+      }
 
       const completion = await aiRouter.completeChat("chat", {
         messages: baseMessages,
