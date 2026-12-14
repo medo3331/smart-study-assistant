@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCourses, fetchActivityRange } from "@/lib/pages-data";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 import type { StudyDay, ThemeColor } from "@/app/dashboard/components/types";
 import { HEATMAP_COLORS } from "@/app/dashboard/components/theme-helpers";
 import dynamic from "next/dynamic";
@@ -122,14 +123,17 @@ export default function ProgressExperiencePage() {
         if (chosen) configRow = chosen as unknown as typeof configRow;
       }
       if (!configRow) {
-        const { data: newest } = await supabase
+        // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — فلترة محلية على القيمة الثابتة.
+        const { data: newestBatch } = await supabase
           .from("study_configs")
-          .select("id, subject, days_count")
+          .select("id, subject, days_count, category")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        configRow = (newest as unknown as typeof configRow) ?? null;
+          .limit(20);
+        configRow =
+          ((newestBatch ?? []).find(
+            (row) => !isWorkspaceLibraryCategory((row as { category?: string | null } | null)?.category),
+          ) as unknown as typeof configRow) ?? null;
       }
 
       // No plan → empty state (valid, not error)

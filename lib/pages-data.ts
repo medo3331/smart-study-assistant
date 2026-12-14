@@ -11,6 +11,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CURRICULUM_LEVELS, type CurriculumLevel } from "@/lib/curriculum/types";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 /* --------------------------------------------------------------------------
    الأخطاء
@@ -224,7 +225,11 @@ export async function fetchCourses(supabase: SupabaseClient, userId: string): Pr
 
   if (configError) return fail(configError);
 
-  const rows = (configs ?? []) as ConfigRow[];
+  // 🗄️ مكتبة مساحة العمل (درس الظل للملفات/المحاضرات) مخفية عن قوائم الكورسات.
+  const visibleConfigs = ((configs ?? []) as ConfigRow[]).filter(
+    (row) => !isWorkspaceLibraryCategory(row.category)
+  );
+  const rows = visibleConfigs;
   if (rows.length === 0) return ok([]);
 
   // كل الأيام مرة واحدة، وبنوزّعهم على التراكات محلياً
