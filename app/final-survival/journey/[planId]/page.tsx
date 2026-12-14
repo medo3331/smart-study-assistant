@@ -47,21 +47,27 @@ export const metadata: Metadata = {
 
 /* ═══════════════════════════ ستايل اللعبة ═══════════════════════════ */
 
-const LEVEL_STATUS_STYLE = {
+/** كور Duolingo: كل مستوى كورة دارية جواها عنوان الدرس. */
+const ORB_ROW = 150; // ارتفاع صف المستوى — المسار متبني عليه
+/** مواقع الكور على المسار المتعرج (٪ من العرض): وسط ← يمين ← شمال. */
+const ORB_X = [50, 18, 82];
+
+const ORB_STYLE = {
   done: {
-    circle: "border-emerald-500 bg-emerald-500/15 text-emerald-400",
-    card: "border-emerald-500/25 bg-emerald-500/[0.04]",
-    num: "✓",
+    ring: "border-emerald-500 bg-emerald-500/15",
+    text: "text-emerald-300 dark:text-emerald-400",
+    chip: "bg-emerald-500 text-white",
   },
   current: {
-    circle: "border-amber-400 bg-amber-400/15 text-amber-300 shadow-[0_0_18px_rgba(251,191,36,0.35)]",
-    card: "border-amber-400/40 bg-amber-400/[0.05]",
-    num: "",
+    ring: "border-amber-400 bg-amber-400/15",
+    text: "text-amber-300 dark:text-amber-300",
+    chip: "bg-amber-400 text-ink",
+    glow: "shadow-[0_0_26px_rgba(251,191,36,0.5)]",
   },
   locked: {
-    circle: "border-rule bg-paper-2 text-ink-soft",
-    card: "border-rule bg-paper-2 opacity-70",
-    num: "🔒",
+    ring: "border-rule bg-paper-2",
+    text: "text-ink-soft/80",
+    chip: "bg-paper-3 text-ink-soft",
   },
 } as const;
 
@@ -407,60 +413,109 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
           </div>
         </li>
 
-        {/* ── مستويات المحاضرات ── */}
-        {levels.map((level, i) => {
-          const style = LEVEL_STATUS_STYLE[level.status];
-          const href = `/workspace/lesson/${level.lectureId}`;
-          const zig = i % 2 === 1 ? "md:me-10" : "md:ms-10";
-          return (
-            <li key={level.lectureId} className="relative pb-5">
-              {/* خط المسار */}
-              {i < levels.length - 1 && <span className="absolute right-[19px] top-10 h-[calc(100%-2.5rem)] border-r-2 border-dashed border-rule" aria-hidden />}
-              <div className={`${style.card} rounded-2xl border p-4 ${zig}`}>
-                <div className="flex items-center gap-3">
-                  <span className={`grid size-10 shrink-0 place-items-center rounded-full border font-display font-extrabold text-sm ${style.circle}`} aria-hidden>
-                    {style.num || toArabicNum(level.number)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="mono text-[10px] font-bold text-ink-soft">
-                        المستوى {toArabicNum(level.number)}
-                      </p>
-                      {level.status === "done" && <Stars count={level.stars} />}
-                      {level.status === "done" && level.bestPct !== null && (
-                        <span className="mono text-[10px] text-emerald-600 dark:text-emerald-400">
-                          إتقان <span className="ltr-num tnum">{toArabicNum(level.bestPct)}%</span>
+        {/* ── مستويات المحاضرات: مسار Duolingo بكور دارية ── */}
+        {levels.length > 0 && (
+          <li className="relative" style={{ height: levels.length * ORB_ROW }} aria-label="مسار المستويات">
+            {/* المسار المتعرج بين الكور */}
+            <svg
+              className="absolute inset-0 h-full w-full"
+              viewBox={`0 0 100 ${levels.length * ORB_ROW}`}
+              preserveAspectRatio="none"
+              aria-hidden
+            >
+              <polyline
+                points={levels
+                  .map((_, i) => `${ORB_X[i % ORB_X.length]},${i * ORB_ROW + ORB_ROW / 2}`)
+                  .join(" ")}
+                fill="none"
+                stroke="currentColor"
+                className="text-amber-400/35"
+                strokeWidth={3}
+                strokeDasharray="1 11"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+
+            {levels.map((level, i) => {
+              const style = ORB_STYLE[level.status];
+              const href = `/workspace/lesson/${level.lectureId}`;
+              const title = level.title ?? "بلا عنوان — الملف لسه بيتعالج";
+              const orbInner = (
+                <>
+                  {level.status === "done" && <span className="block text-xl leading-none" aria-hidden>✓</span>}
+                  {level.status === "locked" && <span className="block text-lg leading-none" aria-hidden>🔒</span>}
+                  <span className="mt-1 line-clamp-2 text-[11.5px] font-extrabold leading-tight">{title}</span>
+                </>
+              );
+              return (
+                <div
+                  key={level.lectureId}
+                  className="absolute w-44 -translate-x-1/2"
+                  style={{
+                    top: i * ORB_ROW,
+                    height: ORB_ROW,
+                    left: `${ORB_X[i % ORB_X.length]}%`,
+                  }}
+                >
+                  <div className="relative flex h-full flex-col items-center justify-center">
+                    {/* فقاعة البدء فوق المستوى الحالي — زي Duolingo */}
+                    {level.status === "current" && (
+                      <span
+                        className="animate-bounce absolute -top-2 z-10 whitespace-nowrap rounded-xl border border-amber-400/60 bg-paper px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300 shadow-md"
+                        dir="rtl"
+                      >
+                        ابدأ التحدي ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP
+                      </span>
+                    )}
+
+                    {/* الكورة — عنوان الدرس جواها */}
+                    {level.status === "locked" ? (
+                      <div
+                        role="img"
+                        aria-label={`مستوى ${level.number}: ${title} — مقفول`}
+                        title={title}
+                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center ${style.ring} ${style.text}`}
+                      >
+                        <span className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num" aria-hidden>
+                          {toArabicNum(level.number)}
                         </span>
-                      )}
-                    </div>
-                    <p className={`truncate text-sm font-bold ${level.status === "locked" ? "text-ink-soft" : "text-ink"}`}>
-                      {level.title ?? "محاضرة بلا عنوان — الملف لسه بيتعالج"}
-                    </p>
+                        {orbInner}
+                      </div>
+                    ) : (
+                      <Link
+                        href={href}
+                        aria-label={`مستوى ${level.number}: ${title}${level.status === "done" ? " — مكتمل" : " — الحالي"}`}
+                        title={title}
+                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
+                      >
+                        <span className={`absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
+                          {toArabicNum(level.number)}
+                        </span>
+                        {orbInner}
+                      </Link>
+                    )}
+
+                    {/* النجوم والإتقان تحت الكورة المكتملة */}
+                    {level.status === "done" && (
+                      <>
+                        <Stars count={level.stars} />
+                        {level.bestPct !== null && (
+                          <span className="mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                            إتقان <span className="ltr-num tnum">{toArabicNum(level.bestPct)}%</span>
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {level.status === "locked" && (
+                      <span className="mono text-[10px] text-ink-soft">مقفول — كمّل اللي قبله</span>
+                    )}
                   </div>
-                  {/* CTA حسب الحالة */}
-                  {level.status === "current" && (
-                    <Link href={href} className="shrink-0 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white shadow-[0_0_16px_rgba(220,38,38,0.4)] hover:bg-red-500 transition-colors">
-                      ابدأ التحدي ←
-                    </Link>
-                  )}
-                  {level.status === "done" && (
-                    <Link href={href} className="shrink-0 rounded-xl border border-rule px-3 py-1.5 text-xs font-bold text-ink-soft hover:border-emerald-500/50 hover:text-ink transition-colors">
-                      راجع
-                    </Link>
-                  )}
                 </div>
-                {level.status === "current" && (
-                  <p className="mt-2 text-xs text-ink-soft">
-                    ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP عند الإكمال · افهم المحاضرة، خد الزتونة، وعدّي اختبار الفهم.
-                  </p>
-                )}
-                {level.status === "locked" && (
-                  <p className="mt-2 text-xs text-ink-soft">مقفول — كمّل المستوى اللي قبله عشان يفتح.</p>
-                )}
-              </div>
-            </li>
-          );
-        })}
+              );
+            })}
+          </li>
+        )}
 
         {/* ── Side Quests: أيام المراجعة ── */}
         {sideQuests.map((q) => (
