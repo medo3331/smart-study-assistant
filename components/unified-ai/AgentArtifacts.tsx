@@ -640,6 +640,48 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
           );
         }
 
+        if (a.kind === "journey_status") {
+          // 🎮 رحلة زنقة الفاينل — حالة اللعبة الحقيقية لكل مادة (نفس مصدر خريطة الكور).
+          return (
+            <Card
+              key={i}
+              title={a.error ? "رحلة زنقة الفاينل 🎮" : "رحلتك في زنقة الفاينل 🎮"}
+              accent="linear-gradient(90deg, #DC2626, #F59E0B)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">ℹ️ {a.error}</p>
+              ) : (
+                <div className="space-y-2">
+                  {a.journeys.map((j) => (
+                    <div key={j.planId} className="rounded-xl border border-rule bg-paper-2 p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="m-0 text-sm font-extrabold text-ink">🎮 {j.subject}</p>
+                        <span className="mono text-[10px] text-ink-soft ltr-num">
+                          {j.levelsDone}/{j.levelsTotal} مستوى · ⭐ {j.starsTotal} · ⚡ {j.xp} XP · 🔥 {j.streak} يوم
+                        </span>
+                      </div>
+                      <p className="m-0 text-xs leading-6 text-ink-soft">
+                        {j.currentLevelNumber
+                          ? <>المستوى الجاي: <span className="font-bold text-ink">«{j.currentLevelTitle ?? "بلا عنوان"}»</span> (مستوى {j.currentLevelNumber})</>
+                          : j.boss === "defeated"
+                            ? "🏆 خلصت كل المستويات وهزمت البوس — جاهزية حقيقية!"
+                            : "👑 خلصت كل المستويات — البوس (المحاكاة النهائية) فتح!"}
+                        {" · "}الامتحان بعد <span className="ltr-num tnum font-bold text-ink">{j.daysLeft}</span> يوم.
+                      </p>
+                      <Link
+                        href={`/final-survival/journey/${j.planId}`}
+                        className="inline-block rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-colors"
+                      >
+                        افتح خريطة الرحلة 🗺️
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          );
+        }
+
         return (
           <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />
