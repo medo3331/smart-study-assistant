@@ -205,6 +205,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3.5-lightning-30b-a3b", // سريع جداً (لو مفتاح NVIDIA صالح)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "openai/gpt-oss-120b",            // آخر resort (استدلال — أبطأ)
+    // 🛟 Gemini آخر أمل — بعد كل البديل. JSON بيتحقق عندنا فمفيش مشكلة.
+    "gemini-3.6-flash",
   ],
   /**
    * 🔥 **الشرح** — الموديل القوي (استدلال) كما هو.
@@ -216,6 +218,9 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-120b",            // Groq — استدلال (الشرح محتاج تفكير)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
+    // 🛟 Gemini آخر أمل — قوي في العربي، وكوته اليومية صغيرة فبيستقبل
+    // بس لما كل البديل يقع (429/5xx). الحد اليومي بيتفرض من ai_models.
+    "gemini-3.6-flash",
   ],
   coding: [
     // ⚠️ `deepseek-v4-flash` اتشال — معطّل (404 فعليًا، اتأكد مرتين).
@@ -300,6 +305,10 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3-ultra-550b-a55b",   // قوي عام
     "openai/gpt-oss-20b",                  // سريع — احتياطي تحت الضغط
     "nvidia/nemotron-3.5-lightning-30b-a3b",
+    // 🛟 وقاية الوقع — لما Groq وNVIDIA يقعوا كلهم (زي حوادث 429/413 المتكررة)
+    // Gemini يستلم المهمة بدل ما الطالب يشوف فشل. كوته اليومية صغيرة
+    // (~20 طلب) فبتتكفي كطوارئ، والحد بيتفرض من جدول ai_models.
+    "gemini-3.6-flash",
   ],
 };
 

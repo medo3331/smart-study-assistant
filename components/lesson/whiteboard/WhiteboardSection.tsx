@@ -101,8 +101,31 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [reviewPrompt, setReviewPrompt] = useState("");
   /** آخر طلب توليد — عشان «أعد التوليد بتعديل» يشتغل بنفس المصدر. */
   const lastPendingRef = useRef<Pending | null>(null);
+  /** 💳 رصيد الكريدت — بيتجاب لما دايلوج التوليد يفتح (null = مش معروف). */
+  const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft, registerWhiteboardTrigger, setActiveTab } =
     useLessonStudio();
+
+  /* ── 💳 رصيد الكريدت — بيتجاب أول ما دايلوج التوليد يفتح ──
+     عشان التحذير يظهر *قبل* الضغط: لو التكلفة أكبر من الرصيد الطالب
+     يعرف من دلوقتي، مش يستغرب بعدها فين رصيده راح. */
+  useEffect(() => {
+    if (!pending) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/ai/balance", { cache: "no-store" });
+        const data = (await res.json().catch(() => null)) as { balance?: unknown } | null;
+        const balance = typeof data?.balance === "number" ? data.balance : null;
+        if (!cancelled) setCreditBalance(balance);
+      } catch {
+        if (!cancelled) setCreditBalance(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pending !== null]);
 
   /* ── 🎨 أمر «اشرحلي الجزئية دي على السبورة» من ماجيك (صوت أو كتابة) ──
      المشغّل بيتسجل لما السبورة تركّب: بيرفع تاب السبورة ويولّد من الشرح
@@ -1158,6 +1181,23 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             />
             👀 راجع الشرح وعدّله قبل ما القلم يبدأ (مجاني)
           </label>
+
+          {/* 💳 الرصيد والتحذير المسبق — الطالب يعرف قبل الضغط مش بعده */}
+          {creditBalance !== null && (
+            creditBalance < costFor(steer) ? (
+              <p
+                className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-2.5 py-1.5 text-[11.5px] font-bold text-[var(--danger-ink)]"
+                role="alert"
+              >
+                ⚠️ رصيدك الحالي <b dir="ltr">{creditBalance}</b> كريدت أقل من تكلفة التوليد (
+                <b dir="ltr">{costFor(steer)}</b> كريدت) — العملية دي مش هينجح تنفيذها لحد ما تشحن رصيدك.
+              </p>
+            ) : (
+              <p className="mt-2 text-[11.5px] text-[var(--wb-ink)]">
+                💳 رصيدك الحالي: <b dir="ltr">{creditBalance}</b> كريدت — التوليد هيستهلك منه {costFor(steer)}.
+              </p>
+            )
+          )}
 
           <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
             <li>

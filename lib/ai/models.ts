@@ -280,6 +280,20 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: true,
   },
   {
+    // طبقة التوسيع بعد 3.6 — كوتة أكبر (تقارير: ~500 طلب/يوم مجانًا مقابل ~20)
+    // بجودة أقل بدرجة، فبتستلم لما 3.6 يوصل حده اليومي أو يضرب 429.
+    id: "gemini-3.5-flash",
+    provider: "gemini",
+    displayName: "Gemini 3.5 Flash",
+    capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
+    contextWindow: 1_048_576,
+    priority: 2,
+    tier: "unknown",
+    fallbackPriority: 2,
+    freeEndpoint: true,
+    enabled: true,
+  },
+  {
     // الموديل الوحيد اللي بيدعم Image Generation فعليًا في الحساب الحالي —
     // مش موديل نصوص ولا fallback له.
     id: "gemini-3.1-flash-image",
