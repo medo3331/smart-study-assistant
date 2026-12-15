@@ -19,6 +19,7 @@ import { MagicWeeklyReport } from "@/components/magic/MagicWeeklyReport";
 import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 import type {
   ActivityLog,
@@ -61,8 +62,10 @@ import { unlockStudyDay } from "./actions/unlock-day";
 // ًںژ´ إعادة تصميم الداشبورد (نظام موحّد): هيرو + كروت أرقام + الخطوة الحالية.
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
 import { CurrentStepCard } from "./components/CurrentStepCard";
+import { ExamCountdownCard } from "./components/ExamCountdownCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
+import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
 import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
@@ -516,15 +519,19 @@ export default function DashboardPage() {
         }
 
         if (!existingConfig) {
-          const { data: newest } = await supabase
+          // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
+          //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
+          const { data: newestBatch } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(20);
 
-          existingConfig = newest;
+          existingConfig =
+            (newestBatch ?? []).find(
+              (row: Record<string, any>) => !isWorkspaceLibraryCategory(row?.category),
+            ) ?? null;
         }
 
         let activeConfig: StudyConfig;
@@ -839,6 +846,20 @@ export default function DashboardPage() {
     openUnifiedChat(current ?? null);
   };
 
+  /* ⏯️ «كمل من حيث وقفت» — أقصر طريق للدرس الحالي في الخطة:
+     درس كامل لو متاح، وإلا الشات الموحد بسياق الخطوة، ولو مفيش خطة
+     أصلاً يروح للمواد يبدأ منها. */
+  const handleContinueWhereLeft = () => {
+    const current = days.find((d) => d.day === currentDayNumber) || days[0];
+    if (current?.id && !String(current.id).startsWith("primary-")) {
+      router.push(`/lesson/${current.id}`);
+    } else if (current) {
+      openUnifiedChat(current);
+    } else {
+      router.push("/dashboard/hub?g=learning&t=courses");
+    }
+  };
+
   /* ًں“‘ كل بند آ«مودالآ» في القايمة الجانبية بيوصل هنا.
      âڑ ï¸ڈ الطوارئ مفتاح مش مودال: من القايمة بيتقلب، وبييجي إجباري `true` لما
      المستخدم يدوس عليه وهو في صفحة فرعية (شوف استهلاك النية تحت) — عشان
@@ -1151,6 +1172,13 @@ export default function DashboardPage() {
           </p>
           <Link href="/onboarding?step=assess" className="btn btn-marker btn-block text-sm">
             ابنِ خطتك دلوقتي
+          </Link>
+          {/* 🔓 بدل شاشة زرار واحد — الطالب يقدر يستكشف من غير خطة */}
+          <Link href="/dashboard/hub" className="btn btn-quiet btn-block text-sm">
+            استكشف المركز التعليمي الموحد الأول
+          </Link>
+          <Link href="/dashboard/workspace" className="btn btn-quiet btn-block text-sm">
+            أو ارفع مصادرك في مركز المصادر
           </Link>
         </div>
       </div>
@@ -1615,17 +1643,29 @@ export default function DashboardPage() {
 
 
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+          {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
+          <ExamCountdownCard />
+
           {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
           <AssistantGreetingBanner
             context={personalAssistantContext}
             onStart={handleOpenAiAssistant}
           />
-          {/* 🏛️ كرت المركز الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
+          {/* 🏛️ كرت المركز التعليمي الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
           <div className="flex flex-col gap-4">
             <HubCard />
-            {/* 🎯 رحلة التركيز — الطالب بيحدد هدف ووقت، والشاشة بتقفل على رحلته */}
-            <div className="flex justify-center">
-              <FocusJourneyButton className="btn btn-primary" />
+            {/* 📚 كرت مساحة العمل السريع — شات ومصادر وأدوات، نمط NotebookLM */}
+            <WorkspaceQuickCard />
+            {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleContinueWhereLeft}
+                className="btn btn-primary"
+              >
+                ▶️ كمل من حيث وقفت
+              </button>
+              <FocusJourneyButton className="btn btn-secondary" />
             </div>
           </div>
 

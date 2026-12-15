@@ -7,7 +7,7 @@
 
 export type ChapterAudioInfo = { url: string; format: string };
 export type ChapterAudioResult =
-  | { ok: true; url: string; format: string }
+  | { ok: true; url: string; format: string; cost: number; provider: string }
   | { ok: false; error: string };
 
 /** قراءة رسالة الخطأ من رد السيرفر ({ error: { message, code } }). */
@@ -36,7 +36,7 @@ export async function ensureChapterAudio(
     if (!res.ok) {
       return { ok: false, error: await serverErrorMessage(res, "تعذر توليد صوت الفصل.") };
     }
-    const data = (await res.json()) as { url?: unknown; audio?: { format?: unknown } };
+    const data = (await res.json()) as { url?: unknown; cost?: unknown; provider?: unknown; audio?: { format?: unknown } };
     if (typeof data.url !== "string" || !data.url.startsWith("http")) {
       return { ok: false, error: "رابط الصوت غير صالح." };
     }
@@ -44,6 +44,8 @@ export async function ensureChapterAudio(
       ok: true,
       url: data.url,
       format: typeof data.audio?.format === "string" ? data.audio.format : "mp3",
+      cost: typeof data.cost === "number" ? data.cost : 0,
+      provider: typeof data.provider === "string" ? data.provider : "cached",
     };
   } catch {
     return { ok: false, error: "تعذر الاتصال بالسيرفر." };

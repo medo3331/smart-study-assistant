@@ -78,7 +78,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const formData = await request.formData();
+    // body فاضي أو مش multipart ⇒ formData() بيرمي — بنرجّعه 400 واضح
+    // بدل 500 غامضة من الـ catch الخارجي.
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json(
+        { error: { code: "NO_FILE", message: "مفيش ملف اتبعت. اختر تسجيل المحاضرة الأول." } },
+        { status: 400 },
+      );
+    }
     const file = formData.get("file");
 
     if (!(file instanceof File)) {

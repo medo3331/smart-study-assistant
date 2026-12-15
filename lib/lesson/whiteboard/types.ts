@@ -29,6 +29,10 @@ export const WHITEBOARD_H = 600;
 
 /** حدود الأمان — بتحمي التكلفة وذاكرة العارض من مخرجات متضخمة. */
 export const MAX_CHAPTERS = 8;
+/** سقف فصول الدرس المحفوظ — أعلى من سقف التوليد الواحد (MAX_CHAPTERS)
+ *  عشان الدرس المُولَّد على مراحل (staged) بعد دمج فصول مراحله يعدّي
+ *  من parseWhiteboardLesson عند الحفظ والقراءة من غير ما يتفصص. */
+export const MAX_LESSON_CHAPTERS = 48;
 export const MAX_SEGMENTS_PER_CHAPTER = 8;
 export const MAX_DRAWS_PER_SEGMENT = 12;
 export const MAX_NARRATION_CHARS = 500;
@@ -63,6 +67,12 @@ export type FrameDraw = DrawBase & { kind: "frame"; x: number; y: number; w: num
 export type CurveDraw = DrawBase & { kind: "curve"; x1: number; y1: number; cx: number; cy: number; x2: number; y2: number };
 /** أيقونة معرفة مسبقًا (أعضاء/خلية/فيروس...) داخل مربع. */
 export type IconDraw = DrawBase & { kind: "icon"; icon: IconName; x: number; y: number; w: number; h: number };
+/**
+ * 🖼️ صورة من ملف الطالب الأصلي — صفحة من PDF/PPTX بتترندر عبر
+ * /api/files/[id]/pages/[page]/image (الملف معرّف على lesson.imageFileId).
+ * الموديل بيختار الصفحة من كتالوج الصور اللي بيتبعث في البرومبت.
+ */
+export type ImageDraw = DrawBase & { kind: "image"; page: number; x: number; y: number; w: number; h: number };
 
 export type DrawElement =
   | RectDraw
@@ -73,10 +83,14 @@ export type DrawElement =
   | DiamondDraw
   | FrameDraw
   | CurveDraw
-  | IconDraw;
+  | IconDraw
+  | ImageDraw;
 
-export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line", "diamond", "frame", "curve", "icon"] as const;
+export const DRAW_KINDS = ["rect", "ellipse", "text", "arrow", "line", "diamond", "frame", "curve", "icon", "image"] as const;
 export type DrawKind = (typeof DRAW_KINDS)[number];
+
+/** أقصى عدد صور من الملف الأصلي في الدرس كله — حماية من صفحات عرض عشوائية. */
+export const MAX_IMAGES_PER_LESSON = 4;
 
 function isDrawKind(value: unknown): value is DrawKind {
   return typeof value === "string" && (DRAW_KINDS as readonly string[]).includes(value);
@@ -180,6 +194,17 @@ function parseDraw(value: unknown): DrawElement | null {
         ...base,
       };
     }
+    case "image":
+      // الصفحة بتتحقق ضد الكتالوج في الراوت (sanitize) — هنا حدود الشكل بس.
+      return {
+        kind: "image",
+        page: boundedNumber(raw.page, 1, 500, 1),
+        x: boundedNumber(raw.x, 0, WHITEBOARD_W - 120, 240),
+        y: boundedNumber(raw.y, 0, WHITEBOARD_H - 120, 100),
+        w: boundedNumber(raw.w, 120, 700, 320),
+        h: boundedNumber(raw.h, 90, 560, 240),
+        ...base,
+      };
   }
 }
 
@@ -200,16 +225,47 @@ export type WhiteboardSegment = {
   draws: DrawElement[];
 };
 
+/**
+ * 🧠 سؤال تفاعلي بعد الفصل — بيتولّد في نفس نداء التوليد وبيتصحح محليًا
+ * في المتصفح — صفر تكلفة على التشغيل.
+ */
+export type ChapterQuiz = {
+  question: string;
+  /** 2-4 اختيارات. */
+  options: string[];
+  /** index الإجابة الصحيحة في options. */
+  answer: number;
+  /** تعليل قصير يظهر بعد الإجابة. */
+  explain?: string;
+};
+
 export type WhiteboardChapter = {
   title: string;
   segments: WhiteboardSegment[];
   audio?: ChapterAudio;
   /** مصدر الفصل — التوليد بيقسم الشرح نصين: من المحاضرة ومن ملفات الطالب. */
   source?: ChapterSource;
+  /** 🧠 سؤال تفاعلي بعد الفصل (اختياري). */
+  quiz?: ChapterQuiz;
 };
 
 export const CHAPTER_SOURCES = ["lecture", "files"] as const;
 export type ChapterSource = (typeof CHAPTER_SOURCES)[number];
+
+/**
+ * ✍️ كتابة الطالب على السبورة (نوته) — خطوط حرة بقلم، بتترندر فوق كل شيء
+ * وبتعيش في إحداثيات العالم الواسع (بتتحرك مع الكاميرا).
+ */
+export type WhiteboardAnnotation = {
+  /** نقاط الخط [x,y][] — بإحداثيات العالم (بورد الفصل + offset). */
+  pts: [number, number][];
+  /** لون القلم — من لوحة الألوان الدلالية (افتراضي ink). */
+  color?: DrawColor;
+  /** عرض الخط بالبكسل — الهايلايتر بيستخدم عرض كبير (بيترسم بشفافية). */
+  width?: number;
+  /** ✍️ كتابة نصية — موجودة ⇒ النقطة الأولى هي موضع النص (مكان القلم). */
+  text?: string;
+};
 
 export type WhiteboardLesson = {
   version: 1;
@@ -218,7 +274,57 @@ export type WhiteboardLesson = {
   chapters: WhiteboardChapter[];
   /** عنوان المحاضرة المربوطة — موجود لو الشرح من محاضرة مساحة العمل. */
   lectureTitle?: string;
+  /**
+   * 🖼️ معرّف ملف المادة الأصلي (جدول files) — موجود لو فيه صور صفحات
+   * على البورد؛ العارض بيبنى روابط /api/files/[id]/pages/[page]/image عليه.
+   */
+  imageFileId?: string;
+  /** ✍️ كتابة الطالب — بيتحفظ مع الدرس (PATCH). */
+  annotations?: WhiteboardAnnotation[];
+  /** 🩺 علامات مدرّس ماجيك على كتابة الطالب — نتيجة آخر تصحيح (ذاكرة اللوحة). */
+  tutorMarks?: TutorMark[];
+  /** ✏️ رسوم توضيحية المدرّس ضافها على اللوحة أثناء التصحيح. */
+  tutorOverlays?: TutorOverlay[];
+  /** 📋 تقرير آخر جلسة تصحيح/امتحان (نص + نقاط قوة وضعف + درجة اختيارية). */
+  tutorFeedback?: TutorFeedback;
 };
+
+/* ───────────── 🩺 علامات وتصحيحات مدرّس ماجيك على كتابة الطالب ───────────── */
+
+/** سقوف الأمان — نفس فلسفة حدود الكتابة اليدوية. */
+export const MAX_TUTOR_MARKS = 60;
+export const MAX_TUTOR_OVERLAYS = 12;
+export const MAX_TUTOR_NOTE_CHARS = 160;
+export const MAX_TUTOR_COMMENTARY_CHARS = 900;
+export const MAX_TUTOR_LIST_ITEMS = 5;
+export const MAX_TUTOR_LIST_ITEM_CHARS = 140;
+
+/** علامة المدرّس على عنصر من كتابة الطالب — index 0-based داخل annotations. */
+export type TutorMark = {
+  index: number;
+  verdict: "correct" | "wrong" | "hint";
+  note?: string;
+};
+
+/** رسم توضيحي المدرّس بيضيفه فوق اللوحة — نفس عالم إحداثيات البورد 1000×600. */
+export type TutorOverlay =
+  | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; color?: DrawColor; label?: string }
+  | { kind: "rect"; x: number; y: number; w: number; h: number; color?: DrawColor; label?: string }
+  | { kind: "ellipse"; cx: number; cy: number; rx: number; ry: number; color?: DrawColor; label?: string }
+  | { kind: "text"; x: number; y: number; text: string; color?: DrawColor };
+
+/** تقرير جلسة التصحيح — يتحفظ مع الدرس عشان يفضل بعد إعادة الفتح. */
+export type TutorFeedback = {
+  commentary?: string;
+  strengths?: string[];
+  weakSpots?: string[];
+  /** درجة تقديرية 0-100 — وضع الامتحان فقط. */
+  score?: number;
+};
+
+/** حدود أمان الكتابة اليدوية. */
+export const MAX_ANNOTATIONS = 200;
+export const MAX_ANNOTATION_POINTS = 400;
 
 export type ParsedWhiteboard =
   | { ok: true; lesson: WhiteboardLesson }
@@ -236,7 +342,7 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
   const lang = root.lang === "en" ? "en" : "ar";
 
   const chapters: WhiteboardChapter[] = [];
-  for (const chapterValue of chaptersRaw.slice(0, MAX_CHAPTERS)) {
+  for (const chapterValue of chaptersRaw.slice(0, MAX_LESSON_CHAPTERS)) {
     const chapterObj = expectObject(chapterValue);
     const title = clampChars(expectString(chapterObj.title, "chapter.title"), MAX_LABEL_CHARS);
     const segmentsRaw = expectArray(chapterObj.segments);
@@ -277,6 +383,25 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
           };
         }
       }
+      // 🧠 سؤال الفصل (اختياري) — شكل تالف ⇒ نتجاهله، الفصل يشتغل من غير سؤال.
+      const quizRaw = chapterObj.quiz;
+      if (quizRaw && typeof quizRaw === "object" && !Array.isArray(quizRaw)) {
+        const q = quizRaw as Record<string, unknown>;
+        const question = typeof q.question === "string" ? q.question.trim().slice(0, 300) : "";
+        const options = Array.isArray(q.options)
+          ? q.options
+              .filter((o): o is string => typeof o === "string" && o.trim().length > 0)
+              .map((o) => o.trim().slice(0, 120))
+              .slice(0, 4)
+          : [];
+        const answerRaw = typeof q.answer === "number" ? Math.round(q.answer) : -1;
+        if (question && options.length >= 2 && answerRaw >= 0 && answerRaw < options.length) {
+          const quiz: ChapterQuiz = { question, options, answer: answerRaw };
+          const explain = typeof q.explain === "string" ? q.explain.trim().slice(0, 300) : "";
+          if (explain) quiz.explain = explain;
+          chapter.quiz = quiz;
+        }
+      }
       chapters.push(chapter);
     }
   }
@@ -291,7 +416,162 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     lang,
     chapters,
     lectureTitle: optionalString(root, "lectureTitle", 200),
+    imageFileId: optionalString(root, "imageFileId", 64),
+    annotations: parseAnnotations(root.annotations),
+    tutorMarks: parseTutorMarks(root.tutorMarks),
+    tutorOverlays: parseTutorOverlays(root.tutorOverlays),
+    tutorFeedback: parseTutorFeedback(root.tutorFeedback),
   };
+}
+
+/** ✍️ تحقق الكتابة اليدوية — متسامح: الشكل التالف بينساه، الباقي يفضل. */
+function parseAnnotations(raw: unknown): WhiteboardAnnotation[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WhiteboardAnnotation[] = [];
+  for (const item of raw.slice(0, MAX_ANNOTATIONS)) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const a = item as Record<string, unknown>;
+    if (!Array.isArray(a.pts) || a.pts.length < 2) continue;
+    const pts: [number, number][] = [];
+    for (const p of a.pts.slice(0, MAX_ANNOTATION_POINTS)) {
+      if (!Array.isArray(p) || p.length < 2) continue;
+      const x = typeof p[0] === "number" && Number.isFinite(p[0]) ? p[0] : null;
+      const y = typeof p[1] === "number" && Number.isFinite(p[1]) ? p[1] : null;
+      if (x === null || y === null) continue;
+      pts.push([Math.max(0, Math.min(9_999, Math.round(x))), Math.max(0, Math.min(9_999, Math.round(y)))]);
+    }
+    if (pts.length < 2) continue;
+    const colorRaw = typeof a.color === "string" ? a.color : "";
+    const color = (DRAW_COLORS as readonly string[]).includes(colorRaw) ? (colorRaw as DrawColor) : undefined;
+    // أدوات مميزة اختيارية — قيم غلط ⇒ نتجاهلها (توافق رجعي مع الخطوط القديمة).
+    const widthRaw = typeof a.width === "number" && Number.isFinite(a.width) ? a.width : 0;
+    const width = widthRaw >= 2 && widthRaw <= 40 ? Math.round(widthRaw) : undefined;
+    const text = typeof a.text === "string" && a.text.trim() ? a.text.trim().slice(0, 120) : undefined;
+    const annotation: WhiteboardAnnotation = { pts };
+    if (color) annotation.color = color;
+    if (width) annotation.width = width;
+    if (text) annotation.text = text;
+    out.push(annotation);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/* ── 🩺 تحقق علامات ورسوم المدرّس — متسامح بنفس النمط: التالف بينساه ── */
+
+function parseTutorColor(raw: unknown): DrawColor | undefined {
+  const s = typeof raw === "string" ? raw : "";
+  return (DRAW_COLORS as readonly string[]).includes(s) ? (s as DrawColor) : undefined;
+}
+
+function clampCoord(raw: unknown, max: number): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  return Math.max(0, Math.min(max, Math.round(raw)));
+}
+
+function parseTutorLabel(raw: unknown, max = MAX_LABEL_CHARS): string | undefined {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return s ? s.slice(0, max) : undefined;
+}
+
+function parseTutorMarks(raw: unknown): TutorMark[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: TutorMark[] = [];
+  for (const item of raw.slice(0, MAX_TUTOR_MARKS)) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const m = item as Record<string, unknown>;
+    const indexRaw = typeof m.index === "number" && Number.isFinite(m.index) ? Math.floor(m.index) : -1;
+    if (indexRaw < 0 || indexRaw >= MAX_ANNOTATIONS) continue;
+    const verdict = m.verdict === "correct" || m.verdict === "wrong" || m.verdict === "hint" ? m.verdict : null;
+    if (!verdict) continue;
+    const mark: TutorMark = { index: indexRaw, verdict };
+    const note = parseTutorLabel(m.note, MAX_TUTOR_NOTE_CHARS);
+    if (note) mark.note = note;
+    out.push(mark);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseTutorOverlays(raw: unknown): TutorOverlay[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: TutorOverlay[] = [];
+  for (const item of raw.slice(0, MAX_TUTOR_OVERLAYS)) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const o = item as Record<string, unknown>;
+    const color = parseTutorColor(o.color);
+    const kind = o.kind;
+    if (kind === "text") {
+      const x = clampCoord(o.x, WHITEBOARD_W);
+      const y = clampCoord(o.y, WHITEBOARD_H);
+      const text = parseTutorLabel(o.text, MAX_LABEL_CHARS);
+      if (x === null || y === null || !text) continue;
+      const overlay: TutorOverlay = { kind: "text", x, y, text };
+      if (color) overlay.color = color;
+      out.push(overlay);
+      continue;
+    }
+    if (kind === "arrow") {
+      const x1 = clampCoord(o.x1, WHITEBOARD_W);
+      const y1 = clampCoord(o.y1, WHITEBOARD_H);
+      const x2 = clampCoord(o.x2, WHITEBOARD_W);
+      const y2 = clampCoord(o.y2, WHITEBOARD_H);
+      if (x1 === null || y1 === null || x2 === null || y2 === null) continue;
+      const overlay: TutorOverlay = { kind: "arrow", x1, y1, x2, y2 };
+      const label = parseTutorLabel(o.label);
+      if (color) overlay.color = color;
+      if (label) overlay.label = label;
+      out.push(overlay);
+      continue;
+    }
+    if (kind === "rect") {
+      const x = clampCoord(o.x, WHITEBOARD_W);
+      const y = clampCoord(o.y, WHITEBOARD_H);
+      const w = clampCoord(o.w, WHITEBOARD_W);
+      const h = clampCoord(o.h, WHITEBOARD_H);
+      if (x === null || y === null || w === null || h === null || w < 4 || h < 4) continue;
+      const overlay: TutorOverlay = { kind: "rect", x, y, w, h };
+      const label = parseTutorLabel(o.label);
+      if (color) overlay.color = color;
+      if (label) overlay.label = label;
+      out.push(overlay);
+      continue;
+    }
+    if (kind === "ellipse") {
+      const cx = clampCoord(o.cx, WHITEBOARD_W);
+      const cy = clampCoord(o.cy, WHITEBOARD_H);
+      const rx = clampCoord(o.rx, WHITEBOARD_W / 2);
+      const ry = clampCoord(o.ry, WHITEBOARD_H / 2);
+      if (cx === null || cy === null || rx === null || ry === null || rx < 4 || ry < 4) continue;
+      const overlay: TutorOverlay = { kind: "ellipse", cx, cy, rx, ry };
+      const label = parseTutorLabel(o.label);
+      if (color) overlay.color = color;
+      if (label) overlay.label = label;
+      out.push(overlay);
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseTutorFeedback(raw: unknown): TutorFeedback | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const f = raw as Record<string, unknown>;
+  const out: TutorFeedback = {};
+  const commentary = typeof f.commentary === "string" ? f.commentary.trim().slice(0, MAX_TUTOR_COMMENTARY_CHARS) : "";
+  if (commentary) out.commentary = commentary;
+  const list = (v: unknown): string[] | undefined => {
+    if (!Array.isArray(v)) return undefined;
+    const items = v
+      .slice(0, MAX_TUTOR_LIST_ITEMS)
+      .map((i) => (typeof i === "string" ? i.trim().slice(0, MAX_TUTOR_LIST_ITEM_CHARS) : ""))
+      .filter(Boolean);
+    return items.length > 0 ? items : undefined;
+  };
+  const strengths = list(f.strengths);
+  const weakSpots = list(f.weakSpots);
+  if (strengths) out.strengths = strengths;
+  if (weakSpots) out.weakSpots = weakSpots;
+  const score = typeof f.score === "number" && Number.isFinite(f.score) ? Math.round(f.score) : null;
+  if (score !== null && score >= 0 && score <= 100) out.score = score;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** فحص خفيف قبل الاستقبال من الكلاينت (الشكل المخزَّن أو المولَّد). */
@@ -302,4 +582,10 @@ export function readWhiteboardLesson(raw: unknown): WhiteboardLesson | null {
   } catch {
     return null;
   }
+}
+
+/** ✍️ تحقق كتابة الطالب القادمة من الكلاينت (للراوتات) — null لو مفيش كتابة صالحة. */
+export function readWhiteboardAnnotations(raw: unknown): WhiteboardAnnotation[] | null {
+  if (!Array.isArray(raw)) return null;
+  return parseAnnotations(raw) ?? null;
 }

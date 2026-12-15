@@ -33,6 +33,11 @@ function isAdminPath(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
+/** مسار Owner Command Center — نفس معاملة /admin: الدخول هنا، والتصريح في اللإayout. */
+function isOwnerPath(pathname: string): boolean {
+  return pathname === "/owner" || pathname.startsWith("/owner/");
+}
+
 /** وجهة الدور — نفس خريطة lib/auth-roles.ts (منسوخة عمدًا، شوف التعليق فوق). */
 function roleHome(role: unknown): string {
   if (role === "student") return "/dashboard/student";
@@ -50,7 +55,7 @@ export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   // مفيش شغلانة هنا؟ عدّي على طول — الباقي من التطبيق مش متأثر أبدًا.
-  if (!isProtected(pathname) && !isAccountPath(pathname) && !isAdminPath(pathname)) return NextResponse.next();
+  if (!isProtected(pathname) && !isAccountPath(pathname) && !isAdminPath(pathname) && !isOwnerPath(pathname)) return NextResponse.next();
 
   let supabaseResponse = NextResponse.next({ request });
 
@@ -90,7 +95,7 @@ export async function proxy(request: NextRequest) {
   // بقى server-side في app/admin/layout.tsx + كل صفحة (requireAdminPermission)
   // لأن الدور الحقيقي محتاج قراءة site_admins من الداتابيز، وapp/admin/layout
   // بيشتغل على كل مسار /admin/* — يعني الوصول المباشر بالرابط مرفوض برضه.
-  if (isAdminPath(pathname)) {
+  if (isAdminPath(pathname) || isOwnerPath(pathname)) {
     if (!user || user.is_anonymous) {
       const url = request.nextUrl.clone();
       url.pathname = "/login";
@@ -168,5 +173,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard", "/dashboard/:path*", "/welcome", "/login", "/login/mag", "/register", "/onboarding", "/admin", "/admin/:path*"],
+  matcher: ["/dashboard", "/dashboard/:path*", "/welcome", "/login", "/login/mag", "/register", "/onboarding", "/admin", "/admin/:path*", "/owner", "/owner/:path*"],
 };

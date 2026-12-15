@@ -105,6 +105,25 @@ export interface AgentActionRunnerContext {
   examPrep?: {
     create(input: { subject: string; examDate: string; targetGrade?: string; topics?: string }): Promise<{ ok: true; daysCount: number } | { ok: false; error: string }>;
   };
+  /**
+   * 🧭 زنقة الفاينل — منفذ القراءة (Phase 5): وضع الخطط النشطة لكل مادة.
+   * غائب (زائر بلا جلسة) ⇒ خطأ لطيف — لا قراءة ولا بيانات مختلقة.
+   */
+  survival?: {
+    status(): Promise<Array<{
+      subject: string;
+      examDate: string;
+      daysLeft: number;
+      progressPct: number;
+      overdueDays: number;
+      nextTask: string | null;
+    }>>;
+    /**
+     * 🎮 حالة لعبة الرحلة لكل خطة نشطة — نفس مصدر خريطة الكور
+     * (lib/journey-game-server). اختيارية: غيابها = خطأ لطيف.
+     */
+    journey?(): Promise<import("./actions").JourneyStatusArtifact["journeys"]>;
+  };
 }
 
 async function runWebSearch(action: WebSearchAction, ctx?: AgentActionRunnerContext): Promise<AgentArtifact> {
@@ -386,6 +405,64 @@ async function runExamPrep(action: ExamPrepAction, ctx: AgentActionRunnerContext
 }
 
 /**
+ * 🧭 وضع زنقة الفاينل — قراءة فقط عبر منفذ الطالب. غيابه (زائر) = خطأ لطيف،
+ * وفشل القراءة ما يكسرش الرد — أرقام صادقة أو لا أرقام.
+ */
+async function runSurvivalStatus(_action: import("./actions").SurvivalStatusAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "survival_status" as const, subjects: [] as Array<{ subject: string; examDate: string; daysLeft: number; progressPct: number; overdueDays: number; nextTask: string | null }> };
+  if (!ctx.survival) {
+    return { ...base, error: "وضع زنقة الفاينل متاح للطالب المسجّل بس." };
+  }
+  try {
+    const subjects = await ctx.survival.status();
+    if (subjects.length === 0) {
+      return { ...base, error: "مفيش خطط زنقة الفاينل نشطة — الطالب ممكن يبدأ رحلة استعداد جديدة بأداة exam_prep." };
+    }
+    return { ...base, subjects };
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل قراءة وضع زنقة الفاينل." };
+  }
+}
+
+/**
+ * ⏱️ يوم مذاكرتي — توجيه الطالب لشاشة التنفيذ. لو منفذ الوضع موجود بنرفق
+ * مهمة اليوم الحقيقية عشان الوكيل والكارت يتكلموا نفس اللغة.
+ */
+async function runStudyDay(_action: import("./actions").StudyDayAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "study_day_opened" as const, subject: null as string | null, nextTask: null as string | null };
+  if (!ctx.survival) {
+    return { ...base, error: "يوم المذاكرة متاح للطالب المسجّل بس." };
+  }
+  try {
+    const subjects = await ctx.survival.status();
+    const first = subjects[0];
+    return first ? { ...base, subject: first.subject, nextTask: first.nextTask } : base;
+  } catch {
+    return base;
+  }
+}
+
+/**
+ * 🎮 حالة رحلة زنقة الفاينل — قراءة فقط عبر منفذ الطالب. غيابه (زائر) = خطأ
+ * لطيف، وفشل القراءة ما يكسرش الرد — أرقام صادقة أو لا أرقام.
+ */
+async function runJourneyStatus(_action: import("./actions").JourneyStatusAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "journey_status" as const, journeys: [] as import("./actions").JourneyStatusArtifact["journeys"] };
+  if (!ctx.survival?.journey) {
+    return { ...base, error: "رحلة زنقة الفاينل متاحة للطالب المسجّل بس." };
+  }
+  try {
+    const journeys = await ctx.survival.journey();
+    if (journeys.length === 0) {
+      return { ...base, error: "مفيش رحلات زنقة الفاينل نشطة — الطالب يقدر يبدأ واحدة من زنقة الفاينل أو بأداة exam_prep." };
+    }
+    return { ...base, journeys };
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل قراءة حالة رحلة زنقة الفاينل." };
+  }
+}
+
+/**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
 export async function runAgentActions(
@@ -407,6 +484,9 @@ export async function runAgentActions(
       else if (action.tool === "create_path") artifacts.push(await runCreatePath(action, ctx));
       else if (action.tool === "lab_open") artifacts.push(await runLabOpen(action, ctx));
       else if (action.tool === "exam_prep") artifacts.push(await runExamPrep(action, ctx));
+      else if (action.tool === "survival_status") artifacts.push(await runSurvivalStatus(action, ctx));
+      else if (action.tool === "study_day") artifacts.push(await runStudyDay(action, ctx));
+      else if (action.tool === "journey_status") artifacts.push(await runJourneyStatus(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

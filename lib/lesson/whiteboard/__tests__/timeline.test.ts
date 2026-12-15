@@ -3,6 +3,7 @@ import {
   buildWhiteboardTimeline,
   estimateSegmentSeconds,
   whiteboardStateAt,
+  penTipFor,
   DRAW_ANIMATION_SECONDS,
 } from "../timeline";
 import type { WhiteboardLesson } from "../types";
@@ -133,5 +134,103 @@ describe("whiteboardStateAt — السبورة دالة في الزمن", () => 
     const state = whiteboardStateAt(tl, gapStart + 0.4);
     expect(state.visible.length).toBeGreaterThan(0);
     expect(state.chapterIndex).toBe(1);
+  });
+});
+
+describe("captionDrawFor — الكلام بيتكتب حتى من غير رسم", () => {
+  it("مقطع من غير رسومات ⇒ نص اصطناعي بيتكتب على السبورة", () => {
+    const noDrawLesson: WhiteboardLesson = {
+      version: 1,
+      topic: "تجربة",
+      lang: "ar",
+      chapters: [
+        {
+          title: "فصل كلام بس",
+          segments: [
+            {
+              narration: "دي مقدمة قصيرة بتشرح فكرة الدرس كله من غير أي رسم",
+              draws: [],
+            },
+          ],
+        },
+      ],
+    };
+    const timeline = buildWhiteboardTimeline(noDrawLesson);
+    const seg = timeline.chapters[0].segments[0];
+    expect(seg.draws.length).toBe(1);
+    expect(seg.draws[0].draw.kind).toBe("text");
+    // النص من الكلام نفسه — القلم بيكتب اللي بيتقال
+    expect((seg.draws[0].draw as { text: string }).text).toContain("مقدمة");
+  });
+
+  it("كلام قصير أوي (أقل من 8 حروف) ⇒ مفيش نص اصطناعي", () => {
+    const tinyLesson: WhiteboardLesson = {
+      version: 1,
+      topic: "تجربة",
+      lang: "ar",
+      chapters: [{ title: "فصل", segments: [{ narration: "تمام", draws: [] }] }],
+    };
+    const timeline = buildWhiteboardTimeline(tinyLesson);
+    expect(timeline.chapters[0].segments[0].draws.length).toBe(0);
+  });
+});
+
+describe("clamp على بورد الفصل — الكلام المكتوب مبيخرجش بره السبورة", () => {
+  it("عنصر الـ AI حاططه بره البورد ⇒ بيرجع جوه الحدود", () => {
+    const offBoardLesson: WhiteboardLesson = {
+      version: 1,
+      topic: "تجربة",
+      lang: "ar",
+      chapters: [
+        {
+          title: "فصل",
+          segments: [
+            {
+              narration: "نص بيتكلم عن الرسمة اللي بعيدة",
+              draws: [{ kind: "text", x: 5000, y: 300, text: "خارج السبورة" }],
+            },
+          ],
+        },
+      ],
+    };
+    const timeline = buildWhiteboardTimeline(offBoardLesson);
+    const td = timeline.chapters[0].segments[0].draws[0];
+    expect(td.offsetX).toBe(0);
+    const text = td.draw as { kind: "text"; x: number };
+    expect(text.x).toBeGreaterThanOrEqual(0);
+    expect(text.x).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe("penTipFor — سن القلم بيتحرك مع الرسم", () => {
+  it("نص: يبدأ من حافة اليمين وينتهي على حافة الشمال", () => {
+    const draw = { kind: "text" as const, x: 500, y: 300, text: "كلمة", size: 30 };
+    const start = penTipFor(draw, 0);
+    const end = penTipFor(draw, 1);
+    expect(start.x).toBeGreaterThan(end.x); // RTL — من اليمين للشمال
+    expect(start.y).toBe(300);
+    expect(end.x).toBeLessThan(500);
+  });
+
+  it("مستطيل: يبدأ من فوق يمين ويمشي على المحيط", () => {
+    const draw = { kind: "rect" as const, x: 100, y: 100, w: 200, h: 100 };
+    const start = penTipFor(draw, 0);
+    expect(start).toEqual({ x: 300, y: 100 }); // الركن اليمين الفوقاني
+    const corner = penTipFor(draw, 1 / 3); // المشي على الوجه العلوي (200 من محيط 600)
+    expect(corner).toEqual({ x: 100, y: 100 }); // الركن الشمال الفوقاني
+  });
+
+  it("سهم: بيتحرك من البداية للنهاية خطيًا", () => {
+    const draw = { kind: "arrow" as const, x1: 0, y1: 0, x2: 100, y2: 50 };
+    expect(penTipFor(draw, 0)).toEqual({ x: 0, y: 0 });
+    expect(penTipFor(draw, 1)).toEqual({ x: 100, y: 50 });
+    expect(penTipFor(draw, 0.5)).toEqual({ x: 50, y: 25 });
+  });
+
+  it("دايرة: نقاط على المحيط", () => {
+    const draw = { kind: "ellipse" as const, cx: 500, cy: 300, rx: 100, ry: 50 };
+    const atTop = penTipFor(draw, 0);
+    expect(atTop.x).toBeCloseTo(500, 5);
+    expect(atTop.y).toBeCloseTo(250, 5);
   });
 });

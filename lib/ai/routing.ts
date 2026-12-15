@@ -106,6 +106,11 @@ export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> =
    * الموديل السريع المفضّل: `openai/gpt-oss-20b` (من غير استدلال).
    */
   exam_generation: "groq",
+  /**
+   * 🎨 **مدرّس ماجيك للسبورة** — Groq (مجاني) بترتيب موديلات القوة أولًا
+   * (شوف TASK_MODEL_PREFERENCE.whiteboard_tutor).
+   */
+  whiteboard_tutor: "groq",
 };
 
 /**
@@ -151,6 +156,12 @@ const TASK_CAPABILITIES: Readonly<Record<AiTaskType, AiCapability[]>> = {
    * (gpt-oss-120b) يفضل متاح كـ**بديل أخير** لو كل الب-fast وقعوا.
    */
   exam_generation: ["text"],
+  /**
+   * 🎨 **مدرّس ماجيك للسبورة**: القدرة `text` بس — الـ JSON بيتحقق منه
+   * بتطبيقنا (parse + validate + إعادة بأضيق برومبت) فمش محتاجين
+   * structured_output القاسية، وده بيخلي موديل الاستدلال القوي متاح.
+   */
+  whiteboard_tutor: ["text"],
 };
 
 /**
@@ -276,6 +287,20 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   //    (D-REAL-008) — وعقد الترتيب ممنوع فيه معطّل في المصفوفات. الراوتر
   //    بيلمّ موديل embeddings من MODEL_REGISTRY لوحده؛ لما 3.5-embed يتفعّل
   //    بعد البروب هيبقى الأساسي تلقائيًا.
+  /**
+   * 🎨 **مدرّس ماجيك للسبورة** — القوة أولًا.
+   *
+   * ⚠️ **ليه العكس بتاع الشات**: السبورة = فهم محتوى تعليمي كامل (ثانوي
+   *    لجامعي) وتحويله لدرس JSON منظّم بأسلوب مدرّس حقيقي — دي محتاجة
+   *    استدلال وفهم مش سرعة. الترتيب: استدلال قوي ⇒ قوي عام ⇒ سريع
+   *    (احتياطي تحت الضغط) — والـ JSON بيتحقق عندنا فمفيش مشكلة.
+   */
+  whiteboard_tutor: [
+    "openai/gpt-oss-120b",                 // Groq — استدلال قوي (الفهم والتدريس)
+    "nvidia/nemotron-3-ultra-550b-a55b",   // قوي عام
+    "openai/gpt-oss-20b",                  // سريع — احتياطي تحت الضغط
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+  ],
 };
 
 export function capabilitiesForTask(task: AiTaskType): AiCapability[] {

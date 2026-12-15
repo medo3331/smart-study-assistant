@@ -30,7 +30,7 @@ export type ColorScheme = {
 export const CSS_SCHEME: ColorScheme = {
   ink: "var(--wb-ink, #26203B)",
   accent: "var(--wb-accent, #C2410C)",
-  background: "var(--wb-bg, #FBF7EE)",
+  background: "var(--wb-bg, #F1E7CF)",
   palette: {
     red: "var(--wb-red, #DC2626)",
     blue: "var(--wb-blue, #2563EB)",
@@ -43,7 +43,7 @@ export const CSS_SCHEME: ColorScheme = {
 export const PRINT_SCHEME: ColorScheme = {
   ink: "#26203B",
   accent: "#C2410C",
-  background: "#FBF7EE",
+  background: "#F1E7CF",
   palette: {
     red: "#B91C1C",
     blue: "#1D4ED8",
@@ -188,6 +188,10 @@ export function roughPathsFor(draw: DrawElement, index: number, scheme: ColorSch
     case "text":
       perDraw.set(key, []);
       return [];
+    case "image":
+      // 🖼️ الصورة بتترندر <image> في العارض — مفيش paths يدوية (الإطار بيرسمه العارض).
+      perDraw.set(key, []);
+      return [];
   }
   perDraw.set(key, paths);
   return paths;
@@ -209,6 +213,9 @@ export function labelPosition(draw: DrawElement): { x: number; y: number } | nul
     case "frame":
       return { x: draw.x + draw.w / 2, y: draw.y + 16 };
     case "icon":
+      return { x: draw.x + draw.w / 2, y: draw.y + draw.h + 16 };
+    case "image":
+      // كابشن الصورة — تحت الإطار.
       return { x: draw.x + draw.w / 2, y: draw.y + draw.h + 16 };
     default:
       return null;

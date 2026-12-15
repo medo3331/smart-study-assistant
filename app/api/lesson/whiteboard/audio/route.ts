@@ -140,7 +140,7 @@ export async function POST(req: Request) {
     if (chapter.audio && !force) {
       try {
         const url = await readFileUrl(chapter.audio.path);
-        return NextResponse.json({ ok: true, cached: true, audio: chapter.audio, url });
+        return NextResponse.json({ ok: true, cached: true, audio: chapter.audio, url, cost: 0 });
       } catch {
         // الرابط فشل (الكائن اتمسح؟) — نكمل لإعادة التوليد.
         console.warn("lesson-whiteboard-audio: صوت مخزَّن مش مقروء — إعادة توليد:", chapter.audio.path);
@@ -172,6 +172,12 @@ export async function POST(req: Request) {
       if (!guard.ok) return guard.response;
 
       try {
+        /* 🎙️ الصوت المصري: جودة اللكنة في ElevenLabs بتتحدد بالصوت المختار
+           مش بالموديل — eleven_multilingual_v2 بيميل للفصحى لو الصوت مش
+           tagged Egyptian. عشان كده نرشّح ELEVENLABS_TTS_VOICE_ID بصوت
+           Egyptian من مكتبة الأصوات — السكريبت نفسه بيجي مصري من
+           tutor-persona.ts (المصري المنطوق + المصطلح بالإنجليزية) وده
+           أنجح عامل في الطبيعية. */
         const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || "pNInz6obpgDQGcFmaJgB";
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
         const result = await postElevenTTS(voiceId, {
@@ -269,7 +275,16 @@ export async function POST(req: Request) {
     }
 
     const url = await readFileUrl(finalPath);
-    return NextResponse.json({ ok: true, cached: false, audio: audioMeta, url });
+    // التفاصيل للكلاينت — بيتعرض للمستخدم جوه رسالة عملية الصوت.
+    return NextResponse.json({
+      ok: true,
+      cached: false,
+      audio: audioMeta,
+      url,
+      cost: ttsCreditCost(narration.length),
+      chars: narration.length,
+      provider,
+    });
   } catch (error) {
     console.error("lesson-whiteboard-audio error:", error);
     return NextResponse.json(

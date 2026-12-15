@@ -46,6 +46,12 @@ export const ENGAGEMENT_EVENT_TYPES = {
   FEATURE_TRIED: "feature_tried",
   /** تبنّي الميزة: استخدام على أيام كايرو مختلفة (بيشتقه السيرفر). */
   FEATURE_ADOPTED: "feature_adopted",
+  /**
+   * نبضة حضور — المتصفح بيبعتها كل بضع دقايق (والتبويب ظاهر فقط).
+   * trust_level = client_reported: إثبات ضعيف (المتصفح بيدّعي النشاط)،
+   * صالحة لتحليلات الـOwner (DAU/WAU/MAU) وممنوعة كإثبات مكافأة.
+   */
+  SESSION_HEARTBEAT: "session_heartbeat",
 } as const;
 
 export type EngagementEventType =
@@ -152,6 +158,13 @@ export const ENGAGEMENT_EVENT_SPECS: Record<EngagementEventType, EventSpec> = {
     allowedMetadataKeys: ["feature", "active_days", "adoption_min_days"],
     maxMetadataBytes: 2048,
     maxEventsPerHour: 20,
+  },
+  [ENGAGEMENT_EVENT_TYPES.SESSION_HEARTBEAT]: {
+    sourceTable: "sessions",
+    trustLevel: "client_reported",
+    allowedMetadataKeys: ["path"],
+    maxMetadataBytes: 2048,
+    maxEventsPerHour: 30,
   },
 };
 

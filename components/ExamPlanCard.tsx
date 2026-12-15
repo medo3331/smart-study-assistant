@@ -176,6 +176,7 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
         changed?: boolean;
         message?: string | null;
         error?: { message?: string };
+        reasons?: Array<{ message: string }>;
       } | null;
       if (!aliveRef.current) return;
 
@@ -184,7 +185,13 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
         setNotice(data?.error?.message ?? data?.message ?? "حصل خطأ في إعادة التوزيع.");
         return;
       }
-      setNotice(data?.message ?? "اتأجلت الأيام المتأخرة من النهاردة.");
+      // 🧠 أسباب القرار التكيفي — «ليه عدّلنا خطتك» مش مجرد إنه اتعدل.
+      const reasons = data?.reasons ?? [];
+      setNotice(
+        reasons.length > 0
+          ? [data?.message ?? "اتعدلت خطتك.", ...reasons.map((r) => `• ${r.message}`)].join("\n")
+          : (data?.message ?? "اتأجلت الأيام المتأخرة من النهاردة.")
+      );
       await load();
       onChanged?.();
     } catch {
@@ -344,7 +351,7 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
       {notice && (
         <div className="notice notice-error" role="alert">
           <span aria-hidden>⚠️</span>
-          <span className="leading-relaxed">{notice}</span>
+          <span className="leading-relaxed whitespace-pre-line">{notice}</span>
         </div>
       )}
 

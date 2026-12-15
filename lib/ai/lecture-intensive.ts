@@ -542,6 +542,8 @@ export async function generateIntensivePart(input: {
   totalParts: number;
   /** سياق الاستخدام — لازم يعدّي للنداء عشان يتسجّل صح. */
   usage?: AiUsageContext;
+  /** ⏳ توجيه ضغط الامتحان (lib/exam-pressure.ts) — غائب = الوضع العادي. */
+  pressureDirective?: string | null;
 }): Promise<{ sections: IntensiveSection[]; model: string; aiCalls: number }> {
   const { part, segments, durationSeconds, deps, totalParts, usage } = input;
 
@@ -553,6 +555,7 @@ export async function generateIntensivePart(input: {
       chunk: part.segments,
       chunkIndex: part.index,
       chunkCount: totalParts,
+      pressureDirective: input.pressureDirective,
     }),
     // ⚠️ **السقف لازم** — موديل gpt-oss استدلال، ومن غير سقف صريح
     //    المزوّد بيحط سقف افتراضي صغير فالموديل بيصرفه كله على التفكير

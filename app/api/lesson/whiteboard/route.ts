@@ -14,9 +14,13 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { FILE_BUCKET, MAX_FILE_BYTES } from "@/lib/files/storage";
+import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
-import { routeCandidates } from "@/lib/ai/routing";
+import { resolveServiceTier } from "@/lib/ai/service-registry";
+import { routeCandidates, AiRouteError } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
@@ -27,11 +31,23 @@ import { readSourceMaterial } from "@/lib/lesson/source-material";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
   buildWhiteboardMessages,
+  buildWhiteboardAiSourceMessages,
+  estimateMessagesTokens,
   parseWhiteboardGeneration,
+  type WhiteboardSteer,
+  type WhiteboardImageCatalog,
 } from "@/lib/lesson/whiteboard/generate";
+import {
+  parseWhiteboardSource,
+  slidesFromText,
+  type WhiteboardSourceSlide,
+} from "@/lib/lesson/whiteboard/sources";
+import { splitIntoStages, slidesFromStage, type WhiteboardStage } from "@/lib/lesson/whiteboard/stages";
+import { createStageToken, verifyStageToken, hashSourceText } from "@/lib/lesson/whiteboard/stage-token";
+import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
+import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
-
 export const maxDuration = 60;
 
 function badRequest(message: string, code: string) {
@@ -48,22 +64,28 @@ async function loadDay(supabase: SupabaseClient, userId: string, dayId: string) 
   return data ?? null;
 }
 
-async function loadSubject(supabase: SupabaseClient, configId: string): Promise<string> {
+async function loadSubject(
+  supabase: SupabaseClient,
+  configId: string
+): Promise<{ subject: string; level: "beginner" | "intermediate" | "advanced" | null }> {
   const { data } = await supabase
     .from("study_configs")
-    .select("subject")
+    .select("subject, curriculum_level")
     .eq("id", configId)
     .maybeSingle();
-  return typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+  const subject = typeof data?.subject === "string" ? data.subject.trim().slice(0, 120) : "";
+  const rawLevel = data?.curriculum_level;
+  const level =
+    rawLevel === "beginner" || rawLevel === "intermediate" || rawLevel === "advanced" ? rawLevel : null;
+  return { subject, level };
 }
 
 /**
- * سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد).
+ * سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد) من مصادر الدرس المخزّنة.
  * الترتيب: شرح الوحدات (مادة مرفوعة، 📎) ← الشرح الم citied (محاضرة، 🎙️)
  * ← الشرح النصي markdown (تقسيم بالعناوين، 📎). كل سلايد ≈ 500 حرف.
+ * (مصدر lesson فقط — المصادر المختارة دي في sources.ts + مصدر 🤖 في الراوت.)
  */
-type WhiteboardSourceSlide = { title: string; text: string; source: "lecture" | "files" };
-
 function slidesFromRow(row: Record<string, unknown> | null, topic: string): WhiteboardSourceSlide[] {
   const slides: WhiteboardSourceSlide[] = [];
 
@@ -169,6 +191,185 @@ function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
     .join("\n\n");
 }
 
+/** سقف ميزانية التوكنز — تحت الـ 8000 TPM بتاع Groq المجاني بهامش. */
+const FREE_TPM_BUDGET = 7_500;
+/** أرضية سقف الرد — تحتها الـ JSON مابيتقطعش بشكل مفيد. */
+const MIN_REPLY_TOKENS = 2_000;
+
+type WhiteboardPromptCtx = {
+  topic: string;
+  subject: string;
+  slidesText: string;
+  contextText: string;
+  lang: "ar" | "en";
+  teachingPlan?: string | null;
+  imageCatalog?: WhiteboardImageCatalog | null;
+  steer?: WhiteboardSteer | null;
+};
+
+/**
+ * 💰 بناء برومبت السبورة **جوه ميزانية التوكنز** — بدل ما نضغط سقف الرد
+ * لتحت الأرضية (وبكده نضمن 429 من Groq)، بنضغط البرومبت نفسه خطوة خطوة:
+ * السياق ← الكتالوج ← الخطة ← نص السلايدات ← نمط مفصّل. أول مستوى
+ * اللي البرومبت + سقف الرد بتاعه يمّوا تحت السقف هو اللي بيتبعت.
+ */
+function fitWhiteboardPrompt(
+  ctx: WhiteboardPromptCtx,
+  startLevel = 0
+): { messages: AiChatMessage[]; maxTokens: number; level: number } {
+  const desired = ctx.steer?.mode === "deep" ? 10_000 : 5_000;
+  const variants: WhiteboardPromptCtx[] = [
+    ctx,
+    { ...ctx, contextText: "" },
+    { ...ctx, contextText: "", imageCatalog: null },
+    { ...ctx, contextText: "", imageCatalog: null, teachingPlan: null },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 2_500),
+    },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 1_500),
+      steer: ctx.steer ? { ...ctx.steer, mode: "standard" } : null,
+    },
+  ];
+  let last: { messages: AiChatMessage[]; level: number } = {
+    messages: buildWhiteboardMessages(variants[variants.length - 1]),
+    level: variants.length - 1,
+  };
+  for (let level = Math.min(startLevel, variants.length - 1); level < variants.length; level++) {
+    const messages = buildWhiteboardMessages(variants[level]);
+    last = { messages, level };
+    const promptTokens = estimateMessagesTokens(messages as { content: string }[]);
+    const maxTokens = Math.min(desired, FREE_TPM_BUDGET - promptTokens);
+    if (maxTokens >= MIN_REPLY_TOKENS) return { messages, maxTokens, level };
+  }
+  // آخر احتياطي — أضيق نسخة مع أرضية الرد (ممكن تضرب الكوتة، بس الفرصة أحسن).
+  return { messages: last.messages, maxTokens: MIN_REPLY_TOKENS, level: last.level };
+}
+
+/**
+ * توليد درس سبورة واحد (فصول قليلة) مع الـ Fallback المضغوط —
+ * بيستخدمه وضع المراحل. بيحاول بالمستوى الكامل، ولو كل المزودين
+ * رفضوا (429 كوتة / 413 تقيل) بيستنى نافذة الـ TPM ويعيد ببرومبت مضغوط،
+ * ولو الرد رجع فاضي أو JSON بايظ بيعيد بأضيق برومبت (من غير ما يحمّل
+ * الرد الفاشل في السياق — ده كان بيضاعف الضغط ويفشل هو كمان).
+ */
+async function generateWhiteboardCompletion(args: {
+  ctx: WhiteboardPromptCtx;
+  usage: ReturnType<typeof resolveUsageRequestContext>;
+}) {
+  const first = fitWhiteboardPrompt(args.ctx);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  let degraded = first.level > 0;
+  let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
+  try {
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: first.messages,
+      temperature: 0.2,
+      maxTokens: first.maxTokens,
+      usage: args.usage,
+    });
+  } catch (error) {
+    const status = error instanceof AiProviderError ? error.status : 0;
+    const reasonText = error instanceof AiRouteError ? error.reasons.map((r) => r.reason).join(", ") : "";
+    const transient = status === 429 || status === 413 || /HTTP (413|429)/.test(reasonText);
+    if (!transient) throw error;
+    degraded = true;
+    // بنحترم «try again in Xs» لو Groq قالها — بس سقف 15s عشان مهلة الفانكشن.
+    const retryAfter = /try again in ([\d.]+)s/.exec(reasonText);
+    const waitMs = status === 429 ? Math.min(15_000, retryAfter ? Math.ceil(Number(retryAfter[1]) * 1000) + 1_000 : 15_000) : 2_000;
+    console.warn(`lesson-whiteboard: فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — انتظار ${Math.round(waitMs / 1000)}s ومحاولة مضغوطة.`);
+    await wait(waitMs);
+    const shrunk = fitWhiteboardPrompt(args.ctx, Math.max(2, first.level + 1));
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: shrunk.messages,
+      temperature: 0.2,
+      maxTokens: shrunk.maxTokens,
+      usage: args.usage,
+    });
+  }
+
+  let parsed = parseWhiteboardGeneration(completion.content ?? "");
+  let finalCompletion = completion;
+  if (!parsed.ok) {
+    // الرد رجع بايظ (فاضي أو JSON مقطوع) — انتظار قصير وإعادة **بأضيق**
+    // برومبت من الصفر: الرد الفاشل مابيتحمّلش في السياق عشان الميزانية.
+    console.warn(`lesson-whiteboard: الرد مش JSON صالح (${parsed.error}) — إعادة بأضيق برومبت بعد انتظار قصير.`);
+    await wait(6_000);
+    const retryFit = fitWhiteboardPrompt(args.ctx, Math.max(3, first.level + 2));
+    const retry = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: retryFit.messages,
+      temperature: 0.2,
+      maxTokens: retryFit.maxTokens,
+      usage: args.usage,
+    });
+    const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
+    if (retryParsed.ok) {
+      parsed = retryParsed;
+      finalCompletion = retry;
+      degraded = true;
+    }
+  }
+
+  return { parsed, finalCompletion, degraded };
+}
+
+/** تحويل أخطاء الـ AI لرد HTTP واضح — null = مش خطأ AI (يرمى للـ catch الخارجي). */
+function aiErrorResponse(error: unknown): NextResponse | null {
+  if (error instanceof AiRouteError) {
+    console.error("lesson-whiteboard: كل مرشحي الـ AI فشلوا:", error.reasons);
+    return NextResponse.json(
+      {
+        error: {
+          message:
+            "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+          code: "PROVIDERS_BUSY",
+        },
+      },
+      { status: 429 }
+    );
+  }
+  if (error instanceof AiProviderError) {
+    const isRate = error.status === 429;
+    return NextResponse.json(
+      {
+        error: {
+          message: isRate
+            ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+            : "حصل خطأ أثناء توليد الشرح المرئي. حاول تاني.",
+          code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+        },
+      },
+      { status: isRate ? 429 : 502 }
+    );
+  }
+  return null;
+}
+
+/* ── 🎛️ تحكيم الطالب — قراءة و验证 من جسم الطلب ── */
+
+function parseSteer(body: Record<string, unknown> | null): WhiteboardSteer | null {
+  const raw = body?.steer;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+  const steer: WhiteboardSteer = {};
+  if (s.mode === "deep" || s.mode === "standard") steer.mode = s.mode;
+  if (s.depth === "quick" || s.depth === "standard" || s.depth === "deep") steer.depth = s.depth;
+  if (typeof s.chapters === "number" && Number.isFinite(s.chapters)) {
+    steer.chapters = Math.min(8, Math.max(3, Math.round(s.chapters)));
+  }
+  if (typeof s.focus === "string" && s.focus.trim()) steer.focus = s.focus.trim().slice(0, 300);
+  return Object.keys(steer).length > 0 ? steer : null;
+}
+
 export async function GET(req: Request) {
   try {
     const { user, supabase, response: authError } = await requireUser("message");
@@ -213,6 +414,24 @@ export async function POST(req: Request) {
     if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
     const force = body?.force === true;
 
+    // 🎯 مصدر الشرح — الطالب بيختاره قبل التوليد (lesson/lecture/text/ai).
+    const source = parseWhiteboardSource(body);
+    if (!source.ok) return badRequest(source.error, source.code);
+    // 🎛️ تحكيم الطالب (نمط مفصّل/عمق/فصول/تركيز) — بدري عشان التكلفة.
+    const steer = parseSteer(body);
+
+    // 🧩 وضع المراحل — المولّد الكلاينت بيبعت { index, token } لكل مرحلة.
+    const rawStage = body?.stage;
+    let stageIndex = -1;
+    let stageTokenRaw = "";
+    if (rawStage && typeof rawStage === "object" && !Array.isArray(rawStage)) {
+      const s = rawStage as Record<string, unknown>;
+      if (typeof s.index === "number" && Number.isFinite(s.index) && s.index >= 0) {
+        stageIndex = Math.floor(s.index);
+      }
+      if (typeof s.token === "string") stageTokenRaw = s.token.slice(0, 400);
+    }
+
     const limited = await checkRateLimit(`lesson-whiteboard:${user.id}`, 10, 60_000, "message");
     if (limited) return limited;
 
@@ -223,7 +442,8 @@ export async function POST(req: Request) {
     const topic = typeof day.topic === "string" && day.topic.trim() ? day.topic.trim().slice(0, 200) : "الدرس";
 
     // كاش: درس مرئي محفوظ من غير force ⇒ رجّعه بلا أي تكلفة.
-    if (!force) {
+    // استثناء: مصدر مختار يدويًا (lecture/text/ai) ⇒ الطالب عايز سبورة من المصدر الجديد.
+    if (!force && source.kind === "lesson") {
       const { data: cached } = await supabase
         .from("lesson_content")
         .select("whiteboard")
@@ -231,55 +451,290 @@ export async function POST(req: Request) {
         .eq("day_id", dayId)
         .maybeSingle();
       const saved = readWhiteboardLesson(cached?.whiteboard);
-      if (saved) return NextResponse.json({ ok: true, whiteboard: saved, cached: true });
+      if (saved) return NextResponse.json({ ok: true, whiteboard: saved, cached: true, sourceKind: "lesson" });
     }
 
-    // مصدر الشرح لازم يكون موجود — مفيش شرح مرئي من الهوا.
-    const { data: row } = await supabase
-      .from("lesson_content")
-      .select("explanation, cited_explanation, unit_explanations, transcript, source_material, source_lecture_id")
-      .eq("user_id", user.id)
-      .eq("day_id", dayId)
-      .maybeSingle();
-
-    /* ── سلايدات الشرح المنظمة — أساس تقسيم السبورة (فصل = سلايد) ── */
-    const slides = slidesFromRow((row ?? null) as Record<string, unknown> | null, topic);
-
-    /* ── تفريغ المحاضرة: من الصف — ولو فاضي والدرس مربوط بمحاضرة، من مساحة العمل ── */
+    /* ── سلايدات الشرح حسب المصدر المختار — مستقلين عن الشرح النصي ── */
+    let slides: WhiteboardSourceSlide[] = [];
     let lectureTitle: string | null = null;
-    let transcriptText = extractSegments(row?.transcript)
-      .slice(0, 80)
-      .map((s) => s.text)
-      .join(" ");
-    const lectureId = typeof row?.source_lecture_id === "string" ? row.source_lecture_id : "";
-    if (!transcriptText && lectureId) {
+    let transcriptText = "";
+    let aiHint = "";
+    /** 🖼️ صف الدرس المخزّن — لكتالوج الصور (مصدر lesson فقط). */
+    let materialRow: Record<string, unknown> | null = null;
+
+    if (source.kind === "lesson") {
+      // 📎 مصادر الدرس المخزّنة (السلوك الأصلي).
+      const { data: row } = await supabase
+        .from("lesson_content")
+        .select("explanation, cited_explanation, unit_explanations, transcript, source_material, source_lecture_id")
+        .eq("user_id", user.id)
+        .eq("day_id", dayId)
+        .maybeSingle();
+      materialRow = (row ?? null) as Record<string, unknown> | null;
+
+      slides = slidesFromRow(materialRow, topic);
+
+      // تفريغ المحاضرة المربوطة: من الصف — ولو فاضي، من مساحة العمل.
+      transcriptText = extractSegments(row?.transcript)
+        .slice(0, 80)
+        .map((s) => s.text)
+        .join(" ");
+      const lectureId = typeof row?.source_lecture_id === "string" ? row.source_lecture_id : "";
+      if (!transcriptText && lectureId) {
+        const { data: lecture } = await supabase
+          .from("lectures")
+          .select("title, transcript_data")
+          .eq("id", lectureId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (lecture) {
+          lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
+          transcriptText = extractSegments(lecture.transcript_data)
+            .slice(0, 80)
+            .map((s) => s.text)
+            .join(" ");
+        }
+      }
+
+      if (slides.length === 0 && transcriptText.trim().length < 60) {
+        return badRequest(
+          "الدرس مالوش محتوى كافي — اختار مصدر تاني للسبورة: محاضرة من مساحة العمل، أو نص تكتبه، أو شرح بالذكاء الاصطناعي.",
+          "NO_SOURCE"
+        );
+      }
+    } else if (source.kind === "lecture") {
+      // 🎙️ محاضرة يختارها الطالب من مساحة العمل.
       const { data: lecture } = await supabase
         .from("lectures")
         .select("title, transcript_data")
-        .eq("id", lectureId)
+        .eq("id", source.lectureId)
         .eq("user_id", user.id)
         .maybeSingle();
-      if (lecture) {
-        lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
-        transcriptText = extractSegments(lecture.transcript_data)
-          .slice(0, 80)
-          .map((s) => s.text)
-          .join(" ");
+      if (!lecture) {
+        return NextResponse.json(
+          { error: { message: "المحاضرة غير موجودة في مساحة عملك.", code: "LECTURE_NOT_FOUND" } },
+          { status: 404 }
+        );
+      }
+      lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
+      transcriptText = extractSegments(lecture.transcript_data)
+        .slice(0, 240) // تغطية أوسع — المحاضرة الطويلة بتتقسم مراحل بعدين
+        .map((s) => s.text)
+        .join(" ");
+      slides = slidesFromText(transcriptText, lectureTitle ?? topic, "lecture");
+      if (slides.length === 0) {
+        return badRequest(
+          "المحاضرة دي مالهاش تفريغ نصّي — ارفع محاضرة متفصّحة أو اختار مصدر تاني.",
+          "NO_SOURCE"
+        );
+      }
+    } else if (source.kind === "file") {
+      // 📄 ملف من مكتبة الطالب (مرفوع الآن أو من قبل) — استخراج نص فوري
+      //    بنفس خط معالجة /api/files/complete، والنتيجة بتبقى سلايدات.
+      const { data: fileRow } = await supabase
+        .from("files")
+        .select("original_name, file_type, storage_path")
+        .eq("id", source.fileId)
+        .eq("profile_id", user.id)
+        .eq("stage", "ready")
+        .maybeSingle();
+      if (!fileRow?.storage_path) {
+        return NextResponse.json(
+          { error: { message: "الملف غير موجود في مكتبتك أو لسه مكتملش رفعه.", code: "FILE_NOT_FOUND" } },
+          { status: 404 }
+        );
+      }
+      const admin = createServiceClient();
+      const { data: blob, error: downloadError } = await admin.storage
+        .from(FILE_BUCKET)
+        .download(fileRow.storage_path);
+      if (downloadError || !blob) {
+        console.warn(`lesson-whiteboard: تحميل الملف فشل — ${downloadError?.message ?? "فاضي"}`);
+        return NextResponse.json(
+          { error: { message: "المتاح قراية الملف من التخزين فشل — جرّب تاني.", code: "FILE_DOWNLOAD_FAILED" } },
+          { status: 502 }
+        );
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const fileKind = detectFileKind(fileRow.file_type ?? "", fileRow.original_name ?? "");
+      if (!fileKind) {
+        return badRequest("نوع الملف ده مش مدعوم للشرح — ارفع PDF أو Word أو نص أو صور.", "UNSUPPORTED_FILE");
+      }
+      const extracted = await extractDocument(new File([bytes], fileRow.original_name ?? "file"), {
+        maxFileBytes: MAX_FILE_BYTES.pdf,
+        maxImageBytes: 1024 * 1024,
+        maxTextChars: 200_000,
+      });
+      transcriptText = extracted.text;
+      if (transcriptText.trim().length < 40) {
+        return badRequest(
+          "المتاح من الملف ده مش كفاية للشرح (ملف مصوّر أو فاضي) — اختار مصدر تاني.",
+          "NO_SOURCE"
+        );
+      }
+      slides = slidesFromText(transcriptText, topic, "files");
+      if (slides.length === 0) {
+        return badRequest("مقدرش أقسّم محتوى الملف لسلايدات — جرّب ملف تاني.", "NO_SOURCE");
+      }
+    } else if (source.kind === "text") {
+      // 📝 نص ملصوق — الطالب هو مصدر المادة.
+      slides = slidesFromText(source.text, topic, "text");
+    } else {
+      // 🤖 شرح بالذكاء الاصطناعي — الموديل يكتب الشرح بعد حجز الكريديت (تكلفة أعلى).
+      aiHint = source.text;
+    }
+
+    /* ── 🧩 وضع المراحل: المصادر الطويلة (محاضرة/ملف/نص أكبر من مرحلة
+        واحدة) بتتقسم مراحل ≈ 4000 حرف — كل مرحلة نداء AI مستقل بسقف
+        رد كامل (ضغط أقل على السيرفر وتغطية أكبر للمادة). الكريديت بيتحجز
+        في المرحلة 0 بس، والباقي بيستكمل بتذكرة HMAC موقّعة. ── */
+    const stagedFullText = source.kind === "text" ? source.text : transcriptText;
+    const stagedOrigin: WhiteboardSourceSlide["source"] =
+      source.kind === "lecture" ? "lecture" : source.kind === "file" ? "files" : "text";
+    const stages: WhiteboardStage[] =
+      source.kind === "lecture" || source.kind === "file" || source.kind === "text"
+        ? splitIntoStages(stagedFullText, topic)
+        : [];
+    if (stages.length > 1) {
+      const total = stages.length;
+      if (stageIndex < 0) stageIndex = 0; // نداء بدون stage ⇒ المرحلة الأولى (نفس سلوك الكلاينت القديم)
+      if (stageIndex >= total) return badRequest("رقم المرحلة خارج نطاق الشرح.", "BAD_STAGE");
+      const sourceHash = hashSourceText(stagedFullText);
+      if (stageIndex > 0) {
+        // مرحلة مدفوعة مسبقًا — تذكرة صالحة بس، بدون أي حجز كريدت جديد.
+        const tokenOk = verifyStageToken(stageTokenRaw, { userId: user.id, dayId, sourceHash, total });
+        if (!tokenOk) {
+          return NextResponse.json(
+            { error: { message: "جلسة المراحل انتهت أو التذكرة مش صالحة — ابدأ التوليد من الأول.", code: "STAGE_TOKEN_INVALID" } },
+            { status: 403 }
+          );
+        }
+      }
+
+      const { subject, level } = await loadSubject(supabase, day.config_id);
+      const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
+      const tier = await resolveServiceTier(supabase, user.id);
+      const cost = getCreditCost(steer?.mode === "deep" ? "whiteboard-deep" : "whiteboard");
+
+      let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>> | null = null;
+      if (stageIndex === 0) {
+        const candidates = routeCandidates("whiteboard_tutor");
+        const hasEnt = async (k: string, v: string) => {
+          const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
+          return Boolean(data);
+        };
+        const accessible = await filterAccessibleModels(candidates, hasEnt);
+        if (accessible.length === 0 && candidates.length > 0) {
+          return NextResponse.json(
+            { error: { message: "الميزة دي محتاجة صلاحية. اشترِها من المتجر.", code: "MODEL_ACCESS_REQUIRED" } },
+            { status: 403 }
+          );
+        }
+        guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+          cost,
+        });
+        if (!guard.ok) return guard.response;
+      }
+
+      try {
+        const stageTopic = `${topic} — الجزء ${stageIndex + 1} من ${total}`;
+        const stage = stages[stageIndex];
+        const stageSlides = slidesFromStage(stage, stageIndex, total, topic, stagedOrigin);
+        const plan = buildWhiteboardTeachingPlan({
+          subject,
+          topic: stageTopic,
+          sourceText: slidesToPromptText(stageSlides).slice(0, 4_000),
+          level,
+        });
+        const imageCatalog = buildImageCatalog(materialRow);
+
+        const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
+          ctx: {
+            topic: stageTopic,
+            subject,
+            slidesText: slidesToPromptText(stageSlides),
+            // ربط بسيط بباقي الشرح — المرحلة اللي بعد الأولى بتبدأ من غير مقدمة عامة.
+            contextText:
+              stageIndex === 0
+                ? ""
+                : `دي تكملة لشرح «${topic}» — الجزء ${stageIndex + 1} من ${total}. ابدأ الشرح مباشرة من غير مقدمة عامة.`,
+            lang: "ar",
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+          },
+          usage,
+        });
+        if (!parsed.ok) {
+          console.error(`lesson-whiteboard: مرحلة ${stageIndex + 1}/${total} فشلت في التحقق:`, parsed.error);
+          return NextResponse.json(
+            { error: { message: "الشرح المرئي ماتولّدش بشكل صالح — جرّب تاني.", code: "INVALID_AI_OUTPUT" } },
+            { status: 502 }
+          );
+        }
+
+        const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
+        if (lectureTitle) lesson.lectureTitle = lectureTitle;
+        sanitizeWhiteboardImages(lesson, imageCatalog);
+        if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
+
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: finalCompletion.provider,
+          model: finalCompletion.model,
+          taskType: "whiteboard_tutor",
+          status: "completed",
+          usage: finalCompletion.usage,
+          contentLength: finalCompletion.content?.length ?? 0,
+        });
+
+        // حفظ المرحلة 0 بس (مقاومة للانقطاع) — الدمج النهائي بيتحفظ بـ PATCH من الكلاينت.
+        let saved = false;
+        if (stageIndex === 0) {
+          const now = new Date().toISOString();
+          const { error: saveError } = await supabase.from("lesson_content").upsert(
+            { user_id: user.id, day_id: dayId, whiteboard: lesson, updated_at: now },
+            { onConflict: "user_id,day_id" }
+          );
+          saved = !saveError;
+          if (saveError) console.warn("lesson-whiteboard: حفظ المرحلة الأولى فشل:", saveError.message);
+        }
+
+        return NextResponse.json({
+          ok: true,
+          whiteboard: lesson,
+          cached: false,
+          saved,
+          cost: stageIndex === 0 ? cost : 0,
+          tier,
+          sourceKind: source.kind,
+          degraded,
+          stage: { index: stageIndex, total },
+          ...(stageIndex === 0
+            ? { stageToken: createStageToken({ userId: user.id, dayId, sourceHash, total }) }
+            : {}),
+        });
+      } catch (e) {
+        if (stageIndex === 0 && guard) await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+        const mapped = aiErrorResponse(e);
+        if (mapped) return mapped;
+        throw e;
       }
     }
 
-    if (slides.length === 0 && transcriptText.trim().length < 60) {
-      return badRequest(
-        "الدرس لسه مالوش محتوى كافي للشرح المرئي — ولّد الشرح النصي الأول أو اربط الدرس بمحاضرة ليها تفريغ.",
-        "NO_SOURCE"
-      );
-    }
+    const { subject, level } = await loadSubject(supabase, day.config_id);
+    const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
 
-    const subject = await loadSubject(supabase, day.config_id);
-    const usage = resolveUsageRequestContext(req, user.id);
+    /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
+        والتكلفة حسب النمط والمصدر: عادي 3، شرح AI ‏5،
+        🎬 شرح مفصّل (~5 دقايق) 12 — يغطي أي مصدر. التفاصيل بترجع للكلاينت. ── */
+    const tier = await resolveServiceTier(supabase, user.id);
+    const cost = getCreditCost(
+      steer?.mode === "deep" ? "whiteboard-deep" : source.kind === "ai" ? "whiteboard-ai" : "whiteboard"
+    );
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
-    const candidates = routeCandidates("chat");
+    const candidates = routeCandidates("whiteboard_tutor");
     const hasEnt = async (k: string, v: string) => {
       const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
       return Boolean(data);
@@ -292,55 +747,67 @@ export async function POST(req: Request) {
       );
     }
     const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
-      cost: getCreditCost("whiteboard"),
+      cost,
     });
     if (!guard.ok) return guard.response;
 
     try {
-      const baseMessages = buildWhiteboardMessages({
-        topic,
-        subject,
-        slidesText: slidesToPromptText(slides),
-        contextText: transcriptText,
-        lang: "ar",
-      });
-
-      const completion = await aiRouter.completeChat("chat", {
-        messages: baseMessages,
-        temperature: 0.2,
-        maxTokens: 6000,
-        usage,
-      });
-
-      let parsed = parseWhiteboardGeneration(completion.content ?? "");
-      let finalCompletion = completion;
-
-      // محاولة تصحيح واحدة — نفس نمط cited retry في lesson-content.
-      if (!parsed.ok) {
-        console.warn("lesson-whiteboard: رفض التحقق — إعادة محاولة واحدة:", parsed.error);
-        const retryMessages: AiChatMessage[] = [
-          ...baseMessages,
-          { role: "assistant", content: completion.content ?? "" },
-          {
-            role: "user",
-            content:
-              "الـ JSON اللي فات فيه مشاكل: " +
-              parsed.error +
-              " — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد، وتأكد إن كل cue موجودة حرفيًا في narration مقطعها.",
-          },
-        ];
-        const retry = await aiRouter.completeChat("chat", {
-          messages: retryMessages,
-          temperature: 0.2,
-          maxTokens: 6000,
+      /* 🤖 مصدر «شرح بالذكاء الاصطناعي»: نداء أول يكتب شرح المدرّس للموضوع
+         (داخل نفس الحجز — التكلفة 5 بتغطي النداءين)، وبعده يتحول لسلايدات. */
+      if (source.kind === "ai") {
+        const aiSource = await aiRouter.completeChat("whiteboard_tutor", {
+          messages: buildWhiteboardAiSourceMessages({ topic, subject, level, hint: aiHint }),
+          temperature: 0.3,
+          maxTokens: 3_000,
           usage,
         });
-        const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
-        if (retryParsed.ok) {
-          parsed = retryParsed;
-          finalCompletion = retry;
+        slides = slidesFromText(aiSource.content ?? "", topic, "ai");
+        if (slides.length === 0) {
+          return NextResponse.json(
+            { error: { message: "شرح الذكاء الاصطناعي طلع فاضي — جرّب تاني أو اختار مصدر تاني.", code: "INVALID_AI_OUTPUT" } },
+            { status: 502 }
+          );
         }
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: aiSource.provider,
+          model: aiSource.model,
+          taskType: "whiteboard_tutor",
+          status: "completed",
+          usage: aiSource.usage,
+          contentLength: aiSource.content?.length ?? 0,
+        });
       }
+
+      /* 🎓 خطة المدرّس التكيفية — أسلوب المادة + نوع المحتوى + المرحلة،
+         من عينة السلايدات والتفريغ (نفس نداء التوليد — صفر تكلفة إضافية). */
+      const plan = buildWhiteboardTeachingPlan({
+        subject,
+        topic,
+        sourceText: `${slidesToPromptText(slides)}\n${transcriptText}`.slice(0, 4_000),
+        level,
+      });
+
+      /* 🖼️ كتالوج صور الملف الأصلي — نفس النداء، صفر تكلفة.
+         (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
+      const imageCatalog = buildImageCatalog(materialRow);
+
+      /* 🧮 التوليد بميزانية التوكنز + الـ Fallback — نفس خط وضع المراحل:
+         بنضغط البرومبت تدريجيًا جوه سقف الـ TPM، ولو الرد رجع بايظ
+         بيعيد بأضيق برومبت من غير ما يحمّل الرد الفاشل في السياق. */
+      const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
+        ctx: {
+          topic,
+          subject,
+          slidesText: slidesToPromptText(slides),
+          contextText: transcriptText,
+          lang: "ar",
+          teachingPlan: plan.planText,
+          imageCatalog,
+          steer,
+        },
+        usage,
+      });
 
       if (!parsed.ok) {
         console.error("lesson-whiteboard: فشل التحقق بعد المحاولتين:", parsed.error);
@@ -353,12 +820,15 @@ export async function POST(req: Request) {
       const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
+      // 🖼️ صور الملف الأصلي: تنقية ضد الكتالوج + ربط الملف بالدرس.
+      sanitizeWhiteboardImages(lesson, imageCatalog);
+      if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
       void recordAiOperation(supabase, {
         userId: user.id,
         provider: finalCompletion.provider,
         model: finalCompletion.model,
-        taskType: "chat",
+        taskType: "whiteboard_tutor",
         status: "completed",
         usage: finalCompletion.usage,
         contentLength: finalCompletion.content?.length ?? 0,
@@ -379,12 +849,37 @@ export async function POST(req: Request) {
         console.warn("lesson-whiteboard: الحفظ فشل (migration ناقصة؟):", saveError.message);
       }
 
-      return NextResponse.json({ ok: true, whiteboard: lesson, cached: false, saved: !saveError });
+      return NextResponse.json({
+        ok: true,
+        whiteboard: lesson,
+        cached: false,
+        saved: !saveError,
+        cost,
+        tier,
+        sourceKind: source.kind,
+        /** 🛟 true = التوليد نجح من محاولة Fallback ببرومبت مضغوط بعد رفض المزوّدين. */
+        degraded,
+      });
     } catch (e) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       throw e;
     }
   } catch (error) {
+    if (error instanceof AiRouteError) {
+      // 🛟 الـ Fallback نفسه فشل — كل المزودين/المفاتيح مشغولين. رسالة واضحة
+      // بدل 500 غامضة، والكريدت بيرجع تلقائي (الاسترجاع في الـ throw أعلاه).
+      console.error("lesson-whiteboard: كل مرشحي الـ AI فشلوا:", error.reasons);
+      return NextResponse.json(
+        {
+          error: {
+            message:
+              "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+            code: "PROVIDERS_BUSY",
+          },
+        },
+        { status: 429 }
+      );
+    }
     if (error instanceof AiProviderError) {
       const isRate = error.status === 429;
       return NextResponse.json(
@@ -402,6 +897,60 @@ export async function POST(req: Request) {
     console.error("lesson-whiteboard POST error:", error);
     return NextResponse.json(
       { error: { message: "حصل خطأ غير متوقع أثناء توليد الشرح المرئي.", code: "INTERNAL_ERROR" } },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * ✏️ PATCH — حفظ تعديلات الطالب على السبورة (تحريك عناصر / كتابة بالقلم).
+ * الجسم: { dayId, whiteboard } — الدرس كامل بعد التعديل، بيتحقق منه عبر
+ * parseWhiteboardLesson (نفس بوابة المولِّد) قبل الحفظ. بدون تكلفة كريديت.
+ */
+export async function PATCH(req: Request) {
+  try {
+    const { user, supabase, response: authError } = await requireUser("message");
+    if (authError) return authError;
+
+    const limited = await checkRateLimit(`lesson-whiteboard:edit:${user.id}`, 60, 60_000, "message");
+    if (limited) return limited;
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
+    if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
+
+    const day = await loadDay(supabase, user.id, dayId);
+    if (!day) {
+      return NextResponse.json({ error: { message: "الدرس غير موجود.", code: "NOT_FOUND" } }, { status: 404 });
+    }
+
+    const lesson = readWhiteboardLesson(body?.whiteboard);
+    if (!lesson || !lesson.chapters.length) {
+      return badRequest("درس السبورة اللي بيتحفظ غير صالح.", "BAD_WHITEBOARD");
+    }
+
+    const { error: saveError } = await supabase.from("lesson_content").upsert(
+      {
+        user_id: user.id,
+        day_id: dayId,
+        whiteboard: lesson,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id,day_id" }
+    );
+    if (saveError) {
+      console.warn("lesson-whiteboard PATCH: الحفظ فشل:", saveError.message);
+      return NextResponse.json(
+        { error: { message: "الحفظ فشل — حاول تاني.", code: "SAVE_FAILED" } },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, whiteboard: lesson });
+  } catch (error) {
+    console.error("lesson-whiteboard PATCH error:", error);
+    return NextResponse.json(
+      { error: { message: "حصل خطأ غير متوقع أثناء الحفظ.", code: "INTERNAL_ERROR" } },
       { status: 500 }
     );
   }

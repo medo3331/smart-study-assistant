@@ -98,9 +98,9 @@ export default async function AdminAnalyticsPage() {
       </div>
       <AdminCard title="روابط سريعة" tone="default">
         <div className="flex flex-wrap gap-3 text-sm">
-          <Link href="/admin/users" className="underline">المستخدمين</Link>
+          <Link href="/admin/subscriptions?tab=users" className="underline">المستخدمين</Link>
           <Link href="/admin/subscriptions" className="underline">الاشتراكات</Link>
-          <Link href="/admin/messaging" className="underline">الرسائل</Link>
+          <Link href="/admin/communications?tab=messaging" className="underline">الرسائل</Link>
           <Link href="/inbox" className="underline">صندوق المستخدم</Link>
         </div>
       </AdminCard>

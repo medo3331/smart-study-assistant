@@ -102,7 +102,7 @@ const nextConfig: NextConfig = {
         destination: '/dashboard/planner',
         permanent: false,
       },
-      // 🏛️ المركز الموحد — الصفحات دي بقت تابات في /dashboard/hub.
+      // 🏛️ المركز التعليمي الموحد — الصفحات دي بقت تابات في /dashboard/hub.
       // ⚠️ الصفحات اللي بتستقبل query params أو anchors (chat، missions،
       // notes، inbox، shop#credits...) سايبينها زي ما هي عشان اللينكات
       // القديمة بسياقها تشتغل من غير ما الـ params تضيع.
@@ -136,41 +136,25 @@ const nextConfig: NextConfig = {
         destination: '/dashboard/hub?g=progress&t=achievements',
         permanent: false,
       },
+      // 🎮 المجتمع والترفيه — مفصول عن المركز التعليمي: لينكات قديمة بتوجّه
+      // لتاباتها في /dashboard/lounge (مش المركز).
       {
         source: '/inventory',
-        destination: '/dashboard/hub?g=progress&t=inventory',
+        destination: '/dashboard/lounge?g=community&t=inventory',
         permanent: false,
       },
       {
         source: '/dashboard/referrals',
-        destination: '/dashboard/hub?g=community&t=referrals',
+        destination: '/dashboard/lounge?g=community&t=referrals',
         permanent: false,
       },
       {
         source: '/rewards',
-        destination: '/dashboard/hub?g=community&t=rewards',
+        destination: '/dashboard/lounge?g=community&t=rewards',
         permanent: false,
       },
-      {
-        source: '/dashboard/balance',
-        destination: '/dashboard/hub?g=balance&t=balance',
-        permanent: false,
-      },
-      {
-        source: '/dashboard/profile',
-        destination: '/dashboard/hub?g=account&t=profile',
-        permanent: false,
-      },
-      {
-        source: '/dashboard/settings',
-        destination: '/dashboard/hub?g=account&t=settings',
-        permanent: false,
-      },
-      {
-        source: '/dashboard/career',
-        destination: '/dashboard/hub?g=account&t=career',
-        permanent: false,
-      },
+      // 💎 الرصيد والحساب — صفحات مستقلة خارج المركز (المركز تعليمي بس).
+      // الـ redirects القديمة كانت بتخطفها لتابات اتمسحت من المركز — شيلناها.
     ];
   },
   async headers() {

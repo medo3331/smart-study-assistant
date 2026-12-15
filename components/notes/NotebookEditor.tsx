@@ -1656,6 +1656,8 @@ export default function NotebookEditor({
   // listener معزول — يستقبل `magicly:append-note` من **نفس الأوريجين فقط**
   // (iframe صفحة الدرس) + حدث undo — ويتجاهل أي رسالة تانية تمامًا.
   const studioAppendedIdRef = useRef<string | null>(null);
+  /** 🖼️ id صورة السبورة المضافة — التراجع بيشيلها مع نصها. */
+  const studioAppendedImageIdRef = useRef<string | null>(null);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
@@ -1663,34 +1665,71 @@ export default function NotebookEditor({
       if (!data || typeof data !== "object") return;
       if (data.type === "magicly:undo-append") {
         const appendedId = studioAppendedIdRef.current;
-        if (!appendedId || !canWrite) return;
+        const appendedImageId = studioAppendedImageIdRef.current;
+        if ((!appendedId && !appendedImageId) || !canWrite) return;
         const content = contentRef.current;
-        if (!content.texts.some((text) => text.id === appendedId)) return;
-        setContent({ ...content, texts: content.texts.filter((text) => text.id !== appendedId) });
+        const next: PageContent = { ...content };
+        let touched = false;
+        if (appendedId && content.texts.some((text) => text.id === appendedId)) {
+          next.texts = content.texts.filter((text) => text.id !== appendedId);
+          touched = true;
+        }
+        if (appendedImageId && content.images.some((image) => image.id === appendedImageId)) {
+          next.images = content.images.filter((image) => image.id !== appendedImageId);
+          touched = true;
+        }
+        if (!touched) return;
+        setContent(next);
         studioAppendedIdRef.current = null;
+        studioAppendedImageIdRef.current = null;
         commitHistory();
         return;
       }
       if (data.type !== "magicly:append-note" || !canWrite) return;
-      const payload = data.payload as { title?: unknown; body?: unknown } | null;
+      const payload = data.payload as { title?: unknown; body?: unknown; image?: unknown } | null;
       const title = typeof payload?.title === "string" ? payload.title.trim().slice(0, 300) : "";
       const body = typeof payload?.body === "string" ? payload.body.slice(0, 20_000) : "";
-      if (!body.trim()) return;
+      // 🖼️ صورة السبورة — dataURL PNG من نفس الأوريجين بس، بسقف ~1.5MB.
+      const imageRaw = typeof payload?.image === "string" ? payload.image : "";
+      const imageSrc =
+        imageRaw.startsWith("data:image/png;base64,") && imageRaw.length <= 2_000_000 ? imageRaw : "";
+      if (!body.trim() && !imageSrc) return;
       const content = contentRef.current;
       // موضع حر تحت آخر عنصر نصي في الصفحة الحالية.
       const maxY = content.texts.reduce((max, text) => Math.max(max, text.y + text.text.split("\n").length * (text.size ?? 28) * 1.5), 0);
-      const element: NoteText = {
-        id: newId(),
-        kind: "text",
-        text: title ? `${title}\n${body}` : body,
-        x: 40,
-        y: content.texts.length > 0 ? maxY + 48 : 60,
-        size: textSize,
-        color,
-        font: textFont,
-      };
-      studioAppendedIdRef.current = element.id;
-      setContent({ ...content, texts: [...content.texts, element] });
+      const next: PageContent = { ...content };
+      const y = content.texts.length > 0 ? maxY + 48 : 60;
+      if (title || body) {
+        const element: NoteText = {
+          id: newId(),
+          kind: "text",
+          text: title ? `${title}\n${body}` : body,
+          x: 40,
+          y,
+          size: textSize,
+          color,
+          font: textFont,
+        };
+        next.texts = [...content.texts, element];
+        studioAppendedIdRef.current = element.id;
+      }
+      // 🖼️ صورة اللوحة تحت النص — بعرض الصفحة شبه كامل وبنسبة البورد 1000×600.
+      if (imageSrc) {
+        const imgWidth = 1043;
+        const imgHeight = Math.round(imgWidth * (600 / 1000));
+        const imageElement: NoteImage = {
+          id: newId(),
+          kind: "image",
+          src: imageSrc,
+          x: 40,
+          y: title || body ? y + 96 : y,
+          width: imgWidth,
+          height: imgHeight,
+        };
+        next.images = [...content.images, imageElement];
+        studioAppendedImageIdRef.current = imageElement.id;
+      }
+      setContent(next);
       commitHistory();
     };
     window.addEventListener("message", onMessage);

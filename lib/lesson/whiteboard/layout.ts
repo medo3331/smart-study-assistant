@@ -53,6 +53,7 @@ function itemSize(draw: DrawElement): { w: number; h: number } {
     case "diamond":
     case "frame":
     case "icon":
+    case "image":
       return { w: draw.w, h: draw.h };
     case "ellipse":
       return { w: draw.rx * 2, h: draw.ry * 2 };
@@ -72,6 +73,7 @@ function boxOf(draw: DrawElement): Box {
     case "diamond":
     case "frame":
     case "icon":
+    case "image":
       return { x: draw.x, y: draw.y, w: size.w, h: size.h };
     case "ellipse":
       return { x: draw.cx - draw.rx, y: draw.cy - draw.ry, w: size.w, h: size.h };
@@ -91,9 +93,12 @@ function overlapRatio(a: Box, b: Box): number {
   return (w * h) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
 }
 
-/** هل الفصل فيه تكدّس فعلي يستاهل إعادة ترتيب؟ */
+/** هل الفصل يستاهل إعادة ترتيب؟ — تكدّس فعلي، أو فصل مزدحم أصلًا (≥5 كتل). */
 function isStacked(chapter: WhiteboardChapter): boolean {
-  const boxes = chapter.segments.flatMap((s) => s.draws).filter(isBlock).map(boxOf);
+  const blocks = chapter.segments.flatMap((s) => s.draws).filter(isBlock);
+  // الفصول المزدحمة بترجع دايمًا للشبكة المنظمة — منع التراكب مش استثناء.
+  if (blocks.length >= 5) return true;
+  const boxes = blocks.map(boxOf);
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
       if (overlapRatio(boxes[i], boxes[j]) > OVERLAP_RATIO) return true;
@@ -180,6 +185,7 @@ function relayoutChapter(chapter: WhiteboardChapter): WhiteboardChapter {
         case "diamond":
         case "frame":
         case "icon":
+        case "image":
           // الزاوية العليا اليسرى داخل الخانة.
           draw.x = Math.round(box.x);
           draw.y = Math.round(box.y);

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
+import { matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import { retrievalContextLine } from "@/lib/lesson/retrieval";
 import { SOURCE_MODE_LABELS, SOURCE_MODES, type SourceMode } from "@/lib/lesson/source-mode";
 import { useLessonStudio, useSourceMode, useTutorContext } from "../LessonStudioProvider";
@@ -19,12 +20,43 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode, requestOpenSlide } =
-    useLessonStudio();
+  const {
+    dockId,
+    dockFull,
+    setActiveTab,
+    tutorAsk,
+    tutorSelection,
+    clearTutorSelection,
+    tutorEcho,
+    clearTutorEcho,
+    requestWhiteboardLesson,
+    studioSourceMaterial,
+    tutorQuizMode,
+    setTutorQuizMode,
+    requestOpenSlide,
+  } = useLessonStudio();
   const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inDock = dockId === "tutor";
+
+  /* 🎨⚡ أوامر محلية قبل الإرسال (كتابة في الشات أو برومبت خارجي/صوت):
+     «اشرحلي الجزئية دي على السبورة» ⇒ توليد على السبورة — والرسالة متتبعتش للـ AI.
+     ملاحظة: أوامر النوتة بتتفحص في sendTutorPrompt (المسار الخارجي) — ده يغطي
+     الكتابة المباشرة في الشات نفسه. */
+  const beforeSend = useCallback(
+    (text: string): boolean => {
+      const wb = matchWhiteboardCommand(text);
+      if (wb) {
+        const selection = tutorSelection?.trim() ?? "";
+        requestWhiteboardLesson(wb.deictic ? selection : wb.focus);
+        clearTutorSelection();
+        return true;
+      }
+      return false;
+    },
+    [tutorSelection, requestWhiteboardLesson, clearTutorSelection]
+  );
 
   // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
   // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
@@ -50,10 +82,34 @@ export function TutorChatHost() {
         // 🔍 RAG بسيط فعّال (المرحلة 2): سؤال الطالب ⇒ مقتطفات أعلى 2-3 وحدات
         // صلة برقمها — **بدون إرسال المادة كلها** (المطلب الاقتصادي).
         const trimmed = prompt.trim();
+        let retrievalHit = false;
         if (trimmed.length >= 8) {
           const retrieval = retrievalContextLine(trimmed, material.units, { topK: 3 });
-          if (retrieval) extras.push(retrieval);
+          if (retrieval) {
+            extras.push(retrieval);
+            retrievalHit = true;
+          }
         }
+        // 🛟 المادة موجودة بس الـ RAG ملقاش تطابق — من غير السطر ده الموديل
+        // بيظن إن مفيش مصدر خالص ويرد «مش لاقي المصدر». بنقول له إن المادة
+        // موجودة وفين الوحدات، يبحث فيها بالمعنى مش بالكلمة الحرفية.
+        if (!retrievalHit && material.units.length > 0) {
+          const labels = material.units
+            .slice(0, 12)
+            .map((u) => u.label)
+            .join("، ");
+          extras.push(
+            `📚 مادة الدرس "${material.fileName}" متاحة ومعاها ${material.units.length} وحدة (${labels}). ` +
+              "المقتطفات أعلاه أقرب الأجزاء صلة — لو السؤال مش مغطى فيها، دوّر في معنى المادة (مرادفات ومفاهيم قريبة) قبل ما تقول إن المعلومة مش موجودة."
+          );
+        }
+      } else {
+        // 🛟 مفيش مادة مرفوعة للدرس — الشرح المخزّن في السياق هو المصدر.
+        // من غير السطر ده الموديل بيرد «مش لاقي المصدر في مساحة العمل» غلط.
+        extras.push(
+          "📚 مفيش مادة مرفوعة للدرس ده — مصدرك هو الشرح المخزّن في السياق (مقتطف الشرح + وصف الدرس). " +
+            "جاوب من الشرح المخزّن أولًا. لو المعلومة مش موجودة فيه أصلًا، جاوب من معرفتك العامة وابدأ الجملة بـ: «دي معلومة إضافية من خارج درسك» — من غير ما ترفض الإجابة بإن المصدر غير موجود."
+        );
       }
       if (extras.length === 0) return ctx;
       return {
@@ -136,6 +192,7 @@ export function TutorChatHost() {
           lesson={tc.lesson}
           /* 📌 «اسأل عن ده» / الصوت — البرومبت الخارجي بيتابع من الـ provider وبيتبعت مرة. */
           externalPrompt={tutorAsk}
+          beforeSend={beforeSend}
           onExternalPromptConsumed={clearTutorSelection}
         />
       </div>
@@ -159,9 +216,39 @@ export default function TutorPanel() {
       <div dir="rtl" className="h-full flex flex-col overflow-hidden">
         {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}
         <VoiceTutorBar />
+        {/* ⚡ تأكيد الأوامر المحلية (نوتة/سبورة) — بتنفذ فورًا بدون AI */}
+        <TutorEchoBanner />
         {/* سلوتة اللوحة — الـ holder بيجي هنا لما اللوحة تفتح */}
         <div id="studio-tutor-dock-slot" className="flex-1 min-h-0" />
       </div>
     </DockPanel>
+  );
+}
+
+/** ⚡ رسالة تأكيد الأوامر المحلية — بترند فوق الشات وبتختفي لوحدها. */
+export function TutorEchoBanner() {
+  const { tutorEcho, clearTutorEcho } = useLessonStudio();
+  React.useEffect(() => {
+    if (!tutorEcho) return;
+    const timer = setTimeout(clearTutorEcho, 8_000);
+    return () => clearTimeout(timer);
+  }, [tutorEcho, clearTutorEcho]);
+  if (!tutorEcho) return null;
+  return (
+    <div
+      role="status"
+      dir="rtl"
+      className="mx-3 mt-2 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-3 py-2 text-[12px] font-bold text-ink"
+    >
+      <span className="flex-1">{tutorEcho.text}</span>
+      <button
+        type="button"
+        onClick={clearTutorEcho}
+        aria-label="إخفاء رسالة التأكيد"
+        className="text-ink/50 hover:text-ink"
+      >
+        ✕
+      </button>
+    </div>
   );
 }

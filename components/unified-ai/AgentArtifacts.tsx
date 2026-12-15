@@ -558,6 +558,130 @@ export function AgentArtifacts({ artifacts }: { artifacts: AgentArtifact[] }) {
             </Card>
           );
         }
+        if (a.kind === "survival_status") {
+          // 🧭 وضع زنقة الفاينل — أرقام حقيقية لكل مادة، وبلا خطة = دعوة صادقة للبدء.
+          return (
+            <Card
+              key={i}
+              title={a.error ? "وضع زنقة الفاينل 🧭" : "وضع زنقة الفاينل 🧭 — خططك النشطة"}
+              accent="linear-gradient(90deg, #D97706, #059669)"
+            >
+              {a.error ? (
+                <div className="space-y-2">
+                  <p className="m-0 text-xs leading-6 text-ink-soft">ℹ️ {a.error}</p>
+                  <Link
+                    href="/final-survival"
+                    className="inline-block rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition-colors"
+                  >
+                    ابدأ رحلة استعداد ⚡
+                  </Link>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {a.subjects.map((s) => (
+                    <div key={s.subject} className="rounded-xl border border-ink-10 bg-paper-2/60 px-3 py-2">
+                      <p className="m-0 text-xs font-bold text-ink">
+                        {s.subject}{" "}
+                        <span className="font-normal text-ink-soft">
+                          — الامتحان بعد <span className="ltr-num tnum">{s.daysLeft}</span> يوم
+                        </span>
+                      </p>
+                      <p className="m-0 mt-0.5 text-xs text-ink-soft">
+                        الإنجاز <span className="font-bold text-ink ltr-num tnum">{s.progressPct}%</span>
+                        {s.overdueDays > 0 ? (
+                          <> — متأخر <span className="font-bold text-red-600 ltr-num tnum">{s.overdueDays}</span> {s.overdueDays === 1 ? "يوم" : "أيام"}</>
+                        ) : (
+                          " — مستقر على الخطة"
+                        )}
+                        {s.nextTask ? <> — مهمة الحالية: «{s.nextTask}»</> : null}
+                      </p>
+                    </div>
+                  ))}
+                  <Link
+                    href="/final-survival"
+                    className="inline-block rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-500 transition-colors"
+                  >
+                    افتح زنقة الفاينل 🧭
+                  </Link>
+                </div>
+              )}
+            </Card>
+          );
+        }
+
+        if (a.kind === "study_day_opened") {
+          // ⏱️ يوم مذاكرتي — التوجيه لشاشة التنفيذ: المهمة الحالية، المؤقت، الاستراحات.
+          return (
+            <Card
+              key={i}
+              title={a.error ? "يوم المذاكرة ⏱️" : `يوم مذاكرتك جاهز ⏱️${a.subject ? ` — ${a.subject}` : ""}`}
+              accent="linear-gradient(90deg, #2563EB, #0D9488)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">ℹ️ {a.error}</p>
+              ) : (
+                <div className="space-y-2">
+                  {a.nextTask ? (
+                    <p className="m-0 text-xs leading-6 text-ink-soft">
+                      مهمة الحالية: <span className="font-bold text-ink">«{a.nextTask}»</span> — الشاشة هتديك خطوة خطوة بمؤقت واستراحات، وكل مهمة بتفتح مساحة الدرس مباشرة.
+                    </p>
+                  ) : (
+                    <p className="m-0 text-xs leading-6 text-ink-soft">هتلاقي مهام النهارده مرتبة — ابدأ بأول واحدة والمؤقت هيساعدك تركّز.</p>
+                  )}
+                  <Link
+                    href="/study-day"
+                    className="inline-block rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-500 transition-colors"
+                  >
+                    يلا نبدأ ⏱️
+                  </Link>
+                </div>
+              )}
+            </Card>
+          );
+        }
+
+        if (a.kind === "journey_status") {
+          // 🎮 رحلة زنقة الفاينل — حالة اللعبة الحقيقية لكل مادة (نفس مصدر خريطة الكور).
+          return (
+            <Card
+              key={i}
+              title={a.error ? "رحلة زنقة الفاينل 🎮" : "رحلتك في زنقة الفاينل 🎮"}
+              accent="linear-gradient(90deg, #DC2626, #F59E0B)"
+            >
+              {a.error ? (
+                <p className="m-0 text-xs leading-6 text-ink-soft">ℹ️ {a.error}</p>
+              ) : (
+                <div className="space-y-2">
+                  {a.journeys.map((j) => (
+                    <div key={j.planId} className="rounded-xl border border-rule bg-paper-2 p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <p className="m-0 text-sm font-extrabold text-ink">🎮 {j.subject}</p>
+                        <span className="mono text-[10px] text-ink-soft ltr-num">
+                          {j.levelsDone}/{j.levelsTotal} مستوى · ⭐ {j.starsTotal} · ⚡ {j.xp} XP · 🔥 {j.streak} يوم
+                        </span>
+                      </div>
+                      <p className="m-0 text-xs leading-6 text-ink-soft">
+                        {j.currentLevelNumber
+                          ? <>المستوى الجاي: <span className="font-bold text-ink">«{j.currentLevelTitle ?? "بلا عنوان"}»</span> (مستوى {j.currentLevelNumber})</>
+                          : j.boss === "defeated"
+                            ? "🏆 خلصت كل المستويات وهزمت البوس — جاهزية حقيقية!"
+                            : "👑 خلصت كل المستويات — البوس (المحاكاة النهائية) فتح!"}
+                        {" · "}الامتحان بعد <span className="ltr-num tnum font-bold text-ink">{j.daysLeft}</span> يوم.
+                      </p>
+                      <Link
+                        href={`/final-survival/journey/${j.planId}`}
+                        className="inline-block rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-colors"
+                      >
+                        افتح خريطة الرحلة 🗺️
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          );
+        }
+
         return (
           <Card key={i} title={a.subject ? `${a.title} — ${a.subject}` : a.title} accent="linear-gradient(90deg, var(--interactive), var(--danger))">
             <QuizCard artifact={a} />

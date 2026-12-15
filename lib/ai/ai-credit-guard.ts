@@ -38,6 +38,10 @@ export type GuardResult =
  */
 const TASK_MODEL_ALIAS: Record<string, string> = {
   chat: "openai/gpt-oss-20b",
+  /** TTS وOCR — موديلات مزوّدين مش في الـregistry: محاسبتها بالكريدت
+      (cost) مش بصلاحية موديل — من غير التحويل ده بيرجع 403 للكل. */
+  eleven_multilingual_v2: "openai/gpt-oss-20b",
+  ocr: "openai/gpt-oss-20b",
 };
 
 function serverRequestId(): string {

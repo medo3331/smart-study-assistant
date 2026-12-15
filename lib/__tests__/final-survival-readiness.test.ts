@@ -178,3 +178,96 @@ describe("weakLecturesFromBreakdown", () => {
     expect(weak.map((w) => w.lectureId)).toEqual(["L2"]);
   });
 });
+
+/* ── lectureMastery — Phase 1: Adaptive Intelligence ── */
+import {
+  lectureMastery,
+  lectureEvidenceFromQuizzes,
+  lectureEvidenceFromAiSessions,
+  type LectureEvidence,
+  type QuizAttemptRow,
+} from "../final-survival";
+
+describe("lectureMastery", () => {
+  it("محاضرة متقنة (أول مرة 90%) ⇒ مفيش تدخل", () => {
+    const m = lectureMastery(
+      [{ lectureId: "L1", scorePct: 90, kind: "lesson_quiz" }],
+      ["L1"]
+    )[0];
+    expect(m.status).toBe("solid");
+    expect(m.need).toBe("none");
+    expect(m.latest).toBe(90);
+  });
+
+  it("ضعيفة (آخر قياس 40%) ⇒ تدريب إضافي", () => {
+    const m = lectureMastery(
+      [{ lectureId: "L1", scorePct: 40, kind: "ai_diagnostic" }],
+      ["L1"]
+    )[0];
+    expect(m.status).toBe("weak");
+    expect(m.need).toBe("extra_training");
+    expect(m.failedAttempts).toBe(1);
+  });
+
+  it("🔑 النجاح بعد فشلين (61%) بيتعامل مختلف عن المتقن — النمط يحكم", () => {
+    const evidence: LectureEvidence[] = [
+      { lectureId: "L1", scorePct: 61, kind: "lesson_quiz" }, // أحدث
+      { lectureId: "L1", scorePct: 30, kind: "lesson_quiz" },
+      { lectureId: "L1", scorePct: 45, kind: "lesson_quiz" },
+    ];
+    const m = lectureMastery(evidence, ["L1"])[0];
+    // آخر قياس ناجح فوق العتبة لكن نمط الفشل متكرر.
+    expect(m.latest).toBe(61);
+    expect(m.failedAttempts).toBe(2);
+    expect(m.status).toBe("shaky");
+    expect(m.need).toBe("extra_training");
+  });
+
+  it("shaky بدون تكرار فشل ⇒ مراجعة مش تدريب مكثف", () => {
+    const m = lectureMastery(
+      [{ lectureId: "L1", scorePct: 70, kind: "lesson_quiz" }],
+      ["L1"]
+    )[0];
+    expect(m.status).toBe("shaky");
+    expect(m.need).toBe("review");
+  });
+
+  it("مفيش قياس ⇒ صادق: no_evidence ومفيش ادعاء", () => {
+    const m = lectureMastery([], ["L1"])[0];
+    expect(m.status).toBe("no_evidence");
+    expect(m.latest).toBeNull();
+    expect(m.average).toBeNull();
+  });
+});
+
+describe("lectureEvidenceFromQuizzes / FromAiSessions", () => {
+  it("كويز اليوم بيتوزع على محاضرات اليوم كلها", () => {
+    const rows: QuizAttemptRow[] = [
+      { dayId: "d1", score: 3, total: 5 }, // 60%
+    ];
+    const ev = lectureEvidenceFromQuizzes(rows, new Map([["d1", ["L1", "L2"]]]));
+    expect(ev).toHaveLength(2);
+    expect(ev.every((e) => e.scorePct === 60 && e.kind === "lesson_quiz")).toBe(true);
+  });
+
+  it("يوم بدون محاضرات أو total صفر بيتشال", () => {
+    const rows: QuizAttemptRow[] = [
+      { dayId: null, score: 3, total: 5 },
+      { dayId: "d1", score: 0, total: 0 },
+      { dayId: "d2", score: 5, total: 5 },
+    ];
+    const ev = lectureEvidenceFromQuizzes(rows, new Map([["d2", ["L1"]]]));
+    expect(ev).toEqual([{ lectureId: "L1", scorePct: 100, kind: "lesson_quiz" }]);
+  });
+
+  it("جلسة تشخيص بتقيس محاضراتها المصدرية، والجلسة بلا نسبة تتشال", () => {
+    const ev = lectureEvidenceFromAiSessions([
+      { lectureIds: ["L1", "L2"], scorePct: 45 },
+      { lectureIds: ["L3"], scorePct: null },
+    ]);
+    expect(ev).toEqual([
+      { lectureId: "L1", scorePct: 45, kind: "ai_diagnostic" },
+      { lectureId: "L2", scorePct: 45, kind: "ai_diagnostic" },
+    ]);
+  });
+});

@@ -22,6 +22,7 @@ import {
   type WhiteboardChapter,
   type WhiteboardLesson,
 } from "./types";
+import { clampDrawToBoard } from "./edit";
 
 /** سرعة القراءة التقديرية (حرف/ثانية) للعربي المنطوق — أساس تقدير المدة. */
 const CHARS_PER_SECOND = 14;
@@ -38,6 +39,11 @@ export type TimedDraw = {
   start: number;
   /** نهاية أنيميشن رسم العنصر. */
   drawnAt: number;
+  /**
+   * 🎥 إزاحة منطقة الفصل في «العالم الواسع» — كل فصل بورده 1000×600،
+   * والكاميرا بتتحرك بين المناطق دي ورا القلم. العارض بيترجم بيها.
+   */
+  offsetX: number;
 };
 
 export type TimedSegment = {
@@ -77,7 +83,8 @@ function drawStartsInSegment(
   narration: string,
   draws: DrawElement[],
   segmentStart: number,
-  segmentDuration: number
+  segmentDuration: number,
+  chapterOffsetX: number
 ): TimedDraw[] {
   if (draws.length === 0) return [];
 
@@ -111,11 +118,30 @@ function drawStartsInSegment(
     }
     const start = segmentStart + Math.min(0.95, Math.max(0, fraction)) * segmentDuration;
     return {
-      draw,
+      draw: clampDrawToBoard(draw, chapterOffsetX),
       start,
       drawnAt: start + DRAW_ANIMATION_SECONDS,
+      offsetX: chapterOffsetX,
     };
   });
+}
+
+/**
+ * ✍️ نص اصطناعي لمقطع من غير رسم — الكلام اللي بيقال لازم يتكتب على السبورة.
+ * بناخد أول جملة معبرة (لحد 60 حرف) ونكتبها فوق البورد — القلم بيكتبها
+ * والمتحدث بيتكلمها، فمفيش لحظة الكلام بيمشي والسبورة فاضية.
+ */
+export function captionDrawFor(narration: string): DrawElement | null {
+  const clean = narration.replace(/\s+/g, " ").trim();
+  if (clean.length < 8) return null;
+  const short = clean.length > 60 ? `${clean.slice(0, 58).trimEnd()}…` : clean;
+  return {
+    kind: "text",
+    x: WHITEBOARD_W / 2,
+    y: 64,
+    text: short,
+    size: 24,
+  };
 }
 
 export type TimelineOptions = {
@@ -149,7 +175,22 @@ export function buildWhiteboardTimeline(
           ? (segment.narration.length / narrationsTotal) * audio
           : estimateSegmentSeconds(segment.narration);
 
-      const draws = drawStartsInSegment(segment.narration, segment.draws, t, duration);
+      let draws = drawStartsInSegment(segment.narration, segment.draws, t, duration, chapterIndex * WHITEBOARD_W);
+      /* ✍️ مقطع من غير رسم ⇒ نكتب الكلام نفسه — مفيش لحظة صوت من غير قلم بيكتب. */
+      if (draws.length === 0) {
+        const caption = captionDrawFor(segment.narration);
+        if (caption) {
+          const start = t + duration * 0.15;
+          draws = [
+            {
+              draw: clampDrawToBoard(caption, chapterIndex * WHITEBOARD_W),
+              start,
+              drawnAt: start + Math.min(duration * 0.5, 2.5),
+              offsetX: chapterIndex * WHITEBOARD_W,
+            },
+          ];
+        }
+      }
       segments.push({
         narration: segment.narration,
         start: t,
@@ -229,8 +270,7 @@ export function whiteboardStateAt(timeline: WhiteboardTimeline, t: number): Whit
   };
 }
 
-/** إحداثيات نقطة النهاية/التمديد لأي عنصر — لمناطق الضغط في العارض. */
-export function drawBounds(draw: DrawElement): { x: number; y: number; w: number; h: number } {
+/** إحداثيات نقطة النهاية/التمديد لأي عنصر — لمناطق الضغط في العارض. */export function drawBounds(draw: DrawElement): { x: number; y: number; w: number; h: number } {
   switch (draw.kind) {
     case "rect":
       return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
@@ -258,7 +298,61 @@ export function drawBounds(draw: DrawElement): { x: number; y: number; w: number
     }
     case "icon":
       return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
+    case "image":
+      return { x: draw.x, y: draw.y, w: draw.w, h: draw.h };
   }
 }
 
 export { WHITEBOARD_W, WHITEBOARD_H };
+
+/**
+ * ✍️ موضع سن القلم أثناء رسم عنصر — دالة خالصة في (العنصر، نسبة الاكتمال).
+ * إحداثيات بورد الفصل (0..1000 × 0..600) — العارض بيضيف offsetX.
+ * الاتجاه RTL: النص بيتكتب من اليمين لليسار، والأشكال بتبدأ من فوق يمين.
+ */
+export function penTipFor(draw: DrawElement, reveal: number): { x: number; y: number } {
+  const r = Math.min(1, Math.max(0, reveal));
+  switch (draw.kind) {
+    case "text": {
+      // النص متوسط at draw.x — سن القلم بيتحرك من حافة اليمين للحافة الشمال.
+      const w = draw.text.length * (draw.size ?? 30) * 0.62 + 16;
+      return { x: draw.x + w / 2 - w * r, y: draw.y };
+    }
+    case "rect":
+    case "diamond":
+    case "frame":
+    case "icon":
+    case "image": {
+      // محيط المستطيل — من فوق يمين، شمال تحت، يمين تحت، قفل.
+      const { x, y, w, h } = draw;
+      const per = 2 * (w + h);
+      let d = r * per;
+      if (d <= w) return { x: x + w - d, y };
+      d -= w;
+      if (d <= h) return { x, y: y + d };
+      d -= h;
+      if (d <= w) return { x: x + d, y: y + h };
+      d -= w;
+      return { x: x + w, y: y + h - d };
+    }
+    case "ellipse": {
+      // من أقصى اليمين — عكس عقارب الساعة (إحساس اليد اليمنى).
+      const angle = -Math.PI / 2 + r * Math.PI * 2;
+      return { x: draw.cx + draw.rx * Math.cos(angle), y: draw.cy + draw.ry * Math.sin(angle) };
+    }
+    case "arrow":
+    case "line":
+      return {
+        x: draw.x1 + (draw.x2 - draw.x1) * r,
+        y: draw.y1 + (draw.y2 - draw.y1) * r,
+      };
+    case "curve": {
+      // منحنى تربيعي — نقطة عند t.
+      const it = 1 - r;
+      return {
+        x: it * it * draw.x1 + 2 * it * r * draw.cx + r * r * draw.x2,
+        y: it * it * draw.y1 + 2 * it * r * draw.cy + r * r * draw.y2,
+      };
+    }
+  }
+}

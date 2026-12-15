@@ -7341,10 +7341,11 @@ html[data-splash="quick"] .magicly-splash-star {
    نفس العلاقة العكسية بتاعة --text/--bg في التوكنز الدلالية فوق.
    ========================================================================== */
 :root {
-  --wb-bg: #221B30;
-  --wb-bg-edge: rgba(243, 240, 236, 0.14);
-  --wb-ink: #EFEAF7;
-  --wb-muted: #B3ABC8;
+  /* سبورة طبيعية — أخضر كحلي غامق يبان إنها «سبورة» مش جزء من الصفحة. */
+  --wb-bg: #14301F;
+  --wb-bg-edge: rgba(243, 240, 236, 0.22);
+  --wb-ink: #F2EFE6;
+  --wb-muted: #C9C2B4;
   --wb-accent: #F5A623;
   /* ألوان دلالية — شرايين/أوردة/نتايج/تحذيرات */
   --wb-red: #F87171;
@@ -7354,8 +7355,9 @@ html[data-splash="quick"] .magicly-splash-star {
 }
 
 :root[data-mode="light"] {
-  --wb-bg: #FBF7EE;
-  --wb-bg-edge: rgba(35, 45, 73, 0.16);
+  /* نهار — كريمي أغمق من خلفية الصفحة بحيث السبورة تبان لوحدها. */
+  --wb-bg: #F1E7CF;
+  --wb-bg-edge: rgba(35, 45, 73, 0.28);
   --wb-ink: #26203B;
   --wb-muted: #565F7D;
   --wb-accent: #C2410C;

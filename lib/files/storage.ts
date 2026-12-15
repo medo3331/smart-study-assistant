@@ -67,27 +67,36 @@ let bucketReady: Promise<void> | null = null;
 
 /** يتأكد إن الباكيت موجود — أول استدعاء بيعمله لو ناقص، وبعدين يكاش.
  *
- *  ⚠️ بعض مشاريع Supabase عليها حد global للحجم أقل من اللي بنطلب،
- *  فالإنشاء بحد 1GB ممكن يفشل برسالة غريبة ("exceeded the maximum allowed
- *  size") — بنكرر من غير حد، والـ global limit بيفرض نفسه وقت الرفع. */
+ *  ⚠️ بنفحص الوجود **قبل** الإنشاء: Supabase بيفحص حد الحجم قبل فحص
+ *  الوجود، فطلب إنشاء بحد أعلى من حد المشروع بيرجّع رسالة غريبة
+ *  ("exceeded the maximum allowed size") مع كل instance باردة حتى لو
+ *  الباكيت موجود أصلًا. ولما ننشئ فعلاً بننزل في سلّم حدود (1GB → 200MB
+ *  → 50MB → بلا حد) — حد المشروع العالمي بيفرض نفسه وقت الرفع. */
 export async function ensureFileBucket(): Promise<void> {
   bucketReady ??= (async () => {
     try {
-      const withLimit = await storage().createBucket(FILE_BUCKET, {
-        public: false,
-        fileSizeLimit: 1024 * 1024 * 1024,
-      });
-      const fail1 = withLimit.error && !/exists/i.test(withLimit.error.message);
-      if (fail1) {
-        console.error(
-          `files: إنشاء الباكيت بحد 1GB فشل — ${withLimit.error?.message} — بنكرر من غير حد`,
-        );
-        const withoutLimit = await storage().createBucket(FILE_BUCKET, {
+      const listed = await storage().listBuckets();
+      if (!listed.error && listed.data?.some((bucket) => bucket.name === FILE_BUCKET)) {
+        return; // موجود — مفيش أي إنشاء ولا لوج.
+      }
+      if (listed.error) {
+        console.warn(`files: فحص الباكيتات فشل — ${listed.error.message} — بنكمل للمحاولة.`);
+      }
+      const MB = 1024 * 1024;
+      for (const limit of [1024 * MB, 200 * MB, 50 * MB]) {
+        const attempt = await storage().createBucket(FILE_BUCKET, {
           public: false,
+          fileSizeLimit: limit,
         });
-        if (withoutLimit.error && !/exists/i.test(withoutLimit.error.message)) {
-          console.error(`files: فشل إنشاء الباكيت — ${withoutLimit.error.message}`);
-        }
+        if (!attempt.error || /exists/i.test(attempt.error.message)) return;
+        console.warn(
+          `files: إنشاء الباكيت بحد ${Math.round(limit / MB)}MB فشل — ${attempt.error.message} — بنجرب حد أقل.`
+        );
+      }
+      // آخر احتياطي: بدون حد — حد المشروع العالمي بيتطبق وقت الرفع.
+      const withoutLimit = await storage().createBucket(FILE_BUCKET, { public: false });
+      if (withoutLimit.error && !/exists/i.test(withoutLimit.error.message)) {
+        console.error(`files: فشل إنشاء الباكيت — ${withoutLimit.error.message}`);
       }
     } catch (error) {
       console.error("files: فحص الباكيت فشل", error);
