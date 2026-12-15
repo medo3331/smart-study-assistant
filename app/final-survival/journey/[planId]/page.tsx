@@ -44,9 +44,9 @@ export const metadata: Metadata = {
 /* ═══════════════════════════ ستايل اللعبة ═══════════════════════════ */
 
 /** كور Duolingo: كل مستوى كورة دارية جواها عنوان الدرس. */
-const ORB_ROW = 150; // ارتفاع صف المستوى — المسار متبني عليه
+const ORB_ROW = 190; // ارتفاع صف المستوى — المسار متبني عليه
 /** مواقع الكور على المسار المتعرج (٪ من العرض): وسط ← يمين ← شمال. */
-const ORB_X = [50, 18, 82];
+const ORB_X = [50, 22, 78];
 
 const ORB_STYLE = {
   done: {
@@ -264,18 +264,42 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
               preserveAspectRatio="none"
               aria-hidden
             >
+              {/* المسار الكامل — متقطع باهت: اللي فاضل */}
               <polyline
                 points={levels
                   .map((_, i) => `${ORB_X[i % ORB_X.length]},${i * ORB_ROW + ORB_ROW / 2}`)
                   .join(" ")}
                 fill="none"
                 stroke="currentColor"
-                className="text-amber-400/35"
+                className="text-rule"
                 strokeWidth={3}
                 strokeDasharray="1 11"
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
+              {/* شريط التقدم — بيتملي بالذهبي مع كل مستوى بتخلصه */}
+              {(() => {
+                // امتداد الشريط لحد الكورة اللي واقف عليها (المستوى الحالي)
+                const filled = Math.min(
+                  doneCount + (levels.some((l) => l.status === "current") ? 1 : 0),
+                  levels.length
+                );
+                if (filled < 2) return null;
+                return (
+                  <polyline
+                    points={levels
+                      .slice(0, filled)
+                      .map((_, i) => `${ORB_X[i % ORB_X.length]},${i * ORB_ROW + ORB_ROW / 2}`)
+                      .join(" ")}
+                    fill="none"
+                    stroke="currentColor"
+                    className="text-amber-400"
+                    strokeWidth={4}
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })()}
             </svg>
 
             {levels.map((level, i) => {
@@ -284,9 +308,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
               const title = level.title ?? "بلا عنوان — الملف لسه بيتعالج";
               const orbInner = (
                 <>
-                  {level.status === "done" && <span className="block text-xl leading-none" aria-hidden>✓</span>}
-                  {level.status === "locked" && <span className="block text-lg leading-none" aria-hidden>🔒</span>}
-                  <span className="mt-1 line-clamp-2 text-[11.5px] font-extrabold leading-tight">{title}</span>
+                  {level.status === "done" && <span className="block text-2xl leading-none" aria-hidden>✓</span>}
+                  {level.status === "locked" && <span className="block text-2xl leading-none" aria-hidden>🔒</span>}
+                  <span className="mt-1 line-clamp-2 text-[13px] font-extrabold leading-tight">{title}</span>
                 </>
               );
               return (
@@ -316,9 +340,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         role="img"
                         aria-label={`مستوى ${level.number}: ${title} — مقفول`}
                         title={title}
-                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center ${style.ring} ${style.text}`}
+                        className={`relative grid size-36 place-items-center rounded-full border-4 p-3 text-center ${style.ring} ${style.text}`}
                       >
-                        <span className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num" aria-hidden>
+                        <span className="absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num" aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}
@@ -328,12 +352,21 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         href={href}
                         aria-label={`مستوى ${level.number}: ${title}${level.status === "done" ? " — مكتمل" : " — الحالي"}`}
                         title={title}
-                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
+                        className={`group relative grid size-36 place-items-center rounded-full border-4 p-3 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
                       >
-                        <span className={`absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
+                        <span className={`absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}
+                        {/* هافر: ابدأ الدرس — طبقة فوق الكورة */}
+                        <span
+                          className="absolute inset-0 z-10 grid place-items-center rounded-full bg-black/65 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                          aria-hidden
+                        >
+                          <span className="px-2 text-center text-[13px] font-extrabold text-white">
+                            {level.status === "done" ? "راجع الدرس ↺" : "ابدأ الدرس ⚡"}
+                          </span>
+                        </span>
                       </Link>
                     )}
 
