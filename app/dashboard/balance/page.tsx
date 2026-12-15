@@ -121,6 +121,13 @@ export default function BalancePage() {
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
                 <span>
+                  ⚡ كل المميزات النهارده:{" "}
+                  <span className="ltr-num font-bold text-ink">
+                    {typeof quota.creditsTodayTotal === "number" ? quota.creditsTodayTotal : "—"}
+                  </span>{" "}
+                  كريدت
+                </span>
+                <span>
                   💬 رسايل الشات: <span className="ltr-num font-bold text-ink">{quota.chat.messagesToday}</span>
                 </span>
                 <span>

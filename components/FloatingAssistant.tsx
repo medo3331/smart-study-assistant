@@ -802,6 +802,9 @@ export function FloatingAssistant() {
               {typeof quotaData?.credits === "number" && (
                 <span className="tnum">· ⚡ {quotaData.credits.toLocaleString("ar-EG")} كريدت</span>
               )}
+              {typeof quotaData?.creditsTodayTotal === "number" && (
+                <span className="tnum">· 📊 النهارده {quotaData.creditsTodayTotal.toLocaleString("ar-EG")}</span>
+              )}
             </div>
           )}
           {/* 🟡 تنبيه ودود عند 80% من النافذة — الحد يتشرح مش يفاجئ */}

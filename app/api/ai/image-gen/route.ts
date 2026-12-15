@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       supabase,
       user.id,
       OPENROUTER_IMAGE_MODELS["flux-2-pro"],
-      { isAnonymous: Boolean(user.is_anonymous) },
+      { isAnonymous: Boolean(user.is_anonymous), agentId: "image_generator" },
     );
     if (!guard.ok) return guard.response;
     try {
