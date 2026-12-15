@@ -13,6 +13,45 @@ export async function GET() {
 
   const tier = await resolveServiceTier(supabase, user.id);
 
+  // 🗓️ بيانات باقة الطالب — تاريخ الانتهاء/التجديد وكريدت الباقة للفترة.
+  //    الاشتراك = entitlements(kind='plan') بـ expires_at، والكريدت الشهري
+  //    للباقة من subscription_plans (RLS بلا سياسة ⇒ عميل service للقراءة العامة).
+  let planPeriod: { expiresAt: string | null; creditsMonthly: number | null; price: number | null; currency: string | null } | null = null;
+  try {
+    const now = new Date().toISOString();
+    const { data: ent } = await supabase
+      .from("entitlements")
+      .select("value, expires_at")
+      .eq("user_id", user.id)
+      .eq("kind", "plan")
+      .or(`expires_at.is.null,expires_at.gt.${now}`)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    let creditsMonthly: number | null = null;
+    let price: number | null = null;
+    let currency: string | null = null;
+    if (ent?.value) {
+      const service = createServiceClient();
+      const { data: planRow } = await service
+        .from("subscription_plans")
+        .select("credits_monthly, price_monthly, currency")
+        .eq("plan_key", ent.value)
+        .maybeSingle();
+      creditsMonthly = typeof planRow?.credits_monthly === "number" ? planRow.credits_monthly : null;
+      price = typeof planRow?.price_monthly === "number" ? planRow.price_monthly : null;
+      currency = typeof planRow?.currency === "string" ? planRow.currency : null;
+    }
+    planPeriod = {
+      expiresAt: typeof ent?.expires_at === "string" ? ent.expires_at : null,
+      creditsMonthly,
+      price,
+      currency,
+    };
+  } catch {
+    // fail-open — معلومات الباقة تفضل null والواجهة تعرض الباقي
+  }
+
   const { data: ledger } = await supabase
     .from("ai_credit_ledger")
     .select("delta")
@@ -115,6 +154,7 @@ export async function GET() {
   return NextResponse.json(
     {
       tier,
+      planPeriod,
       credits,
       messages: { used: messagesUsed, limit: messagesLimit },
       chat: {
