@@ -11,6 +11,7 @@
 import {
   WHITEBOARD_H,
   WHITEBOARD_W,
+  type DrawColor,
   type WhiteboardLesson,
 } from "./types";
 import { buildWhiteboardTimeline, whiteboardStateAt } from "./timeline";
@@ -21,6 +22,13 @@ import {
 } from "./rough-paths";
 
 const CANVAS_SCALE = 2; // 2000×1200 — حدة كافية للطباعة
+
+/** لون كتابة الطالب/تصحيح المدرّس في التصدير — نفس اللوحة الدلالية للطباعة. */
+function inkColor(color: DrawColor | undefined, fallback = PRINT_SCHEME.ink): string {
+  if (!color || color === "ink") return fallback;
+  if (color === "accent") return PRINT_SCHEME.accent;
+  return PRINT_SCHEME.palette[color] ?? fallback;
+}
 
 /** SVG كامل لكل العناصر اللي ظهرت لحد وقت معين (null = آخر الدرس). */
 export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: number): string {
@@ -59,6 +67,77 @@ export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: numb
         );
       }
     }
+  });
+
+  /* ✍️ كتابة الطالب — النوته بتتصدر مع البورد (طبقة فوق الشرح).
+     🩺 وبعدها رسوم وعلامات مدرّس ماجيك — التصحيح بيفضل جزء من الورقة. */
+  const annotations = lesson.annotations ?? [];
+  annotations.forEach((a, i) => {
+    if (a.text) {
+      parts.push(
+        `<text x="${a.pts[0][0]}" y="${a.pts[0][1]}" font-size="24" font-weight="700" fill="${inkColor(a.color)}" text-anchor="start" direction="rtl">${escapeText(a.text)}</text>`
+      );
+      return;
+    }
+    const isHighlighter = (a.width ?? 3) > 6;
+    const pts = a.pts.map((p) => p.join(",")).join(" ");
+    parts.push(
+      `<polyline points="${pts}" fill="none" stroke="${inkColor(a.color)}" stroke-width="${a.width ?? 3}" stroke-linecap="round" stroke-linejoin="round"${isHighlighter ? ' opacity="0.4"' : ""} data-annotation="${i}"/>`
+    );
+  });
+  (lesson.tutorOverlays ?? []).forEach((o) => {
+    const color = inkColor(o.color, PRINT_SCHEME.accent);
+    if (o.kind === "text") {
+      parts.push(
+        `<text x="${o.x}" y="${o.y}" font-size="22" font-weight="700" fill="${color}" text-anchor="start" direction="rtl">${escapeText(o.text)}</text>`
+      );
+      return;
+    }
+    if (o.kind === "arrow") {
+      parts.push(
+        `<line x1="${o.x1}" y1="${o.y1}" x2="${o.x2}" y2="${o.y2}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`
+      );
+      if (o.label) {
+        parts.push(
+          `<text x="${(o.x1 + o.x2) / 2}" y="${(o.y1 + o.y2) / 2 - 8}" font-size="16" font-weight="700" fill="${color}" text-anchor="middle" direction="rtl">${escapeText(o.label)}</text>`
+        );
+      }
+      return;
+    }
+    if (o.kind === "rect") {
+      parts.push(`<rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" rx="8" fill="none" stroke="${color}" stroke-width="3"/>`);
+      if (o.label) {
+        parts.push(
+          `<text x="${o.x + o.w / 2}" y="${o.y - 6}" font-size="16" font-weight="700" fill="${color}" text-anchor="middle" direction="rtl">${escapeText(o.label)}</text>`
+        );
+      }
+      return;
+    }
+    parts.push(`<ellipse cx="${o.cx}" cy="${o.cy}" rx="${o.rx}" ry="${o.ry}" fill="none" stroke="${color}" stroke-width="3"/>`);
+    if (o.label) {
+      parts.push(
+        `<text x="${o.cx}" y="${o.cy - o.ry - 6}" font-size="16" font-weight="700" fill="${color}" text-anchor="middle" direction="rtl">${escapeText(o.label)}</text>`
+      );
+    }
+  });
+  (lesson.tutorMarks ?? []).forEach((m) => {
+    const a = annotations[m.index];
+    if (!a || a.pts.length === 0) return;
+    let sx = 0;
+    let sy = 0;
+    for (const [x, y] of a.pts) {
+      sx += x;
+      sy += y;
+    }
+    const cx = Math.round(sx / a.pts.length);
+    const cy = Math.round(sy / a.pts.length);
+    const color =
+      m.verdict === "correct" ? PRINT_SCHEME.palette.green : m.verdict === "wrong" ? PRINT_SCHEME.palette.red : PRINT_SCHEME.palette.amber;
+    const icon = m.verdict === "correct" ? "✓" : m.verdict === "wrong" ? "✗" : "؟";
+    parts.push(`<circle cx="${cx}" cy="${cy}" r="16" fill="${color}" opacity="0.85"/>`);
+    parts.push(
+      `<text x="${cx}" y="${cy}" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="central">${icon}</text>`
+    );
   });
 
   parts.push("</svg>");
