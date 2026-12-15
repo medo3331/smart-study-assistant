@@ -1,11 +1,12 @@
 /**
- * 💬 Chat Usage Policy — النافذة المنزلقة (5 ساعات / 100 رسالة) + التتبع اليومي
+ * 💬 Chat Usage Policy — النافذة المنزلقة (5 ساعات / الحد حسب الباقة) + التتبع اليومي
  *
  * قرار المنتج الملزم:
  *   - وصول الشات مصدره **محفظة Credits الموحدة** (reserve_ai_credit) — وليس
  *     الاشتراك ولا كوتة الرسايل القديمة (consume_subscription_quota).
- *   - هذا الحد (100 رسالة / 5 ساعات، نافذة منزلقة) حد **عُنفة** وليس حصة دفع:
- *     المستخدم اللي معاه كريدتس كفاية بيوصل للحد ده بس بعد 100 رسالة مقبولة.
+ *   - هذا الحد (نافذة منزلقة 5 ساعات) حد **عُنفة** وليس حصة دفع:
+ *     ultra 500 · pro 200 · basic 150 · free 100 رسالة مقبولة داخل النافذة.
+ *     (db/181-chat-rolling-tier-limits.sql — التنفيذ الذري داخل consume_chat_message_slot)
  *   - التتبع اليومي تقارير فقط: إعادة اليوم (مفتاح تاريخ UTC) **لا تمس
  *     المحفظة ولا دفتر ai_credit_ledger إطلاقًا**.
  *
@@ -27,11 +28,30 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** الحد الأقصى لرسايل الشات داخل النافذة المنزلقة (anti-abuse — لكل الخطط). */
+/** الحد الأقصى لرسايل الشات داخل النافذة المنزلقة — قيمة المجاني/الافتراضي (anti-abuse). */
 export const CHAT_ROLLING_LIMIT = 100;
 /** طول النافذة المنزلقة بالساعات. */
 export const CHAT_ROLLING_WINDOW_HOURS = 5;
 export const CHAT_ROLLING_WINDOW_SECONDS = CHAT_ROLLING_WINDOW_HOURS * 3600;
+
+/**
+ * 💬 الحد حسب الباقة — مصدر الحقيقة الموافق له في db/181-chat-rolling-tier-limits.sql:
+ *   ultra 500 · pro 200 · basic 150 · free 100. أي قيمة غير معروفة ⇒ 100.
+ * الاستخدام: العرض (/api/me/plan-quota) والمسارات اللي محتاجة الحد قبل الـ RPC.
+ * التنفيذ الذري الفعلي جوه consume_chat_message_slot — هنا للعرض والتقارير فقط.
+ */
+export function chatRollingLimitForTier(tier: string | null | undefined): number {
+  switch (tier) {
+    case "ultra":
+      return 500;
+    case "pro":
+      return 200;
+    case "basic":
+      return 150;
+    default:
+      return CHAT_ROLLING_LIMIT;
+  }
+}
 
 export type ChatSlotConsumed = {
   allowed: true;
@@ -166,8 +186,7 @@ export async function consumeChatMessageSlot(
       limit,
       remaining: 0,
       resetAt,
-      reasonAr:
-        "وصلت الحد المؤقت للرسايل (100 رسالة كل 5 ساعات). ده حد استخدام مؤقت مش حصة دفع — رصيدك من الكريدتس مفيش عليه تغيير. تقدر تبعت تاني بعد ما النافذة تفضى.",
+      reasonAr: `وصلت الحد المؤقت للرسايل (${limit} رسالة كل 5 ساعات). ده حد استخدام مؤقت مش حصة دفع — رصيدك من الكريدتس مفيش عليه تغيير. تقدر تبعت تاني بعد ما النافذة تفضى، أو ترقّي باقتك لحد أعلى.`,
     };
   }
 

@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 export type ServiceUsage = { id: string; label: string; limit: number; used: number; remaining: number };
 export type PlanQuota = {
   tier: string;
+  /** 🗓️ بيانات باقة الطالب — انتهاء/تجديد الاشتراك + كريدت الباقة للفترة. */
+  planPeriod?: { expiresAt: string | null; creditsMonthly: number | null; price: number | null; currency: string | null } | null;
   credits: number;
   messages: { used: number; limit: number };
   /** 💬 الاستخدام الحقيقي للشات — النافذة المنزلقة 100/5h + تتبع اليوم (chat_usage_daily). */
