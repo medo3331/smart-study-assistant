@@ -9,6 +9,8 @@ import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { buildQuizSourceText, QUIZ_SOURCE_FENCE } from "@/lib/lesson/quiz-source";
 import { applyQuizCountMultiplier, learningStrategy } from "@/lib/adaptive-learning";
+import { professorStyleDirective } from "@/lib/ai/professor-style";
+import { fetchProfessorStyleForSubject } from "@/lib/ai/professor-style-server";
 
 export type LessonQuizQuestion = {
   question: string;
@@ -113,7 +115,8 @@ async function createAttempt(
 async function generateAndRespond(
   supabase: Awaited<ReturnType<typeof requireUser>>["supabase"],
   userId: string,
-  userPrompt: string
+  userPrompt: string,
+  professorStyle = false
 ): Promise<Response> {
   const candidates = routeCandidates("chat");
   const hasEnt = async (k: string, v: string) => {
@@ -161,7 +164,7 @@ async function generateAndRespond(
   void recordAiOperation(supabase, { userId, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
   const attemptId = await createAttempt(supabase, userId, questions);
-  return NextResponse.json({ questions, attemptId });
+  return NextResponse.json({ questions, attemptId, professorStyle });
 }
 
 export async function POST(req: Request) {
@@ -213,7 +216,20 @@ export async function POST(req: Request) {
     const count = applyQuizCountMultiplier(baseCount, strategy.quizCountMultiplier);
 
     const strategyInfo = { mode: strategy.mode, message: strategy.message };
-    const userPrompt = "موضوع الدرس: \"" + topic + "\"" + (subject ? " (مادة: " + subject + ")" : "") + (description ? " — وصف: " + description : "") + ".\nأنتج " + count + " أسئلة اختيار من متعدد (4 خيارات لكل سؤال) لاختبار فهم الطالب. أرجع JSON فقط.";
+
+    // ── 🎓 أسلوب الدكتور: لو الطالب حلّل امتحانات دكتوره للمادة دي، صياغة
+    // الأسئلة بتتبنى على نمطه. مفيش بروفايل ⇒ برومبت قياسي زي ما هو.
+    const professorStyle = subject
+      ? await fetchProfessorStyleForSubject(supabase, user.id, subject)
+      : null;
+    const professorDirective = professorStyle
+      ? professorStyleDirective(professorStyle.style)
+      : "";
+    const userPrompt =
+      "موضوع الدرس: \"" + topic + "\"" + (subject ? " (مادة: " + subject + ")" : "") + (description ? " — وصف: " + description : "") +
+      ".\nأنتج " + count + " أسئلة اختيار من متعدد (4 خيارات لكل سؤال) لاختبار فهم الطالب." +
+      (professorDirective ? "\n\n" + professorDirective : "") +
+      " أرجع JSON فقط.";
 
     // ── G7: قراية الكاش الأول (لو فينا day_id — مفتاح الكاش الفريد بيحتاجه) ──
     if (dayId) {
@@ -242,7 +258,8 @@ export async function POST(req: Request) {
       // توجيه الاستراتيجية التكيفية يُحقن هنا — ووضعها داخل مفتاح الكاش عشان
       // الاختبارات المولّدة بأساليب مختلفة ما تتشاركش رد واحد.
       const strategyHint = strategy.promptHint ? `\n\nتوجيه تكيّفي: ${strategy.promptHint}` : "";
-      const cacheContext = `${strategy.mode}|${contextHash}`;
+      // بروفايل الدكتور جوه مفتاح الكاش: تغيير التحليل ⇒ أسئلة جديدة بأسلوبه.
+      const cacheContext = `${strategy.mode}|${professorStyle?.id ?? "nostyle"}|${contextHash}`;
       const contentHash = buildContentHash(topic, subject, description, count, cacheContext);
       try {
         const { data: cached } = await supabase
@@ -261,7 +278,7 @@ export async function POST(req: Request) {
         if (cachedQuestions) {
           // hit: الرد من الكاش — من غير حجز كريدت ولا نداء AI ولا صف في ai_operations.
           const attemptId = await createAttempt(supabase, user.id, cachedQuestions);
-          return NextResponse.json({ questions: cachedQuestions, attemptId, cached: true, strategy: strategyInfo });
+          return NextResponse.json({ questions: cachedQuestions, attemptId, cached: true, strategy: strategyInfo, professorStyle: professorDirective ? true : false });
         }
       } catch (e) {
         // فشل قراية الكاش ⇒ تكملة التوليد العادي زي ما هي.
@@ -298,7 +315,7 @@ export async function POST(req: Request) {
           } catch (e) {
             console.warn("lesson-quiz cache write failed (متجاهَل):", e);
           }
-          return NextResponse.json({ questions: payload.questions, attemptId: payload.attemptId ?? null, strategy: strategyInfo });
+          return NextResponse.json({ questions: payload.questions, attemptId: payload.attemptId ?? null, strategy: strategyInfo, professorStyle: professorDirective ? true : false });
         }
       }
 
@@ -306,7 +323,7 @@ export async function POST(req: Request) {
     }
 
     // ── بدون dayId: المسار القديم زي ما هو (كلاينت قديم) ──
-    return generateAndRespond(supabase, user.id, userPrompt);
+    return generateAndRespond(supabase, user.id, userPrompt, professorDirective ? true : false);
   } catch (error) {
     console.error("lesson-quiz error:", error);
     return NextResponse.json({ error: { message: "حصل خطأ غير متوقع أثناء توليد الاختبار." } }, { status: 500 });

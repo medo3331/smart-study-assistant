@@ -236,3 +236,38 @@ export async function generateProfessorStyleQuestions(
   }
   return clean;
 }
+
+/* ============================================================================
+   ٣) توجيه موحد — أسلوب الدكتور في الشرح والأسئلة
+   ---------------------------------------------------------------------------
+   نفس بروفايل الدكتور (من امتحاناته السابقة) بيتحقن في قناتين: شرح الدرس
+   (lesson-content) وأسئلة الدرس (lesson-quiz) — كتلة نصية واحدة صريحة،
+   ومفيش تخمين: مفيش بروفايل للمادة ⇒ مفيش توجيه.
+   ========================================================================== */
+
+/** كتلة توجيه قصيرة تُحقن في برومبت الشرح أو الأسئلة — صريحة ومحكومة. */
+export function professorStyleDirective(style: ProfessorStyleSummary): string {
+  const lines: string[] = [
+    "🎓 توجيه أسلوب الدكتور (من تحليل امتحاناته السابقة الحقيقية):",
+  ];
+  if (style.phrasingNotes.length > 0) {
+    lines.push(`- صياغته المعتادة: ${style.phrasingNotes.slice(0, 5).join(" · ")}`);
+  }
+  if (style.questionTypes.length > 0) {
+    lines.push(`- أنواع أسئلته المعتادة: ${style.questionTypes.slice(0, 6).join("، ")}`);
+  }
+  if (style.difficultyLevel) {
+    lines.push(`- مستوى الصعوبة: ${style.difficultyLevel}`);
+  }
+  if (style.recurringTopics.length > 0) {
+    lines.push(`- مواضيع بيركز عليها: ${style.recurringTopics.slice(0, 6).join("، ")}`);
+  }
+  if (style.notes) {
+    lines.push(`- ملاحظات: ${style.notes}`);
+  }
+  if (lines.length === 1) return ""; // مفيش بيانات فعلية ⇒ مفيش توجيه
+  lines.push(
+    "التزم بده في الصياغة والتركيز — لكن المحتوى من المادة نفسها فقط، وممنوع تخترع معلومة."
+  );
+  return lines.join("\n");
+}
