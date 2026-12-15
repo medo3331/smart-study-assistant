@@ -67,6 +67,49 @@ export async function GET() {
     // fail-open — الأرقام تبقى صفر والواجهة تعرض الحالة بدل إنذار كاذب
   }
 
+  // 📊 توزيع استهلاك النهارده لكل ميزة — من دفتر الكريديت نفسه:
+  //    كل حجز (reason='ai_reserve', delta<0) عليه metadata.agent بيهوي الميزة
+  //    (chat / quiz / image ...). تجميع صفري التكلفة على فهرس موجود.
+  let todayBreakdown: Array<{ agent: string; label: string; credits: number; requests: number }> = [];
+  try {
+    const service = createServiceClient();
+    const dayStart = new Date();
+    dayStart.setUTCHours(0, 0, 0, 0);
+    const { data: reserves } = await service
+      .from("ai_credit_ledger")
+      .select("delta, metadata")
+      .eq("user_id", user.id)
+      .eq("reason", "ai_reserve")
+      .lt("delta", 0)
+      .gte("created_at", dayStart.toISOString());
+    const byAgent = new Map<string, { credits: number; requests: number }>();
+    for (const row of (reserves ?? []) as Array<{ delta: number; metadata?: Record<string, unknown> | null }>) {
+      const agent = typeof row.metadata?.agent === "string" && row.metadata.agent ? row.metadata.agent : "other";
+      const cost = Math.abs(Number(row.delta ?? 0));
+      const cur = byAgent.get(agent) ?? { credits: 0, requests: 0 };
+      cur.credits += cost;
+      cur.requests += 1;
+      byAgent.set(agent, cur);
+    }
+    const AGENT_LABELS: Record<string, string> = {
+      chat: "دردشة ماجيك",
+      quiz: "اختبارات",
+      quiz_generator: "اختبارات",
+      image_generator: "توليد صور",
+      diagram: "مخططات",
+      file: "ملفات",
+      planner: "خطط",
+      research: "بحث إنترنت",
+      other: "أدوات تانية",
+    };
+    todayBreakdown = [...byAgent.entries()]
+      .map(([agent, v]) => ({ agent, label: AGENT_LABELS[agent] ?? agent, credits: v.credits, requests: v.requests }))
+      .sort((a, b) => b.credits - a.credits)
+      .slice(0, 5);
+  } catch {
+    // fail-open — التوزيع يفضل فاضي والواجهة تعرض الباقي عادي
+  }
+
   return NextResponse.json(
     {
       tier,
@@ -77,6 +120,7 @@ export async function GET() {
         creditsToday: chatCreditsToday,
         rolling: { used: rollingUsed, limit: rollingLimit, remaining: rollingRemaining, resetAt: rollingResetAt, windowHours: 5 },
       },
+      todayBreakdown,
       services: usage,
     },
     { headers: { "Cache-Control": "no-store" } }

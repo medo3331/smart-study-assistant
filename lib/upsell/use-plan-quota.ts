@@ -13,6 +13,8 @@ export type PlanQuota = {
     creditsToday: number;
     rolling: { used: number; limit: number; remaining: number; resetAt: string | null; windowHours: number };
   };
+  /** 📊 توزيع استهلاك النهارده لكل ميزة — من دفتر الكريديت (أعلى 5). */
+  todayBreakdown?: Array<{ agent: string; label: string; credits: number; requests: number }>;
   services: ServiceUsage[];
 };
 
