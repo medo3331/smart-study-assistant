@@ -504,6 +504,15 @@ function BossCard({
             🏆 شوف تقرير الجاهزية
           </Link>
         )}
+        <p className="text-xs text-ink-soft">
+          عايز امتحانات الدكتور السابقة نفسها؟{" "}
+          <Link
+            href={`/exams?tab=bank&subject=${encodeURIComponent(subject)}`}
+            className="font-bold text-ink underline underline-offset-4 hover:text-amber-600 dark:hover:text-amber-300"
+          >
+            بنك الامتحانات — {subject} 📚
+          </Link>
+        </p>
       </div>
     </li>
   );
