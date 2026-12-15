@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
+import { matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import { retrievalContextLine } from "@/lib/lesson/retrieval";
 import { SOURCE_MODE_LABELS, SOURCE_MODES, type SourceMode } from "@/lib/lesson/source-mode";
 import { useLessonStudio, useSourceMode, useTutorContext } from "../LessonStudioProvider";
@@ -24,9 +25,11 @@ export function TutorChatHost() {
     dockFull,
     setActiveTab,
     tutorAsk,
+    tutorSelection,
+    clearTutorSelection,
     tutorEcho,
     clearTutorEcho,
-    clearTutorSelection,
+    requestWhiteboardLesson,
     studioSourceMaterial,
     tutorQuizMode,
     setTutorQuizMode,
@@ -36,6 +39,24 @@ export function TutorChatHost() {
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
   const inDock = dockId === "tutor";
+
+  /* 🎨⚡ أوامر محلية قبل الإرسال (كتابة في الشات أو برومبت خارجي/صوت):
+     «اشرحلي الجزئية دي على السبورة» ⇒ توليد على السبورة — والرسالة متتبعتش للـ AI.
+     ملاحظة: أوامر النوتة بتتفحص في sendTutorPrompt (المسار الخارجي) — ده يغطي
+     الكتابة المباشرة في الشات نفسه. */
+  const beforeSend = useCallback(
+    (text: string): boolean => {
+      const wb = matchWhiteboardCommand(text);
+      if (wb) {
+        const selection = tutorSelection?.trim() ?? "";
+        requestWhiteboardLesson(wb.deictic ? selection : wb.focus);
+        clearTutorSelection();
+        return true;
+      }
+      return false;
+    },
+    [tutorSelection, requestWhiteboardLesson, clearTutorSelection]
+  );
 
   // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
   // بيجيب نص الوحدة المطلوبة ويحطه في سياق الـ Tutor — توجيه مباشر للوحدة.
@@ -171,6 +192,7 @@ export function TutorChatHost() {
           lesson={tc.lesson}
           /* 📌 «اسأل عن ده» / الصوت — البرومبت الخارجي بيتابع من الـ provider وبيتبعت مرة. */
           externalPrompt={tutorAsk}
+          beforeSend={beforeSend}
           onExternalPromptConsumed={clearTutorSelection}
         />
       </div>

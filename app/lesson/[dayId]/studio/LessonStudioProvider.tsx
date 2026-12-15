@@ -25,7 +25,7 @@ import {
   type SourceMode,
 } from "@/lib/lesson/source-mode";
 import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
-import { matchNotebookCommand } from "@/lib/lesson/whiteboard/commands";
+import { matchNotebookCommand, matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -135,6 +135,13 @@ type LessonStudioContextValue = {
    * زي «احفظ السبورة في النوتة» بتنفذ من غير ما الطالب يحرك حاجة.
    */
   registerBoardSnapshot: (fn: (() => NotebookDraft | null) | null) => void;
+  /**
+   * 🎨 تسجيل مشغّل توليد السبورة — أمر «اشرحلي الجزئية دي على السبورة»
+   * من الشات (صوت أو كتابة) بيولّد الشرح على السبورة بتركيز الجزئية.
+   */
+  registerWhiteboardTrigger: (fn: ((focus: string) => void) | null) => void;
+  /** 🎨 طلب شرح على السبورة — من أي مكان؛ فاضي = الشرح كله. */
+  requestWhiteboardLesson: (focus: string) => void;
   /** استرجاع آخر نوتة من الداتابيز عند فتح الدرس (P4). */
   restoreNoteFromDb: (draft: NotebookDraft | null) => void;
   /** موافقة الـ Preview — بيرجّع الـ draft المعتمد عشان الـ Panel يبعت postMessage بيه. */
@@ -570,6 +577,31 @@ export function LessonStudioProvider({
     boardSnapshotRef.current = fn;
   }, []);
 
+  /** 🎨 مشغّل توليد السبورة — WhiteboardSection بيسجله (بيفتح التاب ويولّد بتركيز). */
+  const whiteboardTriggerRef = useRef<((focus: string) => void) | null>(null);
+  const registerWhiteboardTrigger = useCallback((fn: ((focus: string) => void) | null) => {
+    whiteboardTriggerRef.current = fn;
+  }, []);
+  const requestWhiteboardLesson = useCallback((focus: string) => {
+    const trigger = whiteboardTriggerRef.current;
+    tutorEchoNonceRef.current += 1;
+    if (!trigger) {
+      setTutorEcho({
+        text: "🎨 السبورة مش مفتوحة لسه — افتح تاب «السبورة» في الدرس الأول وبعدها أقدر أرسم لك.",
+        nonce: tutorEchoNonceRef.current,
+      });
+      setDockId("tutor");
+      return;
+    }
+    setTutorEcho({
+      text: focus.trim()
+        ? `🎨 ماشي — بشرح «${focus.trim().slice(0, 60)}» على السبورة دلوقتي…`
+        : "🎨 ماشي — بجهز الشرح على السبورة دلوقتي…",
+      nonce: tutorEchoNonceRef.current,
+    });
+    trigger(focus.slice(0, 300));
+  }, []);
+
   const sendTutorPrompt = useCallback((text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -599,11 +631,21 @@ export function LessonStudioProvider({
       });
       return;
     }
+    // 🎨 أمر السبورة — «اشرحلي الجزئية دي على السبورة» ⇒ توليد بتركيز الجزئية.
+    const wbCommand = matchWhiteboardCommand(trimmed);
+    if (wbCommand) {
+      // إشارة («الجزئية دي») ⇒ النص المحدد هو الجزئية المطلوبة.
+      const selection = tutorSelection?.trim() ?? "";
+      const focus = wbCommand.deictic ? selection : wbCommand.focus;
+      requestWhiteboardLesson(focus);
+      setTutorSelection(null);
+      return;
+    }
     tutorAskNonceRef.current += 1;
     setTutorAsk({ text: trimmed.slice(0, 4000), nonce: tutorAskNonceRef.current });
     // المساعد بتعيش في اللوحة المقسومة — مفيش تاب منفصل.
     setDockId("tutor");
-  }, [lesson, explanationSnapshot, queueNotebookDraft]);
+  }, [lesson, explanationSnapshot, queueNotebookDraft, tutorSelection, requestWhiteboardLesson]);
 
   const askTutorAbout = useCallback(
     (selectedText: string) => {
@@ -860,6 +902,8 @@ export function LessonStudioProvider({
       closeNotebook,
       queueNotebookDraft,
       registerBoardSnapshot,
+      registerWhiteboardTrigger,
+      requestWhiteboardLesson,
       restoreNoteFromDb,
       approvePendingDraft,
       dismissPendingDraft,
@@ -928,7 +972,7 @@ export function LessonStudioProvider({
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
       videoOpen, videoActive, videoCandidates, videoLoading, miniPlayerOn, lastTimestamp, dismissedVideoIds,
       openVideo, closeVideo, ensureVideoLoaded, dismissVideoCandidate, savedVideo, notebookOpen, pendingDraft, lastAppended,
-      openNotebook, closeNotebook, queueNotebookDraft, registerBoardSnapshot, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
+      openNotebook, closeNotebook, queueNotebookDraft, registerBoardSnapshot, registerWhiteboardTrigger, requestWhiteboardLesson, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
       sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,

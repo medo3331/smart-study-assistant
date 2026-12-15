@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchNotebookCommand } from "../commands";
+import { matchNotebookCommand, matchWhiteboardCommand } from "../commands";
 
 describe("matchNotebookCommand", () => {
   it("أوامر كتابة الشرح — صيغ مصرية وفصحى", () => {
@@ -31,5 +31,46 @@ describe("matchNotebookCommand", () => {
     expect(matchNotebookCommand("احفظ كلمة السر بتاعي")).toBeNull(); // فعل من غير هدف نوتة
     expect(matchNotebookCommand("النوتة فيها إيه؟")).toBeNull(); // هدف من غير فعل أمر
     expect(matchNotebookCommand("")).toBeNull();
+  });
+});
+
+describe("matchWhiteboardCommand — «اشرحلي على السبورة»", () => {
+  it("أمر بجزئية محددة ⇒ التركيز هو الجزئية", () => {
+    expect(matchWhiteboardCommand("اشرحلي دورة كريبس على السبورة")).toEqual({
+      focus: "دورة كريبس",
+      deictic: false,
+    });
+    expect(matchWhiteboardCommand("وريني قانون نيوتن التاني على البورد")).toEqual({
+      focus: "قانون نيوتن التاني",
+      deictic: false,
+    });
+  });
+
+  it("«الجزئية دي» ⇒ إشارة للتحديد — الفوكس من tutorSelection", () => {
+    expect(matchWhiteboardCommand("اشرحلي الجزئية دي على السبورة")).toEqual({ focus: "", deictic: true });
+    expect(matchWhiteboardCommand("ارسم الفقرة دي على السبورة")).toEqual({ focus: "", deictic: true });
+  });
+
+  it("أمر من غير جزئية ⇒ شرح كامل", () => {
+    expect(matchWhiteboardCommand("اشرح على السبورة")).toEqual({ focus: "", deictic: false });
+  });
+
+  it("الصوت الملفوف في «اشرح لي النص ده: «...»» — بيتطابق من المقتبس", () => {
+    expect(
+      matchWhiteboardCommand('اشرح لي النص ده اللي حددته من الدرس:\n«اشرحلي التمثيل الضوئي على السبورة»')
+    ).toEqual({ focus: "التمثيل الضوئي", deictic: false });
+  });
+
+  it("تمهيد لطيف مسموح — «ممكن اشرحلي…»", () => {
+    expect(matchWhiteboardCommand("ممكن اشرحلي التحليل العددي على السبورة")).toEqual({
+      focus: "التحليل العددي",
+      deictic: false,
+    });
+  });
+
+  it("جمل عادية فيها «شرح» و«سبورة» مش أوامر ⇒ null", () => {
+    expect(matchWhiteboardCommand("الشرح اللي على السبورة حلو")).toBeNull();
+    expect(matchWhiteboardCommand("إيه رأيك في السبورة؟")).toBeNull();
+    expect(matchWhiteboardCommand("")).toBeNull();
   });
 });

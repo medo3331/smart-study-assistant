@@ -102,6 +102,7 @@ export function UnifiedChat({
   inputPlaceholder,
   externalPrompt,
   onExternalPromptConsumed,
+  beforeSend,
   augmentContext,
   onOpenSlide,
 }: {
@@ -123,6 +124,9 @@ export function UnifiedChat({
       لما الـ nonce يتغيّر، عبر نفس مسار الإرسال — بدون أي تعديل سيرفر. */
   externalPrompt?: { text: string; nonce: number } | null;
   onExternalPromptConsumed?: () => void;
+  /** ⚡ اعتراض قبل الإرسال (Lesson Studio: أوامر محلية زي «اشرح على السبورة»
+      و«احفظ في النوتة») — يرجّع true ⇒ الرسالة اتنفذت محليًا ومتتبعتش للـ AI. */
+  beforeSend?: (text: string) => boolean;
   /** 🔍 إثراء سياق الطلب من رسالة الطالب قبل الإرسال (Lesson Studio: كشف
       «اشرح slide N» client-side وإضافة نص الوحدة للسياق) — نقية: بترجّع ctx. */
   augmentContext?: (prompt: string, ctx: Record<string, unknown>) => Record<string, unknown>;
@@ -631,6 +635,8 @@ export function UnifiedChat({
   const send = async (overrideText?: string) => {
     const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text && !attachment) return;
+    // ⚡ أوامر محلية (سبورة/نوتة) — بتتنفذ عند المستضيف ومتتبعتش للـ AI.
+    if (beforeSend && beforeSend(text)) return;
 
     const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: attachment?.file.name };
     setMessages((m) => [...m, userMsg]);

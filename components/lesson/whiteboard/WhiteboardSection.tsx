@@ -92,7 +92,19 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [lecturesLoading, setLecturesLoading] = useState(false);
   /** 🎛️ تحكيم الشرح — بيتصفّر مع كل لوحة جديدة. */
   const [steer, setSteer] = useState<Steer>(DEFAULT_STEER);
-  const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft } = useLessonStudio();
+  const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft, registerWhiteboardTrigger, setActiveTab } =
+    useLessonStudio();
+
+  /* ── 🎨 أمر «اشرحلي الجزئية دي على السبورة» من ماجيك (صوت أو كتابة) ──
+     المشغّل بيتسجل لما السبورة تركّب: بيرفع تاب السبورة ويولّد من الشرح
+     المخزّن مع تركيز الجزئية (نفس قناة الطلب الصوتي — voiceRequest). */
+  useEffect(() => {
+    registerWhiteboardTrigger((focus) => {
+      setActiveTab("whiteboard");
+      setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus.trim() });
+    });
+    return () => registerWhiteboardTrigger(null);
+  }, [registerWhiteboardTrigger, setActiveTab]);
 
   /* ── 📓 جسر السبورة → النوتة ──
      الزر + الأوامر الصوتية/النصية («احفظ السبورة في النوتة») بيستخدموا
