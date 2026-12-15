@@ -85,6 +85,33 @@ export default function BalancePage() {
                 <p className="tag m-0">الباقة الحالية</p>
               </div>
               <p className="mt-2 text-3xl font-extrabold text-ink">{TIER_LABEL[tier] ?? tier}</p>
+              {/* 🗓️ تجديد/انتهاء الاشتراك + كريدت الباقة — من بيانات الحساب الحقيقية */}
+              {quota.planPeriod && (
+                <div className="mt-2 space-y-1 text-xs text-ink-soft">
+                  {quota.planPeriod.expiresAt && (
+                    <p className="m-0">
+                      {tier === "free" ? "•" : "🔁"} بتتجدد / تنتهي:{" "}
+                      <span className="font-bold text-ink">
+                        {new Date(quota.planPeriod.expiresAt).toLocaleDateString("ar-EG", {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "long",
+                        })}
+                      </span>
+                    </p>
+                  )}
+                  {typeof quota.planPeriod.creditsMonthly === "number" && quota.planPeriod.creditsMonthly > 0 && (
+                    <p className="m-0">
+                      ⚡ كريدت الباقة:{" "}
+                      <span className="ltr-num font-bold text-ink">{quota.planPeriod.creditsMonthly}</span> كل فترة
+                    </p>
+                  )}
+                </div>
+              )}
+              <p className="mt-2 text-[11px] leading-relaxed text-ink-soft">
+                ℹ️ شحن الكريدت بيزوّد <span className="font-bold text-ink">رصيدك</span> — الحدود الزمنية
+                (نافذة الرسايل وحدود كل ميزة) بترتفع بالترقية لباقة أعلى، وبتتجدد مع باقتك.
+              </p>
               <Link href="/pricing" className="btn btn-marker text-sm mt-3 inline-flex">
                 استعرض الباقات
               </Link>
