@@ -1,23 +1,33 @@
 /**
  * 🎬 تصدير فيديو الشرح — تسجيل البورد وهو بيرسم (MP4 لو المتصفح يدعم،
- * وإلا WebM). فيديو صامت: الرسم والتوقيت هما اللي بيشروا.
+ * وإلا WebM) **مع صوت الشرح** (ElevenLabs/Orpheus المخزَّن لكل فصل).
  *
  * الطريقة: canvas 2D بيرندر حالة السبورة من t نفسه (نفس محرك العارض —
  * buildWhiteboardTimeline + whiteboardStateAt)، وcanvas.captureStream(30)
- * + MediaRecorder — التسجيل real-time بسرعة تسريع (افتراضي ×2) فمدة
- * الفيديو = مدة الشرح ÷ السرعة. الصور بتحمَّل الأول (same-origin ⇒
- * مفيش canvas taint) والكاميرا بتتبع القلم زي العارض.
+ * + MediaRecorder — التسجيل real-time.
+ *
+ * 🔊 الصوت: قبل التسجيل بنجهز صوت كل فصل (كاش مجاني — ولو ناقص بيتولّد)،
+ * والـ timeline بيتبنى بالمدد الحقيقية للصوت (زي العارض بالظبط) فالرسم
+ * متزامن مع الكلام. المقاطع بتتفك وتتدفّع على AudioContext clock
+ * MediaStreamAudioDestinationNode — والتراك بتاعه بيتضاف للستريم المسجَّل.
+ *
+ * مع صوت: السرعة بتتقفل على ×1 — التسريع كان هيخلي الكلام سريع غير مفهوم.
+ * من غير صوت (مفيش فصول صوتها اتحضّرت): فيديو صامت بسرعة ×2 زي الأول.
  */
 
 import { WHITEBOARD_H, WHITEBOARD_W, type WhiteboardLesson } from "./types";
 import { buildWhiteboardTimeline, whiteboardStateAt, drawBounds, type WhiteboardTimeline } from "./timeline";
 import { PRINT_SCHEME, labelPosition, roughPathsFor } from "./rough-paths";
+import {
+  ensureChapterAudio,
+  measureAudioDuration,
+} from "@/components/lesson/whiteboard/useWhiteboardAudio";
 
 /** دقة الفيديو — البورد 1000×600 مُكبَّر ×1.2 ⇒ 1200×720. */
 const SCALE = 1.2;
 
 export type VideoExportProgress = {
-  phase: "images" | "recording";
+  phase: "images" | "audio" | "recording";
   /** 0..1 — نسبة المرحلة الحالية. */
   ratio: number;
 };
@@ -34,14 +44,17 @@ function safeFileName(topic: string): string {
 }
 
 /** كوداك التسجيل — MP4 الأول (يدعمه Safari وكروم الحديث)، وإلا WebM. */
-function pickMimeType(): string | null {
+function pickMimeType(withAudio: boolean): string | null {
   if (typeof MediaRecorder === "undefined") return null;
-  const candidates = [
-    "video/mp4;codecs=avc1.42E01E",
-    "video/mp4",
-    "video/webm;codecs=vp9",
-    "video/webm",
-  ];
+  const mp4Audio = "video/mp4;codecs=avc1.42E01E,mp4a.40.2";
+  const candidates = withAudio
+    ? [mp4Audio, "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+    : [
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4",
+        "video/webm;codecs=vp9",
+        "video/webm",
+      ];
   return candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? null;
 }
 
@@ -81,6 +94,40 @@ async function preloadImages(
     )
   );
   return out;
+}
+
+/**
+ * 🎙️ تجهيز صوت الفصول — كاش مجاني، والناقص بيتولّد (تكلفته بتتحسب في الراوت).
+ * بيرجع روابط ومدد لكل فصل — الفصل اللي فشل بيتساب null (بيكمّل صامت).
+ */
+async function prepareChapterAudios(
+  lesson: WhiteboardLesson,
+  dayId: string | undefined,
+  onProgress: (ratio: number, generating: boolean) => void
+): Promise<{ urls: (string | null)[]; durations: (number | null)[]; any: boolean }> {
+  const count = lesson.chapters.length;
+  const urls: (string | null)[] = new Array(count).fill(null);
+  const durations: (number | null)[] = new Array(count).fill(null);
+  if (!dayId || count === 0) return { urls, durations, any: false };
+
+  let done = 0;
+  for (let i = 0; i < count; i++) {
+    try {
+      const info = await ensureChapterAudio(dayId, i);
+      if (info.ok) {
+        // من غير مدة مقيسة مفيش مزامنة — بنساب الفصل ده صامت.
+        const dur = await measureAudioDuration(info.url);
+        if (dur) {
+          urls[i] = info.url;
+          durations[i] = dur;
+        }
+      }
+    } catch {
+      /* فصل من غير صوت — بيكمل */
+    }
+    onProgress(++done / count, !urls[i]);
+  }
+  return { urls, durations, any: urls.some((u) => u !== null) };
 }
 
 /** فريم واحد — الحالة الكاملة للسبورة عند t (نفس منطق العارض). */
@@ -167,21 +214,52 @@ function drawFrame(
   }
 }
 
+/** فك ترميز ملف صوتي لـ AudioBuffer — null على أي فشل (CORS/فورمات). */
+async function decodeChapterAudio(
+  audioCtx: AudioContext,
+  url: string
+): Promise<AudioBuffer | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const bytes = await res.arrayBuffer();
+    return await audioCtx.decodeAudioData(bytes);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * تصدير فيديو الشرح — بيرجع Blob جاهز للتحميل.
- * @param speed تسريع الزمن (2 = نص المدة) — 1..4.
+ * @param speed تسريع الزمن (2 = نص المدة) — 1..4. مع صوت بتتقفل على 1.
+ * @param dayId معرّف الدرس — لازم عشان نصطح صوت الفصول (كاش/توليد).
  */
 export async function exportWhiteboardVideo(
   lesson: WhiteboardLesson,
-  opts?: { speed?: number; onProgress?: (p: VideoExportProgress) => void }
+  opts?: { speed?: number; dayId?: string; onProgress?: (p: VideoExportProgress) => void }
 ): Promise<VideoExportResult> {
   if (typeof document === "undefined") throw new Error("NO_DOM");
-  const mimeType = pickMimeType();
-  if (!mimeType) throw new Error("RECORDER_UNSUPPORTED");
 
-  const speed = Math.min(4, Math.max(1, opts?.speed ?? 2));
-  const timeline = buildWhiteboardTimeline(lesson);
+  opts?.onProgress?.({ phase: "images", ratio: 0 });
+  const images = await preloadImages(lesson, (ratio) =>
+    opts?.onProgress?.({ phase: "images", ratio })
+  );
+
+  /* ── 🎙️ الصوت الأول — الروابط والمدد بيحددوا التوقيت والسرعة ── */
+  opts?.onProgress?.({ phase: "audio", ratio: 0 });
+  const audios = await prepareChapterAudios(lesson, opts?.dayId, (ratio) =>
+    opts?.onProgress?.({ phase: "audio", ratio })
+  );
+  const withAudio = audios.any;
+
+  // مع صوت: ×1 (الكلام يفضل مفهوم). من غير صوت: ×2 زي الأول.
+  const speed = withAudio ? 1 : Math.min(4, Math.max(1, opts?.speed ?? 2));
+
+  const timeline = buildWhiteboardTimeline(lesson, { audioDurations: audios.durations });
   if (timeline.total <= 0) throw new Error("EMPTY_LESSON");
+
+  const mimeType = pickMimeType(withAudio);
+  if (!mimeType) throw new Error("RECORDER_UNSUPPORTED");
 
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(WHITEBOARD_W * SCALE);
@@ -189,12 +267,43 @@ export async function exportWhiteboardVideo(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("CANVAS_UNAVAILABLE");
 
-  opts?.onProgress?.({ phase: "images", ratio: 0 });
-  const images = await preloadImages(lesson, (ratio) =>
-    opts?.onProgress?.({ phase: "images", ratio })
-  );
+  /* ── 🔊 تجهيز الصوت المسجَّل — فك الترميز والجدولة على ساعة AudioContext ── */
+  let audioCtx: AudioContext | null = null;
+  let dest: MediaStreamAudioDestinationNode | null = null;
+  const buffers: (AudioBuffer | null)[] = new Array(lesson.chapters.length).fill(null);
+  if (withAudio) {
+    try {
+      audioCtx = new AudioContext();
+      dest = audioCtx.createMediaStreamDestination();
+      let decoded = 0;
+      const decodable = audios.urls.filter((u) => u !== null).length;
+      for (let i = 0; i < audios.urls.length; i++) {
+        const url = audios.urls[i];
+        buffers[i] = url ? await decodeChapterAudio(audioCtx, url) : null;
+        if (url) opts?.onProgress?.({ phase: "audio", ratio: ++decoded / Math.max(1, decodable) });
+      }
+    } catch {
+      /* فشل الصوت ما يوقفش الفيديو — بيكمل صامت */
+    }
+  }
+  const decodedAny = buffers.some((b) => b !== null);
 
   const stream = canvas.captureStream(30);
+  if (audioCtx && dest && decodedAny) {
+    // جدولة كل فصل على ساعة الصوت — لحظة بدايته في الـ timeline (÷السرعة = ثواني حقيقية).
+    const now = audioCtx.currentTime;
+    buffers.forEach((buf, i) => {
+      if (!buf || !dest) return;
+      const ch = timeline.chapters[i];
+      if (!ch) return;
+      const src = audioCtx!.createBufferSource();
+      src.buffer = buf;
+      src.connect(dest);
+      src.start(now + ch.start / speed);
+    });
+    for (const track of dest.stream.getAudioTracks()) stream.addTrack(track);
+  }
+
   const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4_000_000 });
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (e) => {
@@ -207,23 +316,32 @@ export async function exportWhiteboardVideo(
 
   recorder.start(250);
   const start = performance.now();
-  await new Promise<void>((resolve) => {
-    const tick = () => {
-      const elapsed = ((performance.now() - start) / 1000) * speed;
-      const t = Math.min(elapsed, timeline.total);
-      drawFrame(ctx, timeline, lesson, t, images, lesson.imageFileId);
-      opts?.onProgress?.({ phase: "recording", ratio: t / timeline.total });
-      if (elapsed >= timeline.total) {
-        resolve();
-        return;
-      }
+  try {
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        const elapsed = ((performance.now() - start) / 1000) * speed;
+        const t = Math.min(elapsed, timeline.total);
+        drawFrame(ctx, timeline, lesson, t, images, lesson.imageFileId);
+        opts?.onProgress?.({ phase: "recording", ratio: t / timeline.total });
+        if (elapsed >= timeline.total) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
       requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  recorder.stop();
-  stream.getTracks().forEach((track) => track.stop());
-  await stopped;
+    });
+  } finally {
+    recorder.stop();
+    stream.getTracks().forEach((track) => track.stop());
+    await stopped.catch(() => undefined);
+    // قفل سياق الصوت — تحرير الموارد.
+    try {
+      void audioCtx?.close();
+    } catch {
+      /* ignored */
+    }
+  }
 
   const blob = new Blob(chunks, { type: mimeType.split(";")[0] });
   return { blob, ext: mimeType.includes("mp4") ? "mp4" : "webm" };
@@ -232,7 +350,7 @@ export async function exportWhiteboardVideo(
 /** تصدير + تحميل مباشر — نفس نمط PNG/PDF. */
 export async function downloadWhiteboardVideo(
   lesson: WhiteboardLesson,
-  opts?: { speed?: number; onProgress?: (p: VideoExportProgress) => void }
+  opts?: { speed?: number; dayId?: string; onProgress?: (p: VideoExportProgress) => void }
 ): Promise<"mp4" | "webm"> {
   const { blob, ext } = await exportWhiteboardVideo(lesson, opts);
   const url = URL.createObjectURL(blob);
