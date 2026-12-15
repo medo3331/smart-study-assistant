@@ -136,7 +136,7 @@ import {
 import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
-import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
+import { MEMORY_EXTRACTION_SYSTEM, buildMemoryDirective, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { buildMentorDirective } from "@/lib/magic/mentor";
@@ -1441,6 +1441,11 @@ export async function POST(req: Request) {
         magiclySystemExtras.knowYou = knowYou || null;
         magiclySystemExtras.mentor = mentorDirective;
         magiclySystemExtras.selfImprove = selfImproveDirective;
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        magiclySystemExtras.memoryDirective = buildMemoryDirective(
+          studentContext.memories ?? [],
+          studentContext.firstName ?? null,
+        );
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;
         magiclySystemExtras.examRequestRules = containsExamSignal(prompt);

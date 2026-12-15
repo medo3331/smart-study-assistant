@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { rankMemories } from "@/lib/magic/memory";
+import { looksLikeFilename, rankMemories } from "@/lib/magic/memory";
 import { getCurrentLesson, getStudentProgress, searchUserFiles, shouldMarkCurrentLessonComplete, updateStudyProgress } from "@/lib/magicly-tools";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
 import { assemblePromptV2, type PromptDataBlock } from "@/lib/ai/prompt-architecture";
@@ -431,10 +431,12 @@ export async function rememberSessionContext(
   const now = new Date().toISOString();
   const rows: Array<{ user_id: string; kind: string; value: string; updated_at: string }> = [];
 
-  if (subject && subject !== FALLBACK_SUBJECT) {
+  // 🧠 نظافة الذاكرة: «LEC3.pdf» مش مادة — عنوان المصدر المفتوح من مساحة
+  //    العمل بيتسرّب أحيانًا لحقل المادة، فمنسجلهوش أصلًا.
+  if (subject && subject !== FALLBACK_SUBJECT && !looksLikeFilename(subject)) {
     rows.push({ user_id: userId, kind: "recent_subject", value: subject, updated_at: now });
   }
-  if (lesson && lesson !== FALLBACK_LESSON) {
+  if (lesson && lesson !== FALLBACK_LESSON && !looksLikeFilename(lesson)) {
     rows.push({ user_id: userId, kind: "recent_lesson", value: lesson, updated_at: now });
   }
 
@@ -514,6 +516,8 @@ export interface MagiclySystemExtras {
   mentor?: string | null;
   /** 🔄 توجيه التحسين الذاتي (buildSelfImproveDirective) — تعلم من تقييم ردوده. */
   selfImprove?: string | null;
+  /** 🧠 توجيه استخدام الذاكرة (buildMemoryDirective) — يرجّع بالحقائق طبيعي ومايسألش عن المعروف. */
+  memoryDirective?: string | null;
   /** توجيه أداة اعتماد الخطة (isPlanningRequest) — تعليمات مشروطة. */
   planToolDirective?: string | null;
   /** حقن تعليمات أدوات magic-action (المسار الذكي فقط — /api/chat بدون أدوات). */
@@ -612,6 +616,7 @@ export function buildMagiclySystemPrompt(
         extras.knowYou,
         extras.mentor,
         extras.selfImprove,
+        extras.memoryDirective,
         extras.planToolDirective,
         ...(extras.extraInstructions ?? []),
       ].filter(

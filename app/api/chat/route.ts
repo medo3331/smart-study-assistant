@@ -6,6 +6,7 @@ import { AiProviderError } from "@/lib/ai/types";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
 import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildMemoryDirective } from "@/lib/magic/memory";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
@@ -327,6 +328,10 @@ export async function POST(req: Request) {
         // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
         //    (ترجع null عنده) — وإلا توجيه قصير في Zone 1.
         ...(feedbackDirective ? [feedbackDirective] : []),
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        ...(buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null)
+          ? [buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null) as string]
+          : []),
       ],
     });
     // Phase 4.1 (F5) — الإلحاقان النصيان بعد التجميع (محتوى المصدر + المقتطفات)
