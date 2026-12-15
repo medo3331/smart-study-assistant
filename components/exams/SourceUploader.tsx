@@ -1,33 +1,40 @@
 "use client";
 
 /* ============================================================================
-   📤 SourceUploader — رفع محاضرات الرحلة (بستايل NotebookLM)
+   📤 SourceUploader — رفع مصادر الرحلة (بستايل NotebookLM)
    ----------------------------------------------------------------------------
-   جوه خطوة «ربط المصادر» في ويزارد الرحلة: الطالب يرفع تسجيل محاضرة
-   (صوت/فيديو) → الرفع مباشر للتخزين بتذكرة موقّعة → تفريغ → المحاضرة
-   بتتحفظ في مكتبته **وتتختار تلقائيًا** كمصدر للرحلة (بتتحول لمستوى).
+   جوه خطوة «ربط المصادر» في ويزارد الرحلة. الطالب يختار نوع المصدر:
+     🎙️ تسجيل أو محاضرة صوتية (صوت/فيديو)
+        → مسار التفريغ الموجود: upload-url → PUT مباشر → transcribe
+        → المحاضرة بتتحفظ في مكتبته وبتترجع بمعرّفها (lectureId).
+     📄 ملف محاضرة — PDF / سلايدات / Word
+        → مسار الملفات الموجود: upload-ticket → PUT مباشر → complete
+        → الملف بيتفهرس (صفحات + knowledge_base) وبيتسجّل كـ material
+          في مساحة العمل، وبيترجع بمعرّفه (material.id).
+   الاتنين بيفتحوا درس حقيقي من نفس بوابة /workspace/lesson/[id] —
+   البوابة بتدعم النوعين (lectures أولًا ثم materials).
 
-   إعادة استخدام كاملة للمسار الموجود — مفيش API جديد:
-     1. POST /api/lecture-transcription/upload-url   (تذكرة موقّعة)
-     2. PUT الملف مباشرة على signedUrl               (بتقدّم حقيقية)
-     3. POST /api/lecture-transcription/transcribe    (تفريغ + حفظ)
+   إعادة استخدام كاملة للمسارات الموجودة — مفيش API جديد.
    الصدق: التفريغ بياخد وقت وله حد ٥ محاضرات/ساعة — بنقوله للطالب قبل
    ما يرفع، ومفيش شريط تقدّم مزيّف (النسبة بتاعة الرفع بس هي الحقيقية).
    ========================================================================== */
 
 import { useCallback, useRef, useState } from "react";
 
+type SourceKind = "audio" | "file";
 type UploadStage = "uploading" | "transcribing" | "done" | "error";
 
 interface UploadItem {
   name: string;
+  kind: SourceKind;
   stage: UploadStage;
   /** نسبة الرفع الحقيقية (0-100) — بتتحدّث من الـXHR نفسه. */
   percent: number;
   message?: string;
 }
 
-interface TicketResponse {
+/** رد تذكرة التفريغ — نفس عقد LectureTranscriber بالحرف. */
+interface AudioTicketResponse {
   signedUrl?: string;
   token?: string;
   path?: string;
@@ -36,7 +43,28 @@ interface TicketResponse {
   error?: { code?: string; message?: string };
 }
 
-/** رفع مباشر للتخزين بتذكرة موقّعة — نفس عقد LectureTranscriber بالحرف. */
+/** رد تذكرة ملفات المذاكرة — نفس عقد FileManager بالحرف. */
+interface FileTicketResponse {
+  ok?: boolean;
+  fileId?: string;
+  signedUrl?: string;
+  error?: { code?: string; message?: string };
+}
+
+/** رد إقرار الملف — الـmaterial هو اللي بيفتح درس مساحة العمل. */
+interface FileCompleteResponse {
+  ok?: boolean;
+  material?: { id: string; title: string } | null;
+  error?: { code?: string; message?: string };
+}
+
+export interface UploadedSource {
+  id: string;
+  title: string;
+  kind: SourceKind;
+}
+
+/** رفع مباشر للتخزين — مسار التفريغ بيستخدم x-upsert-token، مسار الملفات من غيره. */
 function uploadDirect(
   signedUrl: string,
   token: string,
@@ -46,7 +74,7 @@ function uploadDirect(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", signedUrl, true);
-    xhr.setRequestHeader("x-upsert-token", token);
+    if (token) xhr.setRequestHeader("x-upsert-token", token);
     if (file.type) xhr.setRequestHeader("Content-Type", file.type);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -71,12 +99,28 @@ const STAGE_LABEL: Record<UploadStage, string> = {
   error: "فشل",
 };
 
+const KIND_META: Record<SourceKind, { icon: string; label: string; hint: string; accept: string }> = {
+  audio: {
+    icon: "🎙️",
+    label: "تسجيل أو محاضرة صوتية",
+    hint: "صوت أو فيديو · بيتحوّل لنص وبيتضاف للمستويات على طول (التفريغ محدود: ٥ محاضرات في الساعة)",
+    accept: "audio/*,video/*",
+  },
+  file: {
+    icon: "📄",
+    label: "ملف محاضرة — PDF · سلايدات · Word",
+    hint: "الملف بيتفهرس صفحة بصفحة وبيتضاف للمستويات على طول — من غير تفريغ صوتي",
+    accept: ".pdf,.ppt,.pptx,.doc,.docx,.txt",
+  },
+};
+
 export function SourceUploader({
   onUploaded,
 }: {
-  onUploaded: (lecture: { id: string; title: string }) => void;
+  onUploaded: (source: UploadedSource) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [kind, setKind] = useState<SourceKind>("audio");
   const [items, setItems] = useState<UploadItem[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -84,17 +128,17 @@ export function SourceUploader({
     setItems((prev) => prev.map((it) => (it.name === name ? { ...it, ...patch } : it)));
   }, []);
 
-  const handleFile = useCallback(
+  /* ── مسار 🎙️ التفريغ — نفس المسار الأصلي بالحرف ── */
+  const handleAudio = useCallback(
     async (file: File) => {
       update(file.name, { stage: "uploading", percent: 0, message: undefined });
 
-      // ١) تذكرة الرفع
       const ticketRes = await fetch("/api/lecture-transcription/upload-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filename: file.name, contentType: file.type, size: file.size }),
       });
-      const ticket = (await ticketRes.json().catch(() => null)) as TicketResponse | null;
+      const ticket = (await ticketRes.json().catch(() => null)) as AudioTicketResponse | null;
       if (!ticketRes.ok || !ticket?.signedUrl || !ticket.token || !ticket.path || !ticket.ticketId) {
         update(file.name, {
           stage: "error",
@@ -103,7 +147,6 @@ export function SourceUploader({
         return;
       }
 
-      // ٢) الرفع المباشر — النسبة من الـXHR نفسها
       try {
         await uploadDirect(ticket.signedUrl, ticket.token, file, (percent) =>
           update(file.name, { percent })
@@ -113,7 +156,6 @@ export function SourceUploader({
         return;
       }
 
-      // ٣) تفريغ + حفظ — المحاضرة بتترجع بمعرّفها
       update(file.name, { stage: "transcribing", percent: 100 });
       const trRes = await fetch("/api/lecture-transcription/transcribe", {
         method: "POST",
@@ -138,9 +180,65 @@ export function SourceUploader({
       }
 
       update(file.name, { stage: "done", message: undefined });
+      onUploaded({ id: tr.lectureId, title: tr.lecture?.title ?? file.name, kind: "audio" });
+    },
+    [onUploaded, update]
+  );
+
+  /* ── مسار 📄 الملفات — نفس مسار FileManager بالحرف ── */
+  const handleFileDoc = useCallback(
+    async (file: File) => {
+      update(file.name, { stage: "uploading", percent: 0, message: undefined });
+
+      const ticketRes = await fetch("/api/files/upload-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      const ticket = (await ticketRes.json().catch(() => null)) as FileTicketResponse | null;
+      if (!ticketRes.ok || !ticket?.ok || !ticket.fileId || !ticket.signedUrl) {
+        update(file.name, {
+          stage: "error",
+          message: ticket?.error?.message ?? "تعذر تجهيز الرفع — جرّب تاني.",
+        });
+        return;
+      }
+
+      try {
+        await uploadDirect(
+          ticket.signedUrl,
+          // مسار الملفات مبيستخدمش x-upsert-token — نفس FileManager بالحرف.
+          "",
+          file,
+          (percent) => update(file.name, { percent })
+        );
+      } catch {
+        update(file.name, { stage: "error", message: "الرفع اتقطع — جرّب تاني." });
+        return;
+      }
+
+      update(file.name, { stage: "transcribing", percent: 100 });
+      const completeRes = await fetch("/api/files/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: ticket.fileId }),
+      });
+      const complete = (await completeRes.json().catch(() => null)) as FileCompleteResponse | null;
+      if (!completeRes.ok || !complete?.ok || !complete.material?.id) {
+        update(file.name, {
+          stage: "error",
+          message:
+            complete?.error?.message ??
+            "الملف اترفع بس مااتسجلش كمصدر — هتلاقيه في مساحة العمل، جرّب تاني.",
+        });
+        return;
+      }
+
+      update(file.name, { stage: "done", message: undefined });
       onUploaded({
-        id: tr.lectureId,
-        title: tr.lecture?.title ?? file.name,
+        id: complete.material.id,
+        title: complete.material.title || file.name,
+        kind: "file",
       });
     },
     [onUploaded, update]
@@ -153,12 +251,13 @@ export function SourceUploader({
       const list = Array.from(files);
       setItems((prev) => [
         ...prev,
-        ...list.map((f) => ({ name: f.name, stage: "uploading" as UploadStage, percent: 0 })),
+        ...list.map((f) => ({ name: f.name, kind, stage: "uploading" as UploadStage, percent: 0 })),
       ]);
       // بالتتابع مش متوازي: التفريغ محدود (٥/ساعة) والمتابعة أوضح للطالب.
       for (const f of list) {
         try {
-          await handleFile(f);
+          if (kind === "audio") await handleAudio(f);
+          else await handleFileDoc(f);
         } catch {
           update(f.name, { stage: "error", message: "حصل خطأ غير متوقع." });
         }
@@ -166,11 +265,37 @@ export function SourceUploader({
       setBusy(false);
       if (inputRef.current) inputRef.current.value = "";
     },
-    [busy, handleFile, update]
+    [busy, handleAudio, handleFileDoc, kind, update]
   );
+
+  const meta = KIND_META[kind];
 
   return (
     <div className="space-y-2">
+      {/* منتقي نوع المصدر — الطالب بيختار: تسجيل ولا ملف محاضرة */}
+      <div
+        role="tablist"
+        aria-label="نوع المصدر"
+        className="grid grid-cols-2 gap-1 rounded-2xl border border-rule bg-paper-2 p-1"
+      >
+        {(Object.keys(KIND_META) as SourceKind[]).map((k) => (
+          <button
+            key={k}
+            role="tab"
+            aria-selected={kind === k}
+            disabled={busy}
+            onClick={() => setKind(k)}
+            className={`rounded-xl px-3 py-2 text-xs font-bold transition ${
+              kind === k
+                ? "bg-emerald-500/15 text-emerald-700 shadow-sm dark:text-emerald-300"
+                : "text-ink-soft hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+            }`}
+          >
+            <span aria-hidden>{KIND_META[k].icon}</span> {KIND_META[k].label}
+          </button>
+        ))}
+      </div>
+
       <label
         className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition ${
           busy
@@ -178,22 +303,22 @@ export function SourceUploader({
             : "border-emerald-500/40 hover:border-emerald-500 hover:bg-emerald-500/[0.04]"
         }`}
       >
-        <span className="text-2xl" aria-hidden>🎙️</span>
+        <span className="text-2xl" aria-hidden>
+          {meta.icon}
+        </span>
         <span className="text-sm font-bold text-ink">
-          {busy ? "بيشتغل على ملفاتك…" : "ارفع تسجيل محاضرة — هيبقى مصدر للرحلة تلقائيًا"}
+          {busy ? "بيشتغل على ملفاتك…" : "ارفع من جهازك — هيبقى مصدر للرحلة تلقائيًا"}
         </span>
-        <span className="text-xs text-ink-soft">
-          صوت أو فيديو · بيتحوّل لنص وبيتضاف للمستويات على طول (التفريغ محدود: ٥ محاضرات في الساعة)
-        </span>
+        <span className="text-xs text-ink-soft">{meta.hint}</span>
         <input
           ref={inputRef}
           type="file"
-          accept="audio/*,video/*"
+          accept={meta.accept}
           multiple
           disabled={busy}
           className="hidden"
           onChange={(e) => void onFiles(e.target.files)}
-          aria-label="ارفع تسجيل محاضرة"
+          aria-label={meta.label}
         />
       </label>
 
@@ -210,6 +335,9 @@ export function SourceUploader({
                     : "border-rule bg-paper-2 text-ink"
               }`}
             >
+              <span aria-hidden className="shrink-0">
+                {KIND_META[it.kind].icon}
+              </span>
               <span className="min-w-0 flex-1 truncate font-semibold" title={it.name}>
                 {it.name}
               </span>

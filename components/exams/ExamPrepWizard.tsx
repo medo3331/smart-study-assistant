@@ -524,7 +524,7 @@ export function ExamPrepWizard() {
     sources: {
       icon: "🔗",
       question: "نربط الخطة بمحاضراتك وملفاتك؟",
-      hint: "ارفع تسجيل محاضرة من هنا وهتتضاف كتلقائي كمصدر ومستوى في الرحلة — أو اختار من اللي في مكتبتك.",
+      hint: "ارفع تسجيل صوتي أو ملف PDF/سلايدات — الاتنين بيتضافوا كتلقائي كمصدر ومستوى في الرحلة. أو اختار من مكتبتك.",
     },
     diagnostic: {
       icon: "🩺",
@@ -702,16 +702,28 @@ export function ExamPrepWizard() {
           {currentStep === "sources" && (
             <div className="space-y-3">
               <SourceUploader
-                onUploaded={(lecture) => {
-                  setLectures((prev) =>
-                    prev.some((l) => l.id === lecture.id) ? prev : [{ id: lecture.id, title: lecture.title }, ...prev],
-                  );
-                  // اختيار تلقائي — المحاضرة المرفوعة بتتحول لمستوى في الرحلة مباشرة.
-                  setSelectedLectures((prev) => {
-                    const next = new Set(prev);
-                    next.add(lecture.id);
-                    return next;
-                  });
+                onUploaded={(source) => {
+                  if (source.kind === "audio") {
+                    // تسجيل صوتي → محاضرة (مكتبة المحاضرات) — بتتختار تلقائيًا.
+                    setLectures((prev) =>
+                      prev.some((l) => l.id === source.id) ? prev : [{ id: source.id, title: source.title }, ...prev],
+                    );
+                    setSelectedLectures((prev) => {
+                      const next = new Set(prev);
+                      next.add(source.id);
+                      return next;
+                    });
+                  } else {
+                    // ملف PDF/سلايدات/Word → مستند (materials) — بتتختار تلقائيًا.
+                    setDocuments((prev) =>
+                      prev.some((d) => d.id === source.id) ? prev : [{ id: source.id, title: source.title }, ...prev],
+                    );
+                    setSelectedDocuments((prev) => {
+                      const next = new Set(prev);
+                      next.add(source.id);
+                      return next;
+                    });
+                  }
                 }}
               />
               {lectures.length > 0 && (
@@ -758,8 +770,9 @@ export function ExamPrepWizard() {
               )}
               {lectures.length === 0 && documents.length === 0 && (
                 <p className="rounded-xl bg-black/5 px-4 py-3 text-xs leading-relaxed opacity-70 dark:bg-white/5">
-                  مكتبتك فاضية لسه — ارفع تسجيل محاضرة من الصندوق اللي فوق وهتتفقّط تلقائيًا وتتحول
-                  لمستوى في الرحلة، أو كمّل من غير مصادر والخطة هتتولد من المواضيع.
+                  مكتبتك فاضية لسه — ارفع تسجيل محاضرة أو ملف PDF/سلايدات من الصندوق اللي فوق
+                  وهتتفقّط تلقائيًا وتتحول لمستوى في الرحلة، أو كمّل من غير مصادر والخطة هتتولد
+                  من المواضيع.
                 </p>
               )}
               <p className="text-xs font-semibold opacity-70">

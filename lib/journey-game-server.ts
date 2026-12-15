@@ -85,30 +85,37 @@ export async function readJourneyGameState(
   const sourceIds = plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]);
   const titles = await fetchSourceTitles(supabase, sourceIds);
 
-  /* ── ٢) مستويات المحاضرات — من الخطة المربوطة أو مكتبة الطالب ── */
-  const dayByLecture = new Map<string, { dayId: string; done: boolean }>();
+  /* ── ٢) مستويات الرحلة — محاضرات (lectures) وملفات (materials) ──
+        الاثنين بيفتحوا نفس درس مساحة العمل عبر بوابة /workspace/lesson/[id] —
+        البوابة بتدعم النوعين. النوع بيبان للطالب من العنوان نفسه (اسم الملف). */
+  const dayBySource = new Map<string, { dayId: string; done: boolean }>();
   for (const d of plan.days) {
     if (d.kind !== "content") continue;
     for (const lectureId of d.lectureIds) {
-      if (!dayByLecture.has(lectureId)) dayByLecture.set(lectureId, { dayId: d.id, done: d.isDone });
+      if (!dayBySource.has(lectureId)) dayBySource.set(lectureId, { dayId: d.id, done: d.isDone });
+    }
+    for (const docId of d.documentIds) {
+      if (!dayBySource.has(docId)) dayBySource.set(docId, { dayId: d.id, done: d.isDone });
     }
   }
-  const planLinked = dayByLecture.size > 0;
+  const planLinked = dayBySource.size > 0;
 
   let levelNodes: Array<{ lectureId: string; title: string | null }> = [];
   let workspaceDayByLecture = new Map<string, string>();
   if (planLinked) {
-    levelNodes = [...dayByLecture.keys()].map((id) => ({ lectureId: id, title: titles[id] ?? null }));
+    levelNodes = [...dayBySource.keys()].map((id) => ({ lectureId: id, title: titles[id] ?? null }));
   } else {
     /* ── مصدر المستويات الصادق — بالترتيب، ومفيش رابع:
-          ١) المحاضرات اللي الطالب اختارها صراحةً لرحلة المادة دي
-             (journey.lecture_ids وقت الإنشاء — بترتيب اختياره، بلا تكرار).
+          ١) اللي الطالب اختاره صراحةً لرحلة المادة دي وقت الإنشاء:
+             محاضرات (journey.lecture_ids) + ملفات (journey.document_ids)
+             — بترتيب اختياره، بلا تكرار: المحاضرات الأول ثم الملفات.
           ٢) مكتبة المادة فقط: محاضرات subject بيطابق مادة الرحلة
              (مطبّع الاتجاهين) — ممنوع نبني رحلة مادة من محاضرات مواد
              تانية أو تسجيلات عشوائية.
           مفيش ولا واحد منهم ⇒ رحلة بلا مستويات، والواجهة بتشرح للطالب
           يربط محاضرات مادته — أدق من ٣١ مستوى غلط. ── */
     const explicitIds = [...new Set(plan.journeyLectureIds ?? [])].slice(0, 60);
+    const explicitDocIds = [...new Set(plan.journeyDocumentIds ?? [])].slice(0, 60);
     const needle = normalizeSubjectKey(plan.subject);
 
     const { data: libRows } = await supabase
@@ -148,12 +155,34 @@ export async function readJourneyGameState(
     workspaceDayByLecture = new Map(
       lib.filter((l) => l.workspaceDayId !== null).map((l) => [l.id, l.workspaceDayId as string])
     );
+
+    /* ── ملفات الرحلة الصريحة (materials) — مستويات بعد المحاضرات ── */
+    if (explicitDocIds.length > 0) {
+      const { data: matRows } = await supabase
+        .from("materials")
+        .select("id, title, workspace_day_id")
+        .eq("user_id", userId)
+        .in("id", explicitDocIds);
+      const matById = new Map(
+        ((matRows ?? []) as Array<{ id: string; title: string | null; workspace_day_id: string | null }>).map(
+          (m) => [m.id, m]
+        )
+      );
+      for (const docId of explicitDocIds) {
+        if (levelNodes.some((n) => n.lectureId === docId)) continue;
+        const mat = matById.get(docId);
+        // مفيش صف materials ⇒ الملف مش للطالب ده (أو اتمسح) — بنستبعده بصدق.
+        if (!mat) continue;
+        levelNodes.push({ lectureId: mat.id, title: mat.title });
+        if (mat.workspace_day_id) workspaceDayByLecture.set(mat.id, mat.workspace_day_id);
+      }
+    }
   }
 
   /* ── ٣) درجات و XP حقيقية لكل يوم درس ── */
   const allDayIds = [
     ...levelNodes.map((n) =>
-      planLinked ? dayByLecture.get(n.lectureId)?.dayId ?? null : workspaceDayByLecture.get(n.lectureId) ?? null
+      planLinked ? dayBySource.get(n.lectureId)?.dayId ?? null : workspaceDayByLecture.get(n.lectureId) ?? null
     ),
   ].filter((id): id is string => id !== null);
   const uniqueDayIds = [...new Set(allDayIds)];
@@ -222,8 +251,8 @@ export async function readJourneyGameState(
   /* ── ٤) بناء المستويات (قفل متسلسل) ── */
   const levelInputs: GameLevelInput[] = levelNodes.map((n) => {
     if (planLinked) {
-      const dayId = dayByLecture.get(n.lectureId)?.dayId ?? null;
-      const planDone = dayByLecture.get(n.lectureId)?.done ?? false;
+      const dayId = dayBySource.get(n.lectureId)?.dayId ?? null;
+      const planDone = dayBySource.get(n.lectureId)?.done ?? false;
       return {
         lectureId: n.lectureId,
         dayId,

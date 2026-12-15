@@ -156,6 +156,8 @@ export interface ExamPlan {
   days: ExamPlanDay[];
   /** محاضرات اختارها الطالب صراحةً لرحلة المادة دي (journey.lecture_ids) — [] لو الخطة قديمة. */
   journeyLectureIds?: string[];
+  /** ملفات (materials) اختارها الطالب صراحةً لرحلة المادة دي (journey.document_ids) — [] لو الخطة قديمة. */
+  journeyDocumentIds?: string[];
 }
 
 /** الشكل اللي الراوت بيرجّعه قبل الحفظ. */
@@ -190,8 +192,8 @@ interface PlanRow {
   is_archived: boolean;
   created_at: string;
   exam_plan_days?: DayRow[] | null;
-  /** إعداد الرحلة وقت الإنشاء — lecture_ids هو اختيار الطالب الصريح. */
-  journey?: { lecture_ids?: unknown } | null;
+  /** إعداد الرحلة وقت الإنشاء — lecture_ids/document_ids هما اختيار الطالب الصريح. */
+  journey?: { lecture_ids?: unknown; document_ids?: unknown } | null;
 }
 
 function isDayKind(v: string): v is DayKind {
@@ -220,7 +222,7 @@ function mapDay(row: DayRow): ExamPlanDay {
 function mapPlan(row: PlanRow): ExamPlan {
   const journey =
     typeof row.journey === "object" && row.journey !== null
-      ? (row.journey as { lecture_ids?: unknown })
+      ? (row.journey as { lecture_ids?: unknown; document_ids?: unknown })
       : null;
   return {
     id: row.id,
@@ -232,6 +234,7 @@ function mapPlan(row: PlanRow): ExamPlan {
     days: (row.exam_plan_days ?? []).map(mapDay).sort((a, b) => a.dayNumber - b.dayNumber),
     // اختيار الطالب الصريح وقت إنشاء الرحلة — مصدر مستوياتها الأول.
     journeyLectureIds: stringIdArray(journey?.lecture_ids),
+    journeyDocumentIds: stringIdArray(journey?.document_ids),
   };
 }
 
