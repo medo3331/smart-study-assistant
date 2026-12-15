@@ -157,7 +157,7 @@ import {
    وجدول مادة ناقص (مش مُنفَّذ) بيرجع قائمة فاضية مش خطأ.
    ========================================================================== */
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** أوضاع الشرح القديمة الأربعة — نفس تبويبات SmartContentViewer بالظبط (P1). */
 const LEGACY_CONTENT_MODES = ["simple", "academic", "visual", "practical"] as const;

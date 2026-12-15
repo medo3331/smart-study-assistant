@@ -38,6 +38,13 @@ export interface UnifiedAIInput {
    */
   temperature?: number;
   /**
+   * ⏱ مهلة نداء المزوّد الأساسي بالمللي ثانية (server-side فقط).
+   * الافتراضي القديم 25s كان بيوصل قبل ما الاستدلال على سياق كبير
+   * (محاضرة 48k حرف) يخلص ⇒ 408 من المزوّد ⇒ 504 للطالب.
+   * الـ route بيبعت 90s للمحادثة الرئيسية (تحت سقف 300s من maxDuration).
+   */
+  timeoutMs?: number;
+  /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
    * ⚠️ **ليه:** UnifiedChat بيبعت آخر رسالة بس، و`unifiedAI` كان بيبنى

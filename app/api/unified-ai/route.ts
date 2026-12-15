@@ -26,7 +26,7 @@
  *
  * Anonymous: يبقى مجانًا للـ free models فقط (لا Credits ولا Entitlements) — لا يستخدم رصيد مصادق عليه
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 import { NextResponse } from "next/server";
 import { after } from "next/server";

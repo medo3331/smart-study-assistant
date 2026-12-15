@@ -885,13 +885,16 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // 🔢 عدّاد محاولات مشترك — كل محاولة مزوّد (نجاح أو فشل) بياخد رقم
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
-    {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
-      if (primary.ok) providerResult = primary;
-      else {
-        lastFailure = primary.error;
-        lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
-      }
+    // ⏱ مهلة الاستدلال الأساسي: 90s (كانت 25s ثابتة — مع سياق محاضرة 48k
+    //    حرف كان Groq بيفصل 408 قبل ما يخلص ⇒ 504 للطالب). input.timeoutMs
+    //    server-side فقط — العميل لا يرسل شيئًا. معلنة هنا ليبقى الـ fallback
+    //    قادرًا يشيل منها سقف 60s.
+    const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 90_000, 25_000), 120_000);
+    const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+    if (primary.ok) providerResult = primary;
+    else {
+      lastFailure = primary.error;
+      lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
     }
     // 📦 فشل 413 = مشكلة في حجم الطلب نفسه — الـ fallback لموديل تاني مش هيحلّها
     //    (الحد على التوكنز مش على المزوّد)، والتقليص التكيفي جرّب كل المستويات جوه
@@ -901,7 +904,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
         const r =
           candidate.provider === "groq"
-            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, 20000, undefined, attemptSeq)
+            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
             : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
         if (r.ok) { providerResult = r; break; }
         lastFailure = r.error;
