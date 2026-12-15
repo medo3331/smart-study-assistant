@@ -479,11 +479,11 @@ function parseTutorMarks(raw: unknown): TutorMark[] | undefined {
   for (const item of raw.slice(0, MAX_TUTOR_MARKS)) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
     const m = item as Record<string, unknown>;
-    const index = clampCoord(m.index, MAX_ANNOTATIONS);
-    if (index === null) continue;
+    const indexRaw = typeof m.index === "number" && Number.isFinite(m.index) ? Math.floor(m.index) : -1;
+    if (indexRaw < 0 || indexRaw >= MAX_ANNOTATIONS) continue;
     const verdict = m.verdict === "correct" || m.verdict === "wrong" || m.verdict === "hint" ? m.verdict : null;
     if (!verdict) continue;
-    const mark: TutorMark = { index, verdict };
+    const mark: TutorMark = { index: indexRaw, verdict };
     const note = parseTutorLabel(m.note, MAX_TUTOR_NOTE_CHARS);
     if (note) mark.note = note;
     out.push(mark);
