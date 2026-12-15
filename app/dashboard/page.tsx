@@ -65,6 +65,7 @@ import { CurrentStepCard } from "./components/CurrentStepCard";
 import { ExamCountdownCard } from "./components/ExamCountdownCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
+import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
 import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
 import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
 import { DashboardSection } from "./components/DashboardSection";
@@ -1653,6 +1654,8 @@ export default function DashboardPage() {
           {/* 🏛️ كرت المركز التعليمي الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
           <div className="flex flex-col gap-4">
             <HubCard />
+            {/* 📚 كرت مساحة العمل السريع — شات ومصادر وأدوات، نمط NotebookLM */}
+            <WorkspaceQuickCard />
             {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button

@@ -118,6 +118,11 @@ export interface AgentActionRunnerContext {
       overdueDays: number;
       nextTask: string | null;
     }>>;
+    /**
+     * 🎮 حالة لعبة الرحلة لكل خطة نشطة — نفس مصدر خريطة الكور
+     * (lib/journey-game-server). اختيارية: غيابها = خطأ لطيف.
+     */
+    journey?(): Promise<import("./actions").JourneyStatusArtifact["journeys"]>;
   };
 }
 
@@ -438,6 +443,26 @@ async function runStudyDay(_action: import("./actions").StudyDayAction, ctx: Age
 }
 
 /**
+ * 🎮 حالة رحلة زنقة الفاينل — قراءة فقط عبر منفذ الطالب. غيابه (زائر) = خطأ
+ * لطيف، وفشل القراءة ما يكسرش الرد — أرقام صادقة أو لا أرقام.
+ */
+async function runJourneyStatus(_action: import("./actions").JourneyStatusAction, ctx: AgentActionRunnerContext): Promise<AgentArtifact> {
+  const base = { kind: "journey_status" as const, journeys: [] as import("./actions").JourneyStatusArtifact["journeys"] };
+  if (!ctx.survival?.journey) {
+    return { ...base, error: "رحلة زنقة الفاينل متاحة للطالب المسجّل بس." };
+  }
+  try {
+    const journeys = await ctx.survival.journey();
+    if (journeys.length === 0) {
+      return { ...base, error: "مفيش رحلات زنقة الفاينل نشطة — الطالب يقدر يبدأ واحدة من زنقة الفاينل أو بأداة exam_prep." };
+    }
+    return { ...base, journeys };
+  } catch (e) {
+    return { ...base, error: (e as Error).message || "فشل قراءة حالة رحلة زنقة الفاينل." };
+  }
+}
+
+/**
  * تنفيذ كل الأدوات المطلوبة — كل أداة في try/catch مستقل، وفشلها ما يوقفش الباقي.
  */
 export async function runAgentActions(
@@ -461,6 +486,7 @@ export async function runAgentActions(
       else if (action.tool === "exam_prep") artifacts.push(await runExamPrep(action, ctx));
       else if (action.tool === "survival_status") artifacts.push(await runSurvivalStatus(action, ctx));
       else if (action.tool === "study_day") artifacts.push(await runStudyDay(action, ctx));
+      else if (action.tool === "journey_status") artifacts.push(await runJourneyStatus(action, ctx));
     } catch (e) {
       console.warn("[agent-actions] tool execution failed:", action.tool, e);
     }

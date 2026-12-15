@@ -112,7 +112,8 @@ import { todayISO, fetchActiveExamPlan } from "@/lib/exam-plans";
 import { summarizeStudioPlan } from "@/lib/magic/studio-plan";
 import { isCasualChatMessage } from "@/lib/ai/casual-chat";
 import { buildFinalSurvivalBlock, computeSurvivalStatuses } from "@/lib/magic/final-survival-context";
-import { fetchSurvivalPlans } from "@/lib/exam-plans";
+import { fetchSurvivalPlans, daysUntilExam } from "@/lib/exam-plans";
+import { readJourneyGameState } from "@/lib/journey-game-server";
 import {
   formatStudentSnippets,
   getRecentQuestions,

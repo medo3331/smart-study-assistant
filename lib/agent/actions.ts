@@ -18,7 +18,7 @@
 
 import { DURABLE_MEMORY_KINDS } from "@/lib/magic/memory";
 
-export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open" | "exam_prep" | "survival_status" | "study_day";
+export type MagicActionTool = "web_search" | "diagram" | "image" | "file" | "quiz" | "add_task" | "list_tasks" | "complete_task" | "save_memory" | "create_path" | "lab_open" | "exam_prep" | "survival_status" | "study_day" | "journey_status";
 
 export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "web_search",
@@ -35,6 +35,7 @@ export const MAGIC_ACTION_TOOLS: readonly MagicActionTool[] = [
   "exam_prep",
   "survival_status",
   "study_day",
+  "journey_status",
 ];
 
 export interface WebSearchAction {
@@ -202,7 +203,8 @@ export type MagicAction =
   | LabOpenAction
   | ExamPrepAction
   | SurvivalStatusAction
-  | StudyDayAction;
+  | StudyDayAction
+  | JourneyStatusAction;
 
 /**
  * 🧭 قراءة وضع زنقة الفاينل — بدون مدخلات: بيرجّع لكل مادة نشطة
@@ -219,6 +221,15 @@ export interface SurvivalStatusAction {
  */
 export interface StudyDayAction {
   tool: "study_day";
+}
+
+/**
+ * 🎮 حالة رحلة زنقة الفاينل (اللعبة) — بدون مدخلات: بيرجّع لكل مادة نشطة
+ * مستواها الحالي على خريطة الكور، النجوم والـ XP والـ Streak والـ Boss.
+ * قراءة فقط — مفيش تأثير على أي بيانات.
+ */
+export interface JourneyStatusAction {
+  tool: "journey_status";
 }
 
 /* -------------------------------------------------------------------------- */
@@ -453,6 +464,10 @@ export function validateMagicAction(raw: unknown): MagicAction | null {
     return { tool };
   }
 
+  if (tool === "journey_status") {
+    return { tool };
+  }
+
   return null;
 }
 
@@ -622,7 +637,8 @@ export type AgentArtifact =
   | LabOpenedArtifact
   | ExamPrepCreatedArtifact
   | SurvivalStatusArtifact
-  | StudyDayOpenedArtifact;
+  | StudyDayOpenedArtifact
+  | JourneyStatusArtifact;
 
 /**
  * 🧭 وضع زنقة الفاينل — أرقام حقيقية لكل مادة نشطة. الوكيل بيقراها وبيعلّق
@@ -640,6 +656,32 @@ export interface SurvivalStatusArtifact {
     progressPct: number;
     overdueDays: number;
     nextTask: string | null;
+  }>;
+  error?: string;
+}
+
+/**
+ * 🎮 حالة رحلة زنقة الفاينل — نفس مصدر خريطة الكور (lib/journey-game-server):
+ * كل الأرقام حقيقية؛ الفشل = error لطيف بلا أرقام مختلقة.
+ */
+export interface JourneyStatusArtifact {
+  kind: "journey_status";
+  journeys: Array<{
+    subject: string;
+    /** معرف الخطة — لرابط خريطة الرحلة /final-survival/journey/[planId]. */
+    planId: string;
+    /** YYYY-MM-DD */
+    examDate: string;
+    daysLeft: number;
+    levelsDone: number;
+    levelsTotal: number;
+    /** رقم وعنوان المستوى الحالي — null لو الكل خلص (البوس فتح). */
+    currentLevelNumber: number | null;
+    currentLevelTitle: string | null;
+    starsTotal: number;
+    xp: number;
+    streak: number;
+    boss: "locked" | "unlocked" | "defeated";
   }>;
   error?: string;
 }
@@ -698,6 +740,7 @@ export const AGENT_ACTION_INSTRUCTIONS = [
   "- أداة واحدة كفاية لكل نوع مخرَج — لا تكرر نفس الأداة مرتين في رد واحد.",  "- 🧠 حفظ ما تعلمته عن الطالب: {\"tool\":\"save_memory\",\"kind\":\"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact\",\"value\":\"الحققيقة\"} — لما الطالب يقالك حاجة دائمة عنه (هدفه، مادة صعبة عليه، طريقته في المذاكرة، موعد امتحان)، سجّلها فورًا بأداة save_memory بدون ما تقول له «هحفظها» بشكل رسمي. حقيقة واحدة لكل كتلة — حقائق فعلية قالها هو، مش تخمينات.",
   "- 🛤️ بناء مسار تعلم: {\"tool\":\"create_path\",\"title\":\"عنوان المسار\",\"subject\":\"المادة\",\"steps\":[{\"title\":\"الخطوة\",\"kind\":\"lesson|quiz|practice|review\"}]} — لما الطالب يطلب تطوير مادة أو هدف متعدد الخطوات («عايز أقوي الرياضيات»، «وريني الطريق أذاكر بيولوجي») — ناقشه الأول واتفقوا على الخطة، وبعدها ابنِ مسار من 3 لـ 6 خطوات مرتبة منطقيًا (اشرح/درس ← اختبار ← تمرين ← مراجعة). قل له إن المسار هيتسجل في مخططه وهيمشي عليه خطوة خطوة، وتابعه لاحقًا بأداة list_tasks («وصلت لفين في مسار الفيزياء؟»).",
   "- 🧭 وضع زنقة الفاينل: {\"tool\":\"survival_status\"} — لما الطالب يسأل عن وضع مذاكرته أو خطط امتحاناته أو إمتى الامتحان («إزاي وضعي؟»، «فاضل إيه على الفيزياء؟»). بترجّع لكل مادة نشطة: تاريخ الامتحان والأيام المتبقية والإنجاز والتأخر ومهمة الحالية — اقراها وعلّق عليها بصدق: لو متأخر شجّعه بلطف وركّز معاه على مهمة الحالية، ولو مستقر حافظ على الزخم. قبل ما تنشئ exam_prep لمادة، اسأل نفسك: لو الوضع فيه خطة نشطة للمادة دي، متكررش — ساعده يكمل الموجودة.",
+  "- 🎮 رحلة اللعبة: {\"tool\":\"journey_status\"} — لما الطالب يسأل عن رحلته كمستويات أو يقول «أنا فين؟» أو «إيه المستوى الجاي؟» أو يسأل عن نجومه وXP وStreak والبوس. بترجّع لكل مادة: المستوى الحالي وتقدمه ودرجاته الحقيقية. علّق بروح ماجيك المرحة، شجّعه على المستوى الحالي بالظبط (متعديهوش)، ولو البوس فتح دلّعه على المحاكاة النهائية. خريطة رحلته بتتفتح من زنقة الفاينل.",
   "- ⏱️ بدء مذاكرة اليوم: {\"tool\":\"study_day\"} — لما الطالب يبقى جاهز يبدأ («يلا نذاكر»، «إيه أول خطوة؟»). بتفتحه على شاشة «يوم مذاكرتي» اللي بتديره خطوة خطوة بمؤقت واستراحات وكل مهمة بتفتح مساحة الدرس مباشرة. اقترحها بعد ما تتفقوا على المهمة مش قبلها.",
 ].join("\n");
 
