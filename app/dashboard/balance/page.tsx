@@ -112,6 +112,60 @@ export default function BalancePage() {
             </section>
           )}
 
+          {/* 📊 استهلاك النهارده — الشات (النافذة المنزلقة) + توزيع الكريدت لكل ميزة */}
+          {quota.chat && (
+            <section className="sheet-card p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Coins size={16} aria-hidden className="text-ink-soft" />
+                <h2 className="text-sm font-bold text-ink m-0">استهلاك النهارده</h2>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
+                <span>
+                  💬 رسايل الشات: <span className="ltr-num font-bold text-ink">{quota.chat.messagesToday}</span>
+                </span>
+                <span>
+                  ⚡ كريدت الشات: <span className="ltr-num font-bold text-ink">{quota.chat.creditsToday}</span>
+                </span>
+                <span>
+                  🪟 متاح في النافذة (٥ ساعات):{" "}
+                  <span className="ltr-num font-bold text-ink">
+                    {quota.chat.rolling.remaining}/{quota.chat.rolling.limit}
+                  </span>
+                  {quota.chat.rolling.resetAt && (
+                    <> — بتتصفّر حوالي{" "}
+                      <span className="font-bold text-ink">
+                        {new Date(quota.chat.rolling.resetAt).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" })}
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+              {quota.chat.rolling.limit > 0 && (
+                <div className="h-2 rounded-full bg-paper-3 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full ${quota.chat.rolling.used / quota.chat.rolling.limit >= 0.8 ? "bg-rose-500" : "bg-violet-500"}`}
+                    style={{
+                      width: `${Math.min(100, Math.round((quota.chat.rolling.used / quota.chat.rolling.limit) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
+              {quota.todayBreakdown && quota.todayBreakdown.length > 0 && (
+                <ul className="space-y-1.5 list-none m-0 p-0 pt-1">
+                  <li className="text-[11px] font-bold text-ink-soft">فين راح كريدتك النهارده؟</li>
+                  {quota.todayBreakdown.map((item) => (
+                    <li key={item.agent} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-ink">{item.label}</span>
+                      <span className="ltr-num text-ink-soft" dir="ltr">
+                        ⚡ {item.credits} · {item.requests} طلب
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+
           {quota.services && quota.services.length > 0 && (
             <section className="sheet-card p-5 space-y-4">
               <h2 className="text-sm font-bold text-ink m-0">استهلاك الخدمات</h2>

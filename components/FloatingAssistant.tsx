@@ -32,6 +32,7 @@ import {
 } from "@/lib/magic/magic-styles";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
 import { mapChatError } from "@/lib/chat-errors";
+import { usePlanQuota, notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
 
 /* 🏅 شريط إحصائيات مصغّر — بيتجاب مرة واحدة أول تحميل (stats/tasks/nudge)
    من نفس API ترحيب الداشبورد — بدون AI. بيتجاب من الأول عشان اسم الطالب
@@ -251,6 +252,19 @@ export function FloatingAssistant() {
 
   const quickStats = useQuickStats(true);
   const proactiveNudges = useProactiveNudges(true);
+  // 📊 عداد الاستهلاك — النافذة المنزلقة والرصيد من نفس مصدر السيرفر
+  //    (/api/me/plan-quota) اللي بيستخدمه الشات الكامل — بيتحدث تلقائيًا
+  //    مع حدث ai-credits-changed (وبنبعته نحن بعد كل رسالة).
+  const quotaData = usePlanQuota().data;
+  const quotaChat = quotaData?.chat ?? null;
+  const quotaUsagePct = quotaChat && quotaChat.rolling.limit > 0 ? quotaChat.rolling.used / quotaChat.rolling.limit : 0;
+  const quotaResetLabel = (() => {
+    const resetAt = quotaChat?.rolling.resetAt;
+    if (!resetAt) return null;
+    try {
+      return new Date(resetAt).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
+    } catch { return null; }
+  })();
 
   // ── 🧵 جلسة ماجيك المستمرة — نفس نظام سيشن ChatGPT: كل رسايل الفقاعة
   //     بتروح لنفس المحادثة (عندها ذاكرة وتاريخ)، والسيرفر بيرجّع آخر 8
@@ -446,6 +460,8 @@ export function FloatingAssistant() {
       const answer = typeof data?.answer === "string" && data.answer ? data.answer : "حصلت مشكلة مؤقتة — جرب تاني.";
       // 🧵 تبني الجلسة — أول رد بيرجّع id المحادثة، وبعدها كل الرسايل في نفس الخيط
       if (typeof data?.conversationId === "string" && data.conversationId) setSessionId(data.conversationId);
+      // 📊 عدّاد الاستهلاك يتحدث فورًا (الفقاعة والشات وباقي العروض)
+      notifyCreditsChanged();
       const artifacts = Array.isArray(data?.artifacts) ? (data.artifacts as AgentArtifact[]) : undefined;
       setMessages((m) => [
         ...m,
@@ -775,6 +791,26 @@ export function FloatingAssistant() {
                 {onboardingNext.cta}
               </button>
             </div>
+          )}
+
+          {/* 📊 عداد الاستهلاك — الرصيد والنافذة قدام عين الطالب في أي صفحة */}
+          {quotaChat && (
+            <div className="flex items-center gap-2 border-b border-rule bg-paper-2 px-3 py-1 text-[10px] font-black text-ink-soft">
+              <span className="tnum">
+                💬 باقي {quotaChat.rolling.remaining.toLocaleString("ar-EG")}/{quotaChat.rolling.limit.toLocaleString("ar-EG")}
+              </span>
+              {typeof quotaData?.credits === "number" && (
+                <span className="tnum">· ⚡ {quotaData.credits.toLocaleString("ar-EG")} كريدت</span>
+              )}
+            </div>
+          )}
+          {/* 🟡 تنبيه ودود عند 80% من النافذة — الحد يتشرح مش يفاجئ */}
+          {quotaChat && quotaUsagePct >= 0.8 && (
+            <p className="border-b border-rule bg-amber-50 px-3 py-1 text-[10px] font-bold leading-relaxed text-amber-800">
+              خد بالك — استخدمت {Math.round(quotaUsagePct * 100).toLocaleString("ar-EG")}% من رسايل النافذة دي
+              {quotaResetLabel ? `، وبتترجع كاملة بعد الساعة ${quotaResetLabel}.` : "."}
+              {" "}لو مهمة نفسية مهمة، وّلّي على التخطيط: خطة أو ملخص بيحفظ مجهودك لأكبر حاجة.
+            </p>
           )}
 
           {/* الرسايل */}
