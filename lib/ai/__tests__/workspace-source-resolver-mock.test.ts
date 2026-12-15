@@ -214,3 +214,63 @@ describe("resolveWorkspaceSource — security", () => {
     expect(["not_found", "none"]).toContain(res.status);
   });
 });
+
+describe("resolveWorkspaceSource — direct id bypass", () => {
+  // فتح محاضرة في الشات من مساحة العمل (?lectureId=) — مطابقة مباشرة بدون عنوان.
+  it("lectureId bypass resolves by id with ownership check", async () => {
+    const supabase = makeSupabase({
+      lectures: [
+        { id: "l9", user_id: OTHER, title: "Not mine", status: "completed", transcript_text: "x", created_at: "2024-01-01T00:00:00Z" },
+        { id: "l1", user_id: USER, title: "Mine", status: "completed", transcript_text: "t1", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "اشرح سلايد 5", lectureId: "l1" });
+    expect(res.status).toBe("resolved");
+    if (res.status === "resolved") expect(res.source.id).toBe("l1");
+  });
+
+  it("lectureId bypass never resolves another user's lecture", async () => {
+    const supabase = makeSupabase({
+      lectures: [
+        { id: "l9", user_id: OTHER, title: "Not mine", status: "completed", transcript_text: "x", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "اشرح", lectureId: "l9" });
+    expect(res.status).not.toBe("resolved");
+  });
+
+  it("materialId bypass resolves by id with ownership check", async () => {
+    const supabase = makeSupabase({
+      materials: [
+        { id: "m1", user_id: USER, title: "Assignment 3", content: "c1", created_at: "2024-01-01T00:00:00Z" },
+        { id: "m9", user_id: OTHER, title: "Not mine", content: "x", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "لخّص الصفحة 3", materialId: "m1" });
+    expect(res.status).toBe("resolved");
+    if (res.status === "resolved") {
+      expect(res.source.id).toBe("m1");
+      expect(res.source.family).toBe("material");
+    }
+  });
+
+  it("materialId bypass never resolves another user's material", async () => {
+    const supabase = makeSupabase({
+      materials: [
+        { id: "m9", user_id: OTHER, title: "Not mine", content: "x", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "لخّص", materialId: "m9" });
+    expect(res.status).not.toBe("resolved");
+  });
+
+  it("materialId with empty content returns empty_source", async () => {
+    const supabase = makeSupabase({
+      materials: [
+        { id: "m2", user_id: USER, title: "Empty", content: "   ", created_at: "2024-01-01T00:00:00Z" },
+      ],
+    });
+    const res = await resolveWorkspaceSource({ supabase, userId: USER, message: "لخّص", materialId: "m2" });
+    expect(res.status).toBe("empty_source");
+  });
+});

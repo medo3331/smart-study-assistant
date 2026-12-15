@@ -73,6 +73,7 @@ export async function buildWorkspaceSourceContext(input: {
   previousSourceFamily?: "lecture" | "material" | null;
   maxChars?: number;
   lectureId?: string | null;
+  materialId?: string | null;
 }): Promise<WorkspaceSourceContextResult> {
   const { supabase, userId, message } = input;
   const maxChars = input.maxChars ?? DEFAULT_MAX_CHARS;
@@ -84,6 +85,7 @@ export async function buildWorkspaceSourceContext(input: {
     previousSourceId: input.previousSourceId,
     previousSourceFamily: input.previousSourceFamily,
     lectureId: input.lectureId,
+    materialId: input.materialId,
   });
 
   if (resolution.status !== "resolved" && resolution.status !== "empty_source") {

@@ -97,6 +97,9 @@ export function UnifiedChat({
   lesson,
   initialConversationId,
   initialDraft,
+  initialSourceId,
+  initialSourceFamily,
+  initialSourceTitle,
   compact = false,
   quickPrompts,
   inputPlaceholder,
@@ -110,6 +113,11 @@ export function UnifiedChat({
   initialConversationId?: string;
   /** رسالة جاهزة في خانة الكتابة — من ردود سريعة خارجية (?q=). */
   initialDraft?: string;
+  /** 📚 مصدر مفتوح من مساحة العمل (?lectureId= / ?fileId=) — الشات بيعرف
+      المحاضرة/الملف ده من أول رسالة وكل أمر بيتنفذ عليه. */
+  initialSourceId?: string;
+  initialSourceFamily?: "lecture" | "material";
+  initialSourceTitle?: string;
   /** 🎛️ وضع اللوحة الجانبية (Lesson Studio TutorPanel): من غير شريط المحادثات
       الجانبي وبارتفاع الحاوية — نفس منطق الشات مايتغيرش. */
   compact?: boolean;
@@ -177,7 +185,15 @@ export function UnifiedChat({
   const [conversationId, setConversationId] = useState<string | null>(null);
   // 🧭 Phase 1 — المصدر النشط: إشارة client-side فقط (sourceId من ردود السيرفر
   //    الموثوقة) بتتبعت مع كل رسالة كـ hint — التصريح والملكية بيتحققوا server-side.
-  const [activeSource, setActiveSource] = useState<{ id: string; family: "lecture" | "material" } | null>(null);
+  // 🧭 المصدر النشط — بيتفعّل من فتح محاضرة/ملف في الشات (?lectureId=) أو من
+  //    رد السيرفر الموثوق بعد بحث مساحة العمل. البيانات اللي بتوصل للموديل
+  //    بتتحقق من الملكية على السيرفر في كل طلب.
+  const [activeSource, setActiveSource] = useState<{ id: string; family: "lecture" | "material" } | null>(
+    initialSourceId && (initialSourceFamily === "lecture" || initialSourceFamily === "material")
+      ? { id: initialSourceId, family: initialSourceFamily }
+      : null,
+  );
+  const [sourceTitle, setSourceTitle] = useState<string | null>(initialSourceTitle ?? null);
   // رصيد الكريدت بعد آخر طلب — السيرفر هو مصدره الوحيد (metadata.balance)
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   // 📊 شرائح الشات — لوحة واحدة مفتوحة في المرة (index = رقم رسالة المساعد).
@@ -678,6 +694,10 @@ export function UnifiedChat({
         ctx.activeSourceId = activeSource.id;
         ctx.activeSourceFamily = activeSource.family;
       }
+      // 📚 المصدر المفتوح مباشرة (من ?lectureId= / ?fileId=) — بایس مطابقة
+      //    العناوين على السيرفر: المحاضرة/الملف ده هو السياق لأي أمر.
+      if (activeSource?.id && activeSource.family === "lecture") formData.append("lectureId", activeSource.id);
+      if (activeSource?.id && activeSource.family === "material") formData.append("materialId", activeSource.id);
       formData.append("context", JSON.stringify(ctx));
       formData.append("language", (ctx.language as string) || "ar");
       // 📓 نوتات الطالب من مفكرته المحلية — مقتطفات مطابقة لموضوع الرسالة
@@ -712,6 +732,7 @@ export function UnifiedChat({
         // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
         if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
           setActiveSource({ id: data.sourceId, family: data.sourceFamily });
+          if (typeof data?.sourceTitle === "string" && data.sourceTitle) setSourceTitle(data.sourceTitle);
         }
         if (typeof data?.conversationId === "string" && data.conversationId) {
           setConversationId(data.conversationId);
@@ -1458,6 +1479,27 @@ export function UnifiedChat({
           {fileIndexStatus === "failed" && (
             <span>📎 تعذّرت فهرسة «{fileIndexing.name}» — جرّب تعيد رفعه، ولو استمرت المشكلة احفظه بصيغة PDF.</span>
           )}
+        </div>
+      )}
+
+      {/* 📚 شيب المصدر المفتوح — المحاضرة/الملف اللي الشات واخد سياقه دلوقتي */}
+      {activeSource && (
+        <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent)]/10 px-3 py-2 text-xs">
+          <span aria-hidden>{activeSource.family === "lecture" ? "📚" : "📄"}</span>
+          <span className="text-ink font-medium truncate flex-1">
+            {activeSource.family === "lecture" ? "محاضرة مفتوحة: " : "ملف مفتوح: "}
+            <b>{sourceTitle || "مصدر مساحة العمل"}</b>
+            <span className="text-ink-soft"> — اسأل عنه أو حدّد سلايد/صفحة، وأي أمر هيتنفذ عليه</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => { setActiveSource(null); setSourceTitle(null); }}
+            aria-label="إغلاق المصدر المفتوح"
+            title="إغلاق المصدر — الشات يرجع عام"
+            className="shrink-0 rounded-lg px-2 py-1 text-ink-soft hover:bg-paper-3 transition"
+          >
+            ✕
+          </button>
         </div>
       )}
 
