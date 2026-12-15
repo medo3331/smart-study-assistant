@@ -18,8 +18,10 @@ import { buildLibraryLectureNodes } from "@/lib/journey";
 import {
   buildGameLevels,
   bossState,
+  diagnosticVerdict,
   journeyXp,
   streakFromDates,
+  type DiagnosticVerdict,
   type GameLevel,
   type GameLevelInput,
 } from "@/lib/journey-game";
@@ -43,6 +45,11 @@ export interface JourneyGameState {
   boss: "locked" | "unlocked" | "defeated";
   /** في تشخيص مكتمل للمادة؟ */
   hasDiagnostic: boolean;
+  /**
+   * حلقة التشخيص — قرار ماجيك لكل محاضرة من آخر جلسة تشخيص مكتملة للمادة.
+   * null = مفيش تشخيص مكتمل (أو فشل قراءته — مش بيفضّح القرار).
+   */
+  diagnostic: DiagnosticVerdict | null;
   /** النهاردة فيه نشاط مذاكرة مسجّل؟ (لمزاج ماجيك) */
   completedToday: boolean;
 }
@@ -151,11 +158,12 @@ export async function readJourneyGameState(
       .limit(1),
     supabase
       .from("ai_diagnostic_sessions")
-      .select("id")
+      .select("id, result, score_percentage")
       .eq("user_id", userId)
       .eq("status", "completed")
       .eq("mode", "diagnostic")
       .ilike("subject_name", plan.subject)
+      .order("completed_at", { ascending: false })
       .limit(1),
   ]);
 
@@ -194,7 +202,6 @@ export async function readJourneyGameState(
     };
   });
   const levels = buildGameLevels(levelInputs);
-
   const levelsDone = levels.filter((l) => l.status === "done").length;
   const levelsTotal = levels.length;
   const current = levels.find((l) => l.status === "current") ?? null;
@@ -203,6 +210,48 @@ export async function readJourneyGameState(
   const activityDates = ((activityRes.data ?? []) as Array<{ activity_date: string }>).map(
     (r) => r.activity_date
   );
+
+  const boss = bossState(levelsTotal > 0 && levelsDone === levelsTotal, quizDayDone || simSessionDone);
+
+  /* ── ٥) حلقة التشخيص — قرار ماجيك لكل محاضرة من آخر جلسة مكتملة ── */
+  let diagnostic: DiagnosticVerdict | null = null;
+  const diagSession = (diagRes.data?.[0] ?? null) as {
+    id: string;
+    result: unknown;
+    score_percentage: number | null;
+  } | null;
+  if (diagSession) {
+    try {
+      // مصدر كل سؤال — جدول مفتاح الإجابات بيتقرأ بعميل الخدمة بس
+      // (نفس عقد مسار submit) — إحنا محتاجين lecture بس، مفيش مفتاح يتنقل.
+      const { createServiceClient } = await import("@/lib/supabase/admin");
+      const admin = createServiceClient();
+      const { data: questionRows } = await admin
+        .from("ai_diagnostic_questions")
+        .select("id, source_lecture_id")
+        .eq("session_id", diagSession.id);
+      const lectureByQuestion = new Map(
+        ((questionRows ?? []) as Array<{ id: string; source_lecture_id: string | null }>).map((q) => [
+          q.id,
+          q.source_lecture_id,
+        ])
+      );
+      // result = breakdown من الـRPC: [{question_id, is_correct}]
+      const breakdown = Array.isArray(diagSession.result)
+        ? (diagSession.result as Array<{ question_id?: unknown; is_correct?: unknown }>)
+        : [];
+      diagnostic = diagnosticVerdict(
+        breakdown
+          .filter((b) => typeof b.question_id === "string" && typeof b.is_correct === "boolean")
+          .map((b) => ({
+            lectureId: lectureByQuestion.get(b.question_id as string) ?? null,
+            isCorrect: b.is_correct as boolean,
+          }))
+      );
+    } catch (diagErr) {
+      console.warn("journey diagnostic verdict failed (متجاهَل):", diagErr);
+    }
+  }
 
   return {
     planId: plan.id,
@@ -215,8 +264,9 @@ export async function readJourneyGameState(
     starsTotal: levels.reduce((sum, l) => sum + l.stars, 0),
     xp: journeyXp(levels),
     streak: streakFromDates(activityDates, today),
-    boss: bossState(levelsTotal > 0 && levelsDone === levelsTotal, quizDayDone || simSessionDone),
+    boss,
     hasDiagnostic: (diagRes.data?.length ?? 0) > 0,
+    diagnostic,
     completedToday: activityDates.includes(today),
   };
 }

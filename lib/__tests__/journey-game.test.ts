@@ -3,6 +3,8 @@ import {
   buildGameLevels,
   bossMagicLine,
   bossState,
+  decisionForPct,
+  diagnosticVerdict,
   journeyBadges,
   journeyXp,
   starsForScore,
@@ -129,5 +131,59 @@ describe("bossState / bossMagicLine", () => {
   it("ماجيك ليه سطر مختلف لكل حالة", () => {
     const lines = new Set([bossMagicLine("locked"), bossMagicLine("unlocked"), bossMagicLine("defeated")]);
     expect(lines.size).toBe(3);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   حلقة التشخيص — diagnosticVerdict
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("decisionForPct — عتبات قرار ماجيك", () => {
+  it("≥85 = مراجعة سريعة", () => {
+    expect(decisionForPct(85)).toBe("quick_review");
+    expect(decisionForPct(100)).toBe("quick_review");
+  });
+  it("60–84 = ركّز على الضعف", () => {
+    expect(decisionForPct(60)).toBe("focused");
+    expect(decisionForPct(84)).toBe("focused");
+  });
+  it("<60 = أولوية عالية", () => {
+    expect(decisionForPct(59)).toBe("priority");
+    expect(decisionForPct(0)).toBe("priority");
+  });
+});
+
+describe("diagnosticVerdict — قرار لكل محاضرة بلا ادعاء", () => {
+  it("بيوزع الإجابات على المحاضرات ويحسب الدقة", () => {
+    const v = diagnosticVerdict([
+      { lectureId: "l1", isCorrect: true },
+      { lectureId: "l1", isCorrect: true },
+      { lectureId: "l2", isCorrect: false },
+      { lectureId: "l2", isCorrect: false },
+      { lectureId: "l3", isCorrect: true },
+      { lectureId: "l3", isCorrect: false },
+    ]);
+    expect(v.overallPct).toBe(50);
+    expect(v.byLecture["l1"]).toEqual({ pct: 100, decision: "quick_review" });
+    expect(v.byLecture["l2"]).toEqual({ pct: 0, decision: "priority" });
+    expect(v.byLecture["l3"]).toEqual({ pct: 50, decision: "priority" });
+    expect(v.weakCount).toBe(2);
+  });
+
+  it("الأسئلة بدون محاضرة مصدر بتتحسب في الإجمالي بس مش في قرار", () => {
+    const v = diagnosticVerdict([
+      { lectureId: null, isCorrect: true },
+      { lectureId: "l1", isCorrect: false },
+    ]);
+    expect(v.overallPct).toBe(50);
+    expect(Object.keys(v.byLecture)).toEqual(["l1"]);
+    expect(v.byLecture["l1"].decision).toBe("priority");
+  });
+
+  it("مفيش إجابات = مفيش نسبة ومفيش ادعاء ضعف", () => {
+    const v = diagnosticVerdict([]);
+    expect(v.overallPct).toBeNull();
+    expect(v.byLecture).toEqual({});
+    expect(v.weakCount).toBe(0);
   });
 });

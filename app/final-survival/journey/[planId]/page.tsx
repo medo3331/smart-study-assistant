@@ -28,6 +28,7 @@ import {
 import {
   bossMagicLine,
   journeyBadges,
+  magicDecisionMeta,
   type BossState,
 } from "@/lib/journey-game";
 import { readJourneyGameState } from "@/lib/journey-game-server";
@@ -232,7 +233,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-sm text-ink">التشخيص</p>
-              <p className="text-xs text-ink-soft">{hasDiagnostic ? "خلصت — نقاط ضعفك مسجلة والتدريب مبني عليها." : "امتحان قصير يحدد مستواك — بيوجّه كل اللي جاي."}</p>
+              {hasDiagnostic && game.diagnostic?.overallPct !== null && game.diagnostic ? (
+                <p className="text-xs text-ink-soft">
+                  نتيجتك <span className="ltr-num tnum font-bold text-ink">{toArabicNum(game.diagnostic.overallPct ?? 0)}%</span>
+                  {" · "}محاضرات محتاجة تركيز{" "}
+                  <span className="ltr-num tnum font-bold text-ink">{toArabicNum(game.diagnostic.weakCount)}</span>
+                  {" · "}الشرح والتدريب مبنيين عليها.
+                </p>
+              ) : hasDiagnostic ? (
+                <p className="text-xs text-ink-soft">خلصت — نقاط ضعفك مسجلة والتدريب مبني عليها.</p>
+              ) : (
+                <p className="text-xs text-ink-soft">امتحان قصير يحدد مستواك — بيوجّه كل اللي جاي.</p>
+              )}
             </div>
             {!hasDiagnostic && (
               <Link href="/diagnostic" className="shrink-0 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-colors">
@@ -325,6 +337,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                       </Link>
                     )}
 
+                    {/* قرار ماجيك من حلقة التشخيص — لكل مستوى عليه قياس */}
+                    {(() => {
+                      const diag = game.diagnostic?.byLecture[level.lectureId] ?? null;
+                      if (!diag) return null;
+                      const meta = magicDecisionMeta(diag.decision);
+                      return (
+                        <span className={`mono text-[10px] font-bold ${meta.cls}`}>
+                          {meta.emoji} {meta.label} · <span className="ltr-num tnum">{toArabicNum(diag.pct)}%</span>
+                        </span>
+                      );
+                    })()}
+
                     {/* النجوم والإتقان تحت الكورة المكتملة */}
                     {level.status === "done" && (
                       <>
@@ -366,7 +390,15 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         ))}
 
         {/* ── 🏆 FINAL BOSS ── */}
-        <BossCard state={boss} doneCount={doneCount} totalLevels={totalLevels} />
+        <BossCard
+          state={boss}
+          doneCount={doneCount}
+          totalLevels={totalLevels}
+          subject={plan.subject}
+          diagnosticPct={game.diagnostic?.overallPct ?? null}
+          weakCount={game.diagnostic?.weakCount ?? 0}
+          hasDiagnostic={game.diagnostic !== null}
+        />
       </ol>
 
       {/* ── تنبيه خطة من غير محاضرات ومكتبة فاضية ── */}
@@ -395,7 +427,25 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
 
 /* ═══════════════════════════ FINAL BOSS ═══════════════════════════ */
 
-function BossCard({ state, doneCount, totalLevels }: { state: BossState; doneCount: number; totalLevels: number }) {
+function BossCard({
+  state,
+  doneCount,
+  totalLevels,
+  subject,
+  diagnosticPct,
+  weakCount,
+  hasDiagnostic,
+}: {
+  state: BossState;
+  doneCount: number;
+  totalLevels: number;
+  subject: string;
+  /** نسبة آخر تشخيص للمادة — null لو مفيش. */
+  diagnosticPct: number | null;
+  /** عدد المحاضرات اللي التشخيص قال إنها أولوية عالية. */
+  weakCount: number;
+  hasDiagnostic: boolean;
+}) {
   const style =
     state === "defeated"
       ? "border-amber-400/60 bg-gradient-to-b from-amber-400/10 to-transparent"
@@ -410,6 +460,29 @@ function BossCard({ state, doneCount, totalLevels }: { state: BossState; doneCou
         </p>
         <h2 className="font-display font-extrabold text-lg text-ink">الامتحان النهائي الشامل</h2>
         <p className="text-sm text-ink-soft leading-relaxed">{bossMagicLine(state)}</p>
+
+        {/* تقرير جاهزية مصغّر — كل الأرقام من مصادر حقيقية */}
+        <div className="flex flex-wrap justify-center gap-2 text-xs font-bold" aria-label="تقرير الجاهزية">
+          <span className="rounded-xl border border-rule bg-paper px-3 py-1.5 text-ink">
+            🗺️ التغطية <span className="ltr-num tnum">{toArabicNum(doneCount)}/{toArabicNum(totalLevels)}</span>
+          </span>
+          {diagnosticPct !== null && (
+            <span className="rounded-xl border border-rule bg-paper px-3 py-1.5 text-ink">
+              🎯 التشخيص <span className="ltr-num tnum">{toArabicNum(diagnosticPct)}%</span>
+            </span>
+          )}
+          {hasDiagnostic && weakCount > 0 && (
+            <span className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-red-600 dark:text-red-400">
+              🔴 محتاجة تركيز <span className="ltr-num tnum">{toArabicNum(weakCount)}</span>
+            </span>
+          )}
+        </div>
+        {state !== "locked" && !hasDiagnostic && (
+          <p className="mono text-[10px] text-ink-soft">
+            اعمل تشخيص للمادة الأول — البوس بيجيب أسئلة على نقاط ضعفك كمان.
+          </p>
+        )}
+
         {state === "locked" && (
           <p className="mono text-[11px] text-ink-soft">
             <span className="ltr-num tnum">{toArabicNum(doneCount)}/{toArabicNum(totalLevels)}</span> مستويات — كمّل الباقي عشان يفتح.
@@ -417,15 +490,15 @@ function BossCard({ state, doneCount, totalLevels }: { state: BossState; doneCou
         )}
         {state === "unlocked" && (
           <Link
-            href="/diagnostic?mode=sim"
+            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}`}
             className="inline-block rounded-xl bg-red-600 px-6 py-3 text-sm font-extrabold text-white shadow-[0_0_20px_rgba(220,38,38,0.45)] hover:bg-red-500 transition-colors"
           >
-            ⚡ ابدأ الامتحان النهائي
+            ⚡ ابدأ امتحان {subject}
           </Link>
         )}
         {state === "defeated" && (
           <Link
-            href="/diagnostic?mode=sim"
+            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}`}
             className="inline-block rounded-xl border border-amber-400/60 px-6 py-3 text-sm font-extrabold text-amber-600 dark:text-amber-300 hover:bg-amber-400/10 transition-colors"
           >
             🏆 شوف تقرير الجاهزية
