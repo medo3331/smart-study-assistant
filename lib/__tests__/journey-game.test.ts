@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   buildGameLevels,
+  blueprintLine,
   bossMagicLine,
   bossState,
+  decisionForPct,
+  diagnosticVerdict,
   journeyBadges,
   journeyXp,
+  parseBlueprint,
   starsForScore,
   streakFromDates,
   type GameLevelInput,
@@ -129,5 +133,130 @@ describe("bossState / bossMagicLine", () => {
   it("ماجيك ليه سطر مختلف لكل حالة", () => {
     const lines = new Set([bossMagicLine("locked"), bossMagicLine("unlocked"), bossMagicLine("defeated")]);
     expect(lines.size).toBe(3);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   حلقة التشخيص — diagnosticVerdict
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("decisionForPct — عتبات قرار ماجيك", () => {
+  it("≥85 = مراجعة سريعة", () => {
+    expect(decisionForPct(85)).toBe("quick_review");
+    expect(decisionForPct(100)).toBe("quick_review");
+  });
+  it("60–84 = ركّز على الضعف", () => {
+    expect(decisionForPct(60)).toBe("focused");
+    expect(decisionForPct(84)).toBe("focused");
+  });
+  it("<60 = أولوية عالية", () => {
+    expect(decisionForPct(59)).toBe("priority");
+    expect(decisionForPct(0)).toBe("priority");
+  });
+});
+
+describe("diagnosticVerdict — قرار لكل محاضرة بلا ادعاء", () => {
+  it("بيوزع الإجابات على المحاضرات ويحسب الدقة", () => {
+    const v = diagnosticVerdict([
+      { lectureId: "l1", isCorrect: true },
+      { lectureId: "l1", isCorrect: true },
+      { lectureId: "l2", isCorrect: false },
+      { lectureId: "l2", isCorrect: false },
+      { lectureId: "l3", isCorrect: true },
+      { lectureId: "l3", isCorrect: false },
+    ]);
+    expect(v.overallPct).toBe(50);
+    expect(v.byLecture["l1"]).toEqual({ pct: 100, decision: "quick_review" });
+    expect(v.byLecture["l2"]).toEqual({ pct: 0, decision: "priority" });
+    expect(v.byLecture["l3"]).toEqual({ pct: 50, decision: "priority" });
+    expect(v.weakCount).toBe(2);
+  });
+
+  it("الأسئلة بدون محاضرة مصدر بتتحسب في الإجمالي بس مش في قرار", () => {
+    const v = diagnosticVerdict([
+      { lectureId: null, isCorrect: true },
+      { lectureId: "l1", isCorrect: false },
+    ]);
+    expect(v.overallPct).toBe(50);
+    expect(Object.keys(v.byLecture)).toEqual(["l1"]);
+    expect(v.byLecture["l1"].decision).toBe("priority");
+  });
+
+  it("مفيش إجابات = مفيش نسبة ومفيش ادعاء ضعف", () => {
+    const v = diagnosticVerdict([]);
+    expect(v.overallPct).toBeNull();
+    expect(v.byLecture).toEqual({});
+    expect(v.weakCount).toBe(0);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   حلقة الفشل داخل المستوى — needsReview
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("buildGameLevels — حلقة الفشل (needsReview)", () => {
+  it("محاولة فاشلة على المستوى الحالي ⇒ محتاج مراجعة", () => {
+    const [l1] = buildGameLevels([
+      lvl({ failedAttempts: 2, lastFailedPct: 40 }),
+    ]);
+    expect(l1.status).toBe("current");
+    expect(l1.needsReview).toBe(true);
+  });
+
+  it("نجاح بعد الفشل ⇒ مكتمل ومفيش مراجعة — الفشل القديم ميتأثرش", () => {
+    const [l1, l2] = buildGameLevels([
+      lvl({ bestPct: 70, failedAttempts: 3, lastFailedPct: 55 }),
+      lvl({}),
+    ]);
+    expect(l1.status).toBe("done");
+    expect(l1.needsReview).toBe(false);
+    expect(l2.status).toBe("current");
+  });
+
+  it("مستوى مقفول عمره ما اتحدى ⇒ مش محتاج مراجعة", () => {
+    const [, l2] = buildGameLevels([lvl({}), lvl({})]);
+    expect(l2.status).toBe("locked");
+    expect(l2.needsReview).toBe(false);
+  });
+
+  it("بلا محاولات فاشلة (حقل مش موجود) ⇒ false — مفيش ادعاء", () => {
+    const [l1] = buildGameLevels([lvl({})]);
+    expect(l1.needsReview).toBe(false);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Blueprint الفاينل — parseBlueprint
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("parseBlueprint — وصف الطالب لشكل الفاينل", () => {
+  it("أرقام سليمة ⇒ blueprint كامل", () => {
+    expect(parseBlueprint({ mcq: 15, essay: 5, problems: 2 })).toEqual({
+      mcq: 15, essay: 5, problems: 2,
+    });
+  });
+
+  it("أرقام كنصوص (نماذج HTML) بتتقبل", () => {
+    expect(parseBlueprint({ mcq: "20", essay: "0", problems: "0" })).toEqual({
+      mcq: 20, essay: 0, problems: 0,
+    });
+  });
+
+  it("خارج الحدود ⇒ null — مفيش تخمين", () => {
+    expect(parseBlueprint({ mcq: 0, essay: 0, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 41, essay: 0, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 10, essay: 21, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 10, essay: -1, problems: 0 })).toBeNull();
+    expect(parseBlueprint("not an object")).toBeNull();
+    expect(parseBlueprint(null)).toBeNull();
+  });
+
+  it("مقالي/مسائل ناقصين ⇒ 0 افتراضي (MCQ هو الإلزامي)", () => {
+    expect(parseBlueprint({ mcq: 10 })).toEqual({ mcq: 10, essay: 0, problems: 0 });
+  });
+
+  it("blueprintLine — سطر مقروء بالعربي", () => {
+    expect(blueprintLine({ mcq: 15, essay: 5, problems: 2 })).toBe("15 MCQ + 5 مقالي + 2 مسألة");
+    expect(blueprintLine({ mcq: 10, essay: 0, problems: 0 })).toBe("10 MCQ");
   });
 });

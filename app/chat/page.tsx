@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { LowCreditsBanner } from "@/components/upsell/LowCreditsBanner";
 import { ExhaustedGuard } from "@/components/upsell/ExhaustedGuard";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "مساعد Magic — Unified AI",
@@ -19,6 +20,9 @@ function first(params: SearchParams, key: string): string {
 /**
  * المساعد الموحد الوحيد — يستقبل سياق الدرس من الداشبورد عبر query params
  * (?configId=&lessonDay=&subject=&lesson=&title=) ويمرره كـ hidden context.
+ *
+ * 📚 فتح مصدر من مساحة العمل: ?lectureId= أو ?fileId= — الشات بيتعرف على
+ * المحاضرة/الملف من أول رسالة (شيب «مفتوح» + السياق بيتحقق ملكيته على السيرفر).
  */
 export default async function ChatPage({
   searchParams,
@@ -35,6 +39,31 @@ export default async function ChatPage({
   const title = first(params, "title");
   const content = first(params, "content");
   const q = first(params, "q");
+  const lectureId = first(params, "lectureId");
+  const fileId = first(params, "fileId");
+
+  // 📚 عنوان المصدر المفتوح — RLS بيقصر القراءة على ملفات الطالب، وأي فشل صامت
+  // (الشيب بيعرض اسم عام والسياق بيتحقق سيرفرًا في كل طلب على أي حال).
+  let sourceTitle: string | undefined;
+  const sourceId = lectureId || fileId;
+  if (sourceId) {
+    try {
+      const supabase = await createClient();
+      const table = lectureId ? "lectures" : "materials";
+      const { data: row } = await supabase
+        .from(table)
+        .select(lectureId ? "title, original_filename" : "title")
+        .eq("id", sourceId)
+        .maybeSingle();
+      if (row) {
+        const t = lectureId
+          ? (row as { title: string | null; original_filename: string | null }).title
+            || (row as { original_filename: string | null }).original_filename
+          : (row as { title: string | null }).title;
+        if (t && t.trim()) sourceTitle = t.trim();
+      }
+    } catch { /* بدون عنوان — الشيب عام */ }
+  }
 
   const initialContext: Record<string, unknown> = {};
   if (configId) initialContext.configId = configId;
@@ -62,6 +91,9 @@ export default async function ChatPage({
         lesson={lesson}
         initialConversationId={conversationId || undefined}
         initialDraft={q ? q.slice(0, 500) : undefined}
+        initialSourceId={sourceId || undefined}
+        initialSourceFamily={lectureId ? "lecture" : fileId ? "material" : undefined}
+        initialSourceTitle={sourceTitle}
       />
     </>
   );

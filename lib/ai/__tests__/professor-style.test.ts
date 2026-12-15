@@ -13,6 +13,7 @@ import { describe, it, expect } from "vitest";
 import {
   validateProfessorStyleSummary,
   professorTrainPrompt,
+  professorStyleDirective,
   analyzePrompt,
   PROFESSOR_SOURCE_MIN_CHARS,
 } from "../professor-style";
@@ -95,5 +96,28 @@ describe("الـprompts — العقد الحاكم", () => {
 
   it("عتبة أقل نص امتحان معقولة (٥٠ حرف)", () => {
     expect(PROFESSOR_SOURCE_MIN_CHARS).toBe(50);
+  });
+});
+
+describe("professorStyleDirective — توجيه موحد للشرح والأسئلة", () => {
+  it("بيضمّن صياغة الدكتور وأنواع أسئلته ومواضيعه", () => {
+    const d = professorStyleDirective(validateProfessorStyleSummary(VALID));
+    expect(d).toContain("أسلوب الدكتور");
+    expect(d).toContain("يبدأ بـ«اشرح»");
+    expect(d).toContain("mcq");
+    expect(d).toContain("النهايات");
+    expect(d).toContain("ممنوع تخترع");
+  });
+
+  it("ملخص فاضي تمامًا ⇒ نص فاضي — مفيش توجيه بلا بيانات", () => {
+    const empty = professorStyleDirective({
+      questionTypes: [],
+      difficultyLevel: "",
+      phrasingNotes: [],
+      recurringTopics: [],
+      marksDistribution: null,
+      notes: null,
+    });
+    expect(empty).toBe("");
   });
 });

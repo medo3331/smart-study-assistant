@@ -12,6 +12,7 @@ import {
   GUEST_LIMIT,
   GUEST_WINDOW_HOURS,
 } from "@/lib/ai/rate-limit";
+import { chatRollingLimitForTier } from "@/lib/ai/chat-usage";
 import { ALL_AGENTS } from "@/lib/ai/agents/registry";
 
 /* ==========================================================================
@@ -112,17 +113,46 @@ export default async function PricingPage() {
   // أسعار الفترتين (أسبوعي + شهري) — plan_prices هي المصدر للعرض.
   const { data: dbPriceRows } = await supabase
     .from("plan_prices")
-    .select("plan_key, period, price, original_price, discount_percentage, is_active")
+    .select("plan_key, period, price, credits, original_price, discount_percentage, is_active")
     .eq("is_active", true);
   type DbPriceRow = {
     plan_key: string;
     period: string;
     price: number | string;
+    credits?: number | string | null;
     original_price?: number | string | null;
     discount_percentage?: number | null;
   };
   const dbPriceList = (Array.isArray(dbPriceRows) ? dbPriceRows : []) as DbPriceRow[];
   const priceByPeriod = new Map(dbPriceList.map((p) => [`${p.plan_key}:${p.period}`, p]));
+  const creditsFor = (planKey: string, period: "weekly" | "monthly"): number | null => {
+    const row = priceByPeriod.get(`${planKey}:${period}`);
+    const n = row?.credits == null ? null : Number(row.credits);
+    return n != null && Number.isFinite(n) ? n : null;
+  };
+
+  /**
+   * مزايا الباقات المدفوعة — أرقام حقيقية فقط:
+   *   - نافذة الرسايل من db/181 (نفس دالة التنفيذ الذري).
+   *   - كريدت المنحة من plan_prices.
+   *   - باقي الحدود من subscription_plans (رفع/حجم/فيديو).
+   * نص تسويقي بدون رقم = ممنوع («بلا حدود عملية» كانت كاذبة واتشالت).
+   */
+  function paidFeatures(tierId: "basic" | "pro" | "ultra", extra: string[]): string[] {
+    const cw = creditsFor(tierId, "weekly");
+    const cm = creditsFor(tierId, "monthly");
+    const creditsLine =
+      cw != null && cm != null
+        ? `${cw} كريدت AI أسبوعيًا أو ${cm} شهريًا`
+        : cm != null
+          ? `${cm} كريدت AI شهريًا`
+          : null;
+    return [
+      `${chatRollingLimitForTier(tierId)} رسالة ذكية كل 5 ساعات`,
+      ...(creditsLine ? [creditsLine] : []),
+      ...extra,
+    ];
+  }
 
   const tiers: Tier[] = [
     {
@@ -135,7 +165,8 @@ export default async function PricingPage() {
       available: true,
       current: userPlan === "free",
       features: [
-        `${FREE_TEXT_LIMIT} رسالة ذكية كل ${FREE_TEXT_WINDOW_HOURS} ساعات`,
+        `${chatRollingLimitForTier("free")} رسالة ذكية كل 5 ساعات`,
+        `${FREE_TEXT_LIMIT} رسائل كل ${FREE_TEXT_WINDOW_HOURS} ساعات (حد الاندفاع)`,
         `${FREE_VISION_LIMIT} تحليلات صور وملفات كل ${FREE_VISION_WINDOW_HOURS} ساعات`,
         ...FREE_AGENTS.map(
           ([id, cfg]) => `${agentLabel(id)}: ${cfg.limit} كل ${cfg.windowHours} ساعات`
@@ -150,15 +181,12 @@ export default async function PricingPage() {
       name: "الأساسية (Basic)",
       icon: Sparkles,
       tagline: "خطوة خفيفة فوق المجانية — للمستخدم اللي محتاج حدود أكبر شوية.",
-      price: "99",
+      price: "25",
       priceNote: "أسبوعيًا",
       available: true,
-      features: [
-        `${FREE_TEXT_LIMIT * 2} رسالة ذكية كل ${FREE_TEXT_WINDOW_HOURS} ساعات`,
-        `${FREE_VISION_LIMIT * 2} تحليلات صور وملفات كل ${FREE_VISION_WINDOW_HOURS} ساعات`,
+      features: paidFeatures("basic", [
         "حدود أعلى للوكلاء (اختبارات، بحث، ملفات)",
-        "كل النماذج المجانية المتاحة على المنصة",
-      ],
+      ]),
       cta: { label: "اشترك الآن", href: "/checkout/basic" },
     },
     {
@@ -166,32 +194,29 @@ export default async function PricingPage() {
       name: "الطالب المتميز (Pro)",
       icon: Zap,
       tagline: "للمذاكرة اليومية والتحضير للاختبارات — حدود أعلى بكتير.",
-      price: "199",
+      price: "50",
       priceNote: "أسبوعيًا",
       available: true,
       popular: true,
-      features: [
-        "رسائل ذكية وتحليل ملفات بلا حدود عملية",
+      features: paidFeatures("pro", [
         "رفع حدود الوكلاء (اختبارات، بحث، ملفات، صور)",
-        "فتح حدود النماذج المتقدمة",
         "أولوية في الدعم",
-      ],
+      ]),
       cta: { label: "اشترك الآن", href: "/checkout/pro" },
     },
     {
       id: "ultra",
       name: "العبقري (Ultra)",
       icon: Crown,
-      tagline: "بلا حدود، للطالب اللي بيستخدم المنصة طول اليوم.",
-      price: "399",
+      tagline: "أعلى حدود المنصة — للطالب اللي بيستخدمها طول اليوم.",
+      price: "100",
       priceNote: "أسبوعيًا",
       available: true,
-      features: [
-        "كل مزايا Pro",
+      features: paidFeatures("ultra", [
+        "رفع فيديو وصوت",
         "أعلى أولوية في النماذج والوكلاء",
-        "دعم فني مباشر",
         "وصول مبكر للميزات الجديدة",
-      ],
+      ]),
       cta: { label: "اشترك الآن", href: "/checkout/ultra" },
     },
   ];
@@ -204,7 +229,6 @@ export default async function PricingPage() {
     return {
       ...t,
       price: weekly ? String(weekly.price) : p?.price != null ? String(p.price) : t.price,
-      features: p && Array.isArray(p.features) && p.features.length ? p.features : t.features,
       popular: p?.is_popular ?? t.popular,
       originalPrice: weekly?.original_price ?? p?.original_price ?? null,
       discount: weekly?.discount_percentage ?? p?.discount_percentage ?? null,
@@ -234,8 +258,8 @@ export default async function PricingPage() {
             <div className="text-sm leading-relaxed">
               <h2 className="font-bold mb-1">الدفع غير مفعّل حاليًا</h2>
               <p className="text-ink-soft">
-                كل الميزات المتاحة اليوم مجانية. باقتا Pro وUltra لسه قيد التجهيز —
-                ومعروضين هنا من غير سعر لحد ما يتفعّلوا فعليًا.
+                كل الميزات المتاحة اليوم مجانية. الاشتراك في الأساسية أو Pro أو Ultra بيتعمل
+                بطلب من صفحة الدفع، وبعد تأكيد الدفع بيراجعه الإدارة وبيتفعّل لحسابك.
               </p>
             </div>
           </div>
@@ -346,26 +370,34 @@ export default async function PricingPage() {
               <tr className="border-b border-rule">
                 <th className="py-3 text-right font-semibold text-ink-soft">الاستخدام</th>
                 <th className="py-3 text-center font-bold">المجانية</th>
+                <th className="py-3 text-center font-bold">الأساسية</th>
                 <th className="py-3 text-center font-bold text-marker">Pro</th>
                 <th className="py-3 text-center font-bold">Ultra</th>
               </tr>
             </thead>
             <tbody>
               <tr className="border-b border-rule/60">
-                <td className="py-3">الرسائل الذكية</td>
-                <td className="py-3 text-center">
-                  {FREE_TEXT_LIMIT} / {FREE_TEXT_WINDOW_HOURS}س
-                </td>
-                <td className="py-3 text-center text-marker">بلا حدود عملية</td>
-                <td className="py-3 text-center">بلا حدود عملية</td>
+                <td className="py-3">الرسائل الذكية (نافذة 5 ساعات)</td>
+                <td className="py-3 text-center">{chatRollingLimitForTier("free")}</td>
+                <td className="py-3 text-center">{chatRollingLimitForTier("basic")}</td>
+                <td className="py-3 text-center text-marker">{chatRollingLimitForTier("pro")}</td>
+                <td className="py-3 text-center">{chatRollingLimitForTier("ultra")}</td>
+              </tr>
+              <tr className="border-b border-rule/60">
+                <td className="py-3">كريدت AI</td>
+                <td className="py-3 text-center">50 / شهر</td>
+                <td className="py-3 text-center">{creditsFor("basic", "weekly") ?? "—"} / أسبوع · {creditsFor("basic", "monthly") ?? "—"} / شهر</td>
+                <td className="py-3 text-center text-marker">{creditsFor("pro", "weekly") ?? "—"} / أسبوع · {creditsFor("pro", "monthly") ?? "—"} / شهر</td>
+                <td className="py-3 text-center">{creditsFor("ultra", "weekly") ?? "—"} / أسبوع · {creditsFor("ultra", "monthly") ?? "—"} / شهر</td>
               </tr>
               <tr className="border-b border-rule/60">
                 <td className="py-3">تحليل الصور والملفات</td>
                 <td className="py-3 text-center">
                   {FREE_VISION_LIMIT} / {FREE_VISION_WINDOW_HOURS}س
                 </td>
-                <td className="py-3 text-center text-marker">بلا حدود عملية</td>
-                <td className="py-3 text-center">بلا حدود عملية</td>
+                <td className="py-3 text-center">حدود أعلى</td>
+                <td className="py-3 text-center text-marker">حدود أعلى</td>
+                <td className="py-3 text-center">أعلى حدود</td>
               </tr>
               {FREE_AGENTS.map(([id, cfg]) => (
                 <tr key={id} className="border-b border-rule/60">
@@ -373,8 +405,9 @@ export default async function PricingPage() {
                   <td className="py-3 text-center">
                     {cfg.limit} / {cfg.windowHours}س
                   </td>
-                  <td className="py-3 text-center text-marker">بلا حدود عملية</td>
-                  <td className="py-3 text-center">بلا حدود عملية</td>
+                  <td className="py-3 text-center">حدود أعلى</td>
+                  <td className="py-3 text-center text-marker">حدود أعلى</td>
+                  <td className="py-3 text-center">أعلى حدود</td>
                 </tr>
               ))}
               <tr>
@@ -382,6 +415,7 @@ export default async function PricingPage() {
                 <td className="py-3 text-center">
                   {GUEST_LIMIT} / {GUEST_WINDOW_HOURS}س
                 </td>
+                <td className="py-3 text-center">—</td>
                 <td className="py-3 text-center">—</td>
                 <td className="py-3 text-center">—</td>
               </tr>

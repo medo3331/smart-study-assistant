@@ -13,6 +13,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { SourceUploader } from "./SourceUploader";
+import { normalizeSubjectKey } from "@/lib/final-survival";
 
 type DayKind = "content" | "review" | "quiz";
 
@@ -95,7 +97,6 @@ export function ExamPrepWizard() {
   const [includeDiagnostic, setIncludeDiagnostic] = useState(true);
 
   // المصادر — من مساحة الطالب الحقيقية (نفس قراءة ExamGenerator تحت RLS)
-  const [lectures, setLectures] = useState<LectureOption[]>([]);
   const [documents, setDocuments] = useState<DocumentOption[]>([]);
   const [selectedLectures, setSelectedLectures] = useState<Set<string>>(new Set());
   const [selectedDocuments, setSelectedDocuments] = useState<Set<string>>(new Set());
@@ -145,6 +146,7 @@ export function ExamPrepWizard() {
   }, []);
 
   /* قوائم المصادر — best-effort: فشلها مايمنش الرحلة (المواضيع النصية تكفي). */
+  const [allLectures, setAllLectures] = useState<Array<LectureOption & { subject: string | null }>>([]);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -152,11 +154,18 @@ export function ExamPrepWizard() {
         const { createClient } = await import("@/lib/supabase/client");
         const sb = createClient();
         const [lec, doc] = await Promise.all([
-          sb.from("lectures").select("id, title").order("created_at", { ascending: false }).limit(50),
-          sb.from("documents").select("id, title").order("created_at", { ascending: false }).limit(50),
+          sb
+            .from("lectures")
+            .select("id, title, subject")
+            .is("deleted_at", null)
+            .order("created_at", { ascending: false })
+            .limit(50),
+          // ⚠️ الملفات من materials — نفس جدول بوابة درس مساحة العمل والرحلة
+          //    (جدول documents هو فهرسة الصفحات بس ومعرّفاته مبتفتحش درس).
+          sb.from("materials").select("id, title").order("created_at", { ascending: false }).limit(50),
         ]);
         if (!alive) return;
-        setLectures((lec.data ?? []) as LectureOption[]);
+        setAllLectures((lec.data ?? []) as Array<LectureOption & { subject: string | null }>);
         setDocuments((doc.data ?? []) as DocumentOption[]);
       } catch {
         // قراءة المصادر اختيارية.
@@ -166,6 +175,21 @@ export function ExamPrepWizard() {
       alive = false;
     };
   }, []);
+
+  /* فلترة محاضرات المكتبة بالمادة المكتوبة — نفس قاعدة الخريطة والتشخيص:
+     مفيش توليد مصادر تلقائي من تسجيلات مش واضح هي دي إيه. */
+  const subjectNeedle = normalizeSubjectKey(subject);
+  const libraryLectures = useMemo<LectureOption[]>(() => {
+    if (!subjectNeedle) return allLectures;
+    const matched = allLectures.filter((l) => {
+      const s = normalizeSubjectKey(l.subject ?? "");
+      return s.length > 0 && (s.includes(subjectNeedle) || subjectNeedle.includes(s));
+    });
+    return matched;
+  }, [allLectures, subjectNeedle]);
+  const libraryLecturesUnmatched =
+    Boolean(subjectNeedle) && libraryLectures.length === 0 && allLectures.length > 0;
+  const lectures = libraryLectures;
 
   const toggle = useCallback((set: Set<string>, id: string): Set<string> => {
     const next = new Set(set);
@@ -523,7 +547,7 @@ export function ExamPrepWizard() {
     sources: {
       icon: "🔗",
       question: "نربط الخطة بمحاضراتك وملفاتك؟",
-      hint: "اختياري — كل مهمة هتفتح مساحة الدرس مباشرة.",
+      hint: "ارفع تسجيل صوتي أو ملف PDF/سلايدات — الاتنين بيتضافوا كتلقائي كمصدر ومستوى في الرحلة. أو اختار من مكتبتك.",
     },
     diagnostic: {
       icon: "🩺",
@@ -700,6 +724,39 @@ export function ExamPrepWizard() {
 
           {currentStep === "sources" && (
             <div className="space-y-3">
+              <SourceUploader
+                onUploaded={(source) => {
+                  if (source.kind === "audio") {
+                    // تسجيل صوتي → محاضرة (مكتبة المحاضرات) — بتتختار تلقائيًا.
+                    setAllLectures((prev) =>
+                      prev.some((l) => l.id === source.id)
+                        ? prev
+                        : [{ id: source.id, title: source.title, subject: null }, ...prev],
+                    );
+                    setSelectedLectures((prev) => {
+                      const next = new Set(prev);
+                      next.add(source.id);
+                      return next;
+                    });
+                  } else {
+                    // ملف PDF/سلايدات/Word → مستند (materials) — بتتختار تلقائيًا.
+                    setDocuments((prev) =>
+                      prev.some((d) => d.id === source.id) ? prev : [{ id: source.id, title: source.title }, ...prev],
+                    );
+                    setSelectedDocuments((prev) => {
+                      const next = new Set(prev);
+                      next.add(source.id);
+                      return next;
+                    });
+                  }
+                }}
+              />
+              {libraryLecturesUnmatched && (
+                <p className="rounded-xl bg-amber-500/10 px-4 py-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                  مفيش محاضرة في مكتبتك مسجّلة على مادة «{subject.trim()}» — ارفع محاضراتها من
+                  الصندوق اللي فوق (صوت أو PDF)، واللي ترفعه هو اللي يبقى مستويات.
+                </p>
+              )}
               {lectures.length > 0 && (
                 <div>
                   <p className="text-xs font-semibold opacity-60">محاضراتك</p>
@@ -744,8 +801,9 @@ export function ExamPrepWizard() {
               )}
               {lectures.length === 0 && documents.length === 0 && (
                 <p className="rounded-xl bg-black/5 px-4 py-3 text-xs leading-relaxed opacity-70 dark:bg-white/5">
-                  مفيش محاضرات أو ملفات لسه — الخطة هتتولد من المواضيع، والمصادر تتربط لاحقاً مع
-                  الامتحانات المولَّدة.
+                  مكتبتك فاضية لسه — ارفع تسجيل محاضرة أو ملف PDF/سلايدات من الصندوق اللي فوق
+                  وهتتفقّط تلقائيًا وتتحول لمستوى في الرحلة، أو كمّل من غير مصادر والخطة هتتولد
+                  من المواضيع.
                 </p>
               )}
               <p className="text-xs font-semibold opacity-70">

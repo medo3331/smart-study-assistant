@@ -49,6 +49,7 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => null)) as {
       profileId?: unknown;
       lectureIds?: unknown;
+      documentIds?: unknown;
     } | null;
 
     const profileId =
@@ -61,8 +62,14 @@ export async function POST(req: Request) {
           (id): id is string => typeof id === "string" && UUID_RE.test(id)
         )
       : [];
-    if (requestedIds.length === 0) {
-      return NextResponse.json({ error: "اختار محاضرة واحدة على الأقل." }, { status: 400 });
+    // 📄 ملفات الطالب (materials) — مصدر أسئلة بنفس قدر المحاضرات.
+    const requestedDocIds = Array.isArray(body?.documentIds)
+      ? body.documentIds.filter(
+          (id): id is string => typeof id === "string" && UUID_RE.test(id)
+        )
+      : [];
+    if (requestedIds.length === 0 && requestedDocIds.length === 0) {
+      return NextResponse.json({ error: "اختار محاضرة أو ملف واحد على الأقل." }, { status: 400 });
     }
 
     // البروفايل بعميل المستخدم تحت RLS — ملف تحليل حد تاني ⇒ 404.
@@ -77,27 +84,52 @@ export async function POST(req: Request) {
     }
 
     // المحاضرات تحت RLS — وبنطلب تفريغ نصي فعلًا.
-    const { data: lectureRows } = (await supabase
-      .from("lectures")
-      .select("id, title, transcript_text")
-      .in("id", requestedIds.slice(0, AI_DIAGNOSTIC_MAX_LECTURES))
-      .neq("transcript_text", "")
-      .limit(AI_DIAGNOSTIC_MAX_LECTURES)) as {
-      data: Array<{ id: string; title: string; transcript_text: string | null }> | null;
-    };
+    // لو مفيش محاضرات مطلوبة، بنعدّي على مسار الملفات مباشرة.
+    let lectures: Array<{ id: string; title: string; transcript_text: string }> = [];
+    if (requestedIds.length > 0) {
+      const { data: lectureRows } = (await supabase
+        .from("lectures")
+        .select("id, title, transcript_text")
+        .in("id", requestedIds.slice(0, AI_DIAGNOSTIC_MAX_LECTURES))
+        .neq("transcript_text", "")
+        .limit(AI_DIAGNOSTIC_MAX_LECTURES)) as {
+        data: Array<{ id: string; title: string; transcript_text: string | null }> | null;
+      };
 
-    const lectures = (lectureRows ?? [])
-      .filter(
-        (l): l is { id: string; title: string; transcript_text: string } =>
-          Boolean(l.transcript_text && l.transcript_text.trim().length > 40)
-      )
-      .slice(0, AI_DIAGNOSTIC_MAX_LECTURES);
+      lectures = (lectureRows ?? [])
+        .filter(
+          (l): l is { id: string; title: string; transcript_text: string } =>
+            Boolean(l.transcript_text && l.transcript_text.trim().length > 40)
+        )
+        .slice(0, AI_DIAGNOSTIC_MAX_LECTURES);
+    }
+
+    // 📄 ملفات مختارة — نص المستند المفهرس في files/complete.
+    if (requestedDocIds.length > 0 && lectures.length < AI_DIAGNOSTIC_MAX_LECTURES) {
+      const { data: matRows } = (await supabase
+        .from("materials")
+        .select("id, title, content")
+        .in("id", requestedDocIds.slice(0, AI_DIAGNOSTIC_MAX_LECTURES))
+        .limit(AI_DIAGNOSTIC_MAX_LECTURES)) as {
+        data: Array<{ id: string; title: string; content: string | null }> | null;
+      };
+      const seenIds = new Set(lectures.map((l) => l.id));
+      for (const m of matRows ?? []) {
+        if (lectures.length >= AI_DIAGNOSTIC_MAX_LECTURES) break;
+        if (seenIds.has(m.id)) continue;
+        const text = (m.content ?? "").trim();
+        if (text.length > 40) {
+          lectures.push({ id: m.id, title: m.title, transcript_text: text });
+          seenIds.add(m.id);
+        }
+      }
+    }
 
     if (lectures.length === 0) {
       return NextResponse.json(
         {
           error:
-            "المحاضرات اللي اخترتها مفيهاش تفريغ نصي كفاية — ارفع محاضرة المادة الأول عشان نبني أسئلة من محتواها الحقيقي.",
+            "المصادر اللي اخترتها مفيهاش نص كفاية — ارفع محاضرة صوتية أو ملف PDF الأول عشان نبني أسئلة من محتواها الحقيقي.",
         },
         { status: 422 }
       );

@@ -26,10 +26,15 @@ import {
   diffDaysISO,
 } from "@/lib/exam-plans";
 import {
+  blueprintLine,
   bossMagicLine,
   journeyBadges,
+  magicDecisionMeta,
+  parseBlueprint,
   type BossState,
+  type JourneyBlueprint,
 } from "@/lib/journey-game";
+import { BossBlueprintForm } from "@/components/final-survival/BossBlueprintForm";
 import { readJourneyGameState } from "@/lib/journey-game-server";
 import { magicMood } from "@/lib/magic/mood";
 import { STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
@@ -43,9 +48,9 @@ export const metadata: Metadata = {
 /* ═══════════════════════════ ستايل اللعبة ═══════════════════════════ */
 
 /** كور Duolingo: كل مستوى كورة دارية جواها عنوان الدرس. */
-const ORB_ROW = 150; // ارتفاع صف المستوى — المسار متبني عليه
+const ORB_ROW = 190; // ارتفاع صف المستوى — المسار متبني عليه
 /** مواقع الكور على المسار المتعرج (٪ من العرض): وسط ← يمين ← شمال. */
-const ORB_X = [50, 18, 82];
+const ORB_X = [50, 22, 78];
 
 const ORB_STYLE = {
   done: {
@@ -113,6 +118,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   const today = todayISO();
   const daysLeft = Math.max(0, diffDaysISO(today, plan.examDate));
   const isExamEve = daysLeft <= 2;
+
+  /* ── Blueprint الفاينل — وصف الطالب لشكل امتحانه (من journey jsonb) ── */
+  const { data: journeyRow } = await supabase
+    .from("exam_plans")
+    .select("journey")
+    .eq("id", plan.id)
+    .single();
+  const blueprint = parseBlueprint(
+    (typeof journeyRow?.journey === "object" && journeyRow?.journey !== null
+      ? (journeyRow.journey as Record<string, unknown>).exam_blueprint
+      : null)
+  );
 
   /* ── حالة اللعبة — مصدر واحد مشترك مع ماجيك الوكيل (lib/journey-game-server) ── */
   const game = await readJourneyGameState(supabase, user.id, plan, today);
@@ -191,6 +208,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </div>
       </section>
 
+      {/* ── حلقة الفشل: القاعدة الواضحة — تظهر لما يكون فيه مستوى محتاج مراجعة ── */}
+      {levels.some((l) => l.needsReview) && (
+        <section className="rounded-2xl border border-red-500/25 bg-red-500/[0.04] p-4" aria-label="قاعدة إعادة المحاولة">
+          <p className="mono text-[11px] font-bold text-red-600 dark:text-red-400">🩹 مستوى محتاج مراجعة</p>
+          <p className="mt-1 text-sm text-ink leading-relaxed">
+            رسبت في اختبار المستوى؟ <b>مفيش عقاب ولا حاجة بتضيع</b> — المستوى مفتوح والمحاولات مجانية.
+            افتح الدرس ← معمل التدريب ← <b>نقاط الضعف</b>: هتلاقي تدريب مركّز على اللي غلطت فيه بالظبط.
+            نجاح ≥ <span className="ltr-num tnum">60%</span> في محاولة تانية يفتح المستوى اللي بعده.
+          </p>
+        </section>
+      )}
+
       {/* ── ماجيك على الخريطة ── */}
       <section className="sheet-card p-4 flex items-start gap-3" aria-label={`ماجيك — ${journeyMood.kind}`}>
         <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-red-500 to-amber-500 text-xl" aria-hidden>
@@ -232,7 +261,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-sm text-ink">التشخيص</p>
-              <p className="text-xs text-ink-soft">{hasDiagnostic ? "خلصت — نقاط ضعفك مسجلة والتدريب مبني عليها." : "امتحان قصير يحدد مستواك — بيوجّه كل اللي جاي."}</p>
+              {hasDiagnostic && game.diagnostic?.overallPct !== null && game.diagnostic ? (
+                <p className="text-xs text-ink-soft">
+                  نتيجتك <span className="ltr-num tnum font-bold text-ink">{toArabicNum(game.diagnostic.overallPct ?? 0)}%</span>
+                  {" · "}محاضرات محتاجة تركيز{" "}
+                  <span className="ltr-num tnum font-bold text-ink">{toArabicNum(game.diagnostic.weakCount)}</span>
+                  {" · "}الشرح والتدريب مبنيين عليها.
+                </p>
+              ) : hasDiagnostic ? (
+                <p className="text-xs text-ink-soft">خلصت — نقاط ضعفك مسجلة والتدريب مبني عليها.</p>
+              ) : (
+                <p className="text-xs text-ink-soft">امتحان قصير يحدد مستواك — بيوجّه كل اللي جاي.</p>
+              )}
             </div>
             {!hasDiagnostic && (
               <Link href="/diagnostic" className="shrink-0 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 transition-colors">
@@ -252,18 +292,42 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
               preserveAspectRatio="none"
               aria-hidden
             >
+              {/* المسار الكامل — متقطع باهت: اللي فاضل */}
               <polyline
                 points={levels
                   .map((_, i) => `${ORB_X[i % ORB_X.length]},${i * ORB_ROW + ORB_ROW / 2}`)
                   .join(" ")}
                 fill="none"
                 stroke="currentColor"
-                className="text-amber-400/35"
+                className="text-rule"
                 strokeWidth={3}
                 strokeDasharray="1 11"
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
               />
+              {/* شريط التقدم — بيتملي بالذهبي مع كل مستوى بتخلصه */}
+              {(() => {
+                // امتداد الشريط لحد الكورة اللي واقف عليها (المستوى الحالي)
+                const filled = Math.min(
+                  doneCount + (levels.some((l) => l.status === "current") ? 1 : 0),
+                  levels.length
+                );
+                if (filled < 2) return null;
+                return (
+                  <polyline
+                    points={levels
+                      .slice(0, filled)
+                      .map((_, i) => `${ORB_X[i % ORB_X.length]},${i * ORB_ROW + ORB_ROW / 2}`)
+                      .join(" ")}
+                    fill="none"
+                    stroke="currentColor"
+                    className="text-amber-400"
+                    strokeWidth={4}
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              })()}
             </svg>
 
             {levels.map((level, i) => {
@@ -272,9 +336,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
               const title = level.title ?? "بلا عنوان — الملف لسه بيتعالج";
               const orbInner = (
                 <>
-                  {level.status === "done" && <span className="block text-xl leading-none" aria-hidden>✓</span>}
-                  {level.status === "locked" && <span className="block text-lg leading-none" aria-hidden>🔒</span>}
-                  <span className="mt-1 line-clamp-2 text-[11.5px] font-extrabold leading-tight">{title}</span>
+                  {level.status === "done" && <span className="block text-2xl leading-none" aria-hidden>✓</span>}
+                  {level.status === "locked" && <span className="block text-2xl leading-none" aria-hidden>🔒</span>}
+                  <span className="mt-1 line-clamp-2 text-[13px] font-extrabold leading-tight">{title}</span>
                 </>
               );
               return (
@@ -288,13 +352,17 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                   }}
                 >
                   <div className="relative flex h-full flex-col items-center justify-center">
-                    {/* فقاعة البدء فوق المستوى الحالي — زي Duolingo */}
+                    {/* فقاعة البدء فوق المستوى الحالي — بتتغير لما تكون محاولة متأخرة */}
                     {level.status === "current" && (
                       <span
                         className="animate-bounce absolute -top-2 z-10 whitespace-nowrap rounded-xl border border-amber-400/60 bg-paper px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300 shadow-md"
                         dir="rtl"
                       >
-                        ابدأ التحدي ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP
+                        {level.needsReview ? (
+                          <>كمّل محاولتك 🩹</>
+                        ) : (
+                          <>ابدأ التحدي ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP</>
+                        )}
                       </span>
                     )}
 
@@ -304,9 +372,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         role="img"
                         aria-label={`مستوى ${level.number}: ${title} — مقفول`}
                         title={title}
-                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center ${style.ring} ${style.text}`}
+                        className={`relative grid size-36 place-items-center rounded-full border-4 p-3 text-center ${style.ring} ${style.text}`}
                       >
-                        <span className="absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num" aria-hidden>
+                        <span className="absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num" aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}
@@ -316,14 +384,44 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         href={href}
                         aria-label={`مستوى ${level.number}: ${title}${level.status === "done" ? " — مكتمل" : " — الحالي"}`}
                         title={title}
-                        className={`relative grid size-28 place-items-center rounded-full border-4 p-2 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
+                        className={`group relative grid size-36 place-items-center rounded-full border-4 p-3 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
                       >
-                        <span className={`absolute -right-1 -top-1 grid size-6 place-items-center rounded-full text-[10px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
+                        <span className={`absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}
+                        {/* هافر: ابدأ الدرس — طبقة فوق الكورة */}
+                        <span
+                          className="absolute inset-0 z-10 grid place-items-center rounded-full bg-black/65 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                          aria-hidden
+                        >
+                          <span className="px-2 text-center text-[13px] font-extrabold text-white">
+                            {level.needsReview ? "كمّل محاولتك 🩹" : level.status === "done" ? "راجع الدرس ↺" : "ابدأ الدرس ⚡"}
+                          </span>
+                        </span>
                       </Link>
                     )}
+
+                    {/* حلقة الفشل: الكورة الحالية اللي فشل فيها بتقول الصدق بوضوح */}
+                    {level.status === "current" && level.needsReview && (
+                      <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 mono text-[10px] font-bold text-red-600 dark:text-red-400">
+                        محتاج مراجعة 🩹{typeof level.lastFailedPct === "number" && (
+                          <> · آخر محاولة <span className="ltr-num tnum">{toArabicNum(level.lastFailedPct)}%</span></>
+                        )}
+                      </span>
+                    )}
+
+                    {/* قرار ماجيك من حلقة التشخيص — لكل مستوى عليه قياس */}
+                    {(() => {
+                      const diag = game.diagnostic?.byLecture[level.lectureId] ?? null;
+                      if (!diag) return null;
+                      const meta = magicDecisionMeta(diag.decision);
+                      return (
+                        <span className={`mono text-[10px] font-bold ${meta.cls}`}>
+                          {meta.emoji} {meta.label} · <span className="ltr-num tnum">{toArabicNum(diag.pct)}%</span>
+                        </span>
+                      );
+                    })()}
 
                     {/* النجوم والإتقان تحت الكورة المكتملة */}
                     {level.status === "done" && (
@@ -366,7 +464,17 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         ))}
 
         {/* ── 🏆 FINAL BOSS ── */}
-        <BossCard state={boss} doneCount={doneCount} totalLevels={totalLevels} />
+        <BossCard
+          state={boss}
+          doneCount={doneCount}
+          totalLevels={totalLevels}
+          subject={plan.subject}
+          planId={plan.id}
+          blueprint={blueprint}
+          diagnosticPct={game.diagnostic?.overallPct ?? null}
+          weakCount={game.diagnostic?.weakCount ?? 0}
+          hasDiagnostic={game.diagnostic !== null}
+        />
       </ol>
 
       {/* ── تنبيه خطة من غير محاضرات ومكتبة فاضية ── */}
@@ -384,9 +492,19 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </section>
       )}
       {totalLevels === 0 && !plan.days.some((d) => d.kind === "content") && (
-        <section className="rounded-2xl border border-rule bg-paper-2 p-5 text-center space-y-2">
-          <p className="text-2xl" aria-hidden>📚</p>
-          <p className="text-sm text-ink-soft leading-relaxed">الخطة دي مفيهاش مستويات محاضرات — ارفع محاضراتك للمكتبة وستظهر هنا كمستويات.</p>
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="رحلة محتاجة محاضرات مادتها">
+          <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+            📚 الرحلة دي محتاجة محاضرات مادتها
+          </p>
+          <p className="text-sm text-ink leading-relaxed">
+            مفيش مستويات هنا عشان الخطة دي اتعملت من غير ما تربط ليها محاضرات أو ملفات —
+            <b> ومش بنولّد مستويات تلقائي من المكتبة</b>.
+            اعتمد خطة جديدة وارفع محاضراتك (صوت أو PDF) من خطوة المصادر — اللي تختاره هو اللي
+            يبقى مستويات على الخريطة دي.
+          </p>
+          <Link href="/exams/prep" className="inline-block rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-500 transition-colors">
+            اعتمد خطة جديدة واختار محاضراتك
+          </Link>
         </section>
       )}
     </PageShell>
@@ -395,7 +513,30 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
 
 /* ═══════════════════════════ FINAL BOSS ═══════════════════════════ */
 
-function BossCard({ state, doneCount, totalLevels }: { state: BossState; doneCount: number; totalLevels: number }) {
+function BossCard({
+  state,
+  doneCount,
+  totalLevels,
+  subject,
+  planId,
+  blueprint,
+  diagnosticPct,
+  weakCount,
+  hasDiagnostic,
+}: {
+  state: BossState;
+  doneCount: number;
+  totalLevels: number;
+  subject: string;
+  planId: string;
+  /** وصف الطالب لشكل الفاينل الحقيقي — null = لسه معلنهوش. */
+  blueprint: JourneyBlueprint | null;
+  /** نسبة آخر تشخيص للمادة — null لو مفيش. */
+  diagnosticPct: number | null;
+  /** عدد المحاضرات اللي التشخيص قال إنها أولوية عالية. */
+  weakCount: number;
+  hasDiagnostic: boolean;
+}) {
   const style =
     state === "defeated"
       ? "border-amber-400/60 bg-gradient-to-b from-amber-400/10 to-transparent"
@@ -410,27 +551,81 @@ function BossCard({ state, doneCount, totalLevels }: { state: BossState; doneCou
         </p>
         <h2 className="font-display font-extrabold text-lg text-ink">الامتحان النهائي الشامل</h2>
         <p className="text-sm text-ink-soft leading-relaxed">{bossMagicLine(state)}</p>
+
+        {/* تقرير جاهزية مصغّر — كل الأرقام من مصادر حقيقية */}
+        <div className="flex flex-wrap justify-center gap-2 text-xs font-bold" aria-label="تقرير الجاهزية">
+          <span className="rounded-xl border border-rule bg-paper px-3 py-1.5 text-ink">
+            🗺️ التغطية <span className="ltr-num tnum">{toArabicNum(doneCount)}/{toArabicNum(totalLevels)}</span>
+          </span>
+          {diagnosticPct !== null && (
+            <span className="rounded-xl border border-rule bg-paper px-3 py-1.5 text-ink">
+              🎯 التشخيص <span className="ltr-num tnum">{toArabicNum(diagnosticPct)}%</span>
+            </span>
+          )}
+          {hasDiagnostic && weakCount > 0 && (
+            <span className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-red-600 dark:text-red-400">
+              🔴 محتاجة تركيز <span className="ltr-num tnum">{toArabicNum(weakCount)}</span>
+            </span>
+          )}
+        </div>
+        {state !== "locked" && !hasDiagnostic && (
+          <p className="mono text-[10px] text-ink-soft">
+            اعمل تشخيص للمادة الأول — البوس بيجيب أسئلة على نقاط ضعفك كمان.
+          </p>
+        )}
+
         {state === "locked" && (
           <p className="mono text-[11px] text-ink-soft">
             <span className="ltr-num tnum">{toArabicNum(doneCount)}/{toArabicNum(totalLevels)}</span> مستويات — كمّل الباقي عشان يفتح.
           </p>
         )}
+        {/* 🧩 Blueprint: شكل الفاينل الحقيقي — معلن ⇒ شارات + محاكاة بالعدد المعلن، ناقص ⇒ نموذج قصير */}
+        {blueprint ? (
+          <>
+            <p className="mono text-[11px] font-bold text-ink-soft" aria-label="شكل الفاينل">
+              🧩 الفاينل بتاعك: <span className="text-ink">{blueprintLine(blueprint)}</span>
+            </p>
+            {state === "unlocked" && blueprint.essay + blueprint.problems > 0 && (
+              <p className="mono text-[10px] text-ink-soft">
+                المحاكاة دي بتغطي الـ{toArabicNum(blueprint.mcq)} MCQ — المقالي والمسائل ({toArabicNum(blueprint.essay + blueprint.problems)}) بتتدرب في معمل التدريب جوه الدرس.
+              </p>
+            )}
+          </>
+        ) : state !== "locked" ? (
+          <BossBlueprintForm planId={planId} />
+        ) : (
+          <p className="mono text-[10px] text-ink-soft">
+            قبل ما تفتح: هنوصف الفاينل بتاعك (MCQ · مقالي · مسائل) عشان المحاكاة تبني نفس الشكل.
+          </p>
+        )}
+
         {state === "unlocked" && (
           <Link
-            href="/diagnostic?mode=sim"
+            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}${blueprint ? `&count=${blueprint.mcq}` : ""}`}
             className="inline-block rounded-xl bg-red-600 px-6 py-3 text-sm font-extrabold text-white shadow-[0_0_20px_rgba(220,38,38,0.45)] hover:bg-red-500 transition-colors"
           >
-            ⚡ ابدأ الامتحان النهائي
+            {blueprint
+              ? `⚡ ابدأ محاكاة ${toArabicNum(blueprint.mcq)} MCQ`
+              : "⚡ ابدأ الامتحان النهائي"}
           </Link>
         )}
         {state === "defeated" && (
           <Link
-            href="/diagnostic?mode=sim"
+            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}`}
             className="inline-block rounded-xl border border-amber-400/60 px-6 py-3 text-sm font-extrabold text-amber-600 dark:text-amber-300 hover:bg-amber-400/10 transition-colors"
           >
             🏆 شوف تقرير الجاهزية
           </Link>
         )}
+        <p className="text-xs text-ink-soft">
+          عايز امتحانات الدكتور السابقة نفسها؟{" "}
+          <Link
+            href={`/exams?tab=bank&subject=${encodeURIComponent(subject)}`}
+            className="font-bold text-ink underline underline-offset-4 hover:text-amber-600 dark:hover:text-amber-300"
+          >
+            بنك الامتحانات — {subject} 📚
+          </Link>
+        </p>
       </div>
     </li>
   );

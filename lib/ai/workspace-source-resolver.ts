@@ -269,14 +269,44 @@ export interface ResolveWorkspaceSourceInput {
   previousSourceFamily?: SourceFamily | null;
   /** Optional: bypass title matching and resolve by lecture/material ID directly. */
   lectureId?: string | null;
+  materialId?: string | null;
 }
 
 export async function resolveWorkspaceSource(
   input: ResolveWorkspaceSourceInput,
 ): Promise<WorkspaceSourceResolution> {
-  const { supabase, userId, message, lectureId } = input;
+  const { supabase, userId, message, lectureId, materialId } = input;
   if (!userId) {
     return { status: "error", message: "Authentication required." };
+  }
+
+  // Bypass title matching when materialId is provided (direct resolution) —
+  // نفس منطق lectureId بالظبط: فتح الملف في الشات من مساحة العمل.
+  if (materialId) {
+    try {
+      const { data, error } = await supabase
+        .from("materials")
+        .select("id, title, content, created_at")
+        .eq("id", materialId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (!error && data) {
+        const row = data as MaterialRow;
+        if (isEligibleMaterial(row)) {
+          return {
+            status: "resolved",
+            source: { id: row.id, family: "material", title: materialTitle(row), createdAt: row.created_at },
+          };
+        }
+        return {
+          status: "empty_source",
+          source: { id: row.id, family: "material", title: materialTitle(row), createdAt: row.created_at },
+          message: "Material has no usable content.",
+        };
+      }
+    } catch {
+      // fall through to normal resolution
+    }
   }
 
   // Bypass title matching when lectureId is provided (direct resolution)

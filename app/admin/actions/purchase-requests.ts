@@ -422,8 +422,8 @@ export async function updatePurchaseRequestAdmin(input: PurchaseRequestUpdateInp
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (input.planKey !== undefined) {
     const planKey = input.planKey.trim().toLowerCase();
-    if (!["pro", "ultra"].includes(planKey)) {
-      return { ok: false, message: "الباقة يجب أن تكون pro أو ultra.", error: "invalid_plan" };
+    if (!["basic", "pro", "ultra"].includes(planKey)) {
+      return { ok: false, message: "الباقة يجب أن تكون basic أو pro أو ultra.", error: "invalid_plan" };
     }
     updates.plan_key = planKey;
   }
@@ -491,6 +491,7 @@ export async function replyToPurchaseTicket(requestId: string, message: string):
 }
 
 function planLabel(planKey: string | null): string {
+  if (planKey === "basic") return "الأساسية";
   if (planKey === "pro") return "احترافي";
   if (planKey === "ultra") return "ألتميت";
   return planKey ?? "";

@@ -119,6 +119,8 @@ import {
   type ContentType,
   type TeachingProfile,
 } from "@/lib/lesson/teaching-profile";
+import { professorStyleDirective } from "@/lib/ai/professor-style";
+import { fetchProfessorStyleForSubject } from "@/lib/ai/professor-style-server";
 import {
   isExplanationMode,
   withExplanationVersion,
@@ -1154,7 +1156,20 @@ export async function POST(req: Request) {
       .slice(0, 4000);
     const teachingProfile: TeachingProfile = detectTeachingProfile(subjectName, topic, teachingSample);
     const teachingContentType: ContentType | null = detectContentType(teachingSample);
-    const teachingHint = teachingSystemPrompt(teachingProfile, teachingContentType, lang);
+
+    // 🎓 أسلوب الدكتور: لو الطالب حلّل امتحانات دكتوره للمادة دي، الشرح
+    // بيتصاغ بنفس طريقته (صياغة، تركيز، أمثلة) — فوق تعليمات التكيّف.
+    // مفيش بروفايل للمادة ⇒ الشرح القياسي زي ما هو (مفيش تخمين).
+    const professorStyle = await fetchProfessorStyleForSubject(supabase, user.id, subjectName);
+    const professorStyleDirectiveText = professorStyle
+      ? professorStyleDirective(professorStyle.style)
+      : "";
+    const teachingHint = [
+      teachingSystemPrompt(teachingProfile, teachingContentType, lang),
+      professorStyleDirectiveText,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     /* ── مادة الدرس المرفوعة (Content Pipeline — المصدر الأساسي للشرح لما تكون موجودة) ── */
     if (body.action === "set_source_material") {
@@ -1579,7 +1594,7 @@ export async function POST(req: Request) {
           prevSummaryLine: prevSummary,
           languageHint: explanationLanguageInstruction(lang),
           // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
-          teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
+          teachingHint: [teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang), professorStyleDirectiveText].filter(Boolean).join("\n\n"),
           description,
           style: unitStyle,
           bilingual: unitBilingual,
@@ -1666,7 +1681,7 @@ export async function POST(req: Request) {
         prevSummaryLine: prevSummary,
         languageHint: explanationLanguageInstruction(lang),
         // ⚡ تخصيص تدريسي على مستوى الوحدة — نوع المحتوى من نص الوحدة نفسها.
-        teachingHint: teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang),
+        teachingHint: [teachingSystemPrompt(teachingProfile, detectContentType(unit.text), lang), professorStyleDirectiveText].filter(Boolean).join("\n\n"),
         description,
         style: unitStyle,
         bilingual: unitBilingual,
