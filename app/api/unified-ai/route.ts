@@ -805,7 +805,10 @@ export async function POST(req: Request) {
       const agentForMeta = (() => {
         const raw = (context as Record<string, unknown>)?.agentId;
         if (typeof raw === "string" && raw.trim().length > 0) return raw.trim().slice(0, 80);
-        return null;
+        // 🏷️ تسمية افتراضية — كل طلب عبر المسار الموحد هو دردشة ماجيك في أصلها،
+        //    والأدوات (صور…) بتحجز لحالها بـ agentId خاص — من غير كده التوزيع
+        //    لكل ميزة في الدفتر بيطلع كله «غير مصنّف».
+        return "chat";
       })();
       let res: { error?: unknown; data?: unknown } | null = null;
       try {

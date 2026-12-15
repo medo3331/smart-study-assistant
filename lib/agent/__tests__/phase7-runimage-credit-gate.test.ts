@@ -58,7 +58,7 @@ describe("V6 — runImage خلف بوابة الكريدت", () => {
       expect.anything(),
       "user-1",
       expect.any(String),
-      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: false },
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: false, agentId: "image_generator" },
     );
     expect(CREDIT_COSTS["image-gen-chat"]).toBe(2);
     expect(imageGenMock).toHaveBeenCalledTimes(1);
@@ -108,7 +108,7 @@ describe("V6 — runImage خلف بوابة الكريدت", () => {
       expect.anything(),
       "guest-1",
       expect.any(String),
-      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: true },
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: true, agentId: "image_generator" },
     );
     expect(imageGenMock).toHaveBeenCalledTimes(1);
     expect(artifacts[0]).toMatchObject({ kind: "image", url: "data:image/png;base64,zzz" });
