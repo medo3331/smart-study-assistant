@@ -15,6 +15,8 @@ export type PlanQuota = {
   };
   /** 📊 توزيع استهلاك النهارده لكل ميزة — من دفتر الكريديت (أعلى 5). */
   todayBreakdown?: Array<{ agent: string; label: string; credits: number; requests: number }>;
+  /** ⚡ إجمالي كريدت النهارده من كل المميزات (كل حجوزات الدفتر من بداية اليوم). */
+  creditsTodayTotal?: number;
   services: ServiceUsage[];
 };
 

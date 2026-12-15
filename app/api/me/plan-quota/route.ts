@@ -71,6 +71,7 @@ export async function GET() {
   //    كل حجز (reason='ai_reserve', delta<0) عليه metadata.agent بيهوي الميزة
   //    (chat / quiz / image ...). تجميع صفري التكلفة على فهرس موجود.
   let todayBreakdown: Array<{ agent: string; label: string; credits: number; requests: number }> = [];
+  let creditsTodayTotal = 0;
   try {
     const service = createServiceClient();
     const dayStart = new Date();
@@ -86,6 +87,7 @@ export async function GET() {
     for (const row of (reserves ?? []) as Array<{ delta: number; metadata?: Record<string, unknown> | null }>) {
       const agent = typeof row.metadata?.agent === "string" && row.metadata.agent ? row.metadata.agent : "other";
       const cost = Math.abs(Number(row.delta ?? 0));
+      creditsTodayTotal += cost;
       const cur = byAgent.get(agent) ?? { credits: 0, requests: 0 };
       cur.credits += cost;
       cur.requests += 1;
@@ -121,6 +123,7 @@ export async function GET() {
         rolling: { used: rollingUsed, limit: rollingLimit, remaining: rollingRemaining, resetAt: rollingResetAt, windowHours: 5 },
       },
       todayBreakdown,
+      creditsTodayTotal,
       services: usage,
     },
     { headers: { "Cache-Control": "no-store" } }

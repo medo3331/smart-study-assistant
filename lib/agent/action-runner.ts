@@ -205,7 +205,7 @@ async function runImage(action: ImageAction, ctx?: AgentActionRunnerContext): Pr
       credits.supabase,
       credits.userId,
       OPENROUTER_IMAGE_MODELS["flux-2-pro"],
-      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: Boolean(credits.isAnonymous) },
+      { cost: CREDIT_COSTS["image-gen-chat"], isAnonymous: Boolean(credits.isAnonymous), agentId: "image_generator" },
     );
   } catch (e) {
     return { kind: "image", title, url: "", error: `فشل بوابة الكريدت: ${(e as Error).message}` };
