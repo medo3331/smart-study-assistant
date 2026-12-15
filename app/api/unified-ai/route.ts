@@ -1576,12 +1576,33 @@ export async function POST(req: Request) {
     // ⚡ المسار السريع للدردشة الخفيفة — برومبت مصغّر بدون أدوات: الترحيب/الشكر
     //    يرد فورًا بجملة لطيفة، من غير ما يفكر في بيانات أو بحث أو ملخصات.
     if (casualChat) {
+      // 👬 هوية الصاحب للدردشة الخفيفة — قراءة رخيصة best-effort (الاسم والجنس
+      //    من profiles)؛ فشلها = رد ودود عام بدون اسم. المسار السريع بيفضل سريع.
+      let casualName = "";
+      let casualGender: "male" | "female" | null = null;
+      if (userId && supabase && !isAnonymous) {
+        try {
+          const { data: identityRow } = await supabase
+            .from("profiles")
+            .select("display_name, gender")
+            .eq("id", userId)
+            .maybeSingle();
+          const rawName = typeof identityRow?.display_name === "string" ? identityRow.display_name.trim() : "";
+          const first = rawName.split(/\s+/)[0] ?? "";
+          if (first.length >= 2 && first.length <= 20) casualName = first;
+          casualGender = identityRow?.gender === "female" ? "female" : identityRow?.gender === "male" ? "male" : null;
+        } catch { /* رد عام بدون اسم */ }
+      }
       input.system = assemblePromptV2(
         {
           persona: { mode: typeof rawMode === "string" ? rawMode : null },
           tools: "none",
           extraInstructions: [
             "⚡ رسالة دردشة خفيفة (تحية/شكر/تأكيد) — رد قصير جدًا (سطر أو اتنين) باللهجة المصرية الدافئة، بدون أي قسم ملخصات وبدون أدوات وبدون بحث، ولو مناسب اسأله سؤال واحد محدد يساعده يبدأ.",
+            // 👬 هوية الصاحب في الدردشة الخفيفة — الاسم والجنس من الحساب مش تخمين
+            (casualName
+              ? `الطالب اللي بتكلمه اسمه «${casualName}»${casualGender === "female" ? " (بنت — خاطبها بالمؤنث)" : casualGender === "male" ? " (ولد)" : ""} — رد عليه كأنك صاحبه: دافي وطبيعي وممكن هزرة خفيفة، مش تحية موظف.`
+              : "رد كأنك صاحب الطالب — دافي وطبيعي وممكن هزرة خفيفة، مش تحية موظف."),
           ],
           dataBlocks: [],
           segmentationDirective: null,

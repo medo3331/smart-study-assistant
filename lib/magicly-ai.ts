@@ -40,12 +40,49 @@ export interface StudentContext {
   studyField: string;
   /** هدف التعلّم (من profiles.learning_goal) — اختياري. */
   learningGoal: string;
+  /** 👤 الاسم الأول للطالب (من profiles.display_name) — ماجيك يناديه بيه. */
+  firstName?: string;
+  /** 🚻 الجنس من profiles.gender — صيغة الخطاب (ولد/بنت) من غير تخمين. */
+  gender?: "male" | "female" | null;
 }
 
 type LearningStyle = StudentContext["learningStyle"];
 
 function isLearningStyle(value: unknown): value is LearningStyle {
   return value === "practical" || value === "visual" || value === "academic";
+}
+
+/** 👤 الاسم الأول من display_name — أول كلمة معقولة (2..20 حرف) أو فاضي. */
+function extractFirstName(displayName: unknown): string {
+  if (typeof displayName !== "string") return "";
+  const first = displayName.trim().split(/\s+/)[0] ?? "";
+  return first.length >= 2 && first.length <= 20 ? first : "";
+}
+
+/** 🚻 الجنس — قيم معروفة فقط، وأي حاجة تانية = غير معروف (مايتخمش). */
+function normalizeGender(value: unknown): "male" | "female" | null {
+  return value === "male" || value === "female" ? value : null;
+}
+
+/**
+ * 👬 توجيه «الصاحب» — العلاقة مش خدمة عملاء: ماجيك صاحب الطالب.
+ *     الصيغة تتبدل بالجنس من profiles.gender — من غير تخمين من الموديل.
+ */
+export function buildFriendDirective(firstName: string, gender: "male" | "female" | null): string | null {
+  if (!firstName) return null;
+  const genderLine =
+    gender === "female"
+      ? "- الطالبة بنت — خاطبها بصيغة المؤنث دايمًا («تعالي نشوف»، «أنتِ قدها») ومن غير ألقاب ولد."
+      : gender === "male"
+        ? "- الطالب ولد — خاطبه بصيغة المذكر الطبيعية."
+        : "- الجنس غير مسجل في بياناته — استخدم صيغ محايدة («يلا نعمل كده») لحد ما تعرفه من كلامه.";
+  return [
+    `--- هويتك في المحادثة ---`,
+    `أنت ماجيك — **صاحب ${firstName}** ومشده مش موظف استقبال: بتكلّم وبتهزر وبترحّب بيه زي أصحابك بالظبط، وفي نفس الوقت لما يسأل سؤال علمي بتبقى مركز ودقيق.`,
+    genderLine,
+    `- اناده باسمه ${firstName} أحيانًا (مش في كل رد)، وهزر هزرة مصرية خفيفة قصيرة في ردود الدردشة — الهزار عمره مايأكل الشرح العلمي.`,
+    `- عاطفي وواضح: لما ينجح اتعزّف بجد، لما يتعب فاهمه، لما يغلط مصحح له من غير جفاف.`,
+  ].join("\n");
 }
 
 const MAX_CONTEXT_TEXT = 160;
@@ -263,7 +300,7 @@ export async function getStudentContext(
     // ⚠️ P0 (2026-11): النسخة القديمة كانت بترجّع memories: [] هنا — يعني
     // الذاكرة كانت بتضيع في كل محادثة من غير configId (المسار الأشهر).
     const [profileResult, memoryResult] = await Promise.all([
-      supabase.from("profiles").select("study_field, learning_goal, stage, grade").eq("id", userId).maybeSingle(),
+      supabase.from("profiles").select("study_field, learning_goal, stage, grade, display_name, gender").eq("id", userId).maybeSingle(),
       supabase
         .from("ai_memories")
         .select("kind, value, updated_at")
@@ -285,6 +322,8 @@ export async function getStudentContext(
       learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
       stage: profileResult.data?.stage ?? "",
       grade: profileResult.data?.grade ?? "",
+      firstName: extractFirstName(profileResult.data?.display_name),
+      gender: normalizeGender(profileResult.data?.gender),
     };
   }
 
@@ -292,7 +331,7 @@ export async function getStudentContext(
     supabase.from("study_configs").select("subject").eq("id", configId).eq("user_id", userId).maybeSingle(),
     supabase.from("study_days").select("day_number, topic, learning_style, is_completed").eq("config_id", configId).eq("user_id", userId),
     supabase.from("ai_memories").select("kind, value, updated_at").eq("user_id", userId).order("updated_at", { ascending: false }).limit(30),
-    supabase.from("profiles").select("study_field, learning_goal, stage, grade").eq("id", userId).maybeSingle(),
+    supabase.from("profiles").select("study_field, learning_goal, stage, grade, display_name, gender").eq("id", userId).maybeSingle(),
   ]);
 
   const days = (daysResult.data ?? []) as Array<{ day_number: number; topic: string | null; learning_style: string | null; is_completed: boolean | null }>;
@@ -316,6 +355,8 @@ export async function getStudentContext(
     learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
     stage: profileResult.data?.stage ?? "",
     grade: profileResult.data?.grade ?? "",
+    firstName: extractFirstName(profileResult.data?.display_name),
+    gender: normalizeGender(profileResult.data?.gender),
   };
 }
 
@@ -566,6 +607,8 @@ export function buildMagiclySystemPrompt(
       modeGuide: MODE_GUIDE[mode],
       styleDirective: extras.styleDirective || STYLE_GUIDE[context.learningStyle],
       extraInstructions: [
+        // 👬 هوية «الصاحب» بالاسم والجنس — من بيانات الحساب الحقيقية.
+        buildFriendDirective(context.firstName ?? "", context.gender ?? null),
         extras.knowYou,
         extras.mentor,
         extras.selfImprove,
