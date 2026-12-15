@@ -192,6 +192,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </div>
       </section>
 
+      {/* ── حلقة الفشل: القاعدة الواضحة — تظهر لما يكون فيه مستوى محتاج مراجعة ── */}
+      {levels.some((l) => l.needsReview) && (
+        <section className="rounded-2xl border border-red-500/25 bg-red-500/[0.04] p-4" aria-label="قاعدة إعادة المحاولة">
+          <p className="mono text-[11px] font-bold text-red-600 dark:text-red-400">🩹 مستوى محتاج مراجعة</p>
+          <p className="mt-1 text-sm text-ink leading-relaxed">
+            رسبت في اختبار المستوى؟ <b>مفيش عقاب ولا حاجة بتضيع</b> — المستوى مفتوح والمحاولات مجانية.
+            افتح الدرس ← معمل التدريب ← <b>نقاط الضعف</b>: هتلاقي تدريب مركّز على اللي غلطت فيه بالظبط.
+            نجاح ≥ <span className="ltr-num tnum">60%</span> في محاولة تانية يفتح المستوى اللي بعده.
+          </p>
+        </section>
+      )}
+
       {/* ── ماجيك على الخريطة ── */}
       <section className="sheet-card p-4 flex items-start gap-3" aria-label={`ماجيك — ${journeyMood.kind}`}>
         <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-red-500 to-amber-500 text-xl" aria-hidden>
@@ -324,13 +336,17 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                   }}
                 >
                   <div className="relative flex h-full flex-col items-center justify-center">
-                    {/* فقاعة البدء فوق المستوى الحالي — زي Duolingo */}
+                    {/* فقاعة البدء فوق المستوى الحالي — بتتغير لما تكون محاولة متأخرة */}
                     {level.status === "current" && (
                       <span
                         className="animate-bounce absolute -top-2 z-10 whitespace-nowrap rounded-xl border border-amber-400/60 bg-paper px-3 py-1 text-xs font-extrabold text-amber-600 dark:text-amber-300 shadow-md"
                         dir="rtl"
                       >
-                        ابدأ التحدي ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP
+                        {level.needsReview ? (
+                          <>كمّل محاولتك 🩹</>
+                        ) : (
+                          <>ابدأ التحدي ⚡ +<span className="ltr-num tnum">{toArabicNum(STUDY_DAY_XP_REWARD)}</span> XP</>
+                        )}
                       </span>
                     )}
 
@@ -364,10 +380,19 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                           aria-hidden
                         >
                           <span className="px-2 text-center text-[13px] font-extrabold text-white">
-                            {level.status === "done" ? "راجع الدرس ↺" : "ابدأ الدرس ⚡"}
+                            {level.needsReview ? "كمّل محاولتك 🩹" : level.status === "done" ? "راجع الدرس ↺" : "ابدأ الدرس ⚡"}
                           </span>
                         </span>
                       </Link>
+                    )}
+
+                    {/* حلقة الفشل: الكورة الحالية اللي فشل فيها بتقول الصدق بوضوح */}
+                    {level.status === "current" && level.needsReview && (
+                      <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 mono text-[10px] font-bold text-red-600 dark:text-red-400">
+                        محتاج مراجعة 🩹{typeof level.lastFailedPct === "number" && (
+                          <> · آخر محاولة <span className="ltr-num tnum">{toArabicNum(level.lastFailedPct)}%</span></>
+                        )}
+                      </span>
                     )}
 
                     {/* قرار ماجيك من حلقة التشخيص — لكل مستوى عليه قياس */}

@@ -187,3 +187,38 @@ describe("diagnosticVerdict — قرار لكل محاضرة بلا ادعاء",
     expect(v.weakCount).toBe(0);
   });
 });
+
+/* ═══════════════════════════════════════════════════════════════════════
+   حلقة الفشل داخل المستوى — needsReview
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("buildGameLevels — حلقة الفشل (needsReview)", () => {
+  it("محاولة فاشلة على المستوى الحالي ⇒ محتاج مراجعة", () => {
+    const [l1] = buildGameLevels([
+      lvl({ failedAttempts: 2, lastFailedPct: 40 }),
+    ]);
+    expect(l1.status).toBe("current");
+    expect(l1.needsReview).toBe(true);
+  });
+
+  it("نجاح بعد الفشل ⇒ مكتمل ومفيش مراجعة — الفشل القديم ميتأثرش", () => {
+    const [l1, l2] = buildGameLevels([
+      lvl({ bestPct: 70, failedAttempts: 3, lastFailedPct: 55 }),
+      lvl({}),
+    ]);
+    expect(l1.status).toBe("done");
+    expect(l1.needsReview).toBe(false);
+    expect(l2.status).toBe("current");
+  });
+
+  it("مستوى مقفول عمره ما اتحدى ⇒ مش محتاج مراجعة", () => {
+    const [, l2] = buildGameLevels([lvl({}), lvl({})]);
+    expect(l2.status).toBe("locked");
+    expect(l2.needsReview).toBe(false);
+  });
+
+  it("بلا محاولات فاشلة (حقل مش موجود) ⇒ false — مفيش ادعاء", () => {
+    const [l1] = buildGameLevels([lvl({})]);
+    expect(l1.needsReview).toBe(false);
+  });
+});

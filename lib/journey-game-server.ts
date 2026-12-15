@@ -132,10 +132,11 @@ export async function readJourneyGameState(
     uniqueDayIds.length
       ? supabase
           .from("lesson_quiz_attempts")
-          .select("day_id, score, total")
+          .select("day_id, score, total, status, created_at")
           .eq("user_id", userId)
-          .eq("status", "passed")
+          .in("status", ["passed", "failed"])
           .in("day_id", uniqueDayIds)
+          .order("created_at", { ascending: true })
           .limit(400)
       : Promise.resolve({ data: [] as Array<{ day_id: string; score: number | null; total: number | null }> }),
     uniqueDayIds.length
@@ -167,11 +168,21 @@ export async function readJourneyGameState(
       .limit(1),
   ]);
 
+  /* ── درجات حقيقية لكل يوم: أفضل نجاح + حلقة الفشل (محاولات <60%) ── */
   const bestPctByDay = new Map<string, number>();
-  for (const a of (attemptsRes.data ?? []) as Array<{ day_id: string; score: number | null; total: number | null }>) {
+  const failedCountByDay = new Map<string, number>();
+  const lastFailedPctByDay = new Map<string, number>();
+  for (const a of (attemptsRes.data ?? []) as Array<{
+    day_id: string; score: number | null; total: number | null; status: string;
+  }>) {
     if (typeof a.score !== "number" || typeof a.total !== "number" || a.total <= 0) continue;
     const pct = Math.round((a.score / a.total) * 100);
-    bestPctByDay.set(a.day_id, Math.max(bestPctByDay.get(a.day_id) ?? 0, pct));
+    if (a.status === "passed") {
+      bestPctByDay.set(a.day_id, Math.max(bestPctByDay.get(a.day_id) ?? 0, pct));
+    } else {
+      failedCountByDay.set(a.day_id, (failedCountByDay.get(a.day_id) ?? 0) + 1);
+      lastFailedPctByDay.set(a.day_id, pct); // الأقدم أولاً ⇒ آخر فشل يفضل
+    }
   }
   const xpByDay = new Map<string, number>();
   for (const d of (daysRes.data ?? []) as Array<{ id: string; xp_reward: number | null }>) {
@@ -190,6 +201,8 @@ export async function readJourneyGameState(
         bestPct: dayId ? bestPctByDay.get(dayId) ?? null : null,
         xpEarned: dayId ? xpByDay.get(dayId) ?? null : null,
         doneByPlan: planDone && (!dayId || !bestPctByDay.has(dayId)),
+        failedAttempts: dayId ? failedCountByDay.get(dayId) ?? 0 : 0,
+        lastFailedPct: dayId ? lastFailedPctByDay.get(dayId) ?? null : null,
       };
     }
     const dayId = workspaceDayByLecture.get(n.lectureId) ?? null;
@@ -199,6 +212,8 @@ export async function readJourneyGameState(
       title: n.title,
       bestPct: dayId ? bestPctByDay.get(dayId) ?? null : null,
       xpEarned: dayId ? xpByDay.get(dayId) ?? null : null,
+      failedAttempts: dayId ? failedCountByDay.get(dayId) ?? 0 : 0,
+      lastFailedPct: dayId ? lastFailedPctByDay.get(dayId) ?? null : null,
     };
   });
   const levels = buildGameLevels(levelInputs);

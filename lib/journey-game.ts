@@ -37,6 +37,10 @@ export interface GameLevelInput {
   xpEarned: number | null;
   /** إتمام مسجّل في الخطة (exam_plan_days.is_done) بلا درجة اختبار محفوظة — خطط قديمة. */
   doneByPlan?: boolean;
+  /** عدد المحاولات الفاشلة على اختبار اليوم (<60%) — 0 = مفيش فشل مسجل. */
+  failedAttempts?: number;
+  /** نسبة آخر محاولة فاشلة — للعرض الصادق «آخر محاولة N%». */
+  lastFailedPct?: number | null;
 }
 
 export type GameLevelStatus = "done" | "current" | "locked";
@@ -46,6 +50,12 @@ export interface GameLevel extends GameLevelInput {
   stars: 0 | 1 | 2 | 3;
   /** رقم المستوى (1-based). */
   number: number;
+  /**
+   * حلقة الفشل: في محاولات فاشلة والمستوى لسه متعدّيش.
+   * الكورة بتتحول «محتاج مراجعة» — بلا عقاب وبلا خسارة: المستوى مفتوح
+   * والطالب يرجع للتدريب المركّز جوه الدرس ويحاول تاني.
+   */
+  needsReview: boolean;
 }
 
 /**
@@ -71,6 +81,8 @@ export function buildGameLevels(inputs: GameLevelInput[]): GameLevel[] {
       status,
       // بلا درجة محفوظة ⇒ مفيش نجوم نعرضها (مفيش اختراع أرقام).
       stars: input.bestPct !== null && input.bestPct >= 60 ? starsForScore(input.bestPct) : 0,
+      // حلقة الفشل: فشل بلا نجاح لسه ⇒ المحتاج مراجعة (المكتمل متأثرش).
+      needsReview: (input.failedAttempts ?? 0) > 0 && status === "current",
     };
   });
 }
