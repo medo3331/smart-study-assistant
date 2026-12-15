@@ -18,6 +18,7 @@ import {
   getChatUsageStatus,
   CHAT_ROLLING_LIMIT,
   CHAT_ROLLING_WINDOW_SECONDS,
+  chatRollingLimitForTier,
   serverSlotKey,
 } from "@/lib/ai/chat-usage";
 
@@ -400,5 +401,18 @@ describe("العدّاد المشترك — 3 مداخل، مخزن واحد", (
     expect(store.activeCount("user-3")).toBe(0);
     expect(store.activeCount("user-2")).toBe(1);
     expect(store.activeCount(USER)).toBe(100);
+  });
+});
+
+describe("chatRollingLimitForTier — الحد حسب الباقة (موافق db/181)", () => {
+  it("ultra 500 · pro 200 · basic 150 · free/غير معروف 100", () => {
+    expect(chatRollingLimitForTier("ultra")).toBe(500);
+    expect(chatRollingLimitForTier("pro")).toBe(200);
+    expect(chatRollingLimitForTier("basic")).toBe(150);
+    expect(chatRollingLimitForTier("free")).toBe(100);
+    expect(chatRollingLimitForTier(null)).toBe(100);
+    expect(chatRollingLimitForTier("unknown-tier")).toBe(100);
+    // قيمة المجاني/الافتراضي = الثابت القديم — تعادل الميجريشن
+    expect(chatRollingLimitForTier("free")).toBe(CHAT_ROLLING_LIMIT);
   });
 });

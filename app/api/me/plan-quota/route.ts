@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { resolveServiceTier, SERVICE_REGISTRY, peekServiceQuota, type AiServiceId } from "@/lib/ai/service-registry";
+import { chatRollingLimitForTier } from "@/lib/ai/chat-usage";
 
 // الرصيد بيتغير مع كل طلب AI — الاستجابة لا تُكاش أبدًا (نفس عقد /api/me/credit-status).
 export const dynamic = "force-dynamic";
@@ -68,9 +69,11 @@ export async function GET() {
   );
 
   let messagesUsed = 0;
-  const messagesLimit = 0; // 0 = لا سقف يومي — الشات يحكمه حد النافذة المنزلقة 100/5h (chat.chat.rolling).
+  const messagesLimit = 0; // 0 = لا سقف يومي — الشات يحكمه حد النافذة المنزلقة حسب الباقة (chat.chat.rolling).
   let rollingUsed = 0;
-  let rollingLimit = 100;
+  // 💬 الحد حسب الباقة — ultra 500 · pro 200 · basic 150 · free 100
+  //    (مصدر الحقيقة: db/181-chat-rolling-tier-limits.sql داخل consume_chat_message_slot).
+  const rollingLimit = chatRollingLimitForTier(tier);
   let rollingRemaining = 100;
   let rollingResetAt: string | null = null;
   let chatCreditsToday = 0;
@@ -96,7 +99,6 @@ export async function GET() {
       .gt("created_at", new Date(Date.now() - 5 * 3600_000).toISOString());
     const events_ = (events as Array<{ created_at: string }> | null) ?? [];
     rollingUsed = events_.length;
-    rollingLimit = 100;
     rollingRemaining = Math.max(0, rollingLimit - rollingUsed);
     if (events_.length > 0) {
       const oldest = events_.map((e) => new Date(e.created_at).getTime()).reduce((a, b) => Math.min(a, b));
