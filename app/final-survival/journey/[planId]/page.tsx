@@ -497,9 +497,10 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
             📚 الرحلة دي محتاجة محاضرات مادتها
           </p>
           <p className="text-sm text-ink leading-relaxed">
-            مفيش مستويات هنا عشان مفيش محاضرة في مكتبتك موضوعها بيطابق مادة «{plan.subject}» —
-            <b> ومش هنبني مستويات من محاضرات مواد تانية</b>.
-            ارفع محاضرات المادة للمكتبة (وسجّل مادتها صح)، أو اعتمد خطة جديدة واختار محاضراتها.
+            مفيش مستويات هنا عشان الخطة دي اتعملت من غير ما تربط ليها محاضرات أو ملفات —
+            <b> ومش بنولّد مستويات تلقائي من المكتبة</b>.
+            اعتمد خطة جديدة وارفع محاضراتك (صوت أو PDF) من خطوة المصادر — اللي تختاره هو اللي
+            يبقى مستويات على الخريطة دي.
           </p>
           <Link href="/exams/prep" className="inline-block rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-500 transition-colors">
             اعتمد خطة جديدة واختار محاضراتك

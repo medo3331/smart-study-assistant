@@ -9,7 +9,8 @@
      • قراءة واحدة تحت RLS: محاضرات (id, title, subject) + ملفات materials.
      • فلترة بالمادة (مطبّع الاتجاهين زي الخريطة) — لو المادة مكتوبة
        ومفيش مطابقات، بنعرض الكل مع تنبيه صادق بدل ما نخبّي المصادر.
-     • الاختيار التلقائي (أول ٣) بيحصل **بعد** الفلترة فقط.
+     • مفيش اختيار تلقائي خالص — الطالب هو اللي يختار مصادره بنفسه،
+       عشان التشخيص ميبنيش على تسجيلات هو مش فاهم هي دي إيه.
    ========================================================================== */
 
 import { useEffect, useMemo, useState } from "react";
@@ -35,8 +36,8 @@ export function useDiagnosticSources(subject: string): {
 } {
   const [allLectures, setAllLectures] = useState<Array<DiagnosticSourceOption & { subject: string | null }>>([]);
   const [allMaterials, setAllMaterials] = useState<DiagnosticSourceOption[]>([]);
-  /** اختيار الطالب اليدوي — null = لسه مالمسش، والافتراضي أول ٣ من مصادر المادة. */
-  const [manualLectures, setManualLectures] = useState<Set<string> | null>(null);
+  /** اختيار الطالب اليدوي بس — مفيش اختيار تلقائي خالص. */
+  const [manualLectures, setManualLectures] = useState<Set<string>>(new Set());
   const [selectedMaterials, setSelectedMaterials] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -90,17 +91,14 @@ export function useDiagnosticSources(subject: string): {
     [needle, lectures.length, allLectures.length]
   );
 
-  // الاختيار التلقائي مصفي — أول ٣ من محاضرات المادة بس (مش من كل المكتبة)،
-  // ويشتغل لحظة ما الطالب يكتب المادة. أول لمسة يدوية بتثبّت الاختيار.
-  const autoLectures = useMemo(() => new Set(lectures.slice(0, 3).map((l) => l.id)), [lectures]);
-  const selectedLectures = manualLectures ?? autoLectures;
+  const selectedLectures = manualLectures;
 
   function toggleLecture(id: string) {
-    setManualLectures(() => {
-      const base = new Set(selectedLectures);
-      if (base.has(id)) base.delete(id);
-      else base.add(id);
-      return base;
+    setManualLectures((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
   }
 
@@ -119,11 +117,7 @@ export function useDiagnosticSources(subject: string): {
         prev.some((l) => l.id === source.id) ? prev : [{ id: source.id, title: source.title, subject: null }, ...prev]
       );
       // المرفوع الجديد بيتختار دايمًا — هو ده مقصود الطالب.
-      setManualLectures((prev) => {
-        const base = new Set(prev ?? autoLectures);
-        base.add(source.id);
-        return base;
-      });
+      setManualLectures((prev) => new Set(prev).add(source.id));
     } else {
       setAllMaterials((prev) =>
         prev.some((m) => m.id === source.id) ? prev : [{ id: source.id, title: source.title }, ...prev]

@@ -14,7 +14,6 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { todayISO, type ExamPlan } from "@/lib/exam-plans";
-import { normalizeSubjectKey } from "@/lib/final-survival";
 import { buildLibraryLectureNodes } from "@/lib/journey";
 import {
   buildGameLevels,
@@ -105,56 +104,49 @@ export async function readJourneyGameState(
   if (planLinked) {
     levelNodes = [...dayBySource.keys()].map((id) => ({ lectureId: id, title: titles[id] ?? null }));
   } else {
-    /* ── مصدر المستويات الصادق — بالترتيب، ومفيش رابع:
-          ١) اللي الطالب اختاره صراحةً لرحلة المادة دي وقت الإنشاء:
-             محاضرات (journey.lecture_ids) + ملفات (journey.document_ids)
-             — بترتيب اختياره، بلا تكرار: المحاضرات الأول ثم الملفات.
-          ٢) مكتبة المادة فقط: محاضرات subject بيطابق مادة الرحلة
-             (مطبّع الاتجاهين) — ممنوع نبني رحلة مادة من محاضرات مواد
-             تانية أو تسجيلات عشوائية.
-          مفيش ولا واحد منهم ⇒ رحلة بلا مستويات، والواجهة بتشرح للطالب
-          يربط محاضرات مادته — أدق من ٣١ مستوى غلط. ── */
+    /* ── مصدر المستويات الصادق — الاختيار الصريح بس، مفيش توليد تلقائي:
+          ١) محاضرات اختارها الطالب صراحةً لرحلة المادة دي (journey.lecture_ids).
+          ٢) ملفات اختارها صراحةً (journey.document_ids) — بعد المحاضرات.
+          مفيش اختيار ⇒ رحلة بلا مستويات، والواجهة بترشد الطالب يربط
+          مصادره (أو يرفعها). ممنوع نولّد مستويات من المكتبة تلقائيًا —
+          التسجيلات اللي ملهاش علاقة بالمادة بتحطّم الرحلة وبتضيع الطالب. ── */
     const explicitIds = [...new Set(plan.journeyLectureIds ?? [])].slice(0, 60);
     const explicitDocIds = [...new Set(plan.journeyDocumentIds ?? [])].slice(0, 60);
-    const needle = normalizeSubjectKey(plan.subject);
 
-    const { data: libRows } = await supabase
-      .from("lectures")
-      .select("id, title, status, workspace_day_id, subject")
-      .eq("user_id", userId)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: true })
-      .limit(explicitIds.length > 0 ? 60 : 120);
-    const libAll = ((libRows ?? []) as Array<{
-      id: string; title: string | null; status: string; workspace_day_id: string | null; subject: string | null;
-    }>).map((r) => ({
-      id: r.id,
-      title: r.title,
-      status: r.status,
-      workspaceDayId: r.workspace_day_id,
-      subject: r.subject,
-    }));
-
-    let lib: typeof libAll;
     if (explicitIds.length > 0) {
-      const byId = new Map(libAll.map((l) => [l.id, l]));
-      lib = explicitIds
-        .map((id) => byId.get(id))
-        .filter((l): l is (typeof libAll)[number] => Boolean(l));
-    } else {
-      lib = libAll.filter((l) => {
-        const s = normalizeSubjectKey(l.subject ?? "");
-        return s.length > 0 && (s.includes(needle) || needle.includes(s));
-      });
-    }
+      const { data: libRows } = await supabase
+        .from("lectures")
+        .select("id, title, status, workspace_day_id, subject")
+        .eq("user_id", userId)
+        .is("deleted_at", null)
+        .in("id", explicitIds)
+        .limit(60);
+      const lib = ((libRows ?? []) as Array<{
+        id: string; title: string | null; status: string; workspace_day_id: string | null; subject: string | null;
+      }>).map((r) => ({
+        id: r.id,
+        title: r.title,
+        status: r.status,
+        workspaceDayId: r.workspace_day_id,
+        subject: r.subject,
+      }));
 
-    levelNodes = buildLibraryLectureNodes(lib, new Set()).map((n) => ({
-      lectureId: n.lectureId,
-      title: n.title,
-    }));
-    workspaceDayByLecture = new Map(
-      lib.filter((l) => l.workspaceDayId !== null).map((l) => [l.id, l.workspaceDayId as string])
-    );
+      // بترتيب اختيار الطالب — مش ترتيب المكتبة.
+      const byId = new Map(lib.map((l) => [l.id, l]));
+      const ordered = explicitIds
+        .map((id) => byId.get(id))
+        .filter((l): l is (typeof lib)[number] => Boolean(l));
+
+      levelNodes = buildLibraryLectureNodes(ordered, new Set()).map((n) => ({
+        lectureId: n.lectureId,
+        title: n.title,
+      }));
+      workspaceDayByLecture = new Map(
+        ordered
+          .filter((l) => l.workspaceDayId !== null)
+          .map((l) => [l.id, l.workspaceDayId as string])
+      );
+    }
 
     /* ── ملفات الرحلة الصريحة (materials) — مستويات بعد المحاضرات ── */
     if (explicitDocIds.length > 0) {
