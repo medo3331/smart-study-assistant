@@ -200,6 +200,16 @@ export async function exportWhiteboardPng(lesson: WhiteboardLesson): Promise<voi
   download(blob, `${safeFileName(lesson.topic)}.png`);
 }
 
+/**
+ * 📓 صورة اللوحة كـ dataURL — جسر السبورة → النوتة.
+ * نفس محرك التصدير (بالنوته وتصحيح المدرّس) بس بدل التنزيل، dataURL
+ * بيتحقن في صفحة النوتة عبر postMessage. Client-side فقط.
+ */
+export async function whiteboardPngDataUrl(lesson: WhiteboardLesson): Promise<string> {
+  const canvas = await svgToCanvas(whiteboardSvgString(lesson));
+  return canvas.toDataURL("image/png");
+}
+
 /** تصدير PDF — صفحة لكل فصل بالعناصر اللي اتشرحت فيه. */
 export async function exportWhiteboardPdf(lesson: WhiteboardLesson): Promise<void> {
   const { jsPDF } = await import("jspdf");

@@ -537,6 +537,8 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
             annotations,
             topic: effectiveLesson.topic,
             chapterTitles: effectiveLesson.chapters.map((c) => c.title).slice(0, 12),
+            // 🧠 تدريس تكيفي — نقاط ضعف الجلسات السابقة بترجع للمدرّس.
+            previousWeakSpots: effectiveLesson.tutorFeedback?.weakSpots,
           }),
         });
         const data = (await res.json().catch(() => null)) as

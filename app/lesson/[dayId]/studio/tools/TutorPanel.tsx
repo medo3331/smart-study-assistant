@@ -19,8 +19,19 @@ import DockPanel from "../DockPanel";
 
 /** حاوية الـ UnifiedChat الواحدة — بتتنقل بين سلوتة اللوحة وأي سطح تاني. */
 export function TutorChatHost() {
-  const { dockId, dockFull, setActiveTab, tutorAsk, clearTutorSelection, studioSourceMaterial, tutorQuizMode, setTutorQuizMode, requestOpenSlide } =
-    useLessonStudio();
+  const {
+    dockId,
+    dockFull,
+    setActiveTab,
+    tutorAsk,
+    tutorEcho,
+    clearTutorEcho,
+    clearTutorSelection,
+    studioSourceMaterial,
+    tutorQuizMode,
+    setTutorQuizMode,
+    requestOpenSlide,
+  } = useLessonStudio();
   const { sourceMode, setSourceMode } = useSourceMode();
   const tutorContext = useTutorContext();
   const holderRef = useRef<HTMLDivElement | null>(null);
@@ -183,9 +194,39 @@ export default function TutorPanel() {
       <div dir="rtl" className="h-full flex flex-col overflow-hidden">
         {/* 🎙️ Voice Tutor — إدخال صوتي + قراءة الشرح (Web Speech API الأصلي) — من main */}
         <VoiceTutorBar />
+        {/* ⚡ تأكيد الأوامر المحلية (نوتة/سبورة) — بتنفذ فورًا بدون AI */}
+        <TutorEchoBanner />
         {/* سلوتة اللوحة — الـ holder بيجي هنا لما اللوحة تفتح */}
         <div id="studio-tutor-dock-slot" className="flex-1 min-h-0" />
       </div>
     </DockPanel>
+  );
+}
+
+/** ⚡ رسالة تأكيد الأوامر المحلية — بترند فوق الشات وبتختفي لوحدها. */
+export function TutorEchoBanner() {
+  const { tutorEcho, clearTutorEcho } = useLessonStudio();
+  React.useEffect(() => {
+    if (!tutorEcho) return;
+    const timer = setTimeout(clearTutorEcho, 8_000);
+    return () => clearTimeout(timer);
+  }, [tutorEcho, clearTutorEcho]);
+  if (!tutorEcho) return null;
+  return (
+    <div
+      role="status"
+      dir="rtl"
+      className="mx-3 mt-2 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-3 py-2 text-[12px] font-bold text-ink"
+    >
+      <span className="flex-1">{tutorEcho.text}</span>
+      <button
+        type="button"
+        onClick={clearTutorEcho}
+        aria-label="إخفاء رسالة التأكيد"
+        className="text-ink/50 hover:text-ink"
+      >
+        ✕
+      </button>
+    </div>
   );
 }

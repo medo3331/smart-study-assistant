@@ -127,19 +127,32 @@ export type FeedbackPromptArgs = {
   /** عناوين فصول الدرس — سياق إيه اللي اتشرح على السبورة. */
   chapterTitles?: string[];
   annotations: WhiteboardAnnotation[];
+  /**
+   * 🧠 نقاط الضعف من الجلسات السابقة (ذاكرة الطالب) — التدريس التكيفي:
+   * المدرّس بيربط التصحيح الجديد بعيوبه المتكررة ويبسّط فيها أكتر.
+   */
+  previousWeakSpots?: string[];
 };
+
+/** سقف نقاط الضعف المتاحة — عشان ميزانية البرومبت. */
+const MAX_PREVIOUS_WEAK_SPOTS = 5;
 
 export function buildFeedbackMessages(args: FeedbackPromptArgs): AiChatMessage[] {
   const subject = args.subject?.trim() ? `${args.subject.trim()} — ` : "";
   const outline = args.chapterTitles?.length
     ? `\n\nفصول الدرس اللي اتشرح قبل كده على السبورة:\n${args.chapterTitles.slice(0, 12).map((t, i) => `${i + 1}. ${t}`).join("\n")}`
     : "";
+  /* 🧠 التدريس التكيفي — نقاط الضعف المتكررة بتحقن كذاكرة مدرّس. */
+  const weakSpots = (args.previousWeakSpots ?? []).filter(Boolean).slice(0, MAX_PREVIOUS_WEAK_SPOTS);
+  const adaptive = weakSpots.length
+    ? `\n\n🧠 ذاكرة الطالب — نقاط ضعف اتسجلت من تصحيحات سابقة لنفس الطالب:\n${weakSpots.map((w) => `- ${w}`).join("\n")}\nالتزم بيها: ركّز عليها لو الحل الجديد لمسها، بسّط فيها أكتر من العادة، ولو اتحسّنت قول له بوضوح إنه تحسّن فيها.`
+    : "";
   const question = args.question?.trim()
     ? `\n\nالمطلوب من الطالب (سؤاله أو المسألة): «${args.question.trim().slice(0, 400)}»`
     : "";
   const ink = serializeAnnotationsForTutor(args.annotations);
 
-  const userText = `الدرس: ${subject}${args.topic}${outline}${question}
+  const userText = `الدرس: ${subject}${args.topic}${outline}${question}${adaptive}
 
 كتابة الطالب على السبورة (كل عنصر برقمه — استخدم الرقم في marks.index):
 ${ink}

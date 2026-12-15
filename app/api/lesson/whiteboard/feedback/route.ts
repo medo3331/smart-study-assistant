@@ -82,6 +82,13 @@ export async function POST(req: Request) {
           .map((t) => t.trim().slice(0, 120))
           .slice(0, 12)
       : [];
+    /** 🧠 نقاط ضعف سابقة (تدريس تكيفي) — الكلاينت بيبعتها من ذاكرة اللوحة. */
+    const previousWeakSpots = Array.isArray(body?.previousWeakSpots)
+      ? (body?.previousWeakSpots as unknown[])
+          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+          .map((t) => t.trim().slice(0, 140))
+          .slice(0, 5)
+      : [];
 
     const day = await loadDay(supabase, user.id, dayId);
     if (!day) {
@@ -110,7 +117,7 @@ export async function POST(req: Request) {
     if (!guard.ok) return guard.response;
 
     const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
-    const messages = buildFeedbackMessages({ mode, topic, subject, question, chapterTitles, annotations });
+    const messages = buildFeedbackMessages({ mode, topic, subject, question, chapterTitles, previousWeakSpots, annotations });
 
     let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
     try {
@@ -136,7 +143,7 @@ export async function POST(req: Request) {
       try {
         completion = await aiRouter.completeChat("whiteboard_tutor", {
           // النسخة المضغوطة: من غير عناوين الفصول — الكتابة هي الأساس.
-          messages: buildFeedbackMessages({ mode, topic, subject, question, annotations }),
+          messages: buildFeedbackMessages({ mode, topic, subject, question, previousWeakSpots, annotations }),
           temperature: 0.2,
           maxTokens: 1_400,
           usage,
@@ -160,7 +167,7 @@ export async function POST(req: Request) {
       await wait(4_000);
       try {
         completion = await aiRouter.completeChat("whiteboard_tutor", {
-          messages: buildFeedbackMessages({ mode, topic, subject, question, annotations }),
+          messages: buildFeedbackMessages({ mode, topic, subject, question, previousWeakSpots, annotations }),
           temperature: 0.1,
           maxTokens: 1_400,
           usage,

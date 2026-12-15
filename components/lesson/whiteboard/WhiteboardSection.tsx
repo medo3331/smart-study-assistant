@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
-import { exportWhiteboardPdf, exportWhiteboardPng } from "@/lib/lesson/whiteboard/export-whiteboard";
+import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { downloadWhiteboardVideo } from "@/lib/lesson/whiteboard/export-whiteboard-video";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
@@ -92,7 +92,75 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [lecturesLoading, setLecturesLoading] = useState(false);
   /** 🎛️ تحكيم الشرح — بيتصفّر مع كل لوحة جديدة. */
   const [steer, setSteer] = useState<Steer>(DEFAULT_STEER);
-  const { sendTutorPrompt, openDock } = useLessonStudio();
+  const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft } = useLessonStudio();
+
+  /* ── 📓 جسر السبورة → النوتة ──
+     الزر + الأوامر الصوتية/النصية («احفظ السبورة في النوتة») بيستخدموا
+     نفس المولّد: صورة البورد كاملة (بالنوته وتصحيح المدرّس) + خلاصة الشرح.
+     registerBoardSnapshot بيخلي الأمر يشتغل من أي تاب — حتى لو السبورة مقفولة. */
+  const [noteSaving, setNoteSaving] = useState(false);
+  const buildBoardNoteDraft = useCallback(async (): Promise<NotebookDraft | null> => {
+    const current = saveLessonRef.current;
+    if (!current) return null;
+    const summary = current.chapters
+      .slice(0, 12)
+      .map((c, i) => {
+        const first = c.segments[0]?.narration?.trim() ?? "";
+        return `${i + 1}. ${c.title}${first ? ` — ${first.slice(0, 220)}` : ""}`;
+      })
+      .join("\n");
+    let image: string | undefined;
+    try {
+      image = await whiteboardPngDataUrl(current);
+    } catch {
+      image = undefined; // الصورة فشلت ⇒ النص يوصل لوحده
+    }
+    return {
+      title: `سبورة: ${current.topic}`,
+      body: summary || "لوحة الشرح المرئية للدرس.",
+      source: "سبورة الدرس",
+      image,
+    };
+  }, []);
+
+  useEffect(() => {
+    // المولّد async — نسجّله كنسخة متزامنة بتخزن آخر لقطة جاهزة.
+    let latest: NotebookDraft | null = null;
+    let building = false;
+    const syncBuilder = (): NotebookDraft | null => latest;
+    registerBoardSnapshot(syncBuilder);
+    const rebuild = () => {
+      if (building) return;
+      building = true;
+      void buildBoardNoteDraft()
+        .then((draft) => {
+          latest = draft;
+        })
+        .catch(() => {
+          /* اللقطة اختيارية — الأوامر بترجع لنوتة الشرح */
+        })
+        .finally(() => {
+          building = false;
+        });
+    };
+    rebuild();
+    const timer = setInterval(rebuild, 15_000); // يفضل محدّث لو الطالب كتب/cحّح
+    return () => {
+      clearInterval(timer);
+      registerBoardSnapshot(null);
+    };
+  }, [buildBoardNoteDraft, registerBoardSnapshot]);
+
+  const saveBoardToNote = useCallback(async () => {
+    if (noteSaving) return;
+    setNoteSaving(true);
+    try {
+      const draft = await buildBoardNoteDraft();
+      if (draft) queueNotebookDraft(draft);
+    } finally {
+      setNoteSaving(false);
+    }
+  }, [buildBoardNoteDraft, noteSaving, queueNotebookDraft]);
 
   /* ── ✏️ حفظ تعديلات السبورة (تحريك/كتابة) — PATCH مع debounce ~600ms ── */
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -552,6 +620,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         <div className="ms-auto flex items-center gap-1.5">
           {lesson && (
             <>
+              <button
+                type="button"
+                onClick={() => void saveBoardToNote()}
+                disabled={noteSaving}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="ابعت صورة السبورة وخلاصة الشرح للنوتة — بالكتابة اليدوية والتصحيح"
+              >
+                {noteSaving ? "…" : "📓 للنوتة"}
+              </button>
               <button
                 type="button"
                 onClick={() => void runExport("png", lesson)}

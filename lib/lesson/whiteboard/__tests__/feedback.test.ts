@@ -79,6 +79,32 @@ describe("buildFeedbackMessages", () => {
     const msgs = buildFeedbackMessages({ ...base, mode: "understand" });
     expect(msgs[1].content).toContain("مفيش score");
   });
+
+  it("🧠 التدريس التكيفي — نقاط الضعف السابقة بتتحقن كذاكرة مدرّس", () => {
+    const msgs = buildFeedbackMessages({
+      ...base,
+      mode: "check",
+      previousWeakSpots: ["الوحدات بتنساها", "اتجاه الإشارة في التفريغ"],
+    });
+    expect(msgs[1].content).toContain("ذاكرة الطالب");
+    expect(msgs[1].content).toContain("الوحدات بتنساها");
+    expect(msgs[1].content).toContain("اتجاه الإشارة في التفريغ");
+    expect(msgs[1].content).toContain("تحسّن");
+  });
+
+  it("من غير نقاط ضعف سابقة — مفيش قسم ذاكرة في البرومبت", () => {
+    const msgs = buildFeedbackMessages(base);
+    expect(msgs[1].content).not.toContain("ذاكرة الطالب");
+  });
+
+  it("سقف الذاكرة 5 نقاط ضعف", () => {
+    const msgs = buildFeedbackMessages({
+      ...base,
+      previousWeakSpots: ["١", "٢", "٣", "٤", "٥", "٦", "٧"],
+    });
+    const memorySection = (String(msgs[1].content).split("ذاكرة الطالب")[1] ?? "").split("\n\n")[0];
+    expect(memorySection.match(/^- /gm)).toHaveLength(5);
+  });
 });
 
 describe("parseFeedbackResponse", () => {

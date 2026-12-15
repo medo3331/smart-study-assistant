@@ -25,6 +25,7 @@ import {
   type SourceMode,
 } from "@/lib/lesson/source-mode";
 import { QUIZ_ME_TUTOR_LINE } from "@/lib/lesson/teaching-methods";
+import { matchNotebookCommand } from "@/lib/lesson/whiteboard/commands";
 
 /* ==========================================================================
    LessonStudioProvider — Context الوحيد للـ Studio (§2.2 من التصميم).
@@ -49,6 +50,8 @@ export type NotebookDraft = {
   title: string;
   body: string;
   source: string;
+  /** 🖼️ صورة السبورة (dataURL PNG) — بتتحقن في صفحة النوتة تحت النص. */
+  image?: string;
 };
 
 /** P1: mapping صادق من الأوضاع الأربعة الموجودة — deep_dive/exam_focus في P2. */
@@ -127,6 +130,11 @@ type LessonStudioContextValue = {
   openNotebook: (draft?: NotebookDraft) => void;
   closeNotebook: () => void;
   queueNotebookDraft: (draft: NotebookDraft) => void;
+  /**
+   * 🖼️ تسجيل مولّد لقطة السبورة (صورة + خلاصة) — الأوامر الصوتية/النصية
+   * زي «احفظ السبورة في النوتة» بتنفذ من غير ما الطالب يحرك حاجة.
+   */
+  registerBoardSnapshot: (fn: (() => NotebookDraft | null) | null) => void;
   /** استرجاع آخر نوتة من الداتابيز عند فتح الدرس (P4). */
   restoreNoteFromDb: (draft: NotebookDraft | null) => void;
   /** موافقة الـ Preview — بيرجّع الـ draft المعتمد عشان الـ Panel يبعت postMessage بيه. */
@@ -172,6 +180,12 @@ type LessonStudioContextValue = {
   askTutorAbout: (selectedText: string) => void;
   /** إرسال برومبت للـ Tutor من أي مكان (صوت/مقارنة…) — بدون سياق تحديد. */
   sendTutorPrompt: (text: string) => void;
+  /**
+   * ⚡ أوامر محلية — لو البرومبت طلع أمر نوتة (صوت أو كتابة) بينفذ فورًا
+   * من غير نداء AI، وده إيه اتعمل بالظبط (يرند كرسالة تأكيد في لوحة Tutor).
+   */
+  tutorEcho: { text: string; nonce: number } | null;
+  clearTutorEcho: () => void;
   /** بعد ما الـ UnifiedChat يستهلك البرومبت — نفضّي سياق التحديد. */
   clearTutorSelection: () => void;
   /** 🎓 وضع الامتحان — طلب فتحه من أي مكان (Navigator): بيرفع nonce ويفتح خطوة اختبر فهمك. */
@@ -546,14 +560,50 @@ export function LessonStudioProvider({
   const [tutorAsk, setTutorAsk] = useState<{ text: string; nonce: number } | null>(null);
   const tutorAskNonceRef = useRef(0);
 
+  // ── ⚡ أوامر محلية (صوت/كتابة بدون AI) + 🖼️ لقطة السبورة المسجلة ──
+  const [tutorEcho, setTutorEcho] = useState<{ text: string; nonce: number } | null>(null);
+  const tutorEchoNonceRef = useRef(0);
+  const clearTutorEcho = useCallback(() => setTutorEcho(null), []);
+  /** مولّد لقطة السبورة — WhiteboardSection بيسجله وهو مركّب. */
+  const boardSnapshotRef = useRef<(() => NotebookDraft | null) | null>(null);
+  const registerBoardSnapshot = useCallback((fn: (() => NotebookDraft | null) | null) => {
+    boardSnapshotRef.current = fn;
+  }, []);
+
   const sendTutorPrompt = useCallback((text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    // ⚡ أمر نوتة مباشر (صوت أو كتابة)؟ بينفذ محليًا — صفر كريدت وصفر انتظار.
+    // الصوت بيوصل ملفوفًا في «اشرح لي النص ده: «...»» — فبنطارد المقتبس كمان.
+    const command = matchNotebookCommand(trimmed);
+    if (command) {
+      let draft: NotebookDraft | null = null;
+      if (command === "note_board") draft = boardSnapshotRef.current?.() ?? null;
+      if (!draft) {
+        // نوتة الشرح: آخر شرح ظهر للطالب، ومفيش ⇒ وصف الدرس.
+        const body = explanationSnapshot?.trim() || lesson.description.trim();
+        draft = {
+          title: `شرح: ${lesson.title || lesson.topic}`,
+          body: body.slice(0, 8_000),
+          source: "whiteboard-command",
+        };
+      }
+      queueNotebookDraft(draft);
+      tutorEchoNonceRef.current += 1;
+      setTutorEcho({
+        text:
+          command === "note_board"
+            ? "📝 جهزت صورة السبورة وخلاصة الشرح في النوتة — راجعها واضغط تأكيد 👌"
+            : "📝 جهزت خلاصة الشرح في النوتة — راجعها واضغط تأكيد 👌",
+        nonce: tutorEchoNonceRef.current,
+      });
+      return;
+    }
     tutorAskNonceRef.current += 1;
     setTutorAsk({ text: trimmed.slice(0, 4000), nonce: tutorAskNonceRef.current });
     // المساعد بتعيش في اللوحة المقسومة — مفيش تاب منفصل.
     setDockId("tutor");
-  }, []);
+  }, [lesson, explanationSnapshot, queueNotebookDraft]);
 
   const askTutorAbout = useCallback(
     (selectedText: string) => {
@@ -809,6 +859,7 @@ export function LessonStudioProvider({
       openNotebook,
       closeNotebook,
       queueNotebookDraft,
+      registerBoardSnapshot,
       restoreNoteFromDb,
       approvePendingDraft,
       dismissPendingDraft,
@@ -834,6 +885,8 @@ export function LessonStudioProvider({
       tutorAsk,
       askTutorAbout,
       sendTutorPrompt,
+      tutorEcho,
+      clearTutorEcho,
       clearTutorSelection,
       examModeNonce,
       requestExamMode,
@@ -875,12 +928,12 @@ export function LessonStudioProvider({
       lesson, activeTab, setActiveTab, navigatorOpen, toggleNavigator, outline, currentSectionId,
       videoOpen, videoActive, videoCandidates, videoLoading, miniPlayerOn, lastTimestamp, dismissedVideoIds,
       openVideo, closeVideo, ensureVideoLoaded, dismissVideoCandidate, savedVideo, notebookOpen, pendingDraft, lastAppended,
-      openNotebook, closeNotebook, queueNotebookDraft, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
+      openNotebook, closeNotebook, queueNotebookDraft, registerBoardSnapshot, restoreNoteFromDb, approvePendingDraft, dismissPendingDraft,
       undoLastAppend, explanationLevel, explanationMode, explanationSnapshot, explanationLangChoice,
       detectedLanguage, resolvedExplanationLanguage, setLanguageState, setExplanationLangChoice,
       sourceMode, setSourceMode, tutorQuizMode, setTutorQuizMode,
       progress, saveResume,
-      tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
+      tutorSelection, tutorAsk, askTutorAbout, sendTutorPrompt, tutorEcho, clearTutorEcho, clearTutorSelection, examModeNonce, requestExamMode, tutorContext,
       openSlideUnit, requestOpenSlide, consumeOpenSlide,
       dockId, dockFull, openDock, toggleDock, closeDock, videoSectionOpen,
       unitsTotal, unitsDoneCount, checkpointStats, progressSavedAt, notifySaved, studySessionNonce,
