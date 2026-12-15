@@ -39,13 +39,11 @@ function toUsage(response: { usageMetadata?: { promptTokenCount?: number; candid
 }
 
 /**
- * @deprecated — بدون تحديد تاريخ إزالة (تقرير 2026-11-06): مفتاح `GEMINI_API_KEY`
- * باطل، ومهام النصوص artifact كلها منتقلة إلى Groq/NVIDIA عبر راوتر المهام
- * (`AI_PROVIDER_BY_TASK` في `lib/ai/routing.ts` — B4.0.2g-d1).
- *
- * الاستخدام الراهن الوحيد المتبقي: `file_analysis` (حصري — TODO/B4.0.3) و
- * مهام الصور (image_generation مجمدة — TODO/B4.0.3 ملف `app/api/ai/image-gen`,
- * `app/api/ai/image-analysis`). ممنوع إضافة استخدامات جديدة هنا.
+ * ⚠️ تحديث 2026-12: المالك أضاف مفتاح Google صالح بصيغة `AQ.…` (تقرير
+ * إعادة التفعيل) — المتحقق منه حيًا: قائمة الموديلات + `gemini-3.6-flash`
+ * متاحين. مهام النصوص لسه على Groq/NVIDIA عبر راوتر المهام
+ * (`AI_PROVIDER_BY_TASK` في `lib/ai/routing.ts`) — Gemini بيتفعل تلقائيًا
+ * في المسارات اللي بتقبل مفتاحه (file_analysis، مهام الصور، page-vision).
  *
  * Server-side adapter for the current Google Gen AI SDK. It deliberately
  * exposes only the provider-neutral text contract; file/image payloads and
@@ -54,14 +52,18 @@ function toUsage(response: { usageMetadata?: { promptTokenCount?: number; candid
 /**
  * 🔑 P3: هل المفتاح **صالح الصيغة** كمفتاح Google API؟
  *
- * مفاتيح Google تبدأ بـ `AIza` وطولها ~39 حرفًا. المفتاح الحالي في
- * البيئة (حسب تدقيق 2026-11) هو مفتاح NVIDIA بصيغة `sk-…` — بيرجع false
- * ⇒ أي مسار بيدّيkeys Gemini كمرشح بيتخطّاه فورًا بدل نداء 400 مضمون.
- * لما المالك يضيف مفتاح Gemini حقيقي، المسارات بتتفعّل تلقائيًا بلا كود.
+ * صيغتا Google API:
+ *   • القديمة: `AIza…` (~39 حرفًا).
+ *   • الجديدة (2026+): `AQ.` + سلسلة base62 — نفس الصيغة اللي بيصدرها
+ *     Google AI Studio حاليًا. المفتاح القديم في البيئة كان NVIDIA بصيغة
+ *     `sk-…` ⇒ بيرجع false ⇒ أي مسار بيدّي Gemini كمرشح بيتخطّاه فورًا
+ *     بدل نداء 400 مضمون. لما المالك يضيف مفتاح Google حقيقي بأي صيغة،
+ *     المسارات بتتفعّل تلقائيًا بلا كود.
  */
 export function isPlausibleGeminiKey(key: string | undefined | null): boolean {
   const trimmed = key?.trim();
-  return typeof trimmed === "string" && /^AIza[0-9A-Za-z_-]{30,}$/.test(trimmed);
+  if (typeof trimmed !== "string") return false;
+  return /^AIza[0-9A-Za-z_-]{30,}$/.test(trimmed) || /^AQ\.[0-9A-Za-z_-]{30,}$/.test(trimmed);
 }
 
 export class GeminiProvider implements AiMediaProvider, AiImageProvider {
