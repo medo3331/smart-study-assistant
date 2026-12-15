@@ -26,11 +26,15 @@ import {
   diffDaysISO,
 } from "@/lib/exam-plans";
 import {
+  blueprintLine,
   bossMagicLine,
   journeyBadges,
   magicDecisionMeta,
+  parseBlueprint,
   type BossState,
+  type JourneyBlueprint,
 } from "@/lib/journey-game";
+import { BossBlueprintForm } from "@/components/final-survival/BossBlueprintForm";
 import { readJourneyGameState } from "@/lib/journey-game-server";
 import { magicMood } from "@/lib/magic/mood";
 import { STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
@@ -114,6 +118,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
   const today = todayISO();
   const daysLeft = Math.max(0, diffDaysISO(today, plan.examDate));
   const isExamEve = daysLeft <= 2;
+
+  /* ── Blueprint الفاينل — وصف الطالب لشكل امتحانه (من journey jsonb) ── */
+  const { data: journeyRow } = await supabase
+    .from("exam_plans")
+    .select("journey")
+    .eq("id", plan.id)
+    .single();
+  const blueprint = parseBlueprint(
+    (typeof journeyRow?.journey === "object" && journeyRow?.journey !== null
+      ? (journeyRow.journey as Record<string, unknown>).exam_blueprint
+      : null)
+  );
 
   /* ── حالة اللعبة — مصدر واحد مشترك مع ماجيك الوكيل (lib/journey-game-server) ── */
   const game = await readJourneyGameState(supabase, user.id, plan, today);
@@ -453,6 +469,8 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
           doneCount={doneCount}
           totalLevels={totalLevels}
           subject={plan.subject}
+          planId={plan.id}
+          blueprint={blueprint}
           diagnosticPct={game.diagnostic?.overallPct ?? null}
           weakCount={game.diagnostic?.weakCount ?? 0}
           hasDiagnostic={game.diagnostic !== null}
@@ -490,6 +508,8 @@ function BossCard({
   doneCount,
   totalLevels,
   subject,
+  planId,
+  blueprint,
   diagnosticPct,
   weakCount,
   hasDiagnostic,
@@ -498,6 +518,9 @@ function BossCard({
   doneCount: number;
   totalLevels: number;
   subject: string;
+  planId: string;
+  /** وصف الطالب لشكل الفاينل الحقيقي — null = لسه معلنهوش. */
+  blueprint: JourneyBlueprint | null;
   /** نسبة آخر تشخيص للمادة — null لو مفيش. */
   diagnosticPct: number | null;
   /** عدد المحاضرات اللي التشخيص قال إنها أولوية عالية. */
@@ -546,12 +569,34 @@ function BossCard({
             <span className="ltr-num tnum">{toArabicNum(doneCount)}/{toArabicNum(totalLevels)}</span> مستويات — كمّل الباقي عشان يفتح.
           </p>
         )}
+        {/* 🧩 Blueprint: شكل الفاينل الحقيقي — معلن ⇒ شارات + محاكاة بالعدد المعلن، ناقص ⇒ نموذج قصير */}
+        {blueprint ? (
+          <>
+            <p className="mono text-[11px] font-bold text-ink-soft" aria-label="شكل الفاينل">
+              🧩 الفاينل بتاعك: <span className="text-ink">{blueprintLine(blueprint)}</span>
+            </p>
+            {state === "unlocked" && blueprint.essay + blueprint.problems > 0 && (
+              <p className="mono text-[10px] text-ink-soft">
+                المحاكاة دي بتغطي الـ{toArabicNum(blueprint.mcq)} MCQ — المقالي والمسائل ({toArabicNum(blueprint.essay + blueprint.problems)}) بتتدرب في معمل التدريب جوه الدرس.
+              </p>
+            )}
+          </>
+        ) : state !== "locked" ? (
+          <BossBlueprintForm planId={planId} />
+        ) : (
+          <p className="mono text-[10px] text-ink-soft">
+            قبل ما تفتح: هنوصف الفاينل بتاعك (MCQ · مقالي · مسائل) عشان المحاكاة تبني نفس الشكل.
+          </p>
+        )}
+
         {state === "unlocked" && (
           <Link
-            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}`}
+            href={`/diagnostic?mode=sim&subject=${encodeURIComponent(subject)}${blueprint ? `&count=${blueprint.mcq}` : ""}`}
             className="inline-block rounded-xl bg-red-600 px-6 py-3 text-sm font-extrabold text-white shadow-[0_0_20px_rgba(220,38,38,0.45)] hover:bg-red-500 transition-colors"
           >
-            ⚡ ابدأ امتحان {subject}
+            {blueprint
+              ? `⚡ ابدأ محاكاة ${toArabicNum(blueprint.mcq)} MCQ`
+              : "⚡ ابدأ الامتحان النهائي"}
           </Link>
         )}
         {state === "defeated" && (

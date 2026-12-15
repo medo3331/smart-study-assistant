@@ -254,3 +254,54 @@ export function diagnosticVerdict(rows: DiagnosticAnswerRow[]): DiagnosticVerdic
     weakCount,
   };
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Blueprint الفاينل — الطالب يوصف شكل امتحانه الحقيقي
+   ---------------------------------------------------------------------------
+   المرحلة 1 (MCQ): المحاكاة تولّد عدد الـMCQ المُعلن بالظبط. المقالي
+   والمسائل بيتسجلوا للعرض والتدريب في معمل التدريب — المحاكاة مش بتدّعي
+   إنها بتحاكيهم (صدق قبل كل حاجة). بيتخزن في exam_plans.journey jsonb.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/** وصف الطالب لشكل الفاينل الحقيقي — أرقام من دماغه، مش من عندنا. */
+export interface JourneyBlueprint {
+  /** عدد أسئلة الاختيار من متعدد — 1..40 (المحاكاة بتبني عليه). */
+  mcq: number;
+  /** عدد الأسئلة المقالية — 0..20 (تدريب في معمل التدريب). */
+  essay: number;
+  /** عدد المسائل — 0..20 (تدريب في معمل التدريب). */
+  problems: number;
+}
+
+/** حدود منطقية ضد القيم العشوائية/الضخمة. */
+export const BLUEPRINT_MCQ_MAX = 40;
+export const BLUEPRINT_PART_MAX = 20;
+
+/**
+ * يقرأ Blueprint من jsonb خام — pure. أي شكل تاني ⇒ null (مفيش تخمين).
+ * يقبل الأرقام كنصوص رقمية من نماذج HTML ويستبعد أي حاجة غير صالحة.
+ */
+export function parseBlueprint(raw: unknown): JourneyBlueprint | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  const toInt = (v: unknown): number | null => {
+    if (typeof v === "number" && Number.isInteger(v)) return v;
+    if (typeof v === "string" && /^-?\d+$/.test(v.trim())) return Number(v.trim());
+    return null;
+  };
+  const mcq = toInt(rec.mcq);
+  if (mcq === null || mcq < 1 || mcq > BLUEPRINT_MCQ_MAX) return null;
+  const essay = toInt(rec.essay) ?? 0;
+  const problems = toInt(rec.problems) ?? 0;
+  if (essay < 0 || essay > BLUEPRINT_PART_MAX) return null;
+  if (problems < 0 || problems > BLUEPRINT_PART_MAX) return null;
+  return { mcq, essay, problems };
+}
+
+/** سطر الوصف المقروء: «15 MCQ + 5 مقالي + 2 مسألة». */
+export function blueprintLine(b: JourneyBlueprint): string {
+  const parts = [`${b.mcq} MCQ`];
+  if (b.essay > 0) parts.push(`${b.essay} مقالي`);
+  if (b.problems > 0) parts.push(`${b.problems} مسألة`);
+  return parts.join(" + ");
+}

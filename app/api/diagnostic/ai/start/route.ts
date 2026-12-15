@@ -67,6 +67,8 @@ export async function POST(req: Request) {
       durationSeconds?: unknown;
       /** صريح من الطالب: ولّد من اسم المادة لو مفيش ملفات. */
       allowTopicOnly?: unknown;
+      /** Blueprint الفاينل: عدد MCQ المُعلن من الطالب — final_sim فقط. */
+      questionCount?: unknown;
     } | null;
 
     const subjectName =
@@ -80,7 +82,13 @@ export async function POST(req: Request) {
     const mode: DiagnosticMode = body?.mode === "final_sim" ? "final_sim" : "diagnostic";
     const durationSeconds =
       mode === "final_sim" ? resolveSimDurationSeconds(body?.durationSeconds) : null;
-    const questionCount = mode === "final_sim" ? FINAL_SIM_QUESTION_COUNT : AI_DIAGNOSTIC_QUESTION_COUNT;
+    // عدد الأسئلة: التشخيص العادي ثابت؛ المحاكاة بتحترم Blueprint الطالب
+    // (1..40 — السيرفر هو الحكم على الحدود) وبيرجع للافتراضي لو الرقم بايظ.
+    let questionCount = mode === "final_sim" ? FINAL_SIM_QUESTION_COUNT : AI_DIAGNOSTIC_QUESTION_COUNT;
+    if (mode === "final_sim" && typeof body?.questionCount === "number") {
+      const requested = Math.floor(body.questionCount);
+      if (requested >= 1 && requested <= 40) questionCount = requested;
+    }
 
     // المحاضرات: إما ids محددة من الطالب، أو أحدث محاضراته — بتفضيل محاضرات
     // المادة نفسها لما مفيش تحديد (مفيش خلط مواد في امتحان واحد).

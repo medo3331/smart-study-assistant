@@ -256,6 +256,11 @@ export default async function DiagnosticPage({
         <AIDiagnosticFlow
           mode={simMode ? "final_sim" : "diagnostic"}
           defaultSubject={typeof params["subject"] === "string" ? params["subject"].slice(0, 120) : undefined}
+          defaultQuestionCount={
+            typeof params["count"] === "string" && /^\d+$/.test(params["count"])
+              ? Number(params["count"])
+              : undefined
+          }
         />
       </section>
 

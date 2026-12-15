@@ -25,10 +25,16 @@ interface StartResponse {
 export function AIDiagnosticFlow({
   defaultSubject,
   mode = "diagnostic",
+  defaultQuestionCount,
 }: {
   defaultSubject?: string;
   /** final_sim = محاكاة نهائية بوقت حقيقي (وضع ليلة الامتحان). */
   mode?: "diagnostic" | "final_sim";
+  /**
+   * عدد أسئلة المحاكاة من Blueprint الفاينل (رابط البوس بيبعته) —
+   * بيتطبق على وضع final_sim بس، والتشخيص العادي بيحافظ على عدده الثابت.
+   */
+  defaultQuestionCount?: number;
 }) {
   const isSim = mode === "final_sim";
   const [stage, setStage] = useState<"intro" | "generating" | "quiz">("intro");
@@ -64,6 +70,10 @@ export function AIDiagnosticFlow({
           lectureIds: [...selected],
           mode,
           allowTopicOnly,
+          // Blueprint الفاينل: عدد MCQ المعلن من الطالب (سيرفر هو اللي بيتحقق)
+          ...(isSim && typeof defaultQuestionCount === "number"
+            ? { questionCount: defaultQuestionCount }
+            : {}),
         }),
       });
       const json = (await res.json().catch(() => null)) as

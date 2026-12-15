@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   buildGameLevels,
+  blueprintLine,
   bossMagicLine,
   bossState,
   decisionForPct,
   diagnosticVerdict,
   journeyBadges,
   journeyXp,
+  parseBlueprint,
   starsForScore,
   streakFromDates,
   type GameLevelInput,
@@ -220,5 +222,41 @@ describe("buildGameLevels — حلقة الفشل (needsReview)", () => {
   it("بلا محاولات فاشلة (حقل مش موجود) ⇒ false — مفيش ادعاء", () => {
     const [l1] = buildGameLevels([lvl({})]);
     expect(l1.needsReview).toBe(false);
+  });
+});
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Blueprint الفاينل — parseBlueprint
+   ═══════════════════════════════════════════════════════════════════════ */
+
+describe("parseBlueprint — وصف الطالب لشكل الفاينل", () => {
+  it("أرقام سليمة ⇒ blueprint كامل", () => {
+    expect(parseBlueprint({ mcq: 15, essay: 5, problems: 2 })).toEqual({
+      mcq: 15, essay: 5, problems: 2,
+    });
+  });
+
+  it("أرقام كنصوص (نماذج HTML) بتتقبل", () => {
+    expect(parseBlueprint({ mcq: "20", essay: "0", problems: "0" })).toEqual({
+      mcq: 20, essay: 0, problems: 0,
+    });
+  });
+
+  it("خارج الحدود ⇒ null — مفيش تخمين", () => {
+    expect(parseBlueprint({ mcq: 0, essay: 0, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 41, essay: 0, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 10, essay: 21, problems: 0 })).toBeNull();
+    expect(parseBlueprint({ mcq: 10, essay: -1, problems: 0 })).toBeNull();
+    expect(parseBlueprint("not an object")).toBeNull();
+    expect(parseBlueprint(null)).toBeNull();
+  });
+
+  it("مقالي/مسائل ناقصين ⇒ 0 افتراضي (MCQ هو الإلزامي)", () => {
+    expect(parseBlueprint({ mcq: 10 })).toEqual({ mcq: 10, essay: 0, problems: 0 });
+  });
+
+  it("blueprintLine — سطر مقروء بالعربي", () => {
+    expect(blueprintLine({ mcq: 15, essay: 5, problems: 2 })).toBe("15 MCQ + 5 مقالي + 2 مسألة");
+    expect(blueprintLine({ mcq: 10, essay: 0, problems: 0 })).toBe("10 MCQ");
   });
 });
