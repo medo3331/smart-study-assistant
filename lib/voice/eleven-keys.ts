@@ -28,9 +28,12 @@ export function elevenKeys(): string[] {
 /** مؤشر التدوير — على مستوى الموديول فبيكمل بين الطلبات. */
 let rotationCursor = 0;
 
-/** قائمة محاولات مرتّبة من المفتاح التالي — Round-Robin. */
+/** مفاتيح ماتت نهائيًا (401 — مرفوضة) — ما نضيعش عليها نداء في كل طلب. */
+const deadKeys = new Set<string>();
+
+/** قائمة محاولات مرتّبة من المفتاح التالي — Round-Robin (المفاتيح الميتة مستبعدة). */
 export function elevenKeyAttempts(): string[] {
-  const keys = elevenKeys();
+  const keys = elevenKeys().filter((k) => !deadKeys.has(k));
   if (keys.length <= 1) return keys;
   const start = rotationCursor++ % keys.length;
   return [...keys.slice(start), ...keys.slice(0, start)];
@@ -70,6 +73,9 @@ export async function postElevenTTS(
     if (res.ok) return { ok: true, res, keyIndex: i };
     lastStatus = res.status;
     lastIndex = i;
+
+    // 401 = المفتاح مرفوض نهائيًا — ما نضيعش عليه نداء في الطلبات الجاية.
+    if (res.status === 401) deadKeys.add(attempts[i]);
 
     if (res.status === 429) {
       await new Promise((resolve) => setTimeout(resolve, 1_200));
