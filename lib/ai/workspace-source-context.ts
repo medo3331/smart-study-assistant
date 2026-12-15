@@ -5,6 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { retrieveMaterialContent } from "./material-retrieval";
 import {
+  LECTURE_CONTEXT_MAX_CHARS,
   retrieveSegments,
   segmentContext,
 } from "./lecture-chat-context";
@@ -31,6 +32,14 @@ export interface WorkspaceSourceContextFail {
 export type WorkspaceSourceContextResult = WorkspaceSourceContextOk | WorkspaceSourceContextFail;
 
 const DEFAULT_MAX_CHARS = 8000;
+/**
+ * 📚 سقف سياق المحاضرات في الشات الموحد — نفس سقف شات المحاضرات المخصص
+ *    (lecture-chat-context: 48k حرف). كان 8k وكان ده سبب إن المحاضرة الكبيرة
+ *    المفتوحة في الشات ماكانتش بتتفهم — أول 8 آلاف حرف بس (≈ دقيقتين من
+ *    محاضرة ساعتين) كانوا بيوصلوا للموديل. الاسترجاع الذكي بالكلمات المفتاحية
+ *    (retrieveSegments) بيمدد الخدمة للمحاضرات الأطول من السقف كمان.
+ */
+const LECTURE_UNIFIED_MAX_CHARS = LECTURE_CONTEXT_MAX_CHARS;
 
 /**
  * مقاطع مُوقّتة من transcript_data (نفس منطق extractSegments في
@@ -155,16 +164,18 @@ export async function buildWorkspaceSourceContext(input: {
     // ✅ محاضرة أطول من السقف ⇒ نختار المقاطع الأقرب لسؤال الطالب
     //    (نفس منطق lecture-chat-context) بدل القص الأعمى من أول النص —
     //    اللي كان معناه إن الإجابة دايمًا من دقيقة صفر.
-    if (text.length > maxChars) {
+    //    السقف هنا 48k (نفس شات المحاضرات) — مش سقف الـ 8k العام للمواد.
+    const lectureMax = Math.max(maxChars, LECTURE_UNIFIED_MAX_CHARS);
+    if (text.length > lectureMax) {
       const segments = toTimedSegments(
         (data as { transcript_data?: unknown }).transcript_data,
         text,
       );
       if (segments.length > 1) {
-        const selected = retrieveSegments(message, segments, maxChars);
+        const selected = retrieveSegments(message, segments, lectureMax);
         return { ok: true, source, context: segmentContext(selected) };
       }
-      return { ok: true, source, context: text.slice(0, maxChars) };
+      return { ok: true, source, context: text.slice(0, lectureMax) };
     }
     return { ok: true, source, context: text };
   } catch (err) {
