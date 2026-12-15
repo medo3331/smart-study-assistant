@@ -39,6 +39,7 @@ import {
   buildWhiteboardTimeline,
   whiteboardStateAt,
   drawBounds,
+  penTipFor,
   type TimedDraw,
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
@@ -1233,6 +1234,17 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
                 opacity={(penStroke.width ?? 3) > 6 ? 0.35 : 0.92}
               />
             )}
+            {/* ✍️ القلم المرئي — بيتحرك على سن الرسم كان حد بيكتب بإيده.
+                موضعه دالة في t نفسه فالـ Seek بيستنسخه بالظبط. */}
+            {!examActive &&
+              (() => {
+                const drawing = state.drawing;
+                if (!drawing) return null;
+                const reveal = Math.min(1, Math.max(0, (t - drawing.start) / Math.max(0.1, drawing.drawnAt - drawing.start)));
+                if (reveal >= 1) return null;
+                const tip = penTipFor(drawing.draw, reveal);
+                return <PenCursor x={drawing.offsetX + tip.x} y={tip.y} t={t} />;
+              })()}
             {/* 🩺 طبقة مدرّس ماجيك — رسوم توضيحية ثم علامات على كتابة الطالب.
                 في وضع الامتحان بتظهر بس بعد تسليم الحل. */}
             {showTutorLayer &&
@@ -1897,6 +1909,37 @@ function WhiteboardElement({
           </text>
         </>
       )}
+    </g>
+  );
+}
+
+/* ───────────────────── ✍️ القلم المرئي ───────────────────── */
+
+/**
+ * قلم بيتحرك على سن الرسم — كان حد بيمسكه وبيكتب.
+ * مفيش CSS animation: الموضع والاهتزاز دالة في t نفسها، فالـ Seek
+ * بيرجّع نفس الكادر بالظبط (نفس فلسفة باقي السبورة).
+ */
+function PenCursor({ x, y, t }: { x: number; y: number; t: number }) {
+  /* اهتزاز خفيف أثناء الكتابة — دوري في t فمفيش حالة بصرية بتبوظ. */
+  const bob = Math.sin(t * 7) * 1.2;
+  const tilt = Math.sin(t * 3.5) * 2;
+  return (
+    <g
+      transform={`translate(${x} ${y + bob}) rotate(${-38 + tilt})`}
+      pointerEvents="none"
+      aria-hidden="true"
+    >
+      {/* ظل صغير تحت السن — بيثبت القلم على البورد بصريًا */}
+      <ellipse cx={0} cy={2} rx={5} ry={2} fill="rgba(0,0,0,0.18)" />
+      {/* جسم القلم */}
+      <rect x={-3.5} y={-34} width={7} height={26} rx={2.5} fill={CSS_SCHEME.accent} stroke="rgba(0,0,0,0.25)" strokeWidth={0.8} />
+      {/* معدن القلم */}
+      <path d="M -3.5 -8 L 3.5 -8 L 2 -2 L -2 -2 Z" fill="var(--wb-ink-soft, #9C93B8)" stroke="rgba(0,0,0,0.2)" strokeWidth={0.6} />
+      {/* السن — رأس الكتابة */}
+      <path d="M -2 -2 L 2 -2 L 0 3 Z" fill={CSS_SCHEME.ink} />
+      {/* نقطة الحبر — بتلمع على سن الرسم */}
+      <circle cx={0} cy={3.5} r={1.6} fill={CSS_SCHEME.accent} opacity={0.9} />
     </g>
   );
 }

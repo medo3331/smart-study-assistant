@@ -9,7 +9,7 @@
  * - التوليد والعرض والصوت كله في Whiteboard — القسم ده ربط بس.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
@@ -92,6 +92,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [lecturesLoading, setLecturesLoading] = useState(false);
   /** 🎛️ تحكيم الشرح — بيتصفّر مع كل لوحة جديدة. */
   const [steer, setSteer] = useState<Steer>(DEFAULT_STEER);
+  /* ── 👀 مراجعة الشرح قبل الرسم — الطالب يعدّل نص الفصول قبل ما القلم يبدأ ── */
+  const [reviewEnabled, setReviewEnabled] = useState(true);
+  const [reviewHold, setReviewHold] = useState(false);
+  /** تعديلات الفصول — { فهرس الفصل: النص الجديد } — التطبيق والتحفظ عند «ابدأ الرسم». */
+  const [chapterEdits, setChapterEdits] = useState<Record<number, string>>({});
+  /** برومبت تعديل — لو الطالب حابب الذكاء يعيد التوليد بتعليمات بدل التعديل اليدوي. */
+  const [reviewPrompt, setReviewPrompt] = useState("");
+  /** آخر طلب توليد — عشان «أعد التوليد بتعديل» يشتغل بنفس المصدر. */
+  const lastPendingRef = useRef<Pending | null>(null);
   const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft, registerWhiteboardTrigger, setActiveTab } =
     useLessonStudio();
 
@@ -418,11 +427,16 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   }, [dayId]);
 
   const generate = useCallback(
-    async (p: Pending) => {
+    async (p: Pending, steerOverride?: Steer) => {
       if (generating) return;
+      const effSteer = steerOverride ?? steer;
+      lastPendingRef.current = p;
       setGenerating(true);
       setPending(null);
       setNotice(null);
+      setChapterEdits({});
+      setReviewPrompt("");
+      setReviewHold(false);
       // جسم المصدر — مطابق لـ parseWhiteboardSource على السيرفر.
       const source =
         p.source === "lecture"
@@ -438,12 +452,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       const voiceFocus = p.voiceRequest.trim().slice(0, 300);
       // 🎛️ تحكيم الطالب — بنبته للسيرفر بس لما يكون فيه اختيار فعلي.
       const steerBody =
-        steer.mode === "deep" || steer.depth !== "standard" || steer.chapters !== null || steer.focus.trim() || voiceFocus
+        effSteer.mode === "deep" || effSteer.depth !== "standard" || effSteer.chapters !== null || effSteer.focus.trim() || voiceFocus
           ? {
-              ...(steer.mode === "deep" ? { mode: "deep" } : {}),
-              depth: steer.depth,
-              ...(steer.chapters !== null ? { chapters: steer.chapters } : {}),
-              ...(voiceFocus ? { focus: voiceFocus } : { ...(steer.focus.trim() ? { focus: steer.focus.trim() } : {}) }),
+              ...(effSteer.mode === "deep" ? { mode: "deep" } : {}),
+              depth: effSteer.depth,
+              ...(effSteer.chapters !== null ? { chapters: effSteer.chapters } : {}),
+              ...(voiceFocus ? { focus: voiceFocus } : { ...(effSteer.focus.trim() ? { focus: effSteer.focus.trim() } : {}) }),
             }
           : undefined;
       const sourceLabel =
@@ -500,7 +514,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               // فشل متأخر — نعرض اللي اتولد فعلًا بدل ما نرميه.
               setState({ kind: "ready", lesson: layoutWhiteboardLesson(merged) });
               setExpanded(true);
-              const cost = paidCost ?? costFor(steer);
+              const cost = paidCost ?? costFor(effSteer);
               setNotice({
                 text:
                   `⚠️ الشرح اتولّد ${index} من ${total} أجزاء ${sourceLabel} واتوقف — اتحسب ${cost} كريدت. ` +
@@ -531,7 +545,10 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           setState({ kind: "ready", lesson: layoutWhiteboardLesson(merged) });
           setExpanded(true);
           if (index === 0) {
-            setAutoPlayNonce((n) => n + 1); // ▶️ القلم يبدأ يكتب الجزء الجاهز
+            /* 👀 لو المراجعة مفعّلة: نمسك القلم لحد ما الطالب يراجع ويعدّل —
+               غير كده القلم يبدأ فورًا على أول جزء جاهز. */
+            if (reviewEnabled) setReviewHold(true);
+            else setAutoPlayNonce((n) => n + 1);
             if (typeof data?.cost === "number") paidCost = data.cost;
             if (typeof data?.tier === "string") tier = data.tier;
           }
@@ -551,7 +568,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           if (!patch.ok) savedAll = false;
         }
 
-        const cost = paidCost ?? costFor(steer);
+        const cost = paidCost ?? costFor(effSteer);
         setNotice({
           text:
             `✅ الشرح المرئي اتولّد ${sourceLabel}` +
@@ -570,7 +587,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         setStageProgress(null);
       }
     },
-    [dayId, generating, steer]
+    [dayId, generating, steer, reviewEnabled]
   );
 
   /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
@@ -606,6 +623,42 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   );
 
   const lesson = state.kind === "ready" ? state.lesson : null;
+
+  /* ── 👀 تطبيق تعديلات المراجعة — نص الفصل المعدّل بيتحوّل لمقطع واحد ──
+     كل رسومات الفصل بتتجمع في المقطع المعدّل (التوزيع بيتعمل في الـ timeline). */
+  const displayLesson = useMemo(() => {
+    if (!lesson) return null;
+    const indices = Object.keys(chapterEdits).map(Number);
+    if (indices.length === 0) return lesson;
+    return {
+      ...lesson,
+      chapters: lesson.chapters.map((ch, i) => {
+        const edit = chapterEdits[i];
+        if (edit === undefined) return ch;
+        const draws = ch.segments.flatMap((s) => s.draws);
+        return { ...ch, segments: [{ narration: edit, draws }] };
+      }),
+    };
+  }, [lesson, chapterEdits]);
+
+  /** ▶️ «ابدأ الرسم» — يحفظ التعديلات ويحرّك القلم. */
+  const startDrawing = useCallback(() => {
+    if (!displayLesson) return;
+    if (displayLesson !== lesson && lesson) {
+      setState({ kind: "ready", lesson: displayLesson });
+      handleUpdateLesson(displayLesson);
+    }
+    setReviewHold(false);
+    setAutoPlayNonce((n) => n + 1);
+  }, [displayLesson, lesson, handleUpdateLesson]);
+
+  /** ♻️ «أعد التوليد بتعديل البرومبت» — نفس المصدر، والبرومبت بيبقى التركيز. */
+  const regenerateFromReview = useCallback(() => {
+    const p = lastPendingRef.current;
+    const prompt = reviewPrompt.trim().slice(0, 300);
+    if (!p || !prompt) return;
+    void generate({ ...p, force: true }, { ...steer, focus: prompt });
+  }, [reviewPrompt, generate, steer]);
 
   return (
     <section
@@ -700,8 +753,69 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
 
       {expanded && lesson && (
         <div className="mt-3">
+          {/* 👀 مراجعة الشرح قبل الرسم — الطالب يعدّل نص أي فصل أو يطلب تعديل ببرومبت */}
+          {reviewHold && (
+            <div
+              dir="rtl"
+              className="mb-3 rounded-xl border border-[var(--wb-amber,#D97706)] bg-[color-mix(in_srgb,var(--wb-amber,#D97706)_8%,transparent)] p-3"
+              aria-label="مراجعة الشرح قبل الرسم"
+            >
+              <p className="text-[13px] font-bold text-[var(--wb-ink,#26203B)]">
+                👀 راجع الشرح قبل ما القلم يبدأ — عدّل أي فصل براحتك (مجاني)
+              </p>
+              <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pe-1">
+                {lesson.chapters.map((ch, i) => (
+                  <label key={i} className="block text-[11.5px] font-bold text-[var(--wb-ink,#26203B)]">
+                    {i + 1}. {ch.title}
+                    <textarea
+                      defaultValue={ch.segments.map((s) => s.narration).join(" ")}
+                      rows={2}
+                      maxLength={2_000}
+                      onChange={(e) =>
+                        setChapterEdits((prev) => ({ ...prev, [i]: e.target.value }))
+                      }
+                      aria-label={`نص الفصل ${i + 1}`}
+                      className="mt-0.5 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 font-normal text-[12px] text-[var(--wb-ink,#26203B)]"
+                    />
+                  </label>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={reviewPrompt}
+                onChange={(e) => setReviewPrompt(e.target.value)}
+                maxLength={300}
+                placeholder="أو اكتب برومبت تعديل — مثلاً: بسّط الفصل التاني وخليه أمثلة عملية"
+                aria-label="برومبت تعديل الشرح"
+                className="mt-2 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 text-[12px] text-[var(--wb-ink,#26203B)]"
+              />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={startDrawing}
+                  className="btn text-[12px] px-3 py-1.5"
+                >
+                  ▶️ ابدأ الرسم
+                </button>
+                <button
+                  type="button"
+                  onClick={regenerateFromReview}
+                  disabled={generating || !reviewPrompt.trim()}
+                  className="btn btn-quiet text-[12px] px-3 py-1.5"
+                  title="هيتولد من الأول بنفس المصدر — بيتحسب كريدت توليد جديد"
+                >
+                  ♻️ أعد التوليد بتعديل البرومبت
+                </button>
+                {generating && (
+                  <span className="text-[11.5px] text-[var(--wb-ink,#26203B)] opacity-80" aria-live="polite">
+                    ⏳ باقي الفصول بتتولد في الخلفية…
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <Whiteboard
-            lesson={lesson}
+            lesson={displayLesson ?? lesson}
             dayId={dayId}
             onElementClick={askAboutElement}
             onUpdateLesson={handleUpdateLesson}
@@ -890,7 +1004,17 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                     🗑️ شيله
                   </button>
                 </div>
-                <p className="mt-1 line-clamp-3 text-[11px] text-[var(--wb-ink)] opacity-80">{pending.voiceRequest}</p>
+                <p className="mt-1 text-[11px] text-[var(--wb-ink)] opacity-80">
+                  ✏️ عدّل الطلب لو حابب — بيتحقن كتركيز فوق المصدر:
+                </p>
+                <textarea
+                  value={pending.voiceRequest}
+                  onChange={(e) => setPending({ ...pending, voiceRequest: e.target.value })}
+                  rows={2}
+                  maxLength={300}
+                  aria-label="تعديل الطلب الصوتي"
+                  className="mt-1 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 text-[12px] text-[var(--wb-ink)]"
+                />
               </div>
             ) : recordState === "idle" && (
               <button type="button" onClick={() => void startRecording()} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
@@ -1023,6 +1147,17 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               className="mt-2 w-full rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-2 py-1.5 text-[12px] text-[var(--wb-ink)]"
             />
           </details>
+
+          {/* 👀 مراجعة الشرح قبل الرسم — تعديل نص الفصول أو برومبت إعادة توليد */}
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--wb-ink)]">
+            <input
+              type="checkbox"
+              checked={reviewEnabled}
+              onChange={(e) => setReviewEnabled(e.target.checked)}
+              className="accent-[var(--wb-amber,#D97706)]"
+            />
+            👀 راجع الشرح وعدّله قبل ما القلم يبدأ (مجاني)
+          </label>
 
           <ul className="mt-2 space-y-1 text-[12px] leading-relaxed text-[var(--wb-ink)]">
             <li>
