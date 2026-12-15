@@ -63,6 +63,7 @@ import { unlockStudyDay } from "./actions/unlock-day";
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
 import { CurrentStepCard } from "./components/CurrentStepCard";
 import { ExamCountdownCard } from "./components/ExamCountdownCard";
+import { FinalSurvivalCard } from "./components/FinalSurvivalCard";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
 import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
@@ -1645,6 +1646,9 @@ export default function DashboardPage() {
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
           {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
           <ExamCountdownCard />
+
+          {/* 🎮 رحلة زنقة الفاينل — ماجيك والسلم التدريجي لدروس المادة الجارية */}
+          <FinalSurvivalCard />
 
           {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
           <AssistantGreetingBanner

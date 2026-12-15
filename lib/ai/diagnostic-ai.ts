@@ -139,3 +139,76 @@ export class DiagnosticGenerationError extends Error {
     this.name = "DiagnosticGenerationError";
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   مصادر المحتوى — صوت أو مساحة عمل
+   ─────────────────────────────────────────────────────────────────────
+   المحاضرة مش بس صوت: PDF وملفات مساحة العمل ليهم شرح مُولَّد مخزَّن
+   (lesson_content عبر workspace_day_id، وعمودي summary/explanation في
+   جدول lectures نفسه). الدوال دي بتوحّد تجميع النص من كل المصادر —
+   بحد أقصى لكل محاضرة عشان حد الـ TPM للمزوّد.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/** أقصى نص لكل محاضرة داخل التشخيص — ٥ محاضرات × ٤ آلاف حرف سياق مركّز. */
+export const DIAGNOSTIC_SOURCE_CAP_CHARS = 4_000;
+
+export function capSourceText(text: string): string {
+  const t = text.trim();
+  return t.length > DIAGNOSTIC_SOURCE_CAP_CHARS ? t.slice(0, DIAGNOSTIC_SOURCE_CAP_CHARS) : t;
+}
+
+/**
+ * نص شرح مساحة العمل المُجمّع — نفس مصادر أسئلة الدرس (explanation +
+ * unit_explanations). بيترجّع فاضي لو مفيش شرح محفوظ.
+ */
+export function buildWorkspaceContentText(content: {
+  explanation?: unknown;
+  cited_explanation?: unknown;
+  unit_explanations?: unknown;
+}): string {
+  const parts: string[] = [];
+  if (typeof content.explanation === "string" && content.explanation.trim()) {
+    parts.push(content.explanation);
+  }
+  if (typeof content.cited_explanation === "string" && content.cited_explanation.trim()) {
+    parts.push(content.cited_explanation);
+  }
+  if (Array.isArray(content.unit_explanations)) {
+    for (const u of content.unit_explanations) {
+      if (typeof u === "object" && u !== null) {
+        const text = (u as { explanation?: unknown }).explanation;
+        if (typeof text === "string" && text.trim()) parts.push(text);
+      }
+    }
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * ⚡ التوليد من اسم المادة فقط — مسار صريح يطلبه الطالب لما مفيش ملفات.
+ * الأسئلة من معرفة الموديل العامة للمادة (مش من ملفات الطالب) — والواجهة
+ * بتوضّح ده بصدق، والجلسة بتتسجل source_lecture_ids فاضية.
+ */
+export async function generateTopicOnlyQuestions(
+  subjectName: string,
+  count: number = AI_DIAGNOSTIC_QUESTION_COUNT
+): Promise<Mcq[]> {
+  const { items } = await generateStudyContent({
+    kind: "mcq",
+    transcript: `المادة: ${subjectName}\n\nمفيش ملفات مرفوعة للطالب — ولّد أسئلة أساسية شاملة على المادة دي من معرفتك العامة: مفاهيمها الأساسية وتعريفاتها وقوانينها الشائعة في المستوى الجامعي.`,
+    count,
+    deps: {
+      runTask: runAiTask,
+      chunk: chunkTranscript,
+      chunkChars: DEFAULT_CHUNK_CHARS,
+    },
+  });
+  const clean = sanitizeGeneratedMcqs(items);
+  if (clean.length < AI_DIAGNOSTIC_MIN_QUESTIONS) {
+    throw new DiagnosticGenerationError(
+      "TOO_FEW_VALID_QUESTIONS",
+      "ما قدرناش نولّد عدد كفاية من الأسئلة — جرّب تاني كمان شوية."
+    );
+  }
+  return clean;
+}

@@ -423,6 +423,7 @@ export async function POST(req: Request) {
     let requestedModel: string | undefined;
     let requestedTask: AiTaskType | undefined;
       let lectureId: string | undefined;
+      let materialId: string | undefined;
 
     // 📡 التوصيل التدريجي — الطلاب يطلب تكملة جزء سابق (جزء جزء ورا بعض).
     // التصريح هنا قبل فرع الـ parsing عشان الاتنين (multipart/json) يملوه.
@@ -475,6 +476,7 @@ export async function POST(req: Request) {
       requestedTask = clampTask((body as Record<string, unknown>).task);
       // Optional: lectureId bypasses title matching in workspace source resolver
       lectureId = (body as Record<string, unknown>).lectureId as string | undefined;
+      materialId = (body as Record<string, unknown>).materialId as string | undefined;
       continuationPart = Number((body as Record<string, unknown>).continuationPart) || 0;
       previousTail = String((body as Record<string, unknown>).previousTail ?? "");
       const rawStream = (body as Record<string, unknown>).stream;
@@ -1723,9 +1725,9 @@ export async function POST(req: Request) {
     // 🧭 Phase 1 — المصدر النشط بيرجع للواجهة عشان تتبعه كإشارة للرسالة الجاية.
     let workspaceSourceId: string | null = null;
     let workspaceSourceFamily: "lecture" | "material" | null = null;
-    if (userId && supabase && !isAnonymous && (intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH")) {
+    if (userId && supabase && !isAnonymous && (intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH" || lectureId || materialId)) {
       try {
-        const ws = await buildWorkspaceSourceContext({ supabase, userId, message: prompt, lectureId,
+        const ws = await buildWorkspaceSourceContext({ supabase, userId, message: prompt, lectureId, materialId,
           // 🧭 Phase 1 — متابعة «كمّل/نفس الموضوع» على المصدر النشط. الإشارة من
           //    العميل غير موثوقة: الـ resolver بيقتصر على قوائم مصادر الطالب
           //    وbuildWorkspaceSourceContext بيعيد التحقق من الملكية في كل طلب.

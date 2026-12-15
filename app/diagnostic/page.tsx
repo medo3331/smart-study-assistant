@@ -253,7 +253,15 @@ export default async function DiagnosticPage({
             🤖 تشخيص AI من محاضراتك — لأي مادة
           </h2>
         </header>
-        <AIDiagnosticFlow mode={simMode ? "final_sim" : "diagnostic"} />
+        <AIDiagnosticFlow
+          mode={simMode ? "final_sim" : "diagnostic"}
+          defaultSubject={typeof params["subject"] === "string" ? params["subject"].slice(0, 120) : undefined}
+          defaultQuestionCount={
+            typeof params["count"] === "string" && /^\d+$/.test(params["count"])
+              ? Number(params["count"])
+              : undefined
+          }
+        />
       </section>
 
       <section className="border-t pt-8">

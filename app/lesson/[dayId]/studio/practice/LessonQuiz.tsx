@@ -77,6 +77,7 @@ export default function LessonQuiz({
   const [quizAttemptId, setQuizAttemptId] = useState<string | null>(null);
   // 🧠 استراتيجية التعلم التكيفية — رسالة السيرفر اللي بتشرح ليه الاختبار اتظبط كده.
   const [strategyMessage, setStrategyMessage] = useState<string>("");
+  const [styledByProfessor, setStyledByProfessor] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [justCompleted, setJustCompleted] = useState(false);
 
@@ -128,6 +129,7 @@ export default function LessonQuiz({
       setQuizQuestions(parsed);
       setQuizAttemptId(typeof data?.attemptId === "string" ? data.attemptId : null);
       setStrategyMessage(typeof data?.strategy?.message === "string" ? data.strategy.message : "");
+      setStyledByProfessor(data?.professorStyle === true);
       setSelectedAnswers(new Array(parsed.length).fill(-1));
       setQuizStarted(true);
     } catch {
@@ -289,6 +291,11 @@ export default function LessonQuiz({
           {(practiceOnly ? !quizStarted && !justCompleted : !quizStarted && !justCompleted && !isCompleted) && (
             <div className="space-y-4">
               <div>
+                {styledByProfessor && (
+                  <p className="inline-block rounded-full border border-amber-400/50 bg-amber-400/10 px-3 py-1 text-xs font-bold text-amber-700 dark:text-amber-300">
+                    🎓 أسئلة بصياغة أسلوب دكتورك — من تحليل امتحاناته السابقة
+                  </p>
+                )}
                 <p className="eyebrow eyebrow-flush mb-1.5">اختبار</p>
                 <h2 className="h3">{practiceOnly ? "وضع الامتحان — اختبار تجريبي" : "جرّب نفسك في الدرس"}</h2>
               </div>

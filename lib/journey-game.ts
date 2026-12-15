@@ -37,6 +37,10 @@ export interface GameLevelInput {
   xpEarned: number | null;
   /** إتمام مسجّل في الخطة (exam_plan_days.is_done) بلا درجة اختبار محفوظة — خطط قديمة. */
   doneByPlan?: boolean;
+  /** عدد المحاولات الفاشلة على اختبار اليوم (<60%) — 0 = مفيش فشل مسجل. */
+  failedAttempts?: number;
+  /** نسبة آخر محاولة فاشلة — للعرض الصادق «آخر محاولة N%». */
+  lastFailedPct?: number | null;
 }
 
 export type GameLevelStatus = "done" | "current" | "locked";
@@ -46,6 +50,12 @@ export interface GameLevel extends GameLevelInput {
   stars: 0 | 1 | 2 | 3;
   /** رقم المستوى (1-based). */
   number: number;
+  /**
+   * حلقة الفشل: في محاولات فاشلة والمستوى لسه متعدّيش.
+   * الكورة بتتحول «محتاج مراجعة» — بلا عقاب وبلا خسارة: المستوى مفتوح
+   * والطالب يرجع للتدريب المركّز جوه الدرس ويحاول تاني.
+   */
+  needsReview: boolean;
 }
 
 /**
@@ -71,6 +81,8 @@ export function buildGameLevels(inputs: GameLevelInput[]): GameLevel[] {
       status,
       // بلا درجة محفوظة ⇒ مفيش نجوم نعرضها (مفيش اختراع أرقام).
       stars: input.bestPct !== null && input.bestPct >= 60 ? starsForScore(input.bestPct) : 0,
+      // حلقة الفشل: فشل بلا نجاح لسه ⇒ المحتاج مراجعة (المكتمل متأثرش).
+      needsReview: (input.failedAttempts ?? 0) > 0 && status === "current",
     };
   });
 }
@@ -154,4 +166,142 @@ export function bossMagicLine(state: BossState): string {
     case "locked":
       return "البوس مستنيك في آخر الرحلة 😏 — كمّل المستويات الأول، وأنا معاك مستوى بمستوى.";
   }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   حلقة التشخيص — قرار ماجيك لكل محاضرة من نتيجة تشخيص حقيقية
+   ---------------------------------------------------------------------------
+   التشخيص مش اختبار بنعمله وننساه: نتيجته بتتحول لقرار تعليمي لكل محاضرة
+   (مراجعة سريعة · ركّز على الضعف · أولوية عالية) — نفس عتبات قرار ماجيك.
+   مفيش أسئلة على محاضرة = مفيش قياس = مفيش قرار (ممنوع ادعاء ضعف بلا دليل).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/** صف breakdown من ai_diagnostic_sessions.result مربوط بمحاضرة سؤاله. */
+export interface DiagnosticAnswerRow {
+  lectureId: string | null;
+  isCorrect: boolean;
+}
+
+export type MagicDecision = "priority" | "focused" | "quick_review";
+
+export interface LectureDiagnostic {
+  /** دقة الطالب على أسئلة المحاضرة دي — 0..100. */
+  pct: number;
+  decision: MagicDecision;
+}
+
+export interface DiagnosticVerdict {
+  /** نسبة الجلسة الإجمالية — null لو مفيش إجابات. */
+  overallPct: number | null;
+  /** قرار لكل محاضرة عليها أسئلة — المفتاح lectureId. */
+  byLecture: Record<string, LectureDiagnostic>;
+  /** عدد المحاضرات تحت عتبة الضعف (أولوية عالية). */
+  weakCount: number;
+}
+
+/** عتبات قرار ماجيك: ≥85 مراجعة سريعة · 60–84 ركّز على الضعف · <60 أولوية عالية. */
+export const DECISION_SOLID = 85;
+export const DECISION_WEAK = 60;
+
+/** قرار ماجيك لنسبة واحدة — pure. */
+export function decisionForPct(pct: number): MagicDecision {
+  if (pct >= DECISION_SOLID) return "quick_review";
+  if (pct >= DECISION_WEAK) return "focused";
+  return "priority";
+}
+
+/** نص ورمز القرار للواجهة — ما هي حكم: بيتنقل زي ما هو. */
+export function magicDecisionMeta(d: MagicDecision): { label: string; emoji: string; cls: string } {
+  switch (d) {
+    case "priority":
+      return { label: "أولوية عالية", emoji: "🔴", cls: "text-red-600 dark:text-red-400" };
+    case "focused":
+      return { label: "ركّز على الضعف", emoji: "🟡", cls: "text-amber-600 dark:text-amber-400" };
+    case "quick_review":
+      return { label: "مراجعة سريعة", emoji: "🔵", cls: "text-sky-600 dark:text-sky-400" };
+  }
+}
+
+/**
+ * يحول إجابات التشخيص لقرار لكل محاضرة — pure وصادق.
+ * الأسئلة بدون محاضرة مصدر بتتشال (مفيش إيه يتعلق بيها في الخريطة)،
+ * والمحاضرة اللي مفيش عليها أسئلة مش هتظهر خالص.
+ */
+export function diagnosticVerdict(rows: DiagnosticAnswerRow[]): DiagnosticVerdict {
+  const correct = new Map<string, number>();
+  const total = new Map<string, number>();
+  let answered = 0;
+  let isCorrect = 0;
+  for (const r of rows) {
+    answered += 1;
+    if (r.isCorrect) isCorrect += 1;
+    if (!r.lectureId) continue;
+    total.set(r.lectureId, (total.get(r.lectureId) ?? 0) + 1);
+    if (r.isCorrect) correct.set(r.lectureId, (correct.get(r.lectureId) ?? 0) + 1);
+  }
+  const byLecture: Record<string, LectureDiagnostic> = {};
+  let weakCount = 0;
+  for (const [lectureId, t] of total) {
+    if (t <= 0) continue;
+    const pct = Math.round(((correct.get(lectureId) ?? 0) / t) * 100);
+    const decision = decisionForPct(pct);
+    if (decision === "priority") weakCount += 1;
+    byLecture[lectureId] = { pct, decision };
+  }
+  return {
+    overallPct: answered > 0 ? Math.round((isCorrect / answered) * 100) : null,
+    byLecture,
+    weakCount,
+  };
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Blueprint الفاينل — الطالب يوصف شكل امتحانه الحقيقي
+   ---------------------------------------------------------------------------
+   المرحلة 1 (MCQ): المحاكاة تولّد عدد الـMCQ المُعلن بالظبط. المقالي
+   والمسائل بيتسجلوا للعرض والتدريب في معمل التدريب — المحاكاة مش بتدّعي
+   إنها بتحاكيهم (صدق قبل كل حاجة). بيتخزن في exam_plans.journey jsonb.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/** وصف الطالب لشكل الفاينل الحقيقي — أرقام من دماغه، مش من عندنا. */
+export interface JourneyBlueprint {
+  /** عدد أسئلة الاختيار من متعدد — 1..40 (المحاكاة بتبني عليه). */
+  mcq: number;
+  /** عدد الأسئلة المقالية — 0..20 (تدريب في معمل التدريب). */
+  essay: number;
+  /** عدد المسائل — 0..20 (تدريب في معمل التدريب). */
+  problems: number;
+}
+
+/** حدود منطقية ضد القيم العشوائية/الضخمة. */
+export const BLUEPRINT_MCQ_MAX = 40;
+export const BLUEPRINT_PART_MAX = 20;
+
+/**
+ * يقرأ Blueprint من jsonb خام — pure. أي شكل تاني ⇒ null (مفيش تخمين).
+ * يقبل الأرقام كنصوص رقمية من نماذج HTML ويستبعد أي حاجة غير صالحة.
+ */
+export function parseBlueprint(raw: unknown): JourneyBlueprint | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const rec = raw as Record<string, unknown>;
+  const toInt = (v: unknown): number | null => {
+    if (typeof v === "number" && Number.isInteger(v)) return v;
+    if (typeof v === "string" && /^-?\d+$/.test(v.trim())) return Number(v.trim());
+    return null;
+  };
+  const mcq = toInt(rec.mcq);
+  if (mcq === null || mcq < 1 || mcq > BLUEPRINT_MCQ_MAX) return null;
+  const essay = toInt(rec.essay) ?? 0;
+  const problems = toInt(rec.problems) ?? 0;
+  if (essay < 0 || essay > BLUEPRINT_PART_MAX) return null;
+  if (problems < 0 || problems > BLUEPRINT_PART_MAX) return null;
+  return { mcq, essay, problems };
+}
+
+/** سطر الوصف المقروء: «15 MCQ + 5 مقالي + 2 مسألة». */
+export function blueprintLine(b: JourneyBlueprint): string {
+  const parts = [`${b.mcq} MCQ`];
+  if (b.essay > 0) parts.push(`${b.essay} مقالي`);
+  if (b.problems > 0) parts.push(`${b.problems} مسألة`);
+  return parts.join(" + ");
 }

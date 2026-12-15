@@ -3,7 +3,8 @@
 import { useState } from "react";
 
 import { AiQuizRunner, type QuizQuestion } from "./AiQuizRunner";
-import { useLectureChips } from "./useLectureChips";
+import { SourceUploader } from "@/components/exams/SourceUploader";
+import { useDiagnosticSources } from "./useLectureChips";
 
 /* ============================================================================
    تشخيص AI — لكل مادة، مبنية على محاضرات الطالب نفسه
@@ -18,15 +19,23 @@ interface StartResponse {
   subject_name: string;
   question_count: number;
   questions: QuizQuestion[];
+  /** مصدر الأسئلة بصدق: من ملفات الطالب أو من اسم المادة. */
+  source?: "lectures" | "topic_only";
 }
 
 export function AIDiagnosticFlow({
   defaultSubject,
   mode = "diagnostic",
+  defaultQuestionCount,
 }: {
   defaultSubject?: string;
   /** final_sim = محاكاة نهائية بوقت حقيقي (وضع ليلة الامتحان). */
   mode?: "diagnostic" | "final_sim";
+  /**
+   * عدد أسئلة المحاكاة من Blueprint الفاينل (رابط البوس بيبعته) —
+   * بيتطبق على وضع final_sim بس، والتشخيص العادي بيحافظ على عدده الثابت.
+   */
+  defaultQuestionCount?: number;
 }) {
   const isSim = mode === "final_sim";
   const [stage, setStage] = useState<"intro" | "generating" | "quiz">("intro");
@@ -34,22 +43,31 @@ export function AIDiagnosticFlow({
 
   // الإدخال
   const [subject, setSubject] = useState(defaultSubject ?? "");
-  const { lectures, selected, toggle } = useLectureChips();
+  const {
+    lectures,
+    materials,
+    subjectMatchMissing,
+    selectedLectures,
+    selectedMaterials,
+    toggleLecture,
+    toggleMaterial,
+    addUploaded,
+  } = useDiagnosticSources(subject);
 
   // الجلسة
   const [sessionId, setSessionId] = useState("");
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [durationSeconds, setDurationSeconds] = useState<number | null>(null);
 
-  async function start() {
+  async function start(allowTopicOnly = false) {
     if (stage !== "intro") return;
     setError(null);
     if (!subject.trim()) {
       setError("اكتب اسم المادة.");
       return;
     }
-    if (selected.size === 0) {
-      setError("اختار محاضرة واحدة على الأقل.");
+    if (selectedLectures.size === 0 && selectedMaterials.size === 0 && !allowTopicOnly) {
+      setError("اختار محاضرة أو ملف واحد على الأقل — أو ولّد من اسم المادة من غير ملفات.");
       return;
     }
     setStage("generating");
@@ -59,8 +77,14 @@ export function AIDiagnosticFlow({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subjectName: subject.trim(),
-          lectureIds: [...selected],
+          lectureIds: [...selectedLectures],
+          documentIds: [...selectedMaterials],
           mode,
+          allowTopicOnly,
+          // Blueprint الفاينل: عدد MCQ المعلن من الطالب (سيرفر هو اللي بيتحقق)
+          ...(isSim && typeof defaultQuestionCount === "number"
+            ? { questionCount: defaultQuestionCount }
+            : {}),
         }),
       });
       const json = (await res.json().catch(() => null)) as
@@ -119,8 +143,8 @@ export function AIDiagnosticFlow({
             </h3>
             <p className="mt-1.5 text-base leading-relaxed opacity-70">
               {isSim
-                ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
-                : "بنبني ٨ أسئلة من تفريغ محاضراتك الحقيقي — مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد."}
+                ? "١٠ أسئلة في ١٥ دقيقة من محاضراتك الحقيقية (صوت أو PDF من مساحة العمل) — نفس إحساس اللجنة. التوليد بيستهلك كريدت واحد."
+                : "بنبني ٨ أسئلة من محاضراتك الحقيقية — تفريغ الصوت أو شرح الـPDF من مساحة العمل. مفيش أسئلة من الهوا. التوليد بيستهلك كريدت واحد."}
             </p>
           </div>
         </div>
@@ -136,27 +160,65 @@ export function AIDiagnosticFlow({
           />
         </label>
 
-        {lectures.length > 0 && (
-          <div className="mt-4">
-            <p className="text-xs font-semibold opacity-60">
-              المحاضرات ({selected.size} مختارة — الخطة: أول ٣ تلقائيًا)
-            </p>
-            <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-              {lectures.map((l) => (
-                <button
-                  key={l.id}
-                  onClick={() => toggle(l.id)}
-                  className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
-                    selected.has(l.id)
-                      ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
-                      : "opacity-80 hover:border-emerald-500/40"
-                  }`}
-                  title={l.title}
-                >
-                  {l.title}
-                </button>
-              ))}
-            </div>
+        {/* 📤 رفع مصادر التشخيص — تسجيل صوتي أو ملف PDF/سلايدات، بيتختار تلقائيًا */}
+        <div className="mt-5">
+          <SourceUploader onUploaded={addUploaded} />
+        </div>
+
+        {(lectures.length > 0 || materials.length > 0) && (
+          <div className="mt-4 space-y-3">
+            {subjectMatchMissing && (
+              <p className="rounded-xl bg-amber-500/10 px-4 py-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                مفيش محاضرة في مكتبتك باسم «{subject.trim()}» — دي كل مصادرك. لو دي مش محاضرات
+                المادة دي، ارفع محاضراتها من الصندوق اللي فوق.
+              </p>
+            )}
+            {lectures.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold opacity-60">
+                  🎙️ محاضرات مسجّلة ({selectedLectures.size} مختارة)
+                </p>
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {lectures.map((l) => (
+                    <button
+                      key={l.id}
+                      onClick={() => toggleLecture(l.id)}
+                      className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                        selectedLectures.has(l.id)
+                          ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                          : "opacity-80 hover:border-emerald-500/40"
+                      }`}
+                      title={l.title}
+                    >
+                      {l.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {materials.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold opacity-60">
+                  📄 ملفات ({selectedMaterials.size} مختارة — PDF وسلايدات وWord)
+                </p>
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {materials.map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => toggleMaterial(m.id)}
+                      className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                        selectedMaterials.has(m.id)
+                          ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                          : "opacity-80 hover:border-emerald-500/40"
+                      }`}
+                      title={m.title}
+                    >
+                      {m.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -168,7 +230,7 @@ export function AIDiagnosticFlow({
       </div>
 
       <button
-        onClick={() => void start()}
+        onClick={() => void start(false)}
         disabled={stage === "generating"}
         className="w-full rounded-xl bg-gradient-to-l from-emerald-600 to-teal-600 px-8 py-3.5 text-sm font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-60"
       >
@@ -177,6 +239,15 @@ export function AIDiagnosticFlow({
           : isSim
             ? "ابدأ المحاكاة ⏱️ (كريدت واحد)"
             : "ولّد التشخيص ⚡ (كريدت واحد)"}
+      </button>
+
+      {/* بديل صريح: توليد من اسم المادة بدون ملفات — دقة أقل وموضّح للطالب */}
+      <button
+        onClick={() => void start(true)}
+        disabled={stage === "generating"}
+        className="w-full rounded-xl border border-rule px-8 py-2.5 text-xs font-bold text-ink-soft transition hover:border-emerald-500/40 hover:text-ink disabled:opacity-60"
+      >
+        مفيش ملفات؟ ولّد من اسم المادة مباشرة (أقل دقة — بدون محاضراتك)
       </button>
     </div>
   );

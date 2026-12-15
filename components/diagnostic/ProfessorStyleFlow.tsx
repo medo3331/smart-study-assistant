@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AiQuizRunner, type QuizQuestion } from "./AiQuizRunner";
-import { useLectureChips } from "./useLectureChips";
+import { SourceUploader } from "@/components/exams/SourceUploader";
+import { useDiagnosticSources } from "./useLectureChips";
 
 /* ============================================================================
    🎓 تدريب على نمط الدكتور
@@ -43,7 +44,15 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
   const [subject, setSubject] = useState(defaultSubject ?? "");
   const [title, setTitle] = useState("");
   const [examText, setExamText] = useState("");
-  const { lectures, selected, toggle } = useLectureChips();
+  const {
+    lectures,
+    materials,
+    selectedLectures,
+    selectedMaterials,
+    toggleLecture,
+    toggleMaterial,
+    addUploaded,
+  } = useDiagnosticSources(subject);
 
   // التحليلات المحفوظة (استخدام سابق)
   const [profiles, setProfiles] = useState<ProfileChip[]>([]);
@@ -128,8 +137,8 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
   async function train() {
     if (!activeProfile || stage !== "ready") return;
     setError(null);
-    if (selected.size === 0) {
-      setError("اختار محاضرة واحدة على الأقل.");
+    if (selectedLectures.size === 0 && selectedMaterials.size === 0) {
+      setError("اختار محاضرة أو ملف واحد على الأقل.");
       return;
     }
     setStage("generating");
@@ -137,7 +146,11 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
       const res = await fetch("/api/diagnostic/professor/train", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profileId: activeProfile.id, lectureIds: [...selected] }),
+        body: JSON.stringify({
+          profileId: activeProfile.id,
+          lectureIds: [...selectedLectures],
+          documentIds: [...selectedMaterials],
+        }),
       });
       const json = (await res.json().catch(() => null)) as
         | { session_id?: string; questions?: QuizQuestion[]; error?: string }
@@ -206,31 +219,62 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
             </div>
           </div>
 
-          {lectures.length > 0 ? (
-            <div className="mt-4">
-              <p className="text-xs font-semibold opacity-60">
-                المحاضرات ({selected.size} مختارة) — الأسئلة الجديدة هتتبني من محتواها
-              </p>
-              <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                {lectures.map((l) => (
-                  <button
-                    key={l.id}
-                    onClick={() => toggle(l.id)}
-                    className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
-                      selected.has(l.id)
-                        ? "border-violet-500 bg-violet-500/10 font-semibold shadow-sm"
-                        : "opacity-80 hover:border-violet-500/40"
-                    }`}
-                    title={l.title}
-                  >
-                    {l.title}
-                  </button>
-                ))}
+          {/* 📤 رفع مصادر التدريب — تسجيل صوتي أو ملف PDF/سلايدات */}
+          <div className="mt-4">
+            <SourceUploader onUploaded={addUploaded} />
+          </div>
+
+          {lectures.length > 0 || materials.length > 0 ? (
+            <div className="mt-4 space-y-3">
+              <div>
+                <p className="text-xs font-semibold opacity-60">
+                  🎙️ المحاضرات ({selectedLectures.size} مختارة) — الأسئلة الجديدة هتتبني من محتواها
+                </p>
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {lectures.map((l) => (
+                    <button
+                      key={l.id}
+                      onClick={() => toggleLecture(l.id)}
+                      className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                        selectedLectures.has(l.id)
+                          ? "border-violet-500 bg-violet-500/10 font-semibold shadow-sm"
+                          : "opacity-80 hover:border-violet-500/40"
+                      }`}
+                      title={l.title}
+                    >
+                      {l.title}
+                    </button>
+                  ))}
+                </div>
               </div>
+              {materials.length > 0 && (
+                <div>
+                  <p className="text-xs font-semibold opacity-60">
+                    📄 الملفات ({selectedMaterials.size} مختارة — PDF وسلايدات وWord)
+                  </p>
+                  <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                    {materials.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => toggleMaterial(m.id)}
+                        className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                          selectedMaterials.has(m.id)
+                            ? "border-violet-500 bg-violet-500/10 font-semibold shadow-sm"
+                            : "opacity-80 hover:border-violet-500/40"
+                        }`}
+                        title={m.title}
+                      >
+                        {m.title}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <p className="mt-4 rounded-xl bg-black/5 px-4 py-3 text-xs leading-relaxed opacity-70 dark:bg-white/5">
-              مفيش محاضرات لسه — ارفع محاضرات المادة الأول عشان نبني التدريب من محتواها الحقيقي.
+              مفيش مصادر لسه — ارفع محاضرة صوتية أو ملف PDF من صندوق الرفع اللي فوق عشان نبني
+              التدريب من محتواها الحقيقي.
             </p>
           )}
 

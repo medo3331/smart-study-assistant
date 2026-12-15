@@ -1,11 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
 import { getPlanSettings } from "@/lib/plans/settings";
+import { chatRollingLimitForTier } from "@/lib/ai/chat-usage";
 import { SITE_LINKS } from "@/lib/site-links";
 import CheckoutRequestClient from "@/components/store/CheckoutRequestClient";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
 import Link from "next/link";
 
-type PlanRow = { plan_key:string; name:string|null; display_name_ar:string|null; profile_limit:number|null; messages_per_2h:number|null; uploads_daily:number|null; max_file_size_mb:number|null; file_types:string[]|null; video_audio_exclusive:boolean|null; trial_days:number|null; price_monthly:number|null; currency:string|null; is_active:boolean|null; };
+type PlanRow = { plan_key:string; name:string|null; display_name_ar:string|null; profile_limit:number|null; messages_per_2h:number|null; uploads_daily:number|null; max_file_size_mb:number|null; file_types:string[]|null; video_audio_exclusive:boolean|null; trial_days:number|null; price_monthly:number|null; credits_monthly:number|null; currency:string|null; is_active:boolean|null; };
 // ⚠️ لا fallback: كان هنا كائن باقات كامل بالقيم القديمة (عملة وأسعار وحدود)،
 // وده يعرض للمستخدم بيانات كاذبة عند فشل القراءة. القاعدة هي المصدر الوحيد.
 export default async function CheckoutPage({ params, searchParams }: { params: Promise<{ plan: string }>; searchParams: Promise<{ period?: string }> }) {
@@ -18,16 +19,16 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
  const { data: { user } } = await supabase.auth.getUser();
  const isAuthenticated = !!user && !user.is_anonymous;
  let plan:PlanRow|null=null;
- let priceRow:{ price:number; original_price:number|null; discount_percentage:number|null }|null=null;
+ let priceRow:{ price:number; credits:number|null; original_price:number|null; discount_percentage:number|null }|null=null;
  let loadFailed=false;
  try {
   const [planRes, priceRes] = await Promise.all([
-   supabase.from("subscription_plans").select("plan_key,name,display_name_ar,profile_limit,messages_per_2h,uploads_daily,max_file_size_mb,file_types,video_audio_exclusive,trial_days,price_monthly,currency,is_active").eq("plan_key",key).eq("is_active",true).maybeSingle(),
-   supabase.from("plan_prices").select("price,original_price,discount_percentage").eq("plan_key",key).eq("period",period).eq("is_active",true).maybeSingle(),
+   supabase.from("subscription_plans").select("plan_key,name,display_name_ar,profile_limit,messages_per_2h,uploads_daily,max_file_size_mb,file_types,video_audio_exclusive,trial_days,price_monthly,credits_monthly,currency,is_active").eq("plan_key",key).eq("is_active",true).maybeSingle(),
+   supabase.from("plan_prices").select("price,credits,original_price,discount_percentage").eq("plan_key",key).eq("period",period).eq("is_active",true).maybeSingle(),
   ]);
   if(planRes.error) loadFailed=true;
   plan=(planRes.data as PlanRow|null)??null;
-  priceRow=(priceRes.data as { price:number; original_price:number|null; discount_percentage:number|null }|null)??null;
+  priceRow=(priceRes.data as { price:number; credits:number|null; original_price:number|null; discount_percentage:number|null }|null)??null;
  } catch { loadFailed=true; }
  // فشل القاعدة ≠ باقة غير موجودة: الأول خطأ قابل لإعادة المحاولة، والثاني 404 منطقي.
  if(loadFailed) return (<PlansUnavailable />);
@@ -37,12 +38,13 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
  const priceNum=priceRow?Number(priceRow.price):plan.price_monthly;
  const price=priceNum && priceNum>0?`${priceNum.toFixed(2)} ${plan.currency||"EGP"}`:"مجاني";
  const features:string[]=[];
- features.push(`حتى ${plan.profile_limit??"—"} ملف/ملفات في الملف الشخصي`);
- features.push(`${plan.messages_per_2h??"—"} رسالة AI كل 3 ساعات`);
- features.push(`${plan.uploads_daily??"—"} رفع/يوم`);
- features.push(`أقصى حجم ملف ${plan.max_file_size_mb??"—"} MB`);
+ // أرقام حقيقية فقط: نافذة الرسايل من db/181 والكريدت من plan_prices.
+ features.push(`${chatRollingLimitForTier(key)} رسالة AI كل 5 ساعات`);
+ if(priceRow?.credits!=null) features.push(`${Number(priceRow.credits)} كريدت AI لكل ${period==="monthly"?"شهر":"أسبوع"}`);
+ else if(plan.credits_monthly!=null) features.push(`${plan.credits_monthly} كريدت AI شهريًا`);
+ features.push(`${plan.uploads_daily??"—"} رفع ملفات/يوم · حتى ${plan.max_file_size_mb??"—"} MB`);
+ features.push(plan.video_audio_exclusive?"رفع فيديو وصوت مسموح":"بدون رفع فيديو/صوت");
  if(Array.isArray(plan.file_types)&&plan.file_types.length) features.push(`أنواع الملفات: ${plan.file_types.join(", ")}`);
- features.push(plan.video_audio_exclusive?"فيديو/صوت مسموح":"بدون فيديو/صوت");
  if(plan.trial_days&&plan.trial_days>0) features.push(`تجربة مجانية ${plan.trial_days} يوم`);
  const waBase=SITE_LINKS.whatsapp;
  const waMsg=`أهلاً، أريد الاشتراك في باقة ${plan.display_name_ar||plan.name||plan.plan_key} (${price}/${periodSuffix}).`;
