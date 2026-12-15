@@ -3,7 +3,8 @@
 import { useState } from "react";
 
 import { AiQuizRunner, type QuizQuestion } from "./AiQuizRunner";
-import { useLectureChips } from "./useLectureChips";
+import { SourceUploader } from "@/components/exams/SourceUploader";
+import { useDiagnosticSources } from "./useLectureChips";
 
 /* ============================================================================
    تشخيص AI — لكل مادة، مبنية على محاضرات الطالب نفسه
@@ -42,7 +43,16 @@ export function AIDiagnosticFlow({
 
   // الإدخال
   const [subject, setSubject] = useState(defaultSubject ?? "");
-  const { lectures, selected, toggle } = useLectureChips();
+  const {
+    lectures,
+    materials,
+    subjectMatchMissing,
+    selectedLectures,
+    selectedMaterials,
+    toggleLecture,
+    toggleMaterial,
+    addUploaded,
+  } = useDiagnosticSources(subject);
 
   // الجلسة
   const [sessionId, setSessionId] = useState("");
@@ -56,8 +66,8 @@ export function AIDiagnosticFlow({
       setError("اكتب اسم المادة.");
       return;
     }
-    if (selected.size === 0 && !allowTopicOnly) {
-      setError("اختار محاضرة واحدة على الأقل — أو ولّد من اسم المادة من غير ملفات.");
+    if (selectedLectures.size === 0 && selectedMaterials.size === 0 && !allowTopicOnly) {
+      setError("اختار محاضرة أو ملف واحد على الأقل — أو ولّد من اسم المادة من غير ملفات.");
       return;
     }
     setStage("generating");
@@ -67,7 +77,8 @@ export function AIDiagnosticFlow({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subjectName: subject.trim(),
-          lectureIds: [...selected],
+          lectureIds: [...selectedLectures],
+          documentIds: [...selectedMaterials],
           mode,
           allowTopicOnly,
           // Blueprint الفاينل: عدد MCQ المعلن من الطالب (سيرفر هو اللي بيتحقق)
@@ -149,42 +160,65 @@ export function AIDiagnosticFlow({
           />
         </label>
 
-        {lectures.length > 0 && (
-          <div className="mt-4">
-            <p className="text-xs font-semibold opacity-60">
-              المحاضرات ({selected.size} مختارة — الخطة: أول ٣ تلقائيًا · صوت أو PDF من مساحة العمل)
-            </p>
-            <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-              {lectures.map((l) => (
-                <button
-                  key={l.id}
-                  onClick={() => toggle(l.id)}
-                  className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
-                    selected.has(l.id)
-                      ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
-                      : "opacity-80 hover:border-emerald-500/40"
-                  }`}
-                  title={l.title}
-                >
-                  {l.title}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* 📤 رفع مصادر التشخيص — تسجيل صوتي أو ملف PDF/سلايدات، بيتختار تلقائيًا */}
+        <div className="mt-5">
+          <SourceUploader onUploaded={addUploaded} />
+        </div>
 
-        {/* مفيش محاضرات مختارة؟ البدائل واضحة: ارفع — أو ولّد من الاسم */}
-        {lectures.length === 0 && (
-          <div className="mt-4 rounded-2xl border border-dashed border-rule p-4 text-center space-y-2">
-            <p className="text-sm leading-relaxed opacity-70">
-              مفيش محاضرات في مكتبتك لسه — ارفع محاضرة المادة (صوت أو PDF)، أو خلّي ماجيك يولّد الأسئلة من اسم المادة مباشرة.
-            </p>
-            <a
-              href="/lecture-transcription"
-              className="inline-block rounded-xl border border-emerald-500/40 px-4 py-2 text-xs font-bold transition hover:bg-emerald-500/10"
-            >
-              📂 ارفع محاضرة
-            </a>
+        {(lectures.length > 0 || materials.length > 0) && (
+          <div className="mt-4 space-y-3">
+            {subjectMatchMissing && (
+              <p className="rounded-xl bg-amber-500/10 px-4 py-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                مفيش محاضرة في مكتبتك باسم «{subject.trim()}» — دي كل مصادرك. لو دي مش محاضرات
+                المادة دي، ارفع محاضراتها من الصندوق اللي فوق.
+              </p>
+            )}
+            {lectures.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold opacity-60">
+                  🎙️ محاضرات مسجّلة ({selectedLectures.size} مختارة)
+                </p>
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {lectures.map((l) => (
+                    <button
+                      key={l.id}
+                      onClick={() => toggleLecture(l.id)}
+                      className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                        selectedLectures.has(l.id)
+                          ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                          : "opacity-80 hover:border-emerald-500/40"
+                      }`}
+                      title={l.title}
+                    >
+                      {l.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {materials.length > 0 && (
+              <div>
+                <p className="text-xs font-semibold opacity-60">
+                  📄 ملفات ({selectedMaterials.size} مختارة — PDF وسلايدات وWord)
+                </p>
+                <div className="mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  {materials.map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => toggleMaterial(m.id)}
+                      className={`max-w-full truncate rounded-full border px-3 py-1.5 text-xs transition ${
+                        selectedMaterials.has(m.id)
+                          ? "border-emerald-500 bg-emerald-500/10 font-semibold shadow-sm"
+                          : "opacity-80 hover:border-emerald-500/40"
+                      }`}
+                      title={m.title}
+                    >
+                      {m.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

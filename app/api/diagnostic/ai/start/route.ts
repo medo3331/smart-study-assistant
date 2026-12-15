@@ -63,6 +63,7 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => null)) as {
       subjectName?: unknown;
       lectureIds?: unknown;
+      documentIds?: unknown;
       mode?: unknown;
       durationSeconds?: unknown;
       /** صريح من الطالب: ولّد من اسم المادة لو مفيش ملفات. */
@@ -96,6 +97,13 @@ export async function POST(req: Request) {
     const allowTopicOnly = body?.allowTopicOnly === true;
     const requestedIds = Array.isArray(body?.lectureIds)
       ? body.lectureIds.filter(
+          (id): id is string => typeof id === "string" && UUID_RE.test(id)
+        )
+      : [];
+    // 📄 ملفات الطالب (materials — PDF/سلايدات/Word) — مصدر أسئلة بنفس قدر
+    //    المحاضرات: نص المستند المفهرس في files/complete.
+    const requestedDocIds = Array.isArray(body?.documentIds)
+      ? body.documentIds.filter(
           (id): id is string => typeof id === "string" && UUID_RE.test(id)
         )
       : [];
@@ -168,6 +176,31 @@ export async function POST(req: Request) {
       .filter((l) => l.text.length > MIN_SOURCE_CHARS)
       .slice(0, AI_DIAGNOSTIC_MAX_LECTURES);
 
+    // 📄 ملفات الطالب المختارة (materials) — نص المستند المفهرس في files/complete
+    //    بنفس قدر المحاضرات: مصدر أسئلة حقيقي، مش شكل.
+    if (requestedDocIds.length > 0) {
+      const { data: matRows, error: matError } = await supabase
+        .from("materials")
+        .select("id, title, content")
+        .in("id", requestedDocIds.slice(0, AI_DIAGNOSTIC_MAX_LECTURES));
+      if (!matError) {
+        const seenIds = new Set(lectures.map((l) => l.id));
+        for (const m of (matRows ?? []) as Array<{
+          id: string;
+          title: string;
+          content: string | null;
+        }>) {
+          if (lectures.length >= AI_DIAGNOSTIC_MAX_LECTURES) break;
+          if (seenIds.has(m.id)) continue;
+          const text = capSourceText((m.content ?? "").trim());
+          if (text.length > MIN_SOURCE_CHARS) {
+            lectures.push({ id: m.id, title: m.title, text });
+            seenIds.add(m.id);
+          }
+        }
+      }
+    }
+
     // مفيش أي محتوى: إما موافقة صريحة على التوليد من اسم المادة، أو رفض ودّي
     // بيشرح البدائل (الرفع — أو زر التوليد بدون ملفات في نفس الشاشة).
     if (lectures.length === 0) {
@@ -175,7 +208,7 @@ export async function POST(req: Request) {
         return NextResponse.json(
           {
             error:
-              "محتاجين محتوى حقيقي على الأقل عشان نبني أسئلة صادقة — محاضراتك مرفوعة بس من غير تفريغ أو شرح لسه بيتعالج. ارفع محاضرة جديدة، أو ولّد من اسم المادة مباشرة (بدون ملفات — أقل دقة).",
+              "محتاجين محتوى حقيقي على الأقل عشان نبني أسئلة صادقة — المصادر اللي اخترتها لسه بيتعالج أو مفيهاش نص كفاية. ارفع محاضرة صوتية أو ملف PDF من الشاشة دي، أو ولّد من اسم المادة مباشرة (بدون ملفات — أقل دقة).",
           },
           { status: 422 }
         );
