@@ -14,6 +14,7 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { todayISO, type ExamPlan } from "@/lib/exam-plans";
+import { normalizeSubjectKey } from "@/lib/final-survival";
 import { buildLibraryLectureNodes } from "@/lib/journey";
 import {
   buildGameLevels,
@@ -94,23 +95,52 @@ export async function readJourneyGameState(
   }
   const planLinked = dayByLecture.size > 0;
 
-  let levelNodes: Array<{ lectureId: string; title: string | null }>;
+  let levelNodes: Array<{ lectureId: string; title: string | null }> = [];
   let workspaceDayByLecture = new Map<string, string>();
   if (planLinked) {
     levelNodes = [...dayByLecture.keys()].map((id) => ({ lectureId: id, title: titles[id] ?? null }));
   } else {
+    /* ── مصدر المستويات الصادق — بالترتيب، ومفيش رابع:
+          ١) المحاضرات اللي الطالب اختارها صراحةً لرحلة المادة دي
+             (journey.lecture_ids وقت الإنشاء — بترتيب اختياره، بلا تكرار).
+          ٢) مكتبة المادة فقط: محاضرات subject بيطابق مادة الرحلة
+             (مطبّع الاتجاهين) — ممنوع نبني رحلة مادة من محاضرات مواد
+             تانية أو تسجيلات عشوائية.
+          مفيش ولا واحد منهم ⇒ رحلة بلا مستويات، والواجهة بتشرح للطالب
+          يربط محاضرات مادته — أدق من ٣١ مستوى غلط. ── */
+    const explicitIds = [...new Set(plan.journeyLectureIds ?? [])].slice(0, 60);
+    const needle = normalizeSubjectKey(plan.subject);
+
     const { data: libRows } = await supabase
       .from("lectures")
-      .select("id, title, status, workspace_day_id")
+      .select("id, title, status, workspace_day_id, subject")
       .eq("user_id", userId)
       .is("deleted_at", null)
       .order("created_at", { ascending: true })
-      .limit(60);
-    const lib = ((libRows ?? []) as Array<{
-      id: string; title: string | null; status: string; workspace_day_id: string | null;
+      .limit(explicitIds.length > 0 ? 60 : 120);
+    const libAll = ((libRows ?? []) as Array<{
+      id: string; title: string | null; status: string; workspace_day_id: string | null; subject: string | null;
     }>).map((r) => ({
-      id: r.id, title: r.title, status: r.status, workspaceDayId: r.workspace_day_id,
+      id: r.id,
+      title: r.title,
+      status: r.status,
+      workspaceDayId: r.workspace_day_id,
+      subject: r.subject,
     }));
+
+    let lib: typeof libAll;
+    if (explicitIds.length > 0) {
+      const byId = new Map(libAll.map((l) => [l.id, l]));
+      lib = explicitIds
+        .map((id) => byId.get(id))
+        .filter((l): l is (typeof libAll)[number] => Boolean(l));
+    } else {
+      lib = libAll.filter((l) => {
+        const s = normalizeSubjectKey(l.subject ?? "");
+        return s.length > 0 && (s.includes(needle) || needle.includes(s));
+      });
+    }
+
     levelNodes = buildLibraryLectureNodes(lib, new Set()).map((n) => ({
       lectureId: n.lectureId,
       title: n.title,

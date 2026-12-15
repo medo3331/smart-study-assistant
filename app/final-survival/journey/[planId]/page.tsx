@@ -492,9 +492,18 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
         </section>
       )}
       {totalLevels === 0 && !plan.days.some((d) => d.kind === "content") && (
-        <section className="rounded-2xl border border-rule bg-paper-2 p-5 text-center space-y-2">
-          <p className="text-2xl" aria-hidden>📚</p>
-          <p className="text-sm text-ink-soft leading-relaxed">الخطة دي مفيهاش مستويات محاضرات — ارفع محاضراتك للمكتبة وستظهر هنا كمستويات.</p>
+        <section className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2" aria-label="رحلة محتاجة محاضرات مادتها">
+          <p className="mono text-[11px] font-bold text-amber-600 dark:text-amber-400">
+            📚 الرحلة دي محتاجة محاضرات مادتها
+          </p>
+          <p className="text-sm text-ink leading-relaxed">
+            مفيش مستويات هنا عشان مفيش محاضرة في مكتبتك موضوعها بيطابق مادة «{plan.subject}» —
+            <b> ومش هنبني مستويات من محاضرات مواد تانية</b>.
+            ارفع محاضرات المادة للمكتبة (وسجّل مادتها صح)، أو اعتمد خطة جديدة واختار محاضراتها.
+          </p>
+          <Link href="/exams/prep" className="inline-block rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-500 transition-colors">
+            اعتمد خطة جديدة واختار محاضراتك
+          </Link>
         </section>
       )}
     </PageShell>

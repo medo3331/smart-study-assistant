@@ -154,6 +154,8 @@ export interface ExamPlan {
   isArchived: boolean;
   createdAt: string;
   days: ExamPlanDay[];
+  /** محاضرات اختارها الطالب صراحةً لرحلة المادة دي (journey.lecture_ids) — [] لو الخطة قديمة. */
+  journeyLectureIds?: string[];
 }
 
 /** الشكل اللي الراوت بيرجّعه قبل الحفظ. */
@@ -188,6 +190,8 @@ interface PlanRow {
   is_archived: boolean;
   created_at: string;
   exam_plan_days?: DayRow[] | null;
+  /** إعداد الرحلة وقت الإنشاء — lecture_ids هو اختيار الطالب الصريح. */
+  journey?: { lecture_ids?: unknown } | null;
 }
 
 function isDayKind(v: string): v is DayKind {
@@ -214,6 +218,10 @@ function mapDay(row: DayRow): ExamPlanDay {
 }
 
 function mapPlan(row: PlanRow): ExamPlan {
+  const journey =
+    typeof row.journey === "object" && row.journey !== null
+      ? (row.journey as { lecture_ids?: unknown })
+      : null;
   return {
     id: row.id,
     subject: row.subject,
@@ -222,6 +230,8 @@ function mapPlan(row: PlanRow): ExamPlan {
     isArchived: row.is_archived,
     createdAt: row.created_at,
     days: (row.exam_plan_days ?? []).map(mapDay).sort((a, b) => a.dayNumber - b.dayNumber),
+    // اختيار الطالب الصريح وقت إنشاء الرحلة — مصدر مستوياتها الأول.
+    journeyLectureIds: stringIdArray(journey?.lecture_ids),
   };
 }
 
@@ -238,7 +248,7 @@ export async function fetchActiveExamPlan(
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .eq("is_archived", false)
       // 🎯 رحلة الاستعداد (db/171): المقترح الذي لم يعتمده الطالب بعد
@@ -273,7 +283,7 @@ export async function fetchSurvivalPlans(
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .eq("is_archived", false)
       .neq("status", "proposed")
@@ -294,7 +304,7 @@ export async function fetchSurvivalPlans(
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .order("exam_date", { ascending: false });
 
