@@ -261,6 +261,10 @@ export type WhiteboardAnnotation = {
   pts: [number, number][];
   /** لون القلم — من لوحة الألوان الدلالية (افتراضي ink). */
   color?: DrawColor;
+  /** عرض الخط بالبكسل — الهايلايتر بيستخدم عرض كبير (بيترسم بشفافية). */
+  width?: number;
+  /** ✍️ كتابة نصية — موجودة ⇒ النقطة الأولى هي موضع النص (مكان القلم). */
+  text?: string;
 };
 
 export type WhiteboardLesson = {
@@ -397,7 +401,15 @@ function parseAnnotations(raw: unknown): WhiteboardAnnotation[] | undefined {
     if (pts.length < 2) continue;
     const colorRaw = typeof a.color === "string" ? a.color : "";
     const color = (DRAW_COLORS as readonly string[]).includes(colorRaw) ? (colorRaw as DrawColor) : undefined;
-    out.push(color ? { pts, color } : { pts });
+    // أدوات مميزة اختيارية — قيم غلط ⇒ نتجاهلها (توافق رجعي مع الخطوط القديمة).
+    const widthRaw = typeof a.width === "number" && Number.isFinite(a.width) ? a.width : 0;
+    const width = widthRaw >= 2 && widthRaw <= 40 ? Math.round(widthRaw) : undefined;
+    const text = typeof a.text === "string" && a.text.trim() ? a.text.trim().slice(0, 120) : undefined;
+    const annotation: WhiteboardAnnotation = { pts };
+    if (color) annotation.color = color;
+    if (width) annotation.width = width;
+    if (text) annotation.text = text;
+    out.push(annotation);
   }
   return out.length > 0 ? out : undefined;
 }

@@ -85,8 +85,18 @@ function hitTestDraw(draw: DrawElement, x: number, y: number, pad = 10): boolean
   }
 }
 
-/** وضع تحرير السبورة — مشاهدة / تحريك عناصر / كتابة بقلم. */
-type EditMode = "view" | "move" | "draw";
+/** وضع تحرير السبورة — مشاهدة / تحريك عناصر / أدوات الرسم (قلم وهايلايتر وممحاة ونص وأشكال). */
+type EditMode = "view" | "move" | "pen" | "highlighter" | "erase" | "text" | "rect" | "ellipse" | "arrow";
+/** أدوات الرسم — كل اللي مش مشاهدة أو تحريك. */
+const DRAW_TOOLS: { mode: EditMode; label: string; title: string }[] = [
+  { mode: "pen", label: "🖊️", title: "قلم حر — اكتب وارسم زي النوته" },
+  { mode: "highlighter", label: "🖍️", title: "هايلايتر — تظليل شفاف عريض" },
+  { mode: "erase", label: "🧽", title: "ممحاة — امسح أي خط تلمسه" },
+  { mode: "text", label: "🔤", title: "نص — دوس على السبورة واكتب" },
+  { mode: "rect", label: "▭", title: "مستطيل — اسحب لرسمه" },
+  { mode: "ellipse", label: "◯", title: "دايرة — اسحب لرسمها" },
+  { mode: "arrow", label: "➡️", title: "سهم — اسحب من البداية للنهاية" },
+];
 
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -139,6 +149,16 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
 
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
+  /** ⚡ سرعة التشغيل — بتضاعف ساعة الإلقاء النصي وسرعة الصوت معًا. */
+  const [speed, setSpeed] = useState(1);
+  const speedRef = useRef(1);
+  useEffect(() => {
+    speedRef.current = speed;
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed]);
+  const cycleSpeed = useCallback(() => {
+    setSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : s === 2 ? 0.5 : 1));
+  }, []);
   const lastFrameRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   /** آخر موضع محفوظ — لزر «أكمل من حيث وقفت» (localStorage لكل درس). */
@@ -279,12 +299,20 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     panStartRef.current = null;
   }, []);
 
-  /* ── ✏️ أدوات التحرير — تحريك العناصر / كتابة بالقلم (والتشغيل واقف) ── */
+  /* ── ✏️ أدوات التحرير — تحريك العناصر / قلم وهايلايتر وممحاة ونص وأشكال ── */
   const [editMode, setEditMode] = useState<EditMode>("view");
   const [penColor, setPenColor] = useState<DrawColor>("accent");
   /** الخط اللي بيترسم دلوقتي — معاينة حية قبل الالتزام في الدرس. */
   const [penStroke, setPenStroke] = useState<WhiteboardAnnotation | null>(null);
   const penRef = useRef<{ pts: [number, number][] } | null>(null);
+  /** نقطة بداية الشكل (مستطيل/دايرة/سهم) — السحب بيعمل معاينة حية. */
+  const shapeStartRef = useRef<[number, number] | null>(null);
+  /** مسودة النص — النقطة اتنزلت على البورد والطالب بيكتب في خانة الشريط. */
+  const textAnchorRef = useRef<[number, number] | null>(null);
+  const [textDraft, setTextDraft] = useState<string | null>(null);
+  /** فهارس التعليقات المحددة للمسح — بتترسم كأنها اتشالت، والالتزام عند رفع الإصبع. */
+  const eraseSetRef = useRef<Set<number>>(new Set());
+  const [eraseCount, setEraseCount] = useState(0);
   /** سحب عنصر — الفهارس في الدرس + نقطة البداية + معاينة حية. */
   const dragRef = useRef<{
     ci: number;
@@ -298,12 +326,50 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
   const [dragPreview, setDragPreview] = useState<DrawElement | null>(null);
   const dragPreviewRef = useRef<DrawElement | null>(null);
 
+  /* ── ↩️ تاريخ التحرير — Undo/Redo على مستوى الدرس كله (أدوات الرسم والسحب) ── */
+  const undoStackRef = useRef<WhiteboardLesson[]>([]);
+  const redoStackRef = useRef<WhiteboardLesson[]>([]);
+  const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
+  const syncHistoryState = useCallback(() => {
+    setHistoryState({ canUndo: undoStackRef.current.length > 0, canRedo: redoStackRef.current.length > 0 });
+  }, []);
+  /** التزام بأداة — بيأرشف الحالة الحالية الأول (للتراجع) وبعدين بيلتزم. */
+  const commitWithHistory = useCallback(
+    (next: WhiteboardLesson) => {
+      undoStackRef.current.push(effectiveLesson);
+      if (undoStackRef.current.length > 30) undoStackRef.current.shift();
+      redoStackRef.current = [];
+      syncHistoryState();
+      commitLesson(next);
+    },
+    [effectiveLesson, commitLesson, syncHistoryState]
+  );
+  const undoEdit = useCallback(() => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current.push(effectiveLesson);
+    syncHistoryState();
+    commitLesson(prev);
+  }, [effectiveLesson, commitLesson, syncHistoryState]);
+  const redoEdit = useCallback(() => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(effectiveLesson);
+    syncHistoryState();
+    commitLesson(next);
+  }, [effectiveLesson, commitLesson, syncHistoryState]);
+
   /** التشغيل بيقفل وضع التحرير — البورد بيترجع لوضع المشاهدة. */
   useEffect(() => {
     if (!playing) return;
     setEditMode("view");
     penRef.current = null;
     setPenStroke(null);
+    shapeStartRef.current = null;
+    textAnchorRef.current = null;
+    setTextDraft(null);
+    eraseSetRef.current = new Set();
+    setEraseCount(0);
     dragRef.current = null;
     dragPreviewRef.current = null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- إغلاق التحرير عند بدء التشغيل
@@ -334,14 +400,32 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     [camera.x, camera.y, zoom]
   );
 
+  /** عرض خط الأداة الحالي — القلم رفيع والهايلايتر عريض. */
+  const toolStrokeWidth = editMode === "highlighter" ? 14 : 3;
+
   const onEditPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (!e.isPrimary || playing) return;
       (e.currentTarget as SVGSVGElement).setPointerCapture(e.pointerId);
       const w = svgPointToWorld(e);
-      if (editMode === "draw") {
+      if (editMode === "pen" || editMode === "highlighter") {
         penRef.current = { pts: [[Math.round(w.x), Math.round(w.y)]] };
+        setPenStroke({ pts: [[Math.round(w.x), Math.round(w.y)]], color: penColor, width: toolStrokeWidth });
+        return;
+      }
+      if (editMode === "rect" || editMode === "ellipse" || editMode === "arrow") {
+        shapeStartRef.current = [Math.round(w.x), Math.round(w.y)];
         setPenStroke({ pts: [[Math.round(w.x), Math.round(w.y)]], color: penColor });
+        return;
+      }
+      if (editMode === "erase") {
+        eraseSetRef.current = new Set();
+        setEraseCount(0);
+        return;
+      }
+      if (editMode === "text") {
+        textAnchorRef.current = [Math.round(w.x), Math.round(w.y)];
+        setTextDraft("");
         return;
       }
       // وضع التحريك — من الأعلى للأسفل (آخر عنصر مرسوم بيُلتقط الأول).
@@ -355,12 +439,38 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
         return;
       }
     },
-    [playing, svgPointToWorld, editMode, penColor, state.visible, drawIndexMap]
+    [playing, svgPointToWorld, editMode, penColor, toolStrokeWidth, state.visible, drawIndexMap]
   );
+
+  /** أشكال الأداة بنقاط polyline — المستطيل والدايرة والسهم بيتولدوا كمسارات. */
+  const shapePoints = useCallback((kind: EditMode, a: [number, number], b: [number, number]): [number, number][] => {
+    const [x1, y1] = a;
+    const [x2, y2] = b;
+    if (kind === "rect") return [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]];
+    if (kind === "ellipse") {
+      const cx = (x1 + x2) / 2;
+      const cy = (y1 + y2) / 2;
+      const rx = Math.max(4, Math.abs(x2 - x1) / 2);
+      const ry = Math.max(4, Math.abs(y2 - y1) / 2);
+      const pts: [number, number][] = [];
+      for (let i = 0; i <= 24; i++) {
+        const angle = (i / 24) * Math.PI * 2;
+        pts.push([Math.round(cx + rx * Math.cos(angle)), Math.round(cy + ry * Math.sin(angle))]);
+      }
+      return pts;
+    }
+    // سهم — الخط + رأسه (رسمة واحدة: نهاية → رأس ١ → نهاية → رأس ٢).
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const head = 16;
+    const spread = Math.PI / 7;
+    const h1: [number, number] = [Math.round(x2 - head * Math.cos(angle - spread)), Math.round(y2 - head * Math.sin(angle - spread))];
+    const h2: [number, number] = [Math.round(x2 - head * Math.cos(angle + spread)), Math.round(y2 - head * Math.sin(angle + spread))];
+    return [[x1, y1], [x2, y2], h1, [x2, y2], h2];
+  }, []);
 
   const onEditPointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      if (editMode === "draw") {
+      if (editMode === "pen" || editMode === "highlighter") {
         const pen = penRef.current;
         if (!pen) return;
         const w = svgPointToWorld(e);
@@ -368,7 +478,29 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
         const last = pts[pts.length - 1];
         if (pts.length >= MAX_ANNOTATION_POINTS || Math.hypot(w.x - last[0], w.y - last[1]) < 3) return;
         pts.push([Math.round(w.x), Math.round(w.y)]);
-        setPenStroke({ pts: [...pts], color: penColor });
+        setPenStroke({ pts: [...pts], color: penColor, width: toolStrokeWidth });
+        return;
+      }
+      if (editMode === "rect" || editMode === "ellipse" || editMode === "arrow") {
+        const start = shapeStartRef.current;
+        if (!start) return;
+        const w = svgPointToWorld(e);
+        setPenStroke({ pts: shapePoints(editMode, start, [Math.round(w.x), Math.round(w.y)]), color: penColor });
+        return;
+      }
+      if (editMode === "erase") {
+        const w = svgPointToWorld(e);
+        // بيمسح أي خط أقرب من 20 وحدة عالم من الماوس (نفس مساحة التعليقات).
+        const ERASER_RADIUS = 20;
+        let changed = false;
+        (effectiveLesson.annotations ?? []).forEach((a, i) => {
+          if (eraseSetRef.current.has(i)) return;
+          if (a.pts.some((p) => Math.hypot(p[0] - w.x, p[1] - w.y) <= ERASER_RADIUS)) {
+            eraseSetRef.current.add(i);
+            changed = true;
+          }
+        });
+        if (changed) setEraseCount(eraseSetRef.current.size);
         return;
       }
       const drag = dragRef.current;
@@ -381,20 +513,51 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
       dragPreviewRef.current = next;
       setDragPreview(next);
     },
-    [editMode, penColor, svgPointToWorld]
+    [editMode, penColor, toolStrokeWidth, svgPointToWorld, shapePoints, effectiveLesson]
+  );
+
+  /** رأس السهم بتاع الممحاة — بناء التعليق النهائي بعد كل أداة. */
+  const annotationAfterErase = useCallback(
+    () => (effectiveLesson.annotations ?? []).filter((_, i) => !eraseSetRef.current.has(i)),
+    [effectiveLesson]
   );
 
   const onEditPointerUp = useCallback(() => {
-    if (editMode === "draw") {
+    if (editMode === "pen" || editMode === "highlighter") {
       const pen = penRef.current;
       penRef.current = null;
       setPenStroke(null);
       if (!pen || pen.pts.length < 2) return;
       const annotations = [
         ...(effectiveLesson.annotations ?? []),
-        { pts: pen.pts, color: penColor } satisfies WhiteboardAnnotation,
+        { pts: pen.pts, color: penColor, width: editMode === "highlighter" ? 14 : undefined } satisfies WhiteboardAnnotation,
       ].slice(-MAX_ANNOTATIONS);
-      commitLesson({ ...effectiveLesson, annotations });
+      commitWithHistory({ ...effectiveLesson, annotations });
+      return;
+    }
+    if (editMode === "rect" || editMode === "ellipse" || editMode === "arrow") {
+      const start = shapeStartRef.current;
+      shapeStartRef.current = null;
+      const stroke = penStroke;
+      setPenStroke(null);
+      if (!start || !stroke || stroke.pts.length < 2) return;
+      const annotations = [
+        ...(effectiveLesson.annotations ?? []),
+        { pts: stroke.pts, color: penColor } satisfies WhiteboardAnnotation,
+      ].slice(-MAX_ANNOTATIONS);
+      commitWithHistory({ ...effectiveLesson, annotations });
+      return;
+    }
+    if (editMode === "erase") {
+      const kept = annotationAfterErase();
+      const removed = eraseSetRef.current.size;
+      eraseSetRef.current = new Set();
+      setEraseCount(0);
+      if (removed === 0) return;
+      commitWithHistory({
+        ...effectiveLesson,
+        annotations: kept,
+      });
       return;
     }
     const drag = dragRef.current;
@@ -403,8 +566,27 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     dragPreviewRef.current = null;
     setDragPreview(null);
     if (!drag || !preview || preview === drag.orig) return;
-    commitLesson(replaceDraw(effectiveLesson, drag.ci, drag.si, drag.di, preview));
-  }, [editMode, penColor, effectiveLesson, commitLesson]);
+    commitWithHistory(replaceDraw(effectiveLesson, drag.ci, drag.si, drag.di, preview));
+  }, [editMode, penColor, effectiveLesson, penStroke, commitWithHistory, annotationAfterErase]);
+
+  /** ✍️ تأكيد النص — من خانة الشريط بعد ما الطالب داس على البورد. */
+  const commitTextAnnotation = useCallback(() => {
+    const anchor = textAnchorRef.current;
+    const value = (textDraft ?? "").trim().slice(0, 120);
+    textAnchorRef.current = null;
+    setTextDraft(null);
+    if (!anchor || !value) return;
+    // المحلل بيطالب بنقطتين على الأقل — النقطة التانية إزاحة شكلية.
+    const annotations = [
+      ...(effectiveLesson.annotations ?? []),
+      {
+        pts: [anchor, [anchor[0] + 1, anchor[1] + 1]] as [number, number][],
+        color: penColor,
+        text: value,
+      } satisfies WhiteboardAnnotation,
+    ].slice(-MAX_ANNOTATIONS);
+    commitWithHistory({ ...effectiveLesson, annotations });
+  }, [textDraft, penColor, effectiveLesson, commitWithHistory]);
 
 
   /* ── الاستكمال من آخر نقطة (localStorage لكل درس) ──
@@ -600,7 +782,7 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
       } else {
         const last = lastFrameRef.current ?? now;
         lastFrameRef.current = now;
-        const next = tRef.current + (now - last) / 1000;
+        const next = tRef.current + ((now - last) / 1000) * speedRef.current;
         if (next >= timeline.total) {
           setPlaying(false);
           setT(timeline.total);
@@ -732,7 +914,7 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
         <svg
           viewBox={`0 0 ${WHITEBOARD_W} ${WHITEBOARD_H}`}
           className={`block w-full ${
-            editMode === "draw"
+            editMode === "pen" || editMode === "highlighter" || editMode === "text" || editMode === "rect" || editMode === "ellipse" || editMode === "arrow"
               ? "cursor-crosshair"
               : editMode === "move"
                 ? "cursor-move"
@@ -762,28 +944,49 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
                   imageFileId={effectiveLesson.imageFileId}
                 />
               ))}
-            {/* ✍️ كتابة الطالب — فوق كل شيء، بإحداثيات العالم (بتتحرك مع الكاميرا) */}
-            {(effectiveLesson.annotations ?? []).map((a, i) => (
-              <polyline
-                key={`ann-${i}`}
-                points={a.pts.map((p) => p.join(",")).join(" ")}
-                fill="none"
-                stroke={annotationColor(a.color)}
-                strokeWidth={3}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity={0.92}
-              />
-            ))}
-            {penStroke && (
+            {/* ✍️ كتابة الطالب — فوق كل شيء، بإحداثيات العالم (بتتحرك مع الكاميرا).
+                الممحاة: الفهارس في eraseSet بقت معلّمة للمسح فبتختفي معاينة حيًا. */}
+            {(effectiveLesson.annotations ?? []).map((a, i) => {
+              if (eraseSetRef.current.has(i)) return null;
+              if (a.text) {
+                return (
+                  <text
+                    key={`ann-${i}`}
+                    x={a.pts[0][0]}
+                    y={a.pts[0][1]}
+                    fill={annotationColor(a.color)}
+                    fontSize={24}
+                    fontWeight={700}
+                    textAnchor="start"
+                    style={{ direction: "rtl" }}
+                  >
+                    {a.text}
+                  </text>
+                );
+              }
+              const isHighlighter = (a.width ?? 3) > 6;
+              return (
+                <polyline
+                  key={`ann-${i}`}
+                  points={a.pts.map((p) => p.join(",")).join(" ")}
+                  fill="none"
+                  stroke={annotationColor(a.color)}
+                  strokeWidth={a.width ?? 3}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity={isHighlighter ? 0.35 : 0.92}
+                />
+              );
+            })}
+            {penStroke && !penStroke.text && (
               <polyline
                 points={penStroke.pts.map((p) => p.join(",")).join(" ")}
                 fill="none"
                 stroke={annotationColor(penStroke.color)}
-                strokeWidth={3}
+                strokeWidth={penStroke.width ?? 3}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                opacity={0.92}
+                opacity={(penStroke.width ?? 3) > 6 ? 0.35 : 0.92}
               />
             )}
           </g>
@@ -831,6 +1034,15 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
           >
             {followPen ? "🎯 تتبع القلم" : "✋ تتبع متوقف"}
           </button>
+          <button
+            type="button"
+            onClick={cycleSpeed}
+            className="rounded px-2 py-0.5 text-[11px] font-bold text-foreground/80 hover:bg-muted"
+            title="سرعة التشغيل — بتأثر على الإلقاء والصوت معًا"
+            aria-label={`سرعة التشغيل: ${speed}x`}
+          >
+            ⚡ {speed}x
+          </button>
         </div>
       </div>
 
@@ -841,7 +1053,6 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
           [
             { mode: "view" as EditMode, label: "👁️ مشاهدة", title: "تشغيل وتصفح عادي" },
             { mode: "move" as EditMode, label: "✏️ تحريك", title: "اسحب أي عنصر لتغيير مكانه" },
-            { mode: "draw" as EditMode, label: "🖊️ كتابة", title: "اكتب على السبورة زي النوته" },
           ] as const
         ).map(({ mode, label, title }) => (
           <button
@@ -858,7 +1069,23 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
             {label}
           </button>
         ))}
-        {editMode === "draw" && (
+        {/* 🖌️ أدوات الرسم — قلم/هايلايتر/ممحاة/نص/أشكال */}
+        {DRAW_TOOLS.map(({ mode, label, title }) => (
+          <button
+            key={mode}
+            type="button"
+            disabled={playing}
+            title={title}
+            onClick={() => setEditMode(mode)}
+            aria-pressed={editMode === mode}
+            className={`rounded px-2 py-0.5 transition-colors disabled:opacity-40 ${
+              editMode === mode ? "bg-primary font-bold text-primary-foreground" : "text-foreground/80 hover:bg-muted"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        {(editMode === "pen" || editMode === "highlighter" || editMode === "text" || editMode === "rect" || editMode === "ellipse" || editMode === "arrow") && (
           <>
             <span className="mx-1 h-4 w-px bg-foreground/20" aria-hidden />
             {DRAW_COLORS.map((c) => (
@@ -872,28 +1099,58 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
                 style={{ background: annotationColor(c) }}
               />
             ))}
-            <span className="mx-1 h-4 w-px bg-foreground/20" aria-hidden />
-            <button
-              type="button"
-              disabled={playing || !(effectiveLesson.annotations?.length ?? 0)}
-              onClick={() =>
-                commitLesson({ ...effectiveLesson, annotations: (effectiveLesson.annotations ?? []).slice(0, -1) })
-              }
-              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
-              title="مسح آخر خط"
-            >
-              ↩️ تراجع
-            </button>
-            <button
-              type="button"
-              disabled={playing || !(effectiveLesson.annotations?.length ?? 0)}
-              onClick={() => commitLesson({ ...effectiveLesson, annotations: [] })}
-              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
-              title="مسح كل الكتابة"
-            >
-              🧹 مسح الكل
-            </button>
           </>
+        )}
+        {/* ✍️ مسودة النص — بعد ما الطالب داس على البورد بأداة النص */}
+        {editMode === "text" && textDraft !== null && (
+          <input
+            type="text"
+            autoFocus
+            value={textDraft}
+            onChange={(e) => setTextDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitTextAnnotation();
+              if (e.key === "Escape") {
+                textAnchorRef.current = null;
+                setTextDraft(null);
+              }
+            }}
+            maxLength={120}
+            placeholder="اكتب النص ودوس Enter…"
+            aria-label="نص جديد على السبورة"
+            className="w-40 rounded border px-2 py-0.5 text-xs"
+          />
+        )}
+        <span className="mx-1 h-4 w-px bg-foreground/20" aria-hidden />
+        <button
+          type="button"
+          disabled={playing || !historyState.canUndo}
+          onClick={undoEdit}
+          className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+          title="تراجع عن آخر تعديل"
+        >
+          ↩️ تراجع
+        </button>
+        <button
+          type="button"
+          disabled={playing || !historyState.canRedo}
+          onClick={redoEdit}
+          className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+          title="إعادة التعديل المتراجع عنه"
+        >
+          ↪️ إعادة
+        </button>
+        <button
+          type="button"
+          disabled={playing || !(effectiveLesson.annotations?.length ?? 0)}
+          onClick={() => commitWithHistory({ ...effectiveLesson, annotations: [] })}
+          className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+          title="مسح كل الكتابة"
+        >
+          🧹 مسح الكل
+        </button>
+        {editMode === "erase" && eraseCount > 0 && (
+          <span className="text-[11px] text-foreground/70">🧽 معلّم للمسح: {eraseCount}</span>
         )}
       </div>
 
