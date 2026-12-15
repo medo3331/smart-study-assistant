@@ -1,4 +1,5 @@
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
+import { chatRollingLimitForTier } from "@/lib/ai/chat-usage";
 import Link from "next/link";
 import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
@@ -20,6 +21,7 @@ type PlanRow = {
   video_audio_exclusive: boolean | null;
   trial_days: number | null;
   price_monthly: number | null;
+  credits_monthly: number | null;
   currency: string | null;
   is_active: boolean | null;
 };
@@ -31,14 +33,27 @@ const PLAN_META: Record<string, { accent: string; border: string; badge?: string
   ultra: { accent: "from-amber-400 to-orange-500", border: "border-amber-500/50", badge: "أقصى أداء", icon: "🚀" },
 };
 
-function planFeatures(p: PlanRow): string[] {
+/**
+ * المزايا — أرقام حقيقية فقط: الحدود اللي الكود بيطبّقها فعلًا.
+ *   - نافذة الرسايل: db/181 (100/150/200/500 لكل 5 ساعات) عبر chatRollingLimitForTier.
+ *   - الكريدت: plan_prices.credits (منحة الأسبوع/الشهر الفعلية).
+ * ممنوع نص تسويقي بدون رقم («غير محدود عمليًا») — بيكذب على الطالب.
+ */
+function planFeatures(
+  p: PlanRow,
+  creditsWeekly: number | null,
+  creditsMonthly: number | null,
+): string[] {
   const out: string[] = [];
-  out.push(`حتى ${p.profile_limit ?? "—"} ملف/ملفات في الملف الشخصي`);
-  out.push(`${p.messages_per_2h ?? "—"} رسالة AI كل 3 ساعات`);
-  out.push(`${p.uploads_daily ?? "—"} رفع/يوم`);
-  out.push(`أقصى حجم ملف ${p.max_file_size_mb ?? "—"} MB`);
+  out.push(`${chatRollingLimitForTier(p.plan_key)} رسالة AI كل 5 ساعات`);
+  if (creditsWeekly != null && creditsMonthly != null) {
+    out.push(`كريدت AI: ${creditsWeekly} أسبوعيًا أو ${creditsMonthly} شهريًا`);
+  } else if (p.credits_monthly != null) {
+    out.push(`${p.credits_monthly} كريدت AI شهريًا`);
+  }
+  out.push(`${p.uploads_daily ?? "—"} رفع ملفات/يوم · حتى ${p.max_file_size_mb ?? "—"} MB`);
+  out.push(p.video_audio_exclusive ? "رفع فيديو وصوت مسموح" : "بدون رفع فيديو/صوت");
   if (Array.isArray(p.file_types) && p.file_types.length) out.push(`أنواع الملفات: ${p.file_types.join(", ")}`);
-  out.push(p.video_audio_exclusive ? "فيديو/صوت مسموح" : "بدون فيديو/صوت");
   if (p.trial_days && p.trial_days > 0) out.push(`تجربة مجانية ${p.trial_days} يوم`);
   return out;
 }
@@ -61,7 +76,7 @@ export default async function PlansPageServer() {
 
   const { data: plansData, error: plansError } = await supabase
     .from("subscription_plans")
-    .select("plan_key, name, display_name_ar, profile_limit, messages_per_2h, uploads_daily, max_file_size_mb, file_types, video_audio_exclusive, trial_days, price_monthly, currency, is_active")
+    .select("plan_key, name, display_name_ar, profile_limit, messages_per_2h, uploads_daily, max_file_size_mb, file_types, video_audio_exclusive, trial_days, price_monthly, credits_monthly, currency, is_active")
     .eq("is_active", true)
     .order("plan_key", { ascending: true });
 
@@ -74,16 +89,18 @@ export default async function PlansPageServer() {
 
   const displayPlans = plansData as PlanRow[];
 
-  // أسعار الفترتين من plan_prices — الأسبوعي أساسي والشهري خيار.
+  // أسعار الفترتين + كريدت المنحة من plan_prices — الأسبوعي أساسي والشهري خيار.
   const { data: priceRows } = await supabase
     .from("plan_prices")
-    .select("plan_key, period, price, is_active")
+    .select("plan_key, period, price, credits, is_active")
     .eq("is_active", true);
+  type PriceRow = { plan_key: string; period: string; price: number; credits: number | null };
   const priceMap = new Map(
-    ((priceRows ?? []) as Array<{ plan_key: string; period: string; price: number }>).map((r) => [`${r.plan_key}:${r.period}`, Number(r.price)]),
+    ((priceRows ?? []) as PriceRow[]).map((r) => [`${r.plan_key}:${r.period}`, { price: Number(r.price), credits: r.credits == null ? null : Number(r.credits) }]),
   );
-  const weeklyPrice = (key: string, fallback: number | null): number | null => priceMap.get(`${key}:weekly`) ?? fallback;
-  const monthlyPrice = (key: string): number | null => priceMap.get(`${key}:monthly`) ?? null;
+  const weeklyPrice = (key: string, fallback: number | null): number | null => priceMap.get(`${key}:weekly`)?.price ?? fallback;
+  const monthlyPrice = (key: string): number | null => priceMap.get(`${key}:monthly`)?.price ?? null;
+  const planCredits = (key: string, period: string): number | null => priceMap.get(`${key}:${period}`)?.credits ?? null;
 
   return (
     <div dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 sm:px-6 md:px-10 py-10 md:py-16">
@@ -147,10 +164,10 @@ export default async function PlansPageServer() {
                   </p>
                 ) : null}
                 <p className="text-[var(--text-muted)] text-sm mb-6">
-                  {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "كل مزايا المنصة — AI غير محدود — دعم مباشر — ميزات متقدمة." : "أقصى أداء وحدود أعلى للاستخدام 집중."}
+                  {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "حدود أعلى وكريدت أكبر — للمذاكرة اليومية والتحضير للاختبارات." : "أقصى أداء وحدود أعلى للاستخدام المكثف."}
                 </p>
                 <ul className="space-y-3 mb-8 flex-1">
-                  {planFeatures(p).map((f) => (
+                  {planFeatures(p, planCredits(p.plan_key, "weekly"), planCredits(p.plan_key, "monthly")).map((f) => (
                     <li key={f} className="flex items-center gap-3 text-sm">
                       <span aria-hidden className="text-[var(--success-ink)] text-base">✓</span>
                       <span className="text-[var(--text)] font-medium">{f}</span>

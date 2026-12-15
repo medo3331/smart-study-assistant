@@ -171,7 +171,7 @@ export default function SubscriptionRequestsTable({ requests }: { requests: Purc
                       <div className="font-mono text-[10px] text-slate-500" dir="ltr">{r.user_id}</div>
                     </td>
                     <td className="px-3 py-2">
-                      <div>{r.plan_key === "pro" ? "احترافي" : r.plan_key === "ultra" ? "ألتميت" : r.plan_key}</div>
+                      <div>{r.plan_key === "basic" ? "الأساسية" : r.plan_key === "pro" ? "احترافي" : r.plan_key === "ultra" ? "ألتميت" : r.plan_key}</div>
                       <div className="text-[10px] text-slate-400">{r.plan_duration_days} يوم</div>
                     </td>
                     <td className="px-3 py-2 font-mono whitespace-nowrap" dir="ltr">{r.amount != null ? `${Number(r.amount).toFixed(2)} ${r.currency}` : "—"}</td>
@@ -238,6 +238,7 @@ export default function SubscriptionRequestsTable({ requests }: { requests: Purc
                 <label className="block text-xs text-slate-300">
                   الباقة
                   <select value={edit.planKey} onChange={(e) => setEdit({ ...edit, planKey: e.target.value })} className={`mt-1 ${inputCls}`}>
+                    <option value="basic">الأساسية (basic)</option>
                     <option value="pro">احترافي (pro)</option>
                     <option value="ultra">ألتميت (ultra)</option>
                   </select>
