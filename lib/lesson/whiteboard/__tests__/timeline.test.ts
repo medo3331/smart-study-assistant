@@ -155,7 +155,7 @@ describe("captionDrawFor — الكلام بيتكتب حتى من غير رسم
         },
       ],
     };
-    const timeline = buildWhiteboardTimeline(noDrawLesson, null);
+    const timeline = buildWhiteboardTimeline(noDrawLesson);
     const seg = timeline.chapters[0].segments[0];
     expect(seg.draws.length).toBe(1);
     expect(seg.draws[0].draw.kind).toBe("text");
@@ -170,7 +170,7 @@ describe("captionDrawFor — الكلام بيتكتب حتى من غير رسم
       lang: "ar",
       chapters: [{ title: "فصل", segments: [{ narration: "تمام", draws: [] }] }],
     };
-    const timeline = buildWhiteboardTimeline(tinyLesson, null);
+    const timeline = buildWhiteboardTimeline(tinyLesson);
     expect(timeline.chapters[0].segments[0].draws.length).toBe(0);
   });
 });
@@ -193,7 +193,7 @@ describe("clamp على بورد الفصل — الكلام المكتوب مب�
         },
       ],
     };
-    const timeline = buildWhiteboardTimeline(offBoardLesson, null);
+    const timeline = buildWhiteboardTimeline(offBoardLesson);
     const td = timeline.chapters[0].segments[0].draws[0];
     expect(td.offsetX).toBe(0);
     const text = td.draw as { kind: "text"; x: number };
