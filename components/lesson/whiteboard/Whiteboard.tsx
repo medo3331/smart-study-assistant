@@ -28,9 +28,12 @@ import {
   MAX_ANNOTATION_POINTS,
   type DrawColor,
   type DrawElement,
+  type TutorMark,
+  type TutorOverlay,
   type WhiteboardAnnotation,
   type WhiteboardLesson,
 } from "@/lib/lesson/whiteboard/types";
+import type { FeedbackMode } from "@/lib/lesson/whiteboard/feedback";
 import { clampDrawToBoard, replaceDraw, translateDraw } from "@/lib/lesson/whiteboard/edit";
 import {
   buildWhiteboardTimeline,
@@ -101,6 +104,141 @@ const DRAW_TOOLS: { mode: EditMode; label: string; title: string }[] = [
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/* ── 🩺 علامات ورسوم مدرّس ماجيك على كتابة الطالب (P3+P4) ── */
+
+const MARK_VERDICT_COLOR: Record<TutorMark["verdict"], DrawColor> = {
+  correct: "green",
+  wrong: "red",
+  hint: "amber",
+};
+const MARK_VERDICT_ICON: Record<TutorMark["verdict"], string> = {
+  correct: "✓",
+  wrong: "✗",
+  hint: "؟",
+};
+
+function annotationCentroid(pts: [number, number][]): { x: number; y: number } | null {
+  if (pts.length === 0) return null;
+  let sx = 0;
+  let sy = 0;
+  for (const [x, y] of pts) {
+    sx += x;
+    sy += y;
+  }
+  return { x: sx / pts.length, y: sy / pts.length };
+}
+
+/** رسم توضيحي المدرّس ضافه — نفس لغة الرسم الدلالية للبورد. */
+function TutorOverlayShape({ o }: { o: TutorOverlay }) {
+  const color = annotationColor(o.color ?? "amber");
+  if (o.kind === "text") {
+    return (
+      <text x={o.x} y={o.y} fill={color} fontSize={22} fontWeight={700} textAnchor="start" style={{ direction: "rtl" }}>
+        {o.text}
+      </text>
+    );
+  }
+  if (o.kind === "arrow") {
+    const head = 14;
+    const angle = Math.atan2(o.y2 - o.y1, o.x2 - o.x1);
+    const h1: [number, number] = [
+      o.x2 - head * Math.cos(angle - Math.PI / 7),
+      o.y2 - head * Math.sin(angle - Math.PI / 7),
+    ];
+    const h2: [number, number] = [
+      o.x2 - head * Math.cos(angle + Math.PI / 7),
+      o.y2 - head * Math.sin(angle + Math.PI / 7),
+    ];
+    return (
+      <g>
+        <polyline
+          points={`${o.x1},${o.y1} ${o.x2},${o.y2} ${h1[0]},${h1[1]} ${o.x2},${o.y2} ${h2[0]},${h2[1]}`}
+          fill="none"
+          stroke={color}
+          strokeWidth={3}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={0.9}
+        />
+        {o.label && (
+          <text
+            x={(o.x1 + o.x2) / 2}
+            y={(o.y1 + o.y2) / 2 - 8}
+            fill={color}
+            fontSize={16}
+            fontWeight={700}
+            textAnchor="middle"
+            style={{ direction: "rtl" }}
+          >
+            {o.label}
+          </text>
+        )}
+      </g>
+    );
+  }
+  if (o.kind === "rect") {
+    return (
+      <g>
+        <rect x={o.x} y={o.y} width={o.w} height={o.h} rx={8} fill="none" stroke={color} strokeWidth={3} opacity={0.85} />
+        {o.label && (
+          <text
+            x={o.x + o.w / 2}
+            y={o.y - 6}
+            fill={color}
+            fontSize={16}
+            fontWeight={700}
+            textAnchor="middle"
+            style={{ direction: "rtl" }}
+          >
+            {o.label}
+          </text>
+        )}
+      </g>
+    );
+  }
+  return (
+    <g>
+      <ellipse cx={o.cx} cy={o.cy} rx={o.rx} ry={o.ry} fill="none" stroke={color} strokeWidth={3} opacity={0.85} />
+      {o.label && (
+        <text
+          x={o.cx}
+          y={o.cy - o.ry - 6}
+          fill={color}
+          fontSize={16}
+          fontWeight={700}
+          textAnchor="middle"
+          style={{ direction: "rtl" }}
+        >
+          {o.label}
+        </text>
+      )}
+    </g>
+  );
+}
+
+/** علامة المدرّس على عنصر كتابة — دايرة بأيقونة عند مركز العنصر. */
+function TutorMarkBadge({ mark, annotation }: { mark: TutorMark; annotation: WhiteboardAnnotation | undefined }) {
+  if (!annotation) return null;
+  const c = annotationCentroid(annotation.pts);
+  if (!c) return null;
+  return (
+    <g>
+      <circle cx={c.x} cy={c.y} r={16} fill={annotationColor(MARK_VERDICT_COLOR[mark.verdict])} opacity={0.85} />
+      <text
+        x={c.x}
+        y={c.y + 6}
+        fill="#ffffff"
+        fontSize={18}
+        fontWeight={700}
+        textAnchor="middle"
+        aria-label={mark.note ?? MARK_VERDICT_COLOR[mark.verdict]}
+      >
+        {MARK_VERDICT_ICON[mark.verdict]}
+      </text>
+    </g>
+  );
 }
 
 export type WhiteboardProps = {
@@ -358,6 +496,108 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     syncHistoryState();
     commitLesson(next);
   }, [effectiveLesson, commitLesson, syncHistoryState]);
+
+  /* ── 🩺 مدرّس ماجيك بيقرا ويصحح كتابة الطالب (P3+P4) + 🎯 وضع الامتحان (P6) ──
+     examMode: "solving" = الشرح مخفي والطالب بيحل على لوحة فاضية،
+     "reviewed" = التقييم ظهر فوق حلّه. الفحص نفسه عبر
+     /api/lesson/whiteboard/feedback (كريدت واحد لكل نداء، فشل ⇒ استرجاع). */
+  const [tutorBusy, setTutorBusy] = useState(false);
+  const [tutorMessage, setTutorMessage] = useState<string | null>(null);
+  const [feedbackQuestion, setFeedbackQuestion] = useState("");
+  const [examMode, setExamMode] = useState<"off" | "solving" | "reviewed">("off");
+  const tutorMarks = effectiveLesson.tutorMarks ?? [];
+  const tutorOverlays = effectiveLesson.tutorOverlays ?? [];
+  const tutorFeedback = effectiveLesson.tutorFeedback ?? null;
+  /** في وضع الامتحان الرسوم بتظهر لما التقييم يرجع — مش قبله. */
+  const showTutorLayer = examMode !== "solving";
+  /** وضع الامتحان بيخفي الشرح كله — الطالب بيحل على لوحة نظيفة. */
+  const examActive = examMode !== "off";
+
+  const requestTutorFeedback = useCallback(
+    async (mode: FeedbackMode) => {
+      const annotations = effectiveLesson.annotations ?? [];
+      if (!dayId) {
+        setTutorMessage("الميزة دي محتاجة درس محفوظ — افتح السبورة من الدرس نفسه.");
+        return;
+      }
+      if (annotations.length === 0) {
+        setTutorMessage("اكتب حاجة على السبورة الأول ✍️ وبعدين طلب تصحيح.");
+        return;
+      }
+      setTutorBusy(true);
+      setTutorMessage(null);
+      try {
+        const res = await fetch("/api/lesson/whiteboard/feedback", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            dayId,
+            mode,
+            question: feedbackQuestion.trim() || undefined,
+            annotations,
+            topic: effectiveLesson.topic,
+            chapterTitles: effectiveLesson.chapters.map((c) => c.title).slice(0, 12),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | {
+              ok?: boolean;
+              commentary?: string;
+              marks?: TutorMark[];
+              overlays?: TutorOverlay[];
+              feedback?: WhiteboardLesson["tutorFeedback"];
+              error?: { message?: string };
+            }
+          | null;
+        if (!res.ok || !data?.ok) {
+          setTutorMessage(data?.error?.message ?? "التصحيح فشل — جرّب تاني شوية.");
+          return;
+        }
+        commitWithHistory({
+          ...effectiveLesson,
+          tutorMarks: data.marks ?? [],
+          tutorOverlays: data.overlays ?? [],
+          tutorFeedback: data.feedback ?? { commentary: data.commentary },
+        });
+        setTutorMessage(null);
+      } catch {
+        setTutorMessage("الشبكة وقعت — اتأكد من الاتصال وجرّب تاني.");
+      } finally {
+        setTutorBusy(false);
+      }
+    },
+    [dayId, effectiveLesson, feedbackQuestion, commitWithHistory]
+  );
+
+  const toggleExamMode = useCallback(() => {
+    if (examMode === "off") {
+      setPlaying(false);
+      setEditMode("pen");
+      setTutorMessage(null);
+      setExamMode("solving");
+    } else {
+      setExamMode("off");
+      setTutorMessage(null);
+    }
+  }, [examMode]);
+
+  /** إرسال حل الامتحان للتقييم — نفس محرك التصحيح في وضع exam_check. */
+  const submitExam = useCallback(() => {
+    setExamMode("reviewed");
+    void requestTutorFeedback("exam_check");
+  }, [requestTutorFeedback]);
+
+  /** مسح علامات ورسوم المدرّس من اللوحة (كتابة الطالب تفضل زي ما هي). */
+  const clearTutorFeedback = useCallback(() => {
+    commitWithHistory({
+      ...effectiveLesson,
+      tutorMarks: undefined,
+      tutorOverlays: undefined,
+      tutorFeedback: undefined,
+    } as WhiteboardLesson);
+    setTutorMessage(null);
+    setExamMode("off");
+  }, [effectiveLesson, commitWithHistory]);
 
   /** التشغيل بيقفل وضع التحرير — البورد بيترجع لوضع المشاهدة. */
   useEffect(() => {
@@ -931,19 +1171,21 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
           <g
             transform={`translate(${WHITEBOARD_W / 2} ${WHITEBOARD_H / 2}) scale(${zoom}) translate(${-camera.x} ${-camera.y})`}
           >
-            {/* 🖼️ الصور طبقة خلفية — بتترندر الأول عشان الرسم اليدوي يفضل فوقها واضح */}
-            {[...state.visible]
-              .sort((a, b) => (a.draw.kind === "image" ? 0 : 1) - (b.draw.kind === "image" ? 0 : 1))
-              .map((td, i) => (
-                <WhiteboardElement
-                  key={`${td.start}-${i}`}
-                  timed={dragPreview && dragRef.current?.orig === td.draw ? { ...td, draw: dragPreview } : td}
-                  t={t}
-                  index={i}
-                  onClick={editMode === "view" ? onElementClick : undefined}
-                  imageFileId={effectiveLesson.imageFileId}
-                />
-              ))}
+            {/* 🖼️ الصور طبقة خلفية — بتترندر الأول عشان الرسم اليدوي يفضل فوقها واضح.
+                🎯 وضع الامتحان: الشرح كله مخفي — الطالب بيحل على لوحة نظيفة. */}
+            {!examActive &&
+              [...state.visible]
+                .sort((a, b) => (a.draw.kind === "image" ? 0 : 1) - (b.draw.kind === "image" ? 0 : 1))
+                .map((td, i) => (
+                  <WhiteboardElement
+                    key={`${td.start}-${i}`}
+                    timed={dragPreview && dragRef.current?.orig === td.draw ? { ...td, draw: dragPreview } : td}
+                    t={t}
+                    index={i}
+                    onClick={editMode === "view" ? onElementClick : undefined}
+                    imageFileId={effectiveLesson.imageFileId}
+                  />
+                ))}
             {/* ✍️ كتابة الطالب — فوق كل شيء، بإحداثيات العالم (بتتحرك مع الكاميرا).
                 الممحاة: الفهارس في eraseSet بقت معلّمة للمسح فبتختفي معاينة حيًا. */}
             {(effectiveLesson.annotations ?? []).map((a, i) => {
@@ -989,6 +1231,14 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
                 opacity={(penStroke.width ?? 3) > 6 ? 0.35 : 0.92}
               />
             )}
+            {/* 🩺 طبقة مدرّس ماجيك — رسوم توضيحية ثم علامات على كتابة الطالب.
+                في وضع الامتحان بتظهر بس بعد تسليم الحل. */}
+            {showTutorLayer &&
+              tutorOverlays.map((o, i) => <TutorOverlayShape key={`tutor-ov-${i}`} o={o} />)}
+            {showTutorLayer &&
+              tutorMarks.map((m, i) => (
+                <TutorMarkBadge key={`tutor-mk-${i}`} mark={m} annotation={(effectiveLesson.annotations ?? [])[m.index]} />
+              ))}
           </g>
         </svg>
 
@@ -1152,18 +1402,193 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
         {editMode === "erase" && eraseCount > 0 && (
           <span className="text-[11px] text-foreground/70">🧽 معلّم للمسح: {eraseCount}</span>
         )}
+        {/* 🩺 مدرّس ماجيك — فهم الكتابة والتصحيح ووضع الامتحان */}
+        <span className="mx-1 h-4 w-px bg-foreground/20" aria-hidden />
+        {!examActive && (
+          <>
+            <button
+              type="button"
+              disabled={playing || tutorBusy || !(effectiveLesson.annotations?.length ?? 0)}
+              onClick={() => void requestTutorFeedback("understand")}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+              title="مدرّس ماجيك يقرا اللي كتبته ويشرحه"
+            >
+              🧠 افهم كتابتي
+            </button>
+            <button
+              type="button"
+              disabled={playing || tutorBusy || !(effectiveLesson.annotations?.length ?? 0)}
+              onClick={() => void requestTutorFeedback("check")}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+              title="تصحيح حلّك عنصر عنصر على نفس اللوحة"
+            >
+              ✅ صحّح حلي
+            </button>
+            <button
+              type="button"
+              disabled={playing || tutorBusy}
+              onClick={toggleExamMode}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+              title="الشرح يختفي — تحل على السبورة من غير مساعدة وبعدين يتقيّم حلّك"
+            >
+              🎯 وضع الامتحان
+            </button>
+          </>
+        )}
+        {examMode === "solving" && (
+          <>
+            <button
+              type="button"
+              disabled={tutorBusy || !(effectiveLesson.annotations?.length ?? 0)}
+              onClick={submitExam}
+              className="rounded bg-primary px-2 py-0.5 font-bold text-primary-foreground disabled:opacity-40"
+              title="خلّص حلّك؟ ابعتها لمدرّس ماجيك يتقيّمها"
+            >
+              📋 سلّم الحل
+            </button>
+            <button
+              type="button"
+              onClick={toggleExamMode}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted"
+              title="إلغاء وضع الامتحان ورجوع للشرح"
+            >
+              ✖️ إلغاء
+            </button>
+            <input
+              type="text"
+              value={feedbackQuestion}
+              onChange={(e) => setFeedbackQuestion(e.target.value)}
+              maxLength={400}
+              placeholder="المطلوب في المسألة (اختياري)…"
+              aria-label="المطلوب في المسألة"
+              className="w-48 rounded border px-2 py-0.5 text-xs"
+            />
+          </>
+        )}
+        {examMode === "reviewed" && (
+          <>
+            <button
+              type="button"
+              disabled={tutorBusy}
+              onClick={submitExam}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted disabled:opacity-40"
+              title="تقييم جديد بعد ما عدّلت حلك"
+            >
+              🔄 أعد التقييم
+            </button>
+            <button
+              type="button"
+              onClick={toggleExamMode}
+              className="rounded px-2 py-0.5 text-foreground/80 hover:bg-muted"
+              title="رجوع للشرح"
+            >
+              🔙 رجوع للشرح
+            </button>
+          </>
+        )}
+        {(tutorMarks.length > 0 || tutorOverlays.length > 0 || tutorFeedback) && (
+          <button
+            type="button"
+            disabled={tutorBusy}
+            onClick={clearTutorFeedback}
+            className="rounded px-2 py-0.5 text-foreground/70 hover:bg-muted disabled:opacity-40"
+            title="مسح علامات ورسوم المدرّس — كتابتك تفضل"
+          >
+            🩹 امسح التصحيح
+          </button>
+        )}
       </div>
 
-      {/* التعليق الحالي */}
-      <p
-        aria-live="polite"
-        className="min-h-[2.5rem] rounded-lg bg-muted px-4 py-2 text-sm leading-relaxed text-foreground/90"
-      >
-        {state.narration ?? "—"}
-      </p>
+      {/* 🧠 شريط طلب التصحيح — سؤال اختياري + حالة الطلب */}
+      {!examActive && (tutorBusy || tutorMessage || editMode === "pen" || editMode === "text") && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-muted bg-muted/40 px-2 py-1 text-xs">
+          <label className="text-foreground/70" htmlFor="tutor-question">
+            سؤالك للمدرّس (اختياري):
+          </label>
+          <input
+            id="tutor-question"
+            type="text"
+            value={feedbackQuestion}
+            onChange={(e) => setFeedbackQuestion(e.target.value)}
+            maxLength={400}
+            placeholder="مثال: ده حل مسألة التفريغ — صح ولا فيه غلطة؟"
+            className="w-64 rounded border px-2 py-0.5 text-xs"
+          />
+          {tutorBusy && <span className="font-bold text-primary">⏳ مدرّس ماجيك بيقرا كتابتك…</span>}
+          {tutorMessage && <span className="font-bold text-[var(--wb-amber,#D97706)]">{tutorMessage}</span>}
+        </div>
+      )}
+
+      {/* 📋 تقرير التصحيح/الامتحان — بيتحفظ مع اللوحة وبيفضل بعد إعادة الفتح */}
+      {showTutorLayer && tutorFeedback?.commentary && (
+        <div
+          dir="rtl"
+          className="rounded-xl border border-[var(--wb-bg-edge)] bg-[var(--wb-bg)] p-3 text-[13px]"
+          aria-label="تقرير مدرّس ماجيك"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-bold text-foreground">🩺 مدرّس ماجيك</p>
+            {typeof tutorFeedback.score === "number" && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                  tutorFeedback.score >= 75
+                    ? "bg-green-100 text-green-800"
+                    : tutorFeedback.score >= 50
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-red-100 text-red-800"
+                }`}
+              >
+                الدرجة: {tutorFeedback.score}/100
+              </span>
+            )}
+          </div>
+          <p className="mt-1 leading-relaxed text-foreground/90">{tutorFeedback.commentary}</p>
+          {((tutorFeedback.strengths?.length ?? 0) > 0 || (tutorFeedback.weakSpots?.length ?? 0) > 0) && (
+            <div className="mt-2 grid gap-1 text-xs sm:grid-cols-2">
+              {(tutorFeedback.strengths?.length ?? 0) > 0 && (
+                <ul className="list-inside list-disc text-green-700">
+                  {tutorFeedback.strengths!.map((s, i) => (
+                    <li key={`str-${i}`}>✅ {s}</li>
+                  ))}
+                </ul>
+              )}
+              {(tutorFeedback.weakSpots?.length ?? 0) > 0 && (
+                <ul className="list-inside list-disc text-amber-700">
+                  {tutorFeedback.weakSpots!.map((w, i) => (
+                    <li key={`weak-${i}`}>💡 {w}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {tutorMarks.length > 0 && (
+            <ul className="mt-2 space-y-0.5 text-xs text-foreground/80">
+              {tutorMarks
+                .filter((m) => m.note)
+                .slice(0, 10)
+                .map((m, i) => (
+                  <li key={`note-${i}`}>
+                    {m.verdict === "correct" ? "✓" : m.verdict === "wrong" ? "✗" : "؟"} العنصر {m.index + 1}: {m.note}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* التعليق الحالي — مخفي في وضع الامتحان عشان ميبقاش إجابة قدام الطالب */}
+      {!examActive && (
+        <p
+          aria-live="polite"
+          className="min-h-[2.5rem] rounded-lg bg-muted px-4 py-2 text-sm leading-relaxed text-foreground/90"
+        >
+          {state.narration ?? "—"}
+        </p>
+      )}
 
       {/* 🧠 سؤال الفصل — بيظهر لما الفصل يبدأ، تصحيح فوري محلي (صفر تكلفة) */}
-      {(() => {
+      {!examActive &&
+        (() => {
         const quiz = effectiveLesson.chapters[state.chapterIndex]?.quiz;
         if (!quiz) return null;
         const answered = quizAnswers[state.chapterIndex];
