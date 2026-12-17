@@ -254,6 +254,9 @@ export default function WorkspacePage() {
   const [materialSubjects, setMaterialSubjects] = useState<Map<string, string>>(new Map());
   const [chatCount, setChatCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
+  // 🔁 مفتاح إعادة التحميل — للزرع اليدوي (الديمو) من غير reload كامل.
+  const [reloadKey, setReloadKey] = useState(0);
+  const refreshMaterials = () => setReloadKey((k) => k + 1);
   const [notice, setNotice] = useState<string | null>(null);
 
   // المادة المفتوحة. null = عارض القايمة.
@@ -565,7 +568,7 @@ export default function WorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [session, supabase, router]);
+  }, [session, supabase, router, reloadKey]);
 
   /* ---- مزامنة التاب/الملف مع الرابط بدون reload ---- */
   function syncUrl(nextTab: WorkspaceTab, fileId: string | null) {
@@ -884,6 +887,34 @@ export default function WorkspacePage() {
   };
 
   /* ---- افتح المحادثة والمادة مرفوعة معاها ---- */
+  /* ---- 🧪 ساحة التجربة (المرحلة 4) — زرع مصدر نموذجي للمكتبة الفاضية ---- */
+  const [isSeedingPlayground, setIsSeedingPlayground] = useState(false);
+  const handleSeedPlayground = async () => {
+    if (isSeedingPlayground) return;
+    setIsSeedingPlayground(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/workspace/playground", { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setNotice(data?.error?.message || "ماقدرناش نجهز المصدر التجريبي. حاول تاني.");
+        return;
+      }
+      if (data.seeded) {
+        // تحديث فوري للمكتبة من القاعدة — الكارت بيتلون بالملخص والأسئلة لما الموجز يخلص.
+        setNotice("جهزنالك مصدر تجريبي 🧪 — اسأله أي حاجة أو افتح مساحة الدرس.");
+        await refreshMaterials?.();
+        if (data.materialId) openFile(data.materialId);
+      } else {
+        setNotice("مكتبتك فيها ملفات بالفعل — الديمو للمكتبة الفاضية بس.");
+      }
+    } catch {
+      setNotice("حصل خطأ في الشبكة. حاول تاني.");
+    } finally {
+      setIsSeedingPlayground(false);
+    }
+  };
+
   const handleAskAssistant = (material: Material) => {
     // 💬 «اسأل الملف ده» (المرحلة 3) — الشات مربوط بالمصدر نفسه:
     //    كل رسالة بتتحقق ملكيتها سيرفرًا وتوصل للموديل بمحتوى الملف كامل
@@ -1585,12 +1616,33 @@ export default function WorkspacePage() {
               </details>
             </div>
           ) : materials.length === 0 ? (
-            <EmptyState
-              icon="🗂️"
-              title="المكتبة لسه فاضية"
-              body="ارفع أول مادة — محاضرة PDF، ملف Word، أو صورة صفحة من كتاب. النص بيتستخرج مرة واحدة ويفضل معاك."
-              action={uploadButton}
-            />
+            <div className="space-y-3">
+              {/* 🧪 ساحة التجربة (المرحلة 4) — أول 60 ثانية للطالب الجديد */}
+              <div className="sheet-card p-5 space-y-3 border-2 border-dashed border-rule">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div>
+                    <p className="eyebrow eyebrow-flush">أول مرة؟ جرّب في 60 ثانية ⚡</p>
+                    <p className="text-xs text-ink-soft leading-relaxed mt-1">
+                      هنحطلك مصدر نموذجي جاهز — شوف الملخص والأسئلة المفتاحية بيتولدوا لوحدهم، واسأله أي حاجة.
+                      كل ميزات مساحة العمل هتلاقيها عليه جاهزة للتجربة.
+                    </p>
+                  </div>
+                  <button
+                    onClick={handleSeedPlayground}
+                    disabled={isSeedingPlayground}
+                    className="btn btn-marker text-sm shrink-0"
+                  >
+                    {isSeedingPlayground ? "بيجهز…" : "🧪 جرّب بنفسك دلوقتي"}
+                  </button>
+                </div>
+              </div>
+              <EmptyState
+                icon="🗂️"
+                title="المكتبة لسه فاضية"
+                body="ارفع أول مادة — محاضرة PDF، ملف Word، أو صورة صفحة من كتاب. النص بيتستخرج مرة واحدة ويفضل معاك."
+                action={uploadButton}
+              />
+            </div>
           ) : (
             <div className="space-y-6">
               <p className="tag w-fit">
