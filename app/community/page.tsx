@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine } from "lucide-react";
+import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine, Brain } from "lucide-react";
 import type { SocialProfileSummary, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
@@ -496,6 +496,14 @@ export default function CommunityHubPage() {
               )}
             </button>
           ))}
+          {/* C34 — غرف المذاكرة: صفحة مستقلة بذاكر جماعي حي */}
+          <Link
+            href="/community/study-rooms"
+            className="inline-flex shrink-0 items-center gap-2 rounded-full border border-marker/40 bg-marker/10 px-4 py-2 text-sm font-semibold text-marker shadow-sm transition hover:bg-marker/20"
+          >
+            <Brain className="h-4 w-4" />
+            غرف المذاكرة
+          </Link>
         </nav>
       </div>
 
