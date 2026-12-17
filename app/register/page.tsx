@@ -13,6 +13,7 @@ import { ProviderRow } from "@/components/AuthProviders";
 import { isValidReferralCode, readStoredReferralCode, clearStoredReferralCode } from "@/lib/referral/client";
 import { clearCachedPages } from "@/lib/pwa-cache";
 import { saveLastAccount } from "@/lib/auth/last-account";
+import { trackEvent } from "@/lib/growth/track";
 
 /**
  * 📝 Create Account — المحطة التانية في التدفّق:
@@ -134,6 +135,8 @@ export default function RegisterPage() {
       // اللي بعده. بنستخدم تحميل كامل (full reload) هنا عشان نضمن إن الكوكي اتكتبت
       // فعلًا قبل ما أي صفحة تحاول تقرا الجلسة.
       saveLastAccount({ email, name: fullName });
+      // 📊 تتبع النمو — تسجيل حساب مكتمل (جلسة جاهزة على طول).
+      trackEvent('signup_completed');
       // تأكيد الإيميل متجاوز → الجلسة جاهزة: نسجّل إحالة الصديق قبل الانتقال.
       await attributeReferral();
       window.location.href = currentNext();

@@ -8,6 +8,7 @@ import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { ingestExtractedDocument } from "@/lib/ai/ingest/document-pipeline";
 import { runAutoBrief } from "@/lib/ai/ingest/auto-brief";
+import { logGrowthEvent } from "@/lib/growth/server";
 
 /** الاستخراج والفهرسة ممكن ياخدوا دقايق على PDF كبير — ما نقطعناش العملية. */
 export const maxDuration = 300;
@@ -201,6 +202,8 @@ export async function POST(request: NextRequest) {
       console.warn("files/complete: material sync failed (non-blocking):", e);
     }
 
+    trackFileUploaded(user.id);
+
     return NextResponse.json({
       ok: true,
       size: verified.size,
@@ -216,4 +219,9 @@ export async function POST(request: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+/** 📊 تتبع النمو — ملف اترفع وخلص (أول خطوة فعلية في الاستخدام). */
+function trackFileUploaded(userId: string): void {
+  void logGrowthEvent("file_uploaded", { userId });
 }

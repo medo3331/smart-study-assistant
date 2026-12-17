@@ -23,6 +23,7 @@ import { useLanguage } from '@/lib/i18n/LanguageProvider';
 import { BrandLock } from '@/components/BrandLogo';
 import { useReducedMotion } from '@/lib/useReducedMotion';
 import { TopControls } from '@/components/TopControls';
+import { trackEvent } from '@/lib/growth/track';
 import { DOCUMENT_UPLOAD_ACCEPT } from '@/lib/files/limits';
 
 const DEMO_TRIAL_LIMIT = 3;
@@ -119,6 +120,11 @@ export default function DemoPage() {
       resultRef.current.focus();
     }
   }, [phase]);
+
+  /* 📊 تتبع النمو — الزائر فتح ساحة التجربة (أول لمسة حقيقية بالمنتج). */
+  useEffect(() => {
+    trackEvent('demo_started');
+  }, []);
 
   /* جلب عدد التجارب المتبقية من السيرفر عند تحميل الصفحة.
      العداد من السيربر هو المصدر الموثوق — واجهة المستخدم تُحدث بناءً عليه. */
