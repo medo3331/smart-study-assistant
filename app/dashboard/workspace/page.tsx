@@ -321,6 +321,101 @@ export default function WorkspacePage() {
 
   // التلخيص بالمساعد
   const [isSummarizing, setIsSummarizing] = useState(false);
+
+  /* ---- 🎧 النغطية الصوتية الحوارية (المرحلة 6 — نمط NotebookLM) ---- */
+  type OverviewLine = { speaker: string; text: string };
+  const [overviewLines, setOverviewLines] = useState<OverviewLine[] | null>(null);
+  const [overviewIdx, setOverviewIdx] = useState<number | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const overviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const overviewTokenRef = useRef(0);
+
+  const stopOverview = () => {
+    overviewTokenRef.current++;
+    overviewAudioRef.current?.pause();
+    overviewAudioRef.current = null;
+    setOverviewIdx(null);
+  };
+
+  const generateOverview = async () => {
+    if (!openMaterial || overviewLoading) return;
+    setOverviewLoading(true);
+    setNotice(null);
+    setOverviewLines(null);
+    setOverviewIdx(null);
+    try {
+      const res = await fetch("/api/workspace/audio-overview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ materialId: openMaterial.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setNotice(data?.error?.message || "تعذّر توليد النغطية الصوتية. حاول تاني.");
+        return;
+      }
+      setOverviewLines(data.lines as OverviewLine[]);
+    } catch {
+      setNotice("حصل خطأ في الشبكة. حاول تاني.");
+    } finally {
+      setOverviewLoading(false);
+    }
+  };
+
+  const playOverviewFrom = async (lines: OverviewLine[], start: number) => {
+    const token = ++overviewTokenRef.current;
+    for (let i = start; i < lines.length; i++) {
+      if (overviewTokenRef.current !== token) return;
+      setOverviewIdx(i);
+      try {
+        const res = await fetch("/api/voice/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: `${lines[i].speaker}: ${lines[i].text}` }),
+        });
+        if (!res.ok) throw new Error("tts");
+        let src: string | Blob;
+        const ct = res.headers.get("content-type") || "";
+        if (ct.includes("application/json")) {
+          const j = (await res.json()) as { segments?: string[] };
+          // Groq segments — نشغّلهم ورا بعض جوه نفس السطر.
+          for (const seg of j.segments ?? []) {
+            if (overviewTokenRef.current !== token) return;
+            const bytes = Uint8Array.from(atob(seg), (c) => c.charCodeAt(0));
+            const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+            await new Promise<void>((resolve) => {
+              const a = new Audio(url);
+              overviewAudioRef.current = a;
+              a.onended = () => resolve();
+              a.onerror = () => resolve();
+              a.onpause = () => resolve();
+              void a.play().catch(() => resolve());
+            });
+            URL.revokeObjectURL(url);
+          }
+          continue;
+        } else {
+          src = await res.blob();
+        }
+        const url = typeof src === "string" ? src : URL.createObjectURL(src);
+        await new Promise<void>((resolve) => {
+          const a = new Audio(url);
+          overviewAudioRef.current = a;
+          a.onended = () => resolve();
+          a.onerror = () => resolve();
+          a.onpause = () => resolve();
+          void a.play().catch(() => resolve());
+        });
+        if (typeof src !== "string") URL.revokeObjectURL(url);
+      } catch {
+        if (overviewTokenRef.current !== token) return;
+        setNotice("خدمة الصوت مش متاحة دلوقتي — السكريبت قدامك نصيًا.");
+        return;
+      }
+    }
+    if (overviewTokenRef.current === token) setOverviewIdx(null);
+  };
+
   const [fileAnalysis, setFileAnalysis] = useState("");
   const [fileQuestion, setFileQuestion] = useState("");
   const [fileAction, setFileAction] = useState<"summarize" | "extract" | "analyze" | "question">("analyze");
@@ -597,10 +692,12 @@ export default function WorkspacePage() {
     syncUrl("files", null);
   }
 
-  /* ---- لما تفتح مادة، املا المسوّدة بملاحظتها ---- */
+  /* ---- لما تفتح مادة، املا المسوّدة بملاحظتها + اقفل النغطية الصوتية القديمة ---- */
   useEffect(() => {
     setNoteDraft(openMaterial?.note ?? "");
     setNoteState("idle");
+    stopOverview();
+    setOverviewLines(null);
   }, [openId, openMaterial?.note]);
 
   /* ---- رفع ملف ---- */
@@ -1505,6 +1602,49 @@ export default function WorkspacePage() {
                     </ul>
                   </div>
                 )}
+
+                {/* 🎧 النغطية الصوتية الحوارية — بودكاست قصير من مذاكرك (المرحلة 6) */}
+                <div className="pt-2 border-t border-ink/10 space-y-2">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <p className="eyebrow eyebrow-flush">النغطية الصوتية 🎧</p>
+                    {overviewLines ? (
+                      <button onClick={stopOverview} className="btn btn-quiet text-xs">
+                        إيقاف
+                      </button>
+                    ) : (
+                      <button onClick={generateOverview} disabled={overviewLoading} className="btn btn-quiet text-xs">
+                        {overviewLoading ? "بيكتب السكريبت…" : "اسمعها كأنها بودكاست"}
+                      </button>
+                    )}
+                  </div>
+
+                  {overviewLines && (
+                    <div className="rounded-xl border border-rule bg-paper-3/40 p-3 space-y-2 max-h-72 overflow-y-auto">
+                      {overviewLines.map((line, i) => (
+                        <div
+                          key={i}
+                          className={`text-xs leading-relaxed rounded-lg px-2.5 py-1.5 transition ${
+                            overviewIdx === i
+                              ? "bg-[var(--panel-tint)] font-semibold text-ink"
+                              : "text-ink-soft"
+                          }`}
+                        >
+                          <span className="font-bold">{line.speaker}:</span> {line.text}
+                        </div>
+                      ))}
+                      {overviewIdx === null && (
+                        <button onClick={() => void playOverviewFrom(overviewLines, 0)} className="btn btn-marker text-xs mt-1">
+                          ▶️ شغّل من الأول
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {!overviewLines && (
+                    <p className="text-[11px] text-ink-soft leading-relaxed">
+                      حوار قصير بين مذيع ود. سارة بيلخصو ملفك وبيشرحوه بأمثلة — اسمعه وأنت ماشي. (كريدت واحد)
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="sheet-card p-5 space-y-3">
