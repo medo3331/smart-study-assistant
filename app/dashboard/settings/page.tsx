@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Star, LogOut, MessageCircle, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { landingHome, parseLearningPath, type LearningPath } from "@/lib/auth-roles";
 import { useTheme, ACCENT_IDS, ACCENT_META } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
@@ -57,6 +58,10 @@ export default function SettingsPage() {
      زي ما الداشبورد بيكتبه. لوحده مش نظام data-theme (ThemeId) اللي
      العجلة ودرج الشكل بيغيّروه — الاتنين بيترقّوا على بعض زي ما كانوا. */
   const [themeColor, setThemeColor] = useState<ThemeColor>("amber");
+  /* 🎯 مسار التعلّم (notebook/lessons/social) — الطالب يقدر يغيّره في أي وقت */
+  const [isStudent, setIsStudent] = useState(false);
+  const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
+  const [savingPath, setSavingPath] = useState<LearningPath | null>(null);
 
   /* ---------- تعديل البروفايل ---------- */
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -96,7 +101,7 @@ export default function SettingsPage() {
         }
         const { data: prof } = await supabase
           .from("profiles")
-          .select("public_user_code, avatar_url, display_name, theme")
+          .select("public_user_code, avatar_url, display_name, theme, persona, learning_path")
           .eq("id", user.id)
           .maybeSingle();
         const profileRow = (prof ?? {}) as {
@@ -104,6 +109,8 @@ export default function SettingsPage() {
           public_user_code?: string | null;
           avatar_url?: string | null;
           theme?: string | null;
+          persona?: string | null;
+          learning_path?: string | null;
         };
         if (!cancelled) {
           setUserId(user.id);
@@ -118,6 +125,10 @@ export default function SettingsPage() {
           setAvatarUrl(profileRow.avatar_url ?? null);
           const savedColor = profileRow.theme as ThemeColor | null;
           if (savedColor && savedColor in THEME_STYLES) setThemeColor(savedColor);
+          if (profileRow.persona === "student") {
+            setIsStudent(true);
+            setLearningPath(parseLearningPath(profileRow.learning_path ?? null));
+          }
         }
 
         // الباقة والرصيد — مسار قائم ومستقل؛ فشله ما يسقطش الصفحة.
@@ -204,6 +215,31 @@ export default function SettingsPage() {
       setMsg(err instanceof Error ? err.message : "تعذر رفع الصورة.");
     } finally {
       setUploading(false);
+    }
+  }
+
+  /* ---------- حفظ مسار التعلّم (profiles.learning_path) ---------- */
+  const PATH_OPTIONS: { value: LearningPath; label: string; desc: string; emoji: string }[] = [
+    { value: "notebook", label: "نظام النوت بوك", desc: "ارفع محاضراتك واستخدم الأدوات عليها في مساحة العمل", emoji: "📓" },
+    { value: "lessons", label: "الدروس والخطة", desc: "المركز التعليمي الموحد — دروسك وخطة مذاكرتك ومراحلك", emoji: "📚" },
+    { value: "social", label: "التعلّم مع الأصدقاء", desc: "المجتمع وغرف المذاكرة الجماعية", emoji: "👥" },
+  ];
+  async function handleSetLearningPath(path: LearningPath) {
+    if (!userId || savingPath) return;
+    setSavingPath(path);
+    setMsg(null);
+    try {
+      const { error } = await supabase
+        .from("profiles")
+        .update({ learning_path: path })
+        .eq("id", userId);
+      if (error) throw error;
+      setLearningPath(path);
+      setMsg("تم تحديث مسارك — المرة الجاية هتفتح من الصفحة بتاعته.");
+    } catch (err: unknown) {
+      setMsg(err instanceof Error ? err.message : "تعذر حفظ المسار.");
+    } finally {
+      setSavingPath(null);
     }
   }
 
@@ -449,6 +485,42 @@ export default function SettingsPage() {
             </Link>
           </div>
         </section>
+
+        {/* ---- مسار التعلّم — الطالب بس ---- */}
+        {isStudent && (
+          <section className={CARD} aria-label="مسارك">
+            <p className={SECTION_TITLE}>مسارك</p>
+            <p className="text-xs leading-5 text-ink-soft m-0">
+              إنت بتحب تشتغل إزاي؟ اختار المسار اللي يريّحك — وهنفتحلك الموقع من عنده. تقدر تغيّره في أي وقت.
+            </p>
+            <div className="mt-3 grid gap-2">
+              {PATH_OPTIONS.map((opt) => {
+                const active = learningPath === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={savingPath !== null}
+                    onClick={() => void handleSetLearningPath(opt.value)}
+                    className="text-start rounded-xl border px-3 py-2.5 transition-colors disabled:opacity-60"
+                    style={{
+                      borderColor: active ? "var(--accent, #f59e0b)" : "var(--line, rgba(255,255,255,.12))",
+                      background: active ? "rgba(245,158,11,.08)" : "transparent",
+                      cursor: savingPath ? "wait" : "pointer",
+                    }}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span aria-hidden>{opt.emoji}</span>
+                      <span className="text-sm font-semibold">{opt.label}</span>
+                      {active && <span className="text-[11px] text-ink-soft">• مسارك الحالي</span>}
+                    </span>
+                    <span className="block text-[11px] text-ink-soft mt-0.5">{opt.desc}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* ---- المظهر ---- */}
         <section className={CARD} aria-label="المظهر">

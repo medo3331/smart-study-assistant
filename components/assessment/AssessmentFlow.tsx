@@ -36,7 +36,7 @@ import {
   isPersona,
   readPendingChoice,
 } from "@/lib/user-persona";
-import { personaToRole, roleHome, safeNext } from "@/lib/auth-roles";
+import { landingHome, personaToRole, safeNext, type LearningPath } from "@/lib/auth-roles";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import {
   CURRICULUM_MAX_FOCUS_TOPIC_CHARS,
@@ -147,6 +147,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<CategoryType>("دراسة أكاديمية");
   const [persona, setPersona] = useState<Persona>(DEFAULT_PERSONA);
+  /* 🎯 مسار التعلّم المختار في الأونبوردنج — بيحدد صفحة الهبوط بعد الكويز */
+  const [profileLearningPath, setProfileLearningPath] = useState<LearningPath | null>(null);
   const [studentLevel, setStudentLevel] = useState<StudentLevel | null>(null);
   const [field, setField] = useState<FieldId | null>(DEFAULT_FIELD); // B4.0.2g-f: مفيش ديفولت صامت — null لحد ما الطالب يختار فعلاً.
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -213,9 +215,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university").eq("id", user.id).maybeSingle();
+        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, learning_path, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university").eq("id", user.id).maybeSingle();
         if (p) {
           if (p.persona && isPersona(p.persona)) setPersona(p.persona);
+          if (p.learning_path) setProfileLearningPath(p.learning_path);
           if (p.student_level) setStudentLevel(p.student_level as StudentLevel);
           if (p.education_stage_id) { setEduStageId(p.education_stage_id); }
           if (p.education_grade_id) { setEduGradeId(p.education_grade_id); }
@@ -498,7 +501,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
         .updateUser({ data: { role: persona === "grad" ? "graduate" : persona, onboarded_at: onboardedAtIso } })
         .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
       clearPendingChoice();
-      window.location.href = currentNext() || roleHome(personaToRole(persona) ?? "student");
+      window.location.href = currentNext() || landingHome(personaToRole(persona) ?? "student", profileLearningPath);
     } catch (error) {
       console.error("Failed to save profile:", error);
       const saveMsg = error instanceof Error ? error.message : "";
@@ -753,7 +756,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               type="button"
               className="mono text-xs text-ink-soft hover:text-ink"
               style={{ background: "none", border: 0, padding: 0, font: "inherit", cursor: "pointer", textDecoration: "underline" }}
-              onClick={() => { router.push(currentNext() || "/dashboard"); router.refresh(); }}
+              onClick={() => { router.push(currentNext() || landingHome(personaToRole(persona) ?? "student", profileLearningPath)); router.refresh(); }}
             >
               {locale === "ar" ? "تخطّي — ادخل الداشبورد" : "Skip — go to dashboard"}
             </button>
@@ -1655,7 +1658,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               )}
 
               <button
-                onClick={() => router.push("/dashboard")}
+                onClick={() => router.push(landingHome(personaToRole(persona) ?? "student", profileLearningPath))}
                 className="btn btn-marker btn-block text-sm"
               >
                 يلا نبدأ

@@ -258,6 +258,9 @@ export default function WorkspacePage() {
   const [reloadKey, setReloadKey] = useState(0);
   const refreshMaterials = () => setReloadKey((k) => k + 1);
   const [notice, setNotice] = useState<string | null>(null);
+  /* 🎯 شريط المسار — تذكير خفيف بالمسار المختار في الأونبوردنج + رابط تغييره */
+  const [pathHint, setPathHint] = useState<string | null>(null);
+  const [pathHintClosed, setPathHintClosed] = useState(false);
 
   // المادة المفتوحة. null = عارض القايمة.
   const [openId, setOpenId] = useState<string | null>(null);
@@ -474,8 +477,29 @@ export default function WorkspacePage() {
   const displayName = account?.displayName ?? "بطل";
   const totalFiles = materials.length;
 
-  /* ---- تحميل مساحة العمل كلها ---- */
+  /* 🎯 شريط المسار — نجيب المسار المختار مرة واحدة */
   useEffect(() => {
+    if (!supabase || session.status !== "ready") return;
+    if (typeof window !== "undefined" && window.localStorage.getItem("hint:path-closed") === "1") {
+      setPathHintClosed(true);
+      return;
+    }
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from("profiles")
+          .select("learning_path")
+          .eq("id", session.user.id)
+          .maybeSingle();
+        const lp = (data as { learning_path?: string | null } | null)?.learning_path;
+        if (lp === "notebook") setPathHint("نظام النوت بوك — ارفع محاضراتك واشتغل عليها بالأدوات من هنا");
+        else if (lp === "lessons") setPathHint("الدروس والخطة — دروسك وخطة مذاكرتك في المركز التعليمي");
+        else if (lp === "social") setPathHint("التعلّم مع الأصدقاء — المجتمع وغرف المذاكرة");
+      } catch { /* بروفايل ناقص — الشريط مبيظهرش، مش مشكلة */ }
+    })();
+  }, [supabase, session]);
+
+  /* ---- تحميل مساحة العمل كلها ---- */  useEffect(() => {
     if (session.status === "loading") return;
 
     if (session.status === "anonymous") {
@@ -1220,6 +1244,34 @@ export default function WorkspacePage() {
       <FeatureGuide {...guides.workspace} storageKey="guide:workspace" />
 
       {notice && <DataNotice message={notice} />}
+
+      {pathHint && !pathHintClosed && (
+        <div
+          className="flex items-center gap-2 rounded-xl border px-3 py-2 text-xs"
+          style={{ borderColor: "var(--line, rgba(255,255,255,.12))", background: "rgba(245,158,11,.06)" }}
+          role="status"
+        >
+          <span aria-hidden>🎯</span>
+          <span className="flex-1 text-ink-soft">
+            مسارك: {pathHint} —{" "}
+            <Link href="/dashboard/settings" className="underline hover:text-ink">
+              غيّره من الإعدادات
+            </Link>
+          </span>
+          <button
+            type="button"
+            aria-label="إخفاء شريط المسار"
+            className="text-ink-soft hover:text-ink"
+            style={{ background: "none", border: 0, cursor: "pointer", font: "inherit", padding: "0 4px" }}
+            onClick={() => {
+              setPathHintClosed(true);
+              try { window.localStorage.setItem("hint:path-closed", "1"); } catch {}
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* 🧠 هيكل «مركز المصادر» — ٣ أعمدة بنمط NotebookLM:
           المصادر يمين، المحتوى في الوسط، أدوات الاستوديو شمال.

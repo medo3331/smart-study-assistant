@@ -60,6 +60,38 @@ export function roleHome(role: unknown): string {
   return parsed ? ROLE_HOMES[parsed].home : "/dashboard";
 }
 
+/* ==========================================================================
+   🎯 مسار التعلّم (الخطوة التوجيهية في الأونبوردنج — هجرة 183)
+   ==========================================================================
+   الطالب بيتسأل «عايز تستخدم Magiclly إزاي؟» بعد اختياره «طالب» مباشرة،
+   والمسار بيحدد **الصفحة اللي بتستقبله** بس — مفيش قفل لأي ميزة،
+   وبيقدر يغيّره من الإعدادات في أي وقت.
+   ========================================================================== */
+
+export type LearningPath = "notebook" | "lessons" | "social";
+
+/** وجهة كل مسار — نفس ids مجموعات الـ hub/lounge (hub-links.ts). */
+export const LEARNING_PATH_HOMES: Record<LearningPath, string> = {
+  notebook: "/dashboard/workspace",
+  lessons: "/dashboard/hub",
+  social: "/dashboard/lounge?g=community",
+};
+
+/** تحويل قيمة عمود profiles.learning_path إلى مسار صالح، وإلا null. */
+export function parseLearningPath(value: unknown): LearningPath | null {
+  return value === "notebook" || value === "lessons" || value === "social" ? value : null;
+}
+
+/**
+ * الوجهة النهائية حسب المسار — المسار يغلب الدور (الطالب اختار إيتاه بنفسه)،
+ * والـ `next` الصريح يغلب الاتنين (يُفحص في المستدعي قبل هذه).
+ */
+export function landingHome(role: unknown, learningPath: unknown): string {
+  const path = parseLearningPath(learningPath);
+  if (path) return LEARNING_PATH_HOMES[path];
+  return roleHome(role);
+}
+
 /**
  * فلتر `next` الآمن — نفس منطق safeNext الموجود في login وauth/callback:
  * مسارات داخلية فقط، ورفض `//host` والباك سلايش (open redirect).
