@@ -63,7 +63,9 @@ function mapAttemptStatus(error: unknown): UsageStatus {
 /** سياسة المهام الحالية — مرجع التوافق والاختبارات (test-ai-router.mjs يعتمد عليه). */
 export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> = {
   chat: "groq",
-  explain: "groq",
+  // B4-ROUTER (2026-12-18): الشرح اتنقل لـ Gemini — مفتاح صالح متحقَّق منه حيًا
+  // (gemini-3.6-flash بيرجّع 200) + سياق 1M ياخد المحاضرة كاملة.
+  explain: "gemini",
   summarize: "groq",
   content: "groq",
   marketing_copy: "groq",
@@ -189,6 +191,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b", // احتياطي أقوى عند NVIDIA قبل الرجوع لـ Groq
     "openai/gpt-oss-120b",            // Groq كمان احتياطي (استدلال)
+    // ⛔ مفيش Gemini هنا — سياسة كوتة Gemini (2026-12-18): الشات رخيص عالي
+    //    الحجم وكوته اليومية بتستنزف عليه. الكوتة محجوزة للمهمات التقيلة.
   ],
   /**
    * 🔥 **توليد الامتحانات** — سريع + JSON موثوق (و**مش** استدلال).
@@ -209,18 +213,21 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "gemini-3.6-flash",
   ],
   /**
-   * 🔥 **الشرح** — الموديل القوي (استدلال) كما هو.
+   * 🔥 **الشرح** — Gemini أولاً (B4-ROUTER 2026-12-18).
    *
-   * ⚠️ **ليه**: الشرح محتاج تفكير وربط، ووقته قصير (مش نداءات متتابعة
-   *    زي التوليد) ⇒ مفيش سبب نستخدمه موديل خفيف.
+   * ⚠️ **ليه**: المفتاح اتصحّح واتحقق منه حيًا (200 على gemini-3.6-flash).
+   *    سياق 1M يعني المحاضرة/الملف الطويل يدخل كامل من غير تقسيم، والشرح
+   *    محتاج تفكير — وgpt-oss-120b فضل بديل أول لو Gemini ضغط/فشل.
    */
   explain: [
-    "openai/gpt-oss-120b",            // Groq — استدلال (الشرح محتاج تفكير)
+    "gemini-3.6-flash",               // Gemini — سياق 1M + رؤية (متحقَّق حيًا)
+    "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
-    // 🛟 Gemini آخر أمل — قوي في العربي، وكوته اليومية صغيرة فبيستقبل
-    // بس لما كل البديل يقع (429/5xx). الحد اليومي بيتفرض من ai_models.
-    "gemini-3.6-flash",
+    // 🛟 ملاحظة سياسة (2026-12-18): explain **استثناء مقصود** — Gemini أساسي
+    // هنا بقرار صريح من المالك (Groq بيفشل في الشرح تحديدًا: JSON طويل
+    // متتابع ⇒ استدلال ⇒ 504/502). مفيش تكرار تاني لـ Gemini في آخر
+    // السلسلة — المرشّح الأول بيغطي الدور، والتكرار مالوش لازمة.
   ],
   coding: [
     // ⚠️ `deepseek-v4-flash` اتشال — معطّل (404 فعليًا، اتأكد مرتين).
@@ -256,10 +263,13 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    // ⛔ مفيش Gemini — سياسة كوتة Gemini (2026-12-18): مهمة رخيصة متوسطة الحجم،
+    //    الكوتة محجوزة للمهمات التقيلة (explain/exam/whiteboard).
   ],
   lesson_analysis: [
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    // ⛔ مفيش Gemini — نفس سياسة كوتة Gemini (2026-12-18).
   ],
   planning: [
     "nvidia/nemotron-3.5-lightning-30b-a3b", // nvidia أولًا — زي المصفوفة الأصلية

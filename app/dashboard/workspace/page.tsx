@@ -1450,6 +1450,21 @@ export default function WorkspacePage() {
                     لسه مفيش ملخص. لما تعمله بيتحفظ مع المادة، فمش هتستنى تاني ولا هتاخد نسخة مختلفة كل مرة.
                   </p>
                 )}
+
+                {/* ⚡ الأسئلة المفتاحية — من الموجز التلقائي فور الرفع */}
+                {openMaterial.keyQuestions && openMaterial.keyQuestions.length > 0 && (
+                  <div className="pt-2 border-t border-ink/10 space-y-2">
+                    <p className="eyebrow eyebrow-flush">أسئلة مفتاحية — لو قادر تجاوب عليهم يبقى فاهم</p>
+                    <ul className="space-y-1.5">
+                      {openMaterial.keyQuestions.map((q, i) => (
+                        <li key={i} className="text-xs text-ink leading-relaxed flex gap-2">
+                          <span className="text-ink-soft shrink-0">{i + 1}.</span>
+                          <span>{q}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
 
               <div className="sheet-card p-5 space-y-3">
@@ -1641,8 +1656,14 @@ export default function WorkspacePage() {
                           <span>{formatArabicDate(material.createdAt)}</span>
                         )}
                         {material.summary && <span>ملخّصة</span>}
+                        {material.keyQuestions && material.keyQuestions.length > 0 && <span>⚡ أسئلة مفتاحية</span>}
                         {material.note.trim() && <span>عليها ملاحظات</span>}
                       </span>
+                      {material.summary && (
+                        <span className="block text-[11px] text-ink-soft leading-relaxed mt-1.5 line-clamp-2">
+                          {material.summary}
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
                         <CheckCircle2 size={12} aria-hidden />
                         افتح مساحة الدرس 🚀

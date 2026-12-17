@@ -111,8 +111,9 @@ beforeEach(() => {
  * once released, exactly `count` rows must land.
  *
  * 💡 **ليه بارامتر؟** من إضافة سلسلة الـ fallback في `unifiedAI`، أي فشل دائم
- *    للمزوّد يعني محاولتين (أساسي 20b + بديل 120b) — كل محاولة بتتكتب كصف
- *    usage مستقل بحالتها الصحيحة. الاختبارات الناجحة بتفضل محاولة واحدة.
+ *    للمزوّد يعني محاولات متتابعة (أساسي 20b → بديل 120b → qwen3.8-27b
+ *    بعد تفعيله B4-ROUTER 2026-12-18) — كل محاولة بتتكتب كصف usage مستقل
+ *    بحالتها الصحيحة. الاختبارات الناجحة بتفضل محاولة واحدة.
  */
 function expectWriteWasAwaited(count = 1) {
   expect(h.settled).toBe(count);
@@ -189,13 +190,15 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    // 🛡️ سلسلة الـ fallback: فشل 20b دائم → محاولة 120b — صف usage لكل محاولة.
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
+    // 🛡️ سلسلة الـ fallback: فشل 20b دائم → 120b → qwen3.8-27b — صف usage لكل محاولة.
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_no_response");
     expect(h.recordAiUsage.mock.calls[0][0].model).toBe("openai/gpt-oss-20b");
     expect(h.recordAiUsage.mock.calls[1][0].status).toBe("failed_no_response");
     expect(h.recordAiUsage.mock.calls[1][0].model).toBe("openai/gpt-oss-120b");
-    expectWriteWasAwaited(2);
+    expect(h.recordAiUsage.mock.calls[2][0].status).toBe("failed_no_response");
+    expect(h.recordAiUsage.mock.calls[2][0].model).toBe("qwen/qwen3.8-27b");
+    expectWriteWasAwaited(3);
   });
 
   it("✅ empty content → failed_after_response (NOT completed), still awaited", async () => {
@@ -207,9 +210,9 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_after_response");
-    expectWriteWasAwaited(2);
+    expectWriteWasAwaited(3);
   });
 
   it("✅ network throw → failed_no_response, awaited, and the caller's contract is unchanged", async () => {
@@ -223,9 +226,9 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_no_response");
-    expectWriteWasAwaited(2);
+    expectWriteWasAwaited(3);
   });
 
   it("✅ no usage context → no row (back-compat for other callers)", async () => {

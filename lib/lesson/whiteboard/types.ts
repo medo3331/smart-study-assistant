@@ -279,6 +279,13 @@ export type WhiteboardLesson = {
    * على البورد؛ العارض بيبنى روابط /api/files/[id]/pages/[page]/image عليه.
    */
   imageFileId?: string;
+  /**
+   * 🧩 التدهور الرشيق (التوليد المجزأ): true = بعض الفصول فشلت واتسابت —
+   * الدرس المعروض سليم جزئيًا. العارض ممكن يعرض شارة «شرح جزئي».
+   */
+  partial?: boolean;
+  /** عناوين الفصول اللي فشلت في التوليد المجزأ (≤ MAX_CHAPTERS). */
+  missingChapters?: string[];
   /** ✍️ كتابة الطالب — بيتحفظ مع الدرس (PATCH). */
   annotations?: WhiteboardAnnotation[];
   /** 🩺 علامات مدرّس ماجيك على كتابة الطالب — نتيجة آخر تصحيح (ذاكرة اللوحة). */
@@ -417,6 +424,16 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     chapters,
     lectureTitle: optionalString(root, "lectureTitle", 200),
     imageFileId: optionalString(root, "imageFileId", 64),
+    // 🧩 التدهور الرشيق — محفوظة اختياريًا عشان تعيش بعد الحفظ والقراءة.
+    ...(root.partial === true ? { partial: true } : {}),
+    ...(Array.isArray(root.missingChapters)
+      ? {
+          missingChapters: root.missingChapters
+            .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+            .map((m) => m.trim().slice(0, MAX_LABEL_CHARS))
+            .slice(0, MAX_CHAPTERS),
+        }
+      : {}),
     annotations: parseAnnotations(root.annotations),
     tutorMarks: parseTutorMarks(root.tutorMarks),
     tutorOverlays: parseTutorOverlays(root.tutorOverlays),

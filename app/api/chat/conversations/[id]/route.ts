@@ -23,7 +23,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   const { data: msgs, error: mErr } = await supabase
     .from("chat_messages")
-    .select("id,role,content,created_at")
+    .select("id,role,content,citations,created_at")
     .eq("conversation_id", id)
     .eq("user_id", user.id)
     .order("created_at", { ascending: true });

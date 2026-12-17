@@ -101,7 +101,7 @@ export async function POST(request: Request) {
         file_size: file.size,
         content: extracted.text,
       })
-      .select("id, title, file_type, file_size, content, summary, note, created_at")
+      .select("id, title, file_type, file_size, content, summary, key_questions, note, created_at")
       .single();
 
     if (materialError) {

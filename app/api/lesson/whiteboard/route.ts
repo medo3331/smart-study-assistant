@@ -11,6 +11,8 @@
  * المحاسبة: كريدت واحد لكل توليد عبر الـ guard الموحد (حجز/استرجاع idempotent)
  * — إعادة التشغيل والقراءة صفر تكلفة.
  */
+// ⏱ توليد JSON كبير بموديل LLM — من غير المهلة دي Vercel بيقتل الطلب ⇒ 502.
+export const maxDuration = 300;
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
@@ -24,6 +26,7 @@ import { routeCandidates, AiRouteError } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { extractSegments } from "@/lib/lesson/citations";
@@ -38,6 +41,14 @@ import {
   type WhiteboardImageCatalog,
 } from "@/lib/lesson/whiteboard/generate";
 import {
+  buildWhiteboardChapterMessages,
+  parseWhiteboardChapter,
+  planChaptersFromSlides,
+  transcriptExcerptForChapter,
+  CHAPTER_MAX_TOKENS_STANDARD,
+  CHAPTER_MAX_TOKENS_DEEP,
+} from "@/lib/lesson/whiteboard/chapters";
+import {
   parseWhiteboardSource,
   slidesFromText,
   type WhiteboardSourceSlide,
@@ -47,9 +58,7 @@ import { createStageToken, verifyStageToken, hashSourceText } from "@/lib/lesson
 import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
-import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
-export const maxDuration = 60;
-
+import { readWhiteboardLesson, type WhiteboardLesson, type WhiteboardChapter } from "@/lib/lesson/whiteboard/types";
 function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
 }
@@ -405,9 +414,14 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  /* 🔔 هوية المستخدم للتنبيهات — متعرّف بره الـtry عشان الـcatch يستخدمها. */
+  let alertUserId: string | null = null;
+  let alertUserEmail: string | null = null;
   try {
     const { user, supabase, response: authError } = await requireUser("message");
     if (authError) return authError;
+    alertUserId = user.id;
+    alertUserEmail = user.email ?? null;
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
@@ -792,47 +806,146 @@ export async function POST(req: Request) {
          (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
       const imageCatalog = buildImageCatalog(materialRow);
 
-      /* 🧮 التوليد بميزانية التوكنز + الـ Fallback — نفس خط وضع المراحل:
-         بنضغط البرومبت تدريجيًا جوه سقف الـ TPM، ولو الرد رجع بايظ
-         بيعيد بأضيق برومبت من غير ما يحمّل الرد الفاشل في السياق. */
-      const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
-        ctx: {
-          topic,
-          subject,
-          slidesText: slidesToPromptText(slides),
-          contextText: transcriptText,
-          lang: "ar",
-          teachingPlan: plan.planText,
-          imageCatalog,
-          steer,
-        },
-        usage,
-      });
+      /* 🧩 التوليد المجزأ (2026-12-18): سلايد = فصل، وكل فصل بنداء صغير متتابع
+         (≈2.5-4k توكن بدل 4-7.5k في نداء واحد) — زي معماارية Gamma/NotebookLM.
+         فصل فاشل بيتجرب تاني ثم بيتساب والدرس بيكمل (partial) — مفيش خطأ صلب
+         إلا لو كل الفصول فشلت.
+         🛟 لو مفيش سلايدات أصلًا ⇒ مسار النداء الموحد بميزانية التوكنز. */
+      const chapterPlans = planChaptersFromSlides(
+        slides.map((s) => ({
+          title: s.title,
+          text: s.text,
+          source: s.source === "lecture" ? ("lecture" as const) : ("files" as const),
+        })),
+      );
+      const deepMode = steer?.mode === "deep";
+      const chapterMaxTokens = deepMode ? CHAPTER_MAX_TOKENS_DEEP : CHAPTER_MAX_TOKENS_STANDARD;
+      const lessonChapters: WhiteboardChapter[] = [];
+      const missingChapters: string[] = [];
+      let degraded = false;
 
-      if (!parsed.ok) {
-        console.error("lesson-whiteboard: فشل التحقق بعد المحاولتين:", parsed.error);
-        return NextResponse.json(
-          { error: { message: "الشرح المرئي ماتولّدش بشكل صالح — جرّب تاني.", code: "INVALID_AI_OUTPUT" } },
-          { status: 502 }
-        );
+      if (chapterPlans.length > 0) {
+        for (let i = 0; i < chapterPlans.length; i++) {
+          const planItem = chapterPlans[i];
+          const chapterMessages = buildWhiteboardChapterMessages({
+            topic,
+            subject,
+            chapterIndex: i,
+            chapterCount: chapterPlans.length,
+            plan: planItem,
+            transcriptExcerpt: transcriptExcerptForChapter(transcriptText, planItem.title) ||
+              (i === 0 ? transcriptText.slice(0, 600) : ""),
+            prevTitle: i > 0 ? chapterPlans[i - 1].title : undefined,
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+            // سؤال تفاعلي في فصل من كل تلاتة — زي القاعدة القديمة (2-3 للدرس).
+            wantQuiz: i % 3 === 1,
+            deep: deepMode,
+          });
+
+          let done = false;
+          let lastError = "";
+          for (let attempt = 0; attempt < 2 && !done; attempt++) {
+            if (attempt > 0) {
+              // نفس فلسفة المسار الموحد: انتظار قصير قبل إعادة الفصل —
+              // نافذة الـ TPM بتجدد بدل ما نضغط على نفس المفتاح فورًا.
+              await new Promise((resolve) => setTimeout(resolve, 2_000));
+            }
+            try {
+              const completion = await aiRouter.completeChat("whiteboard_tutor", {
+                messages: chapterMessages,
+                temperature: 0.2,
+                maxTokens: chapterMaxTokens,
+                usage,
+              });
+              const parsedChapter = parseWhiteboardChapter(completion.content ?? "", topic);
+              if (parsedChapter.ok) {
+                lessonChapters.push(parsedChapter.chapter);
+                void recordAiOperation(supabase, {
+                  userId: user.id,
+                  provider: completion.provider,
+                  model: completion.model,
+                  taskType: "whiteboard_tutor",
+                  status: "completed",
+                  usage: completion.usage,
+                  contentLength: completion.content?.length ?? 0,
+                });
+                done = true;
+              } else {
+                lastError = parsedChapter.error;
+                // محاولة تصحيح: نبعت الرد الفاسد ونطلب إعادة توليد الفصل بس.
+                chapterMessages.push(
+                  { role: "assistant", content: (completion.content ?? "").slice(0, 4_000) },
+                  { role: "user", content: `الـ JSON الفصل ده فيه مشكلة: ${parsedChapter.error} — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد.` },
+                );
+              }
+            } catch (e) {
+              // 429/5xx/انقطاع — المحاولة التانية بتلاقي مرشّحين تانيين في الراوت.
+              lastError = e instanceof Error ? e.message.slice(0, 160) : String(e);
+            }
+          }
+          if (!done) {
+            console.warn(`lesson-whiteboard: فصل ${i + 1}/${chapterPlans.length} «${planItem.title}» فشل — هيتركّب من غيره:`, lastError);
+            missingChapters.push(planItem.title);
+          }
+        }
+      } else {
+        /* 🛟 مفيش سلايدات أصلًا ⇒ النداء الموحد بميزانية التوكنز (fitWhiteboardPrompt) —
+           الفصول المولدة بتتركب مع باقي الدرس بنفس القواعد. */
+        const { parsed, finalCompletion, degraded: deg } = await generateWhiteboardCompletion({
+          ctx: {
+            topic,
+            subject,
+            slidesText: "",
+            contextText: transcriptText,
+            lang: "ar",
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+          },
+          usage,
+        });
+        degraded = deg;
+        if (parsed.ok) {
+          lessonChapters.push(...parsed.lesson.chapters);
+          void recordAiOperation(supabase, {
+            userId: user.id,
+            provider: finalCompletion.provider,
+            model: finalCompletion.model,
+            taskType: "whiteboard_tutor",
+            status: "completed",
+            usage: finalCompletion.usage,
+            contentLength: finalCompletion.content?.length ?? 0,
+          });
+        } else {
+          console.error("lesson-whiteboard: المسار الموحد رجّع JSON غير صالح:", parsed.error);
+        }
       }
 
-      const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
+      if (lessonChapters.length === 0) {
+        // كل الفصول/المسار الموحد فشل ⇒ الخطأ الوحيد اللي لسه بيرجّع خطأ.
+        console.error("lesson-whiteboard: مفيش أي فصل صالح — فشل التوليد كليًا");
+        throw new AiProviderError("Whiteboard generation failed: no usable chapters", 502, "groq");
+      }
+
+      let lesson: WhiteboardLesson = layoutWhiteboardLesson({
+        version: 1,
+        topic,
+        lang: "ar",
+        chapters: lessonChapters,
+      });
+      if (missingChapters.length > 0) {
+        lesson.partial = true;
+        lesson.missingChapters = missingChapters.slice(0, 8);
+      }
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
       // 🖼️ صور الملف الأصلي: تنقية ضد الكتالوج + ربط الملف بالدرس.
       sanitizeWhiteboardImages(lesson, imageCatalog);
       if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
-      void recordAiOperation(supabase, {
-        userId: user.id,
-        provider: finalCompletion.provider,
-        model: finalCompletion.model,
-        taskType: "whiteboard_tutor",
-        status: "completed",
-        usage: finalCompletion.usage,
-        contentLength: finalCompletion.content?.length ?? 0,
-      });
+      // المحاسبة: كل نداء فصل (والمسار الموحد) اتسجل فوق — مفيش سجل إجمالي.
 
       // حفظ مع الدرس — إعادة التشغيل بعدين بلا أي تكلفة. فشل الحفظ ما يمنعش العرض.
       const now = new Date().toISOString();
@@ -882,6 +995,15 @@ export async function POST(req: Request) {
     }
     if (error instanceof AiProviderError) {
       const isRate = error.status === 429;
+      alertOwnerOfError({
+        route: "/api/lesson/whiteboard",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+        httpStatus: isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: alertUserId ?? undefined,
+        userEmail: alertUserEmail ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {

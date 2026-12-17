@@ -412,11 +412,14 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         else if (kind === "pdf") await exportWhiteboardPdf(lesson);
         else {
           const ext = await downloadWhiteboardVideo(lesson, {
+            dayId,
             onProgress: (p) =>
               setVideoProgress(
                 p.phase === "images"
                   ? "🖼️ بيتجهز الصور…"
-                  : `🎬 بيسجل الفيديو… ${Math.round(p.ratio * 100)}%`
+                  : p.phase === "audio"
+                    ? "🎙️ بيتجهز صوت الشرح…"
+                    : `🎬 بيسجل الفيديو… ${Math.round(p.ratio * 100)}%`
               ),
           });
           setVideoProgress(ext === "mp4" ? "✅ الفيديو MP4 اتنزل" : "✅ الفيديو WebM اتنزل (المتصفح مش بيدعم MP4)");

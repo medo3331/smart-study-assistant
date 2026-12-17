@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 
 import { createServiceClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -7,6 +7,7 @@ import { toMaterial } from "@/lib/pages-data";
 import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { syncMaterialToWorkspace } from "@/lib/ai/library-sync";
 import { ingestExtractedDocument } from "@/lib/ai/ingest/document-pipeline";
+import { runAutoBrief } from "@/lib/ai/ingest/auto-brief";
 
 /** الاستخراج والفهرسة ممكن ياخدوا دقايق على PDF كبير — ما نقطعناش العملية. */
 export const maxDuration = 300;
@@ -165,6 +166,21 @@ export async function POST(request: NextRequest) {
                 page_count: ingest.pageCount,
                 unread_pages: ingest.unreadPages,
               };
+
+              // ⚡ الموجز التلقائي (المرحلة 1) — بعد الرد: ملخص + 3 أسئلة
+              //    مفتاحية يلاقيهم الطالب على الكارت فورًا بلا أي نقرة.
+              //    best-effort خلف `after()` — فشله ما يمسّش الرفع.
+              const briefUserId = metaRow.profile_id;
+              const briefMaterialId = sync.id;
+              const briefDocumentId = ingest.documentId;
+              const briefClient = privileged;
+              after(async () => {
+                await runAutoBrief(briefClient, {
+                  userId: briefUserId,
+                  materialId: briefMaterialId,
+                  documentId: briefDocumentId,
+                });
+              });
             } catch (ingestErr) {
               console.warn("files/complete: page indexing failed (non-blocking):", ingestErr);
             }
@@ -173,7 +189,7 @@ export async function POST(request: NextRequest) {
             if (sync.ok) {
               const { data: materialRow } = await privileged
                 .from("materials")
-                .select("id, title, file_type, file_size, content, summary, note, created_at")
+                .select("id, title, file_type, file_size, content, summary, key_questions, note, created_at")
                 .eq("id", sync.id)
                 .maybeSingle();
               if (materialRow) syncedMaterial = toMaterial(materialRow as Parameters<typeof toMaterial>[0]);

@@ -7,6 +7,7 @@ import { AiUsageSection } from "@/app/admin/ai-usage/AiUsageSection";
 import { AiCostsSection } from "@/app/admin/ai-costs/AiCostsSection";
 import { AiTelemetrySection } from "@/app/admin/ai-telemetry/AiTelemetrySection";
 import { RuntimeErrorsSection } from "@/app/admin/runtime-errors/RuntimeErrorsSection";
+import { ProviderHealthSection } from "@/app/admin/ai-providers/ProviderHealthSection";
 
 /**
  * 🤖 مراقبة AI — الصفحة الموحّدة (بدل 5 صفحات متفرقة):
@@ -23,6 +24,7 @@ const TABS: TabDef[] = [
   { id: "costs", label: "التكاليف", permission: "plans.manage" },
   { id: "telemetry", label: "المراقبة التقنية", permission: "users.read" },
   { id: "errors", label: "أخطاء Runtime", permission: "audit.read" },
+  { id: "providers", label: "صحة المزوّدين", permission: "audit.read" },
 ];
 
 export const dynamic = "force-dynamic";
@@ -79,6 +81,7 @@ export default async function AdminAiPage({
       {active.id === "costs" ? <AiCostsSection /> : null}
       {active.id === "telemetry" ? <AiTelemetrySection /> : null}
       {active.id === "errors" ? <RuntimeErrorsSection searchParams={Promise.resolve(sp)} /> : null}
+      {active.id === "providers" ? <ProviderHealthSection refresh={sp.refresh === "1"} /> : null}
     </div>
   );
 }

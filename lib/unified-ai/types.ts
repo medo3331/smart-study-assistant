@@ -38,6 +38,13 @@ export interface UnifiedAIInput {
    */
   temperature?: number;
   /**
+   * ⏱ مهلة نداء المزوّد الأساسي بالمللي ثانية (server-side فقط).
+   * الافتراضي القديم 25s كان بيوصل قبل ما الاستدلال على سياق كبير
+   * (محاضرة 48k حرف) يخلص ⇒ 408 من المزوّد ⇒ 504 للطالب.
+   * الـ route بيبعت 90s للمحادثة الرئيسية (تحت سقف 300s من maxDuration).
+   */
+  timeoutMs?: number;
+  /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
    * ⚠️ **ليه:** UnifiedChat بيبعت آخر رسالة بس، و`unifiedAI` كان بيبنى
@@ -72,10 +79,29 @@ export interface UnifiedAIInput {
   onDelta?: (delta: string) => void;
 }
 
+/**
+ * 💰 محاولة مزوّد واحدة كما رآها المحرك — للتسوية الفعلية (Phase 4).
+ * بترجع مع النتيجة عشان الراوت يوازن الحجز مع الاستهلاك الحقيقي
+ * عبر settleUnifiedAiUsage بدل الخصم الثابت.
+ */
+export interface UnifiedUsageAttempt {
+  provider: string;
+  model: string;
+  ok: boolean;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  error?: string;
+}
+
 export interface UnifiedAIResult {
   ok: boolean;
   agentUsed: string;              // which agent router selected (hidden from user display, used for logging/debug)
   answer: string;                 // final response
+  /**
+   * 💰 التسوية الفعلية — محاولات المزوّد الحقيقية (الأساسية + الـfallback).
+   * موجودة في النجاح فقط؛ الفشل بيرجّع الحجز كاملًا فما يحتاجش تسوية.
+   */
+  usageReport?: { attempts: UnifiedUsageAttempt[] };
   extractedText?: string;         // OCR result (if image)
   metadata?: {
     ocrEngine?: 1 | 3;

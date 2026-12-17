@@ -5,6 +5,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
+import { alertOwnerOfError, type OwnerErrorAlertInput } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext, type AiUsageContext } from "@/lib/ai/usage-context";
 import {
@@ -157,7 +158,7 @@ import {
    وجدول مادة ناقص (مش مُنفَّذ) بيرجع قائمة فاضية مش خطأ.
    ========================================================================== */
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** أوضاع الشرح القديمة الأربعة — نفس تبويبات SmartContentViewer بالظبط (P1). */
 const LEGACY_CONTENT_MODES = ["simple", "academic", "visual", "practical"] as const;
@@ -732,8 +733,25 @@ function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
 }
 
+/** سياق التنبيه للمالك — بتتبني مرة واحدة في أول الراوت. */
+type OwnerAlertCtx = Pick<OwnerErrorAlertInput, "userId" | "userEmail" | "action">;
+
+/** إشعار المالك بخطأ مزوّد AI ضربه مستخدم — Throttle مركزي (إيميل/١٥ دقيقة لكل كود). */
+function alertProviderError(error: AiProviderError, ctx?: OwnerAlertCtx): void {
+  const isRate = error.status === 429;
+  alertOwnerOfError({
+    route: "/api/lesson-content",
+    code: isRate ? "PROVIDER_RATE_LIMIT" : error.status === 503 ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+    httpStatus: error.status,
+    message: error.message,
+    provider: error.provider,
+    ...ctx,
+  });
+}
+
 /** رد خطأ مزوّد الـ AI — مشترك مع مسار شرح الوحدات (نفس شكل رد المسار الأساسي). */
-function providerErrorResponse(error: AiProviderError) {
+function providerErrorResponse(error: AiProviderError, ctx?: OwnerAlertCtx) {
+  alertProviderError(error, ctx);
   const isRate = error.status === 429;
   const isUnavailable = error.status === 503;
   return NextResponse.json(
@@ -767,11 +785,11 @@ async function generateUnitEntry(params: {
   usage: AiUsageContext;
 }): Promise<{ entry: StoredUnitExplanation; completion: UnitChatCompletion }> {
   const { messages, fallbackMessages, unit, usage } = params;
-  let completion = await aiRouter.completeChat("chat", { messages, temperature: 0.3, maxTokens: 1600, usage });
+  let completion = await aiRouter.completeChat("explain", { messages, temperature: 0.3, maxTokens: 1600, usage });
   let parsed = parseCitedExplanation(completion.content ?? "", [unitToSegment(unit)]);
   if (!parsed.ok) {
     console.warn("lesson-content: unit cited rejected:", parsed.reason, "— إعادة محاولة واحدة برسالة تصحيحية.");
-    const retry = await aiRouter.completeChat("chat", {
+    const retry = await aiRouter.completeChat("explain", {
       messages: [...messages, { role: "assistant", content: completion.content ?? "" }, { role: "user", content: unitCitedCorrectionMessage(parsed.reason) }],
       temperature: 0.3,
       maxTokens: 1600,
@@ -796,7 +814,7 @@ async function generateUnitEntry(params: {
   }
   // فشل التحقق مرتين ⇒ fallback نصي — وحدة صغيرة/جدول/معادلات ما تكسّرش الشاشة.
   console.warn("lesson-content: unit cited rejected مرة تانية — fallback نصي:", parsed.reason);
-  const textCompletion = await aiRouter.completeChat("chat", { messages: fallbackMessages, temperature: 0.3, maxTokens: 1600, usage });
+  const textCompletion = await aiRouter.completeChat("explain", { messages: fallbackMessages, temperature: 0.3, maxTokens: 1600, usage });
   const text = (textCompletion.content ?? "").trim();
   return {
     entry: {
@@ -942,6 +960,13 @@ export async function GET(req: Request) {
     });
   } catch (error) {
     console.error("lesson-content GET error:", error);
+    alertOwnerOfError({
+      route: "/api/lesson-content (GET)",
+      code: "INTERNAL_ERROR",
+      httpStatus: 500,
+      message: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
+      severity: "critical",
+    });
     return NextResponse.json(
       { error: { message: "حصل خطأ غير متوقع.", code: "INTERNAL_ERROR" } },
       { status: 500 }
@@ -950,6 +975,8 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  /* 🔔 سياق إشعارات المالك — متعرّف بره الـtry عشان الـcatch يستخدمه. */
+  let alertCtx: OwnerAlertCtx = {};
   try {
     // ١) تسجيل دخول إلزامي — الراوت بيولّد محتوى من حساب الطالب.
     const { user, supabase, response: authError } = await requireUser("message");
@@ -957,6 +984,12 @@ export async function POST(req: Request) {
 
     const body = (await req.json().catch(() => null)) as LessonContentBody | null;
     if (!body || typeof body !== "object") return badRequest("البيانات المبعوتة غير صالحة.", "BAD_BODY");
+
+    alertCtx = {
+      userId: user.id,
+      userEmail: user.email ?? undefined,
+      action: typeof body.action === "string" ? body.action : undefined,
+    };
 
     const dayId = typeof body.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
     if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
@@ -1438,7 +1471,7 @@ export async function POST(req: Request) {
       try {
         const chunkSegments = chunks[chunkIndex];
         const isLast = chunkIndex === chunks.length - 1;
-        const completion = await aiRouter.completeChat("chat", {
+        const completion = await aiRouter.completeChat("explain", {
           messages: buildCitedMessages({
             topic,
             subject: subjectName,
@@ -1523,6 +1556,7 @@ export async function POST(req: Request) {
         if (creditRefId) await refundAiCreditIfNeeded(supabase, user.id, creditRefId);
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           {
             error: {
@@ -1618,7 +1652,7 @@ export async function POST(req: Request) {
         } catch (error) {
           await refundAiCreditIfNeeded(supabase, user.id, explainGuard.refId);
           if (!(error instanceof AiProviderError)) throw error;
-          return providerErrorResponse(error);
+          return providerErrorResponse(error, alertCtx);
         }
         void recordAiOperation(supabase, {
           userId: user.id,
@@ -1704,7 +1738,7 @@ export async function POST(req: Request) {
       } catch (error) {
         await refundAiCreditIfNeeded(supabase, user.id, explainGuard.refId);
         if (!(error instanceof AiProviderError)) throw error;
-        return providerErrorResponse(error);
+        return providerErrorResponse(error, alertCtx);
       }
 
       void recordAiOperation(supabase, {
@@ -1808,6 +1842,7 @@ export async function POST(req: Request) {
         await refundAiCreditIfNeeded(supabase, user.id, cpGuard.refId);
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2020,6 +2055,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2029,7 +2065,17 @@ export async function POST(req: Request) {
       let parsed: unknown;
       try {
         parsed = parseJsonPayload(completion.content ?? "");
-      } catch {
+      } catch (parseError) {
+        alertOwnerOfError({
+          route: "/api/lesson-content",
+          code: "SUMMARIES_INVALID",
+          httpStatus: 502,
+          message: parseError instanceof Error ? parseError.message : String(parseError),
+          provider: completion.provider,
+          model: completion.model,
+          extra: "رد الموديل مش JSON صالح — بيتحلّل تلقائيًا كفشل Summaries.",
+          ...alertCtx,
+        });
         parsed = null;
       }
       const summaries: LessonSummaries = {};
@@ -2149,6 +2195,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2208,6 +2255,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2282,6 +2330,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2376,6 +2425,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2472,6 +2522,7 @@ export async function POST(req: Request) {
         } catch (error) {
           if (!(error instanceof AiProviderError)) throw error;
           const isRate = error.status === 429;
+          alertProviderError(error, alertCtx);
           return NextResponse.json(
             { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
             { status: isRate ? 429 : 502 }
@@ -2560,6 +2611,7 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!(error instanceof AiProviderError)) throw error;
         const isRate = error.status === 429;
+        alertProviderError(error, alertCtx);
         return NextResponse.json(
           { error: { message: isRate ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.", code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR" } },
           { status: isRate ? 429 : 502 }
@@ -2705,6 +2757,7 @@ export async function POST(req: Request) {
         const providerError = (error: AiProviderError) => {
           const isRate = error.status === 429;
           const isUnavailable = error.status === 503;
+          alertProviderError(error, alertCtx);
           return NextResponse.json(
             {
               error: {
@@ -2769,7 +2822,7 @@ export async function POST(req: Request) {
 
           let completion;
           try {
-            completion = await aiRouter.completeChat("chat", {
+            completion = await aiRouter.completeChat("explain", {
               messages: buildCitedMessages({
                 topic,
                 subject: subjectName,
@@ -2901,7 +2954,7 @@ export async function POST(req: Request) {
 
           let completion;
           try {
-            completion = await aiRouter.completeChat("chat", {
+            completion = await aiRouter.completeChat("explain", {
               messages: buildCitedMessages({
                 topic,
                 subject: subjectName,
@@ -3018,7 +3071,7 @@ export async function POST(req: Request) {
 
     let completion;
     try {
-      completion = await aiRouter.completeChat("chat", {
+      completion = await aiRouter.completeChat("explain", {
         messages: [
           { role: "system", content: systemPromptFor(lang, teachingHint) },
           { role: "user", content: `${MODE_PROMPTS[mode](topic, subjectName, eduLineFrom(body.edu))}\n\n${explanationLanguageInstruction(lang)}` },
@@ -3030,6 +3083,7 @@ export async function POST(req: Request) {
       if (!(error instanceof AiProviderError)) throw error;
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
+      alertProviderError(error, alertCtx);
       return NextResponse.json(
         {
           error: {
@@ -3045,6 +3099,15 @@ export async function POST(req: Request) {
 
     const answer = completion.content?.trim() ?? "";
     if (!answer) {
+      alertOwnerOfError({
+        route: "/api/lesson-content",
+        code: "EMPTY_COMPLETION",
+        httpStatus: 502,
+        message: "الموديل رجع بدون محتوى.",
+        provider: completion.provider,
+        model: completion.model,
+        ...alertCtx,
+      });
       return NextResponse.json(
         { error: { message: "الموديل رجع بدون محتوى. حاول تاني.", code: "EMPTY_COMPLETION" } },
         { status: 502 }
@@ -3119,6 +3182,14 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     console.error("lesson-content route error:", error);
+    alertOwnerOfError({
+      route: "/api/lesson-content",
+      code: "INTERNAL_ERROR",
+      httpStatus: 500,
+      message: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
+      ...alertCtx,
+      severity: "critical",
+    });
     return NextResponse.json(
       { error: { message: "حصل خطأ غير متوقع أثناء توليد المحتوى.", code: "INTERNAL_ERROR" } },
       { status: 500 }

@@ -107,7 +107,7 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
   }
 
   /** embeddings عبر نقطة /v1/embeddings — أساس مهام RAG لاحقًا. */
-  async embed(input: { texts: string[]; model?: string }): Promise<{
+  async embed(input: { texts: string[]; model?: string; inputType?: "query" | "passage" }): Promise<{
     provider: "nvidia";
     model: string;
     vectors: number[][];
@@ -133,7 +133,15 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ input: texts, model, encoding_format: "float" }),
+        // ⚠️ موديلات Nemotron غير المتماثلة (asymmetric) بتطلب `input_type` —
+        //    من غيره الـ API بيرجع 400 («'input_type' parameter is required»).
+        //    الاستعلام = query، وفهرسة المستندات = passage (الكالر يحدد).
+        body: JSON.stringify({
+          input: texts,
+          model,
+          encoding_format: "float",
+          input_type: input.inputType ?? "query",
+        }),
         signal: AbortSignal.timeout(NVIDIA_TIMEOUT_MS),
       });
     } catch (error) {
