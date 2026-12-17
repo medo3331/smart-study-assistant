@@ -95,5 +95,13 @@ test-insert-first*.json
 .tmp/
 tmp/
 
+# scratch / سكريبتات تجارب محلية
+.scratch/
+.scratch-*.cjs
+.vibe-scratch/
+
+# ملفات صوت تجريبية
+tts_ar.mp3
+
 # Supabase CLI metadata (login state, latest version)
 supabase/.temp/
