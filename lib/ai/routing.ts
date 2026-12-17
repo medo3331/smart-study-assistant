@@ -63,7 +63,9 @@ function mapAttemptStatus(error: unknown): UsageStatus {
 /** سياسة المهام الحالية — مرجع التوافق والاختبارات (test-ai-router.mjs يعتمد عليه). */
 export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> = {
   chat: "groq",
-  explain: "groq",
+  // B4-ROUTER (2026-12-18): الشرح اتنقل لـ Gemini — مفتاح صالح متحقَّق منه حيًا
+  // (gemini-3.6-flash بيرجّع 200) + سياق 1M ياخد المحاضرة كاملة.
+  explain: "gemini",
   summarize: "groq",
   content: "groq",
   marketing_copy: "groq",
@@ -178,6 +180,7 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b", // احتياطي أقوى عند NVIDIA قبل الرجوع لـ Groq
     "openai/gpt-oss-120b",            // Groq كمان احتياطي (استدلال)
+    "gemini-3.6-flash",               // آخر احتياطي — لو كل الكلام السريع ضغط
   ],
   /**
    * 🔥 **توليد الامتحانات** — سريع + JSON موثوق (و**مش** استدلال).
@@ -196,13 +199,15 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-120b",            // آخر resort (استدلال — أبطأ)
   ],
   /**
-   * 🔥 **الشرح** — الموديل القوي (استدلال) كما هو.
+   * 🔥 **الشرح** — Gemini أولاً (B4-ROUTER 2026-12-18).
    *
-   * ⚠️ **ليه**: الشرح محتاج تفكير وربط، ووقته قصير (مش نداءات متتابعة
-   *    زي التوليد) ⇒ مفيش سبب نستخدمه موديل خفيف.
+   * ⚠️ **ليه**: المفتاح اتصحّح واتحقق منه حيًا (200 على gemini-3.6-flash).
+   *    سياق 1M يعني المحاضرة/الملف الطويل يدخل كامل من غير تقسيم، والشرح
+   *    محتاج تفكير — وgpt-oss-120b فضل بديل أول لو Gemini ضغط/فشل.
    */
   explain: [
-    "openai/gpt-oss-120b",            // Groq — استدلال (الشرح محتاج تفكير)
+    "gemini-3.6-flash",               // Gemini — سياق 1M + رؤية (متحقَّق حيًا)
+    "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
   ],
@@ -240,10 +245,12 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    "gemini-3.6-flash", // آخر احتياطي عابر للمزوّد (B4-ROUTER 2026-12-18)
   ],
   lesson_analysis: [
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    "gemini-3.6-flash", // آخر احتياطي عابر للمزوّد (B4-ROUTER 2026-12-18)
   ],
   planning: [
     "nvidia/nemotron-3.5-lightning-30b-a3b", // nvidia أولًا — زي المصفوفة الأصلية

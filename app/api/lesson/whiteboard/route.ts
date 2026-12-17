@@ -23,6 +23,7 @@ import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { extractSegments } from "@/lib/lesson/citations";
@@ -235,9 +236,14 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  /* 🔔 هوية المستخدم للتنبيهات — متعرّف بره الـtry عشان الـcatch يستخدمها. */
+  let alertUserId: string | null = null;
+  let alertUserEmail: string | null = null;
   try {
     const { user, supabase, response: authError } = await requireUser("message");
     if (authError) return authError;
+    alertUserId = user.id;
+    alertUserEmail = user.email ?? null;
 
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
@@ -531,6 +537,15 @@ export async function POST(req: Request) {
   } catch (error) {
     if (error instanceof AiProviderError) {
       const isRate = error.status === 429;
+      alertOwnerOfError({
+        route: "/api/lesson/whiteboard",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+        httpStatus: isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: alertUserId ?? undefined,
+        userEmail: alertUserEmail ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {

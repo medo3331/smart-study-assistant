@@ -132,14 +132,18 @@ function modelFallbackChain(primary: string): Array<{ provider: "groq" | "nvidia
   // لأن unified-ai مش ماشي عبر الراوتر — الراوتر اختار primary خلاص).
   const crossProvider = primaryProvider === "groq" ? "nvidia" : "groq";
   const crossKey = crossProvider === "nvidia" ? (process.env.NVIDIA_API_KEY?.trim() || "") : (process.env.GROQ_API_KEY?.trim() || "");
+  const crossChain: Array<{ provider: "groq" | "nvidia"; model: string }> = [];
   if (crossKey) {
     for (const m of MODEL_REGISTRY) {
       if (m.provider === crossProvider && m.enabled && m.freeEndpoint && m.capabilities.includes("text") && !m.capabilities.includes("vision")) {
-        push(crossProvider, m.id);
+        crossChain.push({ provider: crossProvider, model: m.id });
       }
     }
   }
-  return chain.slice(0, 2);
+  // 🛡️ السقف الإجمالي 3 محاولات fallback، ومع وجود بديل عابر للمزوّد آخر خانة
+  //    محجوزة ليه — تفعيل موديل Groq جديد (qwen) ما يقدرش يطرد الـ cross-provider
+  //    من السلسلة (regression اتصلح 2026-12-18).
+  return [...chain.slice(0, 2), ...crossChain].slice(0, 3);
 }
 
 export async function callGroqWithModel(

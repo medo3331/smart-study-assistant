@@ -5,6 +5,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { buildMagiclySystemPrompt, getStudentContext } from "@/lib/magicly-ai";
 import { GROUNDING_RULES } from "@/lib/ai/lecture-prompts";
@@ -239,6 +240,15 @@ export async function POST(
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       if (!(error instanceof AiProviderError)) throw error;
       const isRate = error.status === 429;
+      alertOwnerOfError({
+        route: "/api/lectures/[id]/chat",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+        httpStatus: isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: user.id,
+        userEmail: user.email ?? undefined,
+      });
       return NextResponse.json(
         {
           success: false,

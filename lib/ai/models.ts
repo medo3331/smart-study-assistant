@@ -69,17 +69,10 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
   },
   {
     /**
-     * 🔥 **Llama 3.3 70B** — مرشّح ممتاز لتوليد الـJSON الطويل (سريع جدًا
-     * على Groq ومتاح على النقطة المجانية).
+     * 🔥 **Qwen 3.8 27B** — موديل رابع سريع على Groq.
      *
-     * ⚠️ **ليه `enabled: false`**: ما قدرناش نتحقق حيًا إن الحساب الحالي
-     *    مفعّل له الموديل (فحص `/v1/models` محتاج تشغيل
-     *    `node scripts/test-ai-providers.mjs groq:models`). **ممنوع نفعّله
-     *    قبل الفحص** — لو مش موجود عند المزوّد كل نداء هيرجع 404 وهيحرق
-     *    وقت التوليد. بعد الفحص: بدّل `enabled` لـ true يدويًا.
-     *
-     * ⚠️ **ليه مش هو الأساسي**: خط التوليد الأساسي ما بيتغيّرش — التوليد شغال
-     *    على `openai/gpt-oss-20b` (متحقَّق منه في المشروع) لحد ما يتأكد.
+     * ✅ **مفعّل (2026-12-18)**: اتأكدنا حيًا إنه موجود في `/v1/models`
+     *    للحساب الحالي (فحص live بعد تدوير المفاتيح).
      */
     id: "qwen/qwen3.8-27b",
     provider: "groq",
@@ -90,9 +83,17 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 4,
     freeEndpoint: true,
-    enabled: false,
+    enabled: true,
   },
   {
+    /**
+     * ⛔ **متوقّف (2026-12-18)**: الموديل اتشال من Groq — مش موجود في
+     *    `/v1/models` للحساب الحالي (نداء حي بيرجع 404). الرؤية عندنا
+     *    بقت على Gemini (`gemini-3.6-flash` — متحقَّق منها حيًا).
+     *
+     * ⚠️ `enabled: false` إلزامي — لو فضلت true بترجع مرشّح رؤية من Groq
+     *    في `routeCandidates` (مع hasImage) وكل نداء عليها 404 مضمون.
+     */
     id: "llama-3.2-11b-vision-preview",
     provider: "groq",
     displayName: "Llama 3.2 11B Vision (Groq)",
@@ -102,7 +103,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 3,
     freeEndpoint: true,
-    enabled: true,
+    enabled: false, // ⛔ متقاعد من Groq — الرؤية على Gemini (B4-ROUTER 2026-12-18)
   },
 
   /* ------------------------------------------------------------------ */
@@ -181,9 +182,9 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: false,
   },
   {
-    // الجيل الجديد من embeds — متأكد وجوده في قائمة حساب NVIDIA (2026-11-06).
-    // ممنوع التفعيل قبل بروب ناجح على /v1/embeddings (D-REAL-008) — فحص
-    // embeddings مضاف في verify-nvidia-models.mjs.
+    // الجيل الجديد من embeds.
+    // ✅ **مفعّل (2026-12-18)**: بروب حي ناجح على /v1/embeddings — HTTP 200
+    //    بأبعاد 2048 (بعد إضافة `input_type` المطلوبة للموديلات غير المتماثلة).
     id: "nvidia/nemotron-3.5-embed-1b",
     provider: "nvidia",
     displayName: "Nemotron 3.5 Embed 1B",
@@ -192,7 +193,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "unknown",
     fallbackPriority: -1, // مش بديل لأي مهمة نصية أبدًا
     freeEndpoint: true,
-    enabled: false,
+    enabled: true,
   },
   {
     // نفس الجيل الجديد بأبعاد أعلى (4096) — لنفس شرط البروب.
@@ -228,7 +229,8 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: true,
   },
   {
-    // مجاني مؤكد + رؤية (text+image input) — بديل الرؤية بدون Gemini.
+    // ⛔ **متوقّف (2026-12-18)**: اتشال من OpenRouter — نداء حي بيرجع 404
+    //    («This model is unavailable»). الرؤية على Gemini و nemotron-super-vl.
     id: "dots-studio/dots-3-note-preview:free",
     provider: "openrouter",
     displayName: "Dots 3 Note Preview (OpenRouter Free)",
@@ -237,7 +239,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 3,
     freeEndpoint: true,
-    enabled: true,
+    enabled: false,
   },
   {
     // B4.0.2g-e: اتشال من كتالوج OpenRouter الفعلي (تحقق 2026-11-06 عبر
@@ -353,6 +355,9 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
   {
     // مرشّح للكود Agentic — مبني على DeepSeek V4.1 Flash. متحقّق بروب حي ناجح
     // (VALID ✓ 2026-11-06) بعد إزالة قيد max_tokens (commit 31f11d6).
+    // ⛔ **متوقّف (2026-12-18)**: اتشال من OpenRouter — نداء حي بيرجع 404
+    //    («This model is unavailable for free»). كان بروب ناجح في 2026-11-06
+    //    بس اتشال من الكتالوج من ساعتها.
     id: "particle-ai/particle-1:free",
     provider: "openrouter",
     displayName: "Particle 1 (OpenRouter, Free)",
@@ -361,7 +366,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 4,
     freeEndpoint: true,
-    enabled: true, // متحقّق حيًّا 2026-11-06 — VALID ✓
+    enabled: false,
   },
   {
     // متحقّق بروب حي ناجح (VALID ✓ 2026-11-06) — موديل استدلال؛ سجّلنا بس

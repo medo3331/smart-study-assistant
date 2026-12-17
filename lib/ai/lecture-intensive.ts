@@ -516,7 +516,7 @@ function readClaimText(value: unknown): string {
 
 /** اعتمادات قابلة للحقن — في الاختبارات بنمرّر mock بدل المزوّد الحقيقي. */
 export type IntensiveDeps = {
-  runTask: (task: "chat", input: AiTaskInput) => Promise<{ content: string; model?: string }>;
+  runTask: (task: "chat" | "explain", input: AiTaskInput) => Promise<{ content: string; model?: string }>;
   chunkChars: number;
 };
 
@@ -549,7 +549,9 @@ export async function generateIntensivePart(input: {
 
   const segmentsByIndex = new Map(segments.map((segment) => [segment.index, segment]));
 
-  const response = await deps.runTask("chat", {
+  // B4-ROUTER (2026-12-18): الشرح على مهمة explain — Gemini أولًا (سياق 1M
+  // + مخرجات أنضف من الـJSON الفاسد اللي كان بيجي من موديلات الاستدلال).
+  const response = await deps.runTask("explain", {
     usage,
     messages: buildIntensiveMessages({
       chunk: part.segments,

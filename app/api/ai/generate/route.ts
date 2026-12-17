@@ -4,6 +4,7 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError, type AiChatResponse } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
@@ -106,6 +107,15 @@ export async function POST(req: Request) {
       if (!(error instanceof AiProviderError)) throw error;
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
+      alertOwnerOfError({
+        route: "/api/ai/generate",
+        code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+        httpStatus: isUnavailable ? 503 : isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: user.id,
+        userEmail: user.email ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {

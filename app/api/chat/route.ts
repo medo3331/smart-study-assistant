@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
 import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
@@ -439,6 +440,15 @@ export async function POST(req: Request) {
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
       const isTimeout = error.reasonCode === "TIMEOUT" || error.status === 408;
+      alertOwnerOfError({
+        route: "/api/chat",
+        code: isTimeout ? "REQUEST_TIMEOUT" : isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+        httpStatus: isTimeout ? 504 : isUnavailable ? 503 : isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: user.id,
+        userEmail: user.email ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {

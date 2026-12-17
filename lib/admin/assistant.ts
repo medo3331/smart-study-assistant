@@ -1,6 +1,7 @@
 import { getStudentsDirectory, getStudentFullProfile } from "@/lib/owner/students";
 import { getOwnerOverview } from "@/lib/owner/overview";
 import { listPurchaseRequests, type PurchaseRequestAdminView } from "@/lib/admin/purchase-requests";
+import { fetchUserAiActivity, ledgerReasonAr, statusAr } from "@/lib/admin/user-ai-activity";
 
 /**
  * 🤖 مساعد الأدمن الذكي — عقل المساعد لأي أدمن (users.read).
@@ -18,6 +19,7 @@ import { listPurchaseRequests, type PurchaseRequestAdminView } from "@/lib/admin
 export type AssistantIntent =
   | "student_search"
   | "student_profile"
+  | "student_activity"
   | "pending_requests"
   | "prepare_request"
   | "draft_reply"
@@ -35,6 +37,7 @@ const ROUTER_SYSTEM = [
   "النيات المتاحة:",
   '- "student_search": بحث عن طالب/طلاب بالاسم أو الإيميل أو كود MAG (query = نص البحث).',
   '- "student_profile": ملف كامل لطالب محدد (query = اسم الطالب أو الكود).',
+  '- "student_activity": نشاط AI الطالب ومشاكله التقنية — استخدامه، رصيده، والأخطاء اللي وصلته (query = اسم الطالب أو الكود).',
   '- "pending_requests": طلبات الاشتراك/الشراء المعلقة اللي محتاجة مراجعة.',
   '- "prepare_request": تجهيز قبول/رفض طلب معين — الأدمن ذكر طالب أو طلب بالاسم (query = الاسم/الكود/الوصف).',
   '- "draft_reply": صياغة رد جاهز يتبعت لطالب بخصوص طلبه أو استفساره (query = وصف الموضوع + اسم الطالب لو ذُكر).',
@@ -68,7 +71,7 @@ function extractJson(text: string): { intent?: string; query?: string } | null {
 }
 
 const VALID_INTENTS = new Set<AssistantIntent>([
-  "student_search", "student_profile", "pending_requests",
+  "student_search", "student_profile", "student_activity", "pending_requests",
   "prepare_request", "draft_reply", "daily_brief", "general",
 ]);
 
@@ -181,6 +184,23 @@ export async function executeAssistantIntent(
       `عمليات AI: ${p?.ai_ops_total ?? "غير متاح"} (فاشلة: ${p?.ai_ops_failed ?? "غير متاح"})`,
       p?.last_ai_at ? `آخر نشاط AI: ${Math.floor((Date.now() - new Date(p?.last_ai_at).getTime()) / 86_400_000)} يوم` : "مفيش نشاط AI مسجّل",
     ];
+    // 🆕 سطر نشاط AI المختصر — تفاصيل أكتر في نية student_activity.
+    const activity = await fetchUserAiActivity(s.id).catch(() => null);
+    if (activity) {
+      const t = activity.totals30d;
+      lines.push(
+        `نشاط AI آخر 30 يوم: ${t.attempts} عملية — نجح ${t.completed} وفشل ${t.failed} — رصيد مستهلك ${t.creditsSpent} — الرصيد الحالي ${activity.balance}`,
+      );
+      const recentErrors = activity.errors.slice(0, 3);
+      if (recentErrors.length > 0) {
+        lines.push("أحدث مشاكلته التقنية:");
+        for (const e of recentErrors) {
+          lines.push(`- ${new Date(e.createdAt).toLocaleString("ar-EG")} | ${e.route} | ${e.category}${e.message ? ` | ${e.message.slice(0, 80)}` : ""}`);
+        }
+      } else {
+        lines.push("مفيش أخطاء مسجّلة باسمه.");
+      }
+    }
     const pending = (await listPurchaseRequests(200)).filter(
       (r) => r.user_id === s.id && r.status === "payment_submitted"
     );
@@ -194,6 +214,62 @@ export async function executeAssistantIntent(
       title: `ملف ${p?.display_name || "الطالب"}`,
       dataText: lines.join("\n") + (pending.length > 0 ? `\n\nعنده ${pending.length} طلب معلّق بانتظار المراجعة.` : ""),
       students: [{ id: s.id, name: p?.display_name || "بدون اسم", code: p?.mag_code }],
+      proposals,
+    };
+  }
+
+  // 🆕 نشاط الطالب الكامل: استخدام AI + حركة الرصيد + الأخطاء (2026-12-18).
+  // بيجاوب على «إيه اللي حصل لفلان؟ ليه فشل؟ بيستخدم إيه؟» — قراءة فقط.
+  if (intent === "student_activity") {
+    const dir = await getStudentsDirectory({ q: query ?? "", status: "all", plan: "all", page: 1, perPage: 1 });
+    if (dir.rows.length === 0) {
+      return { ...empty, title: "نشاط الطالب", dataText: `مفيش طالب مطابق لـ«${query}».` };
+    }
+    const s = dir.rows[0];
+    const activity = await fetchUserAiActivity(s.id).catch(() => null);
+    if (!activity) {
+      return { ...empty, title: "نشاط الطالب", dataText: "تعذّرت قراءة سجلات النشاط حاليًا." };
+    }
+    const t = activity.totals30d;
+    const lines: string[] = [
+      `الطالب: ${s.display_name || "بدون اسم"}${s.mag_code ? ` [${s.mag_code}]` : ""} | ${s.email || "بدون إيميل"}`,
+      `الرصيد الحالي: ${activity.balance} كريدت`,
+      `آخر 30 يوم: ${t.attempts} عملية AI — نجح ${t.completed} — فشل ${t.failed} — توكنز إدخال ${t.promptTokens} وإخراج ${t.completionTokens} — استهلاك ${t.creditsSpent} كريدت`,
+      "",
+      "آخر المحاولات (الجديدة الأول):",
+      ...(activity.attempts.slice(0, 10).map((a) => {
+        const tokens = a.promptTokens === null && a.completionTokens === null ? "" : ` | توكنز ${a.promptTokens ?? "?"}→${a.completionTokens ?? "?"}`;
+        const err = a.error ? ` | سبب: ${a.error}` : "";
+        return `- ${new Date(a.createdAt).toLocaleString("ar-EG")} | ${a.feature} | ${a.provider ?? "—"}${a.model ? `/${a.model}` : ""} | ${statusAr(a.status)}${tokens}${err}`;
+      })),
+      "",
+      "آخر حركة الرصيد:",
+      ...(activity.ledger.slice(0, 6).map((l) =>
+        `- ${new Date(l.createdAt).toLocaleString("ar-EG")} | ${ledgerReasonAr(l.reason)} (${l.reason}) | ${l.delta > 0 ? "+" : ""}${l.delta}`,
+      )),
+      "",
+      activity.errors.length === 0
+        ? "المشاكل: مفيش أخطاء مسجّلة باسمه."
+        : `المشاكل المسجّلة (${activity.errors.length}):`,
+      ...activity.errors.slice(0, 5).map((e) =>
+        `- ${new Date(e.createdAt).toLocaleString("ar-EG")} | ${e.route} | ${e.category}${e.message ? ` | ${e.message.slice(0, 100)}` : ""}`,
+      ),
+    ];
+    // لو عنده طلب شراء معلّق نجهز اقتراح رد عليه فورًا.
+    const pending = (await listPurchaseRequests(200)).filter(
+      (r) => r.user_id === s.id && r.status === "payment_submitted",
+    );
+    const proposals: AssistantProposal[] = pending.slice(0, 1).map((r) => ({
+      kind: "reply_request" as const,
+      requestId: r.id,
+      hasTicket: Boolean(r.ticket_id),
+      label: `رد على ${s.display_name || "الطالب"} — ${requestLabel(r)}`,
+      message: "",
+    }));
+    return {
+      title: `نشاط ${s.display_name || "الطالب"}`,
+      dataText: lines.join("\n") + (pending.length > 0 ? `\n\nعنده ${pending.length} طلب معلّق — زر الرد جاهز تحت.` : ""),
+      students: [{ id: s.id, name: s.display_name || "بدون اسم", code: s.mag_code }],
       proposals,
     };
   }
