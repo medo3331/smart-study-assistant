@@ -172,6 +172,12 @@ export async function POST(req: Request) {
       if (!guard.ok) return guard.response;
 
       try {
+        /* 🎙️ الصوت المصري: جودة اللكنة في ElevenLabs بتتحدد بالصوت المختار
+           مش بالموديل — eleven_multilingual_v2 بيميل للفصحى لو الصوت مش
+           tagged Egyptian. عشان كده نرشّح ELEVENLABS_TTS_VOICE_ID بصوت
+           Egyptian من مكتبة الأصوات — السكريبت نفسه بيجي مصري من
+           tutor-persona.ts (المصري المنطوق + المصطلح بالإنجليزية) وده
+           أنجح عامل في الطبيعية. */
         const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || "pNInz6obpgDQGcFmaJgB";
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
         const result = await postElevenTTS(voiceId, {

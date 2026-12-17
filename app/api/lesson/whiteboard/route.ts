@@ -16,13 +16,16 @@ export const maxDuration = 300;
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { FILE_BUCKET, MAX_FILE_BYTES } from "@/lib/files/storage";
+import { detectFileKind, extractDocument } from "@/lib/extract-text";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { resolveServiceTier } from "@/lib/ai/service-registry";
-import { routeCandidates } from "@/lib/ai/routing";
+import { routeCandidates, AiRouteError } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
+import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
 import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
@@ -30,8 +33,12 @@ import { extractSegments } from "@/lib/lesson/citations";
 import { readSourceMaterial } from "@/lib/lesson/source-material";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
+  buildWhiteboardMessages,
   buildWhiteboardAiSourceMessages,
+  estimateMessagesTokens,
+  parseWhiteboardGeneration,
   type WhiteboardSteer,
+  type WhiteboardImageCatalog,
 } from "@/lib/lesson/whiteboard/generate";
 import {
   buildWhiteboardChapterMessages,
@@ -46,6 +53,8 @@ import {
   slidesFromText,
   type WhiteboardSourceSlide,
 } from "@/lib/lesson/whiteboard/sources";
+import { splitIntoStages, slidesFromStage, type WhiteboardStage } from "@/lib/lesson/whiteboard/stages";
+import { createStageToken, verifyStageToken, hashSourceText } from "@/lib/lesson/whiteboard/stage-token";
 import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
@@ -191,6 +200,169 @@ function slidesToPromptText(slides: WhiteboardSourceSlide[]): string {
     .join("\n\n");
 }
 
+/** سقف ميزانية التوكنز — تحت الـ 8000 TPM بتاع Groq المجاني بهامش. */
+const FREE_TPM_BUDGET = 7_500;
+/** أرضية سقف الرد — تحتها الـ JSON مابيتقطعش بشكل مفيد. */
+const MIN_REPLY_TOKENS = 2_000;
+
+type WhiteboardPromptCtx = {
+  topic: string;
+  subject: string;
+  slidesText: string;
+  contextText: string;
+  lang: "ar" | "en";
+  teachingPlan?: string | null;
+  imageCatalog?: WhiteboardImageCatalog | null;
+  steer?: WhiteboardSteer | null;
+};
+
+/**
+ * 💰 بناء برومبت السبورة **جوه ميزانية التوكنز** — بدل ما نضغط سقف الرد
+ * لتحت الأرضية (وبكده نضمن 429 من Groq)، بنضغط البرومبت نفسه خطوة خطوة:
+ * السياق ← الكتالوج ← الخطة ← نص السلايدات ← نمط مفصّل. أول مستوى
+ * اللي البرومبت + سقف الرد بتاعه يمّوا تحت السقف هو اللي بيتبعت.
+ */
+function fitWhiteboardPrompt(
+  ctx: WhiteboardPromptCtx,
+  startLevel = 0
+): { messages: AiChatMessage[]; maxTokens: number; level: number } {
+  const desired = ctx.steer?.mode === "deep" ? 10_000 : 5_000;
+  const variants: WhiteboardPromptCtx[] = [
+    ctx,
+    { ...ctx, contextText: "" },
+    { ...ctx, contextText: "", imageCatalog: null },
+    { ...ctx, contextText: "", imageCatalog: null, teachingPlan: null },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 2_500),
+    },
+    {
+      ...ctx,
+      contextText: "",
+      imageCatalog: null,
+      teachingPlan: null,
+      slidesText: ctx.slidesText.slice(0, 1_500),
+      steer: ctx.steer ? { ...ctx.steer, mode: "standard" } : null,
+    },
+  ];
+  let last: { messages: AiChatMessage[]; level: number } = {
+    messages: buildWhiteboardMessages(variants[variants.length - 1]),
+    level: variants.length - 1,
+  };
+  for (let level = Math.min(startLevel, variants.length - 1); level < variants.length; level++) {
+    const messages = buildWhiteboardMessages(variants[level]);
+    last = { messages, level };
+    const promptTokens = estimateMessagesTokens(messages as { content: string }[]);
+    const maxTokens = Math.min(desired, FREE_TPM_BUDGET - promptTokens);
+    if (maxTokens >= MIN_REPLY_TOKENS) return { messages, maxTokens, level };
+  }
+  // آخر احتياطي — أضيق نسخة مع أرضية الرد (ممكن تضرب الكوتة، بس الفرصة أحسن).
+  return { messages: last.messages, maxTokens: MIN_REPLY_TOKENS, level: last.level };
+}
+
+/**
+ * توليد درس سبورة واحد (فصول قليلة) مع الـ Fallback المضغوط —
+ * بيستخدمه وضع المراحل. بيحاول بالمستوى الكامل، ولو كل المزودين
+ * رفضوا (429 كوتة / 413 تقيل) بيستنى نافذة الـ TPM ويعيد ببرومبت مضغوط،
+ * ولو الرد رجع فاضي أو JSON بايظ بيعيد بأضيق برومبت (من غير ما يحمّل
+ * الرد الفاشل في السياق — ده كان بيضاعف الضغط ويفشل هو كمان).
+ */
+async function generateWhiteboardCompletion(args: {
+  ctx: WhiteboardPromptCtx;
+  usage: ReturnType<typeof resolveUsageRequestContext>;
+}) {
+  const first = fitWhiteboardPrompt(args.ctx);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  let degraded = first.level > 0;
+  let completion: Awaited<ReturnType<typeof aiRouter.completeChat>>;
+  try {
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: first.messages,
+      temperature: 0.2,
+      maxTokens: first.maxTokens,
+      usage: args.usage,
+    });
+  } catch (error) {
+    const status = error instanceof AiProviderError ? error.status : 0;
+    const reasonText = error instanceof AiRouteError ? error.reasons.map((r) => r.reason).join(", ") : "";
+    const transient = status === 429 || status === 413 || /HTTP (413|429)/.test(reasonText);
+    if (!transient) throw error;
+    degraded = true;
+    // بنحترم «try again in Xs» لو Groq قالها — بس سقف 15s عشان مهلة الفانكشن.
+    const retryAfter = /try again in ([\d.]+)s/.exec(reasonText);
+    const waitMs = status === 429 ? Math.min(15_000, retryAfter ? Math.ceil(Number(retryAfter[1]) * 1000) + 1_000 : 15_000) : 2_000;
+    console.warn(`lesson-whiteboard: فشل على كل المرشحين (${reasonText || `HTTP ${status}`}) — انتظار ${Math.round(waitMs / 1000)}s ومحاولة مضغوطة.`);
+    await wait(waitMs);
+    const shrunk = fitWhiteboardPrompt(args.ctx, Math.max(2, first.level + 1));
+    completion = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: shrunk.messages,
+      temperature: 0.2,
+      maxTokens: shrunk.maxTokens,
+      usage: args.usage,
+    });
+  }
+
+  let parsed = parseWhiteboardGeneration(completion.content ?? "");
+  let finalCompletion = completion;
+  if (!parsed.ok) {
+    // الرد رجع بايظ (فاضي أو JSON مقطوع) — انتظار قصير وإعادة **بأضيق**
+    // برومبت من الصفر: الرد الفاشل مابيتحمّلش في السياق عشان الميزانية.
+    console.warn(`lesson-whiteboard: الرد مش JSON صالح (${parsed.error}) — إعادة بأضيق برومبت بعد انتظار قصير.`);
+    await wait(6_000);
+    const retryFit = fitWhiteboardPrompt(args.ctx, Math.max(3, first.level + 2));
+    const retry = await aiRouter.completeChat("whiteboard_tutor", {
+      messages: retryFit.messages,
+      temperature: 0.2,
+      maxTokens: retryFit.maxTokens,
+      usage: args.usage,
+    });
+    const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
+    if (retryParsed.ok) {
+      parsed = retryParsed;
+      finalCompletion = retry;
+      degraded = true;
+    }
+  }
+
+  return { parsed, finalCompletion, degraded };
+}
+
+/** تحويل أخطاء الـ AI لرد HTTP واضح — null = مش خطأ AI (يرمى للـ catch الخارجي). */
+function aiErrorResponse(error: unknown): NextResponse | null {
+  if (error instanceof AiRouteError) {
+    console.error("lesson-whiteboard: كل مرشحي الـ AI فشلوا:", error.reasons);
+    return NextResponse.json(
+      {
+        error: {
+          message:
+            "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+          code: "PROVIDERS_BUSY",
+        },
+      },
+      { status: 429 }
+    );
+  }
+  if (error instanceof AiProviderError) {
+    const isRate = error.status === 429;
+    return NextResponse.json(
+      {
+        error: {
+          message: isRate
+            ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+            : "حصل خطأ أثناء توليد الشرح المرئي. حاول تاني.",
+          code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
+        },
+      },
+      { status: isRate ? 429 : 502 }
+    );
+  }
+  return null;
+}
+
 /* ── 🎛️ تحكيم الطالب — قراءة و验证 من جسم الطلب ── */
 
 function parseSteer(body: Record<string, unknown> | null): WhiteboardSteer | null {
@@ -261,6 +433,18 @@ export async function POST(req: Request) {
     if (!source.ok) return badRequest(source.error, source.code);
     // 🎛️ تحكيم الطالب (نمط مفصّل/عمق/فصول/تركيز) — بدري عشان التكلفة.
     const steer = parseSteer(body);
+
+    // 🧩 وضع المراحل — المولّد الكلاينت بيبعت { index, token } لكل مرحلة.
+    const rawStage = body?.stage;
+    let stageIndex = -1;
+    let stageTokenRaw = "";
+    if (rawStage && typeof rawStage === "object" && !Array.isArray(rawStage)) {
+      const s = rawStage as Record<string, unknown>;
+      if (typeof s.index === "number" && Number.isFinite(s.index) && s.index >= 0) {
+        stageIndex = Math.floor(s.index);
+      }
+      if (typeof s.token === "string") stageTokenRaw = s.token.slice(0, 400);
+    }
 
     const limited = await checkRateLimit(`lesson-whiteboard:${user.id}`, 10, 60_000, "message");
     if (limited) return limited;
@@ -348,7 +532,7 @@ export async function POST(req: Request) {
       }
       lectureTitle = typeof lecture.title === "string" ? lecture.title.trim().slice(0, 200) || null : null;
       transcriptText = extractSegments(lecture.transcript_data)
-        .slice(0, 120)
+        .slice(0, 240) // تغطية أوسع — المحاضرة الطويلة بتتقسم مراحل بعدين
         .map((s) => s.text)
         .join(" ");
       slides = slidesFromText(transcriptText, lectureTitle ?? topic, "lecture");
@@ -358,6 +542,54 @@ export async function POST(req: Request) {
           "NO_SOURCE"
         );
       }
+    } else if (source.kind === "file") {
+      // 📄 ملف من مكتبة الطالب (مرفوع الآن أو من قبل) — استخراج نص فوري
+      //    بنفس خط معالجة /api/files/complete، والنتيجة بتبقى سلايدات.
+      const { data: fileRow } = await supabase
+        .from("files")
+        .select("original_name, file_type, storage_path")
+        .eq("id", source.fileId)
+        .eq("profile_id", user.id)
+        .eq("stage", "ready")
+        .maybeSingle();
+      if (!fileRow?.storage_path) {
+        return NextResponse.json(
+          { error: { message: "الملف غير موجود في مكتبتك أو لسه مكتملش رفعه.", code: "FILE_NOT_FOUND" } },
+          { status: 404 }
+        );
+      }
+      const admin = createServiceClient();
+      const { data: blob, error: downloadError } = await admin.storage
+        .from(FILE_BUCKET)
+        .download(fileRow.storage_path);
+      if (downloadError || !blob) {
+        console.warn(`lesson-whiteboard: تحميل الملف فشل — ${downloadError?.message ?? "فاضي"}`);
+        return NextResponse.json(
+          { error: { message: "المتاح قراية الملف من التخزين فشل — جرّب تاني.", code: "FILE_DOWNLOAD_FAILED" } },
+          { status: 502 }
+        );
+      }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const fileKind = detectFileKind(fileRow.file_type ?? "", fileRow.original_name ?? "");
+      if (!fileKind) {
+        return badRequest("نوع الملف ده مش مدعوم للشرح — ارفع PDF أو Word أو نص أو صور.", "UNSUPPORTED_FILE");
+      }
+      const extracted = await extractDocument(new File([bytes], fileRow.original_name ?? "file"), {
+        maxFileBytes: MAX_FILE_BYTES.pdf,
+        maxImageBytes: 1024 * 1024,
+        maxTextChars: 200_000,
+      });
+      transcriptText = extracted.text;
+      if (transcriptText.trim().length < 40) {
+        return badRequest(
+          "المتاح من الملف ده مش كفاية للشرح (ملف مصوّر أو فاضي) — اختار مصدر تاني.",
+          "NO_SOURCE"
+        );
+      }
+      slides = slidesFromText(transcriptText, topic, "files");
+      if (slides.length === 0) {
+        return badRequest("مقدرش أقسّم محتوى الملف لسلايدات — جرّب ملف تاني.", "NO_SOURCE");
+      }
     } else if (source.kind === "text") {
       // 📝 نص ملصوق — الطالب هو مصدر المادة.
       slides = slidesFromText(source.text, topic, "text");
@@ -366,8 +598,146 @@ export async function POST(req: Request) {
       aiHint = source.text;
     }
 
+    /* ── 🧩 وضع المراحل: المصادر الطويلة (محاضرة/ملف/نص أكبر من مرحلة
+        واحدة) بتتقسم مراحل ≈ 4000 حرف — كل مرحلة نداء AI مستقل بسقف
+        رد كامل (ضغط أقل على السيرفر وتغطية أكبر للمادة). الكريديت بيتحجز
+        في المرحلة 0 بس، والباقي بيستكمل بتذكرة HMAC موقّعة. ── */
+    const stagedFullText = source.kind === "text" ? source.text : transcriptText;
+    const stagedOrigin: WhiteboardSourceSlide["source"] =
+      source.kind === "lecture" ? "lecture" : source.kind === "file" ? "files" : "text";
+    const stages: WhiteboardStage[] =
+      source.kind === "lecture" || source.kind === "file" || source.kind === "text"
+        ? splitIntoStages(stagedFullText, topic)
+        : [];
+    if (stages.length > 1) {
+      const total = stages.length;
+      if (stageIndex < 0) stageIndex = 0; // نداء بدون stage ⇒ المرحلة الأولى (نفس سلوك الكلاينت القديم)
+      if (stageIndex >= total) return badRequest("رقم المرحلة خارج نطاق الشرح.", "BAD_STAGE");
+      const sourceHash = hashSourceText(stagedFullText);
+      if (stageIndex > 0) {
+        // مرحلة مدفوعة مسبقًا — تذكرة صالحة بس، بدون أي حجز كريدت جديد.
+        const tokenOk = verifyStageToken(stageTokenRaw, { userId: user.id, dayId, sourceHash, total });
+        if (!tokenOk) {
+          return NextResponse.json(
+            { error: { message: "جلسة المراحل انتهت أو التذكرة مش صالحة — ابدأ التوليد من الأول.", code: "STAGE_TOKEN_INVALID" } },
+            { status: 403 }
+          );
+        }
+      }
+
+      const { subject, level } = await loadSubject(supabase, day.config_id);
+      const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
+      const tier = await resolveServiceTier(supabase, user.id);
+      const cost = getCreditCost(steer?.mode === "deep" ? "whiteboard-deep" : "whiteboard");
+
+      let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>> | null = null;
+      if (stageIndex === 0) {
+        const candidates = routeCandidates("whiteboard_tutor");
+        const hasEnt = async (k: string, v: string) => {
+          const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
+          return Boolean(data);
+        };
+        const accessible = await filterAccessibleModels(candidates, hasEnt);
+        if (accessible.length === 0 && candidates.length > 0) {
+          return NextResponse.json(
+            { error: { message: "الميزة دي محتاجة صلاحية. اشترِها من المتجر.", code: "MODEL_ACCESS_REQUIRED" } },
+            { status: 403 }
+          );
+        }
+        guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+          cost,
+        });
+        if (!guard.ok) return guard.response;
+      }
+
+      try {
+        const stageTopic = `${topic} — الجزء ${stageIndex + 1} من ${total}`;
+        const stage = stages[stageIndex];
+        const stageSlides = slidesFromStage(stage, stageIndex, total, topic, stagedOrigin);
+        const plan = buildWhiteboardTeachingPlan({
+          subject,
+          topic: stageTopic,
+          sourceText: slidesToPromptText(stageSlides).slice(0, 4_000),
+          level,
+        });
+        const imageCatalog = buildImageCatalog(materialRow);
+
+        const { parsed, finalCompletion, degraded } = await generateWhiteboardCompletion({
+          ctx: {
+            topic: stageTopic,
+            subject,
+            slidesText: slidesToPromptText(stageSlides),
+            // ربط بسيط بباقي الشرح — المرحلة اللي بعد الأولى بتبدأ من غير مقدمة عامة.
+            contextText:
+              stageIndex === 0
+                ? ""
+                : `دي تكملة لشرح «${topic}» — الجزء ${stageIndex + 1} من ${total}. ابدأ الشرح مباشرة من غير مقدمة عامة.`,
+            lang: "ar",
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+          },
+          usage,
+        });
+        if (!parsed.ok) {
+          console.error(`lesson-whiteboard: مرحلة ${stageIndex + 1}/${total} فشلت في التحقق:`, parsed.error);
+          return NextResponse.json(
+            { error: { message: "الشرح المرئي ماتولّدش بشكل صالح — جرّب تاني.", code: "INVALID_AI_OUTPUT" } },
+            { status: 502 }
+          );
+        }
+
+        const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
+        if (lectureTitle) lesson.lectureTitle = lectureTitle;
+        sanitizeWhiteboardImages(lesson, imageCatalog);
+        if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
+
+        void recordAiOperation(supabase, {
+          userId: user.id,
+          provider: finalCompletion.provider,
+          model: finalCompletion.model,
+          taskType: "whiteboard_tutor",
+          status: "completed",
+          usage: finalCompletion.usage,
+          contentLength: finalCompletion.content?.length ?? 0,
+        });
+
+        // حفظ المرحلة 0 بس (مقاومة للانقطاع) — الدمج النهائي بيتحفظ بـ PATCH من الكلاينت.
+        let saved = false;
+        if (stageIndex === 0) {
+          const now = new Date().toISOString();
+          const { error: saveError } = await supabase.from("lesson_content").upsert(
+            { user_id: user.id, day_id: dayId, whiteboard: lesson, updated_at: now },
+            { onConflict: "user_id,day_id" }
+          );
+          saved = !saveError;
+          if (saveError) console.warn("lesson-whiteboard: حفظ المرحلة الأولى فشل:", saveError.message);
+        }
+
+        return NextResponse.json({
+          ok: true,
+          whiteboard: lesson,
+          cached: false,
+          saved,
+          cost: stageIndex === 0 ? cost : 0,
+          tier,
+          sourceKind: source.kind,
+          degraded,
+          stage: { index: stageIndex, total },
+          ...(stageIndex === 0
+            ? { stageToken: createStageToken({ userId: user.id, dayId, sourceHash, total }) }
+            : {}),
+        });
+      } catch (e) {
+        if (stageIndex === 0 && guard) await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+        const mapped = aiErrorResponse(e);
+        if (mapped) return mapped;
+        throw e;
+      }
+    }
+
     const { subject, level } = await loadSubject(supabase, day.config_id);
-    const usage = resolveUsageRequestContext(req, user.id);
+    const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
 
     /* ── الصلاحية والتكلفة: الباقات المدفوعة (basic/pro/ultra) مسموحة،
         والتكلفة حسب النمط والمصدر: عادي 3، شرح AI ‏5،
@@ -378,7 +748,7 @@ export async function POST(req: Request) {
     );
 
     // حجز كريدت واحد — نفس نمط راوتات التوليد (server-generated requestId).
-    const candidates = routeCandidates("chat");
+    const candidates = routeCandidates("whiteboard_tutor");
     const hasEnt = async (k: string, v: string) => {
       const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
       return Boolean(data);
@@ -399,7 +769,7 @@ export async function POST(req: Request) {
       /* 🤖 مصدر «شرح بالذكاء الاصطناعي»: نداء أول يكتب شرح المدرّس للموضوع
          (داخل نفس الحجز — التكلفة 5 بتغطي النداءين)، وبعده يتحول لسلايدات. */
       if (source.kind === "ai") {
-        const aiSource = await aiRouter.completeChat("chat", {
+        const aiSource = await aiRouter.completeChat("whiteboard_tutor", {
           messages: buildWhiteboardAiSourceMessages({ topic, subject, level, hint: aiHint }),
           temperature: 0.3,
           maxTokens: 3_000,
@@ -416,7 +786,7 @@ export async function POST(req: Request) {
           userId: user.id,
           provider: aiSource.provider,
           model: aiSource.model,
-          taskType: "chat",
+          taskType: "whiteboard_tutor",
           status: "completed",
           usage: aiSource.usage,
           contentLength: aiSource.content?.length ?? 0,
@@ -439,7 +809,8 @@ export async function POST(req: Request) {
       /* 🧩 التوليد المجزأ (2026-12-18): سلايد = فصل، وكل فصل بنداء صغير متتابع
          (≈2.5-4k توكن بدل 4-7.5k في نداء واحد) — زي معماارية Gamma/NotebookLM.
          فصل فاشل بيتجرب تاني ثم بيتساب والدرس بيكمل (partial) — مفيش خطأ صلب
-         إلا لو كل الفصول فشلت. */
+         إلا لو كل الفصول فشلت.
+         🛟 لو مفيش سلايدات أصلًا ⇒ مسار النداء الموحد بميزانية التوكنز. */
       const chapterPlans = planChaptersFromSlides(
         slides.map((s) => ({
           title: s.title,
@@ -451,73 +822,111 @@ export async function POST(req: Request) {
       const chapterMaxTokens = deepMode ? CHAPTER_MAX_TOKENS_DEEP : CHAPTER_MAX_TOKENS_STANDARD;
       const lessonChapters: WhiteboardChapter[] = [];
       const missingChapters: string[] = [];
+      let degraded = false;
 
-      for (let i = 0; i < chapterPlans.length; i++) {
-        const planItem = chapterPlans[i];
-        const chapterMessages = buildWhiteboardChapterMessages({
-          topic,
-          subject,
-          chapterIndex: i,
-          chapterCount: chapterPlans.length,
-          plan: planItem,
-          transcriptExcerpt: transcriptExcerptForChapter(transcriptText, planItem.title) ||
-            (i === 0 ? transcriptText.slice(0, 600) : ""),
-          prevTitle: i > 0 ? chapterPlans[i - 1].title : undefined,
-          teachingPlan: plan.planText,
-          imageCatalog,
-          steer,
-          // سؤال تفاعلي في فصل من كل تلاتة — زي القاعدة القديمة (2-3 للدرس).
-          wantQuiz: i % 3 === 1,
-          deep: deepMode,
-        });
+      if (chapterPlans.length > 0) {
+        for (let i = 0; i < chapterPlans.length; i++) {
+          const planItem = chapterPlans[i];
+          const chapterMessages = buildWhiteboardChapterMessages({
+            topic,
+            subject,
+            chapterIndex: i,
+            chapterCount: chapterPlans.length,
+            plan: planItem,
+            transcriptExcerpt: transcriptExcerptForChapter(transcriptText, planItem.title) ||
+              (i === 0 ? transcriptText.slice(0, 600) : ""),
+            prevTitle: i > 0 ? chapterPlans[i - 1].title : undefined,
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+            // سؤال تفاعلي في فصل من كل تلاتة — زي القاعدة القديمة (2-3 للدرس).
+            wantQuiz: i % 3 === 1,
+            deep: deepMode,
+          });
 
-        let done = false;
-        let lastError = "";
-        for (let attempt = 0; attempt < 2 && !done; attempt++) {
-          try {
-            const completion = await aiRouter.completeChat("chat", {
-              messages: chapterMessages,
-              temperature: 0.2,
-              maxTokens: chapterMaxTokens,
-              usage,
-            });
-            const parsedChapter = parseWhiteboardChapter(completion.content ?? "", topic);
-            if (parsedChapter.ok) {
-              lessonChapters.push(parsedChapter.chapter);
-              void recordAiOperation(supabase, {
-                userId: user.id,
-                provider: completion.provider,
-                model: completion.model,
-                taskType: "chat",
-                status: "completed",
-                usage: completion.usage,
-                contentLength: completion.content?.length ?? 0,
-              });
-              done = true;
-            } else {
-              lastError = parsedChapter.error;
-              // محاولة تصحيح: نبعت الرد الفاسد ونطلب إعادة توليد الفصل بس.
-              chapterMessages.push(
-                { role: "assistant", content: (completion.content ?? "").slice(0, 4_000) },
-                { role: "user", content: `الـ JSON الفصل ده فيه مشكلة: ${parsedChapter.error} — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد.` },
-              );
+          let done = false;
+          let lastError = "";
+          for (let attempt = 0; attempt < 2 && !done; attempt++) {
+            if (attempt > 0) {
+              // نفس فلسفة المسار الموحد: انتظار قصير قبل إعادة الفصل —
+              // نافذة الـ TPM بتجدد بدل ما نضغط على نفس المفتاح فورًا.
+              await new Promise((resolve) => setTimeout(resolve, 2_000));
             }
-          } catch (e) {
-            // 429/5xx/انقطاع — النداء التالي بيحاول على مرشّح تاني في الراوت.
-            lastError = e instanceof Error ? e.message.slice(0, 160) : String(e);
-            if (attempt === 1) break;
+            try {
+              const completion = await aiRouter.completeChat("whiteboard_tutor", {
+                messages: chapterMessages,
+                temperature: 0.2,
+                maxTokens: chapterMaxTokens,
+                usage,
+              });
+              const parsedChapter = parseWhiteboardChapter(completion.content ?? "", topic);
+              if (parsedChapter.ok) {
+                lessonChapters.push(parsedChapter.chapter);
+                void recordAiOperation(supabase, {
+                  userId: user.id,
+                  provider: completion.provider,
+                  model: completion.model,
+                  taskType: "whiteboard_tutor",
+                  status: "completed",
+                  usage: completion.usage,
+                  contentLength: completion.content?.length ?? 0,
+                });
+                done = true;
+              } else {
+                lastError = parsedChapter.error;
+                // محاولة تصحيح: نبعت الرد الفاسد ونطلب إعادة توليد الفصل بس.
+                chapterMessages.push(
+                  { role: "assistant", content: (completion.content ?? "").slice(0, 4_000) },
+                  { role: "user", content: `الـ JSON الفصل ده فيه مشكلة: ${parsedChapter.error} — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد.` },
+                );
+              }
+            } catch (e) {
+              // 429/5xx/انقطاع — المحاولة التانية بتلاقي مرشّحين تانيين في الراوت.
+              lastError = e instanceof Error ? e.message.slice(0, 160) : String(e);
+            }
+          }
+          if (!done) {
+            console.warn(`lesson-whiteboard: فصل ${i + 1}/${chapterPlans.length} «${planItem.title}» فشل — هيتركّب من غيره:`, lastError);
+            missingChapters.push(planItem.title);
           }
         }
-        if (!done) {
-          console.warn(`lesson-whiteboard: فصل ${i + 1}/${chapterPlans.length} «${planItem.title}» فشل — هيتركّب من غيره:`, lastError);
-          missingChapters.push(planItem.title);
+      } else {
+        /* 🛟 مفيش سلايدات أصلًا ⇒ النداء الموحد بميزانية التوكنز (fitWhiteboardPrompt) —
+           الفصول المولدة بتتركب مع باقي الدرس بنفس القواعد. */
+        const { parsed, finalCompletion, degraded: deg } = await generateWhiteboardCompletion({
+          ctx: {
+            topic,
+            subject,
+            slidesText: "",
+            contextText: transcriptText,
+            lang: "ar",
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+          },
+          usage,
+        });
+        degraded = deg;
+        if (parsed.ok) {
+          lessonChapters.push(...parsed.lesson.chapters);
+          void recordAiOperation(supabase, {
+            userId: user.id,
+            provider: finalCompletion.provider,
+            model: finalCompletion.model,
+            taskType: "whiteboard_tutor",
+            status: "completed",
+            usage: finalCompletion.usage,
+            contentLength: finalCompletion.content?.length ?? 0,
+          });
+        } else {
+          console.error("lesson-whiteboard: المسار الموحد رجّع JSON غير صالح:", parsed.error);
         }
       }
 
       if (lessonChapters.length === 0) {
-        // كل الفصول فشلت ⇒ الخطأ القديم (الوحيد اللي لسه بيرجّع خطأ).
-        console.error("lesson-whiteboard: كل الفصول فشلت في التوليد المجزأ");
-        throw new AiProviderError("Whiteboard generation failed: all chapters failed", 502, "groq");
+        // كل الفصول/المسار الموحد فشل ⇒ الخطأ الوحيد اللي لسه بيرجّع خطأ.
+        console.error("lesson-whiteboard: مفيش أي فصل صالح — فشل التوليد كليًا");
+        throw new AiProviderError("Whiteboard generation failed: no usable chapters", 502, "groq");
       }
 
       let lesson: WhiteboardLesson = layoutWhiteboardLesson({
@@ -536,7 +945,7 @@ export async function POST(req: Request) {
       sanitizeWhiteboardImages(lesson, imageCatalog);
       if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
-      // المحاسبة اتعملت لكل نداء فصل فوق — هنا مفيش نداء إجمالي.
+      // المحاسبة: كل نداء فصل (والمسار الموحد) اتسجل فوق — مفيش سجل إجمالي.
 
       // حفظ مع الدرس — إعادة التشغيل بعدين بلا أي تكلفة. فشل الحفظ ما يمنعش العرض.
       const now = new Date().toISOString();
@@ -561,12 +970,29 @@ export async function POST(req: Request) {
         cost,
         tier,
         sourceKind: source.kind,
+        /** 🛟 true = التوليد نجح من محاولة Fallback ببرومبت مضغوط بعد رفض المزوّدين. */
+        degraded,
       });
     } catch (e) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       throw e;
     }
   } catch (error) {
+    if (error instanceof AiRouteError) {
+      // 🛟 الـ Fallback نفسه فشل — كل المزودين/المفاتيح مشغولين. رسالة واضحة
+      // بدل 500 غامضة، والكريدت بيرجع تلقائي (الاسترجاع في الـ throw أعلاه).
+      console.error("lesson-whiteboard: كل مرشحي الـ AI فشلوا:", error.reasons);
+      return NextResponse.json(
+        {
+          error: {
+            message:
+              "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+            code: "PROVIDERS_BUSY",
+          },
+        },
+        { status: 429 }
+      );
+    }
     if (error instanceof AiProviderError) {
       const isRate = error.status === 429;
       alertOwnerOfError({
@@ -593,6 +1019,60 @@ export async function POST(req: Request) {
     console.error("lesson-whiteboard POST error:", error);
     return NextResponse.json(
       { error: { message: "حصل خطأ غير متوقع أثناء توليد الشرح المرئي.", code: "INTERNAL_ERROR" } },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * ✏️ PATCH — حفظ تعديلات الطالب على السبورة (تحريك عناصر / كتابة بالقلم).
+ * الجسم: { dayId, whiteboard } — الدرس كامل بعد التعديل، بيتحقق منه عبر
+ * parseWhiteboardLesson (نفس بوابة المولِّد) قبل الحفظ. بدون تكلفة كريديت.
+ */
+export async function PATCH(req: Request) {
+  try {
+    const { user, supabase, response: authError } = await requireUser("message");
+    if (authError) return authError;
+
+    const limited = await checkRateLimit(`lesson-whiteboard:edit:${user.id}`, 60, 60_000, "message");
+    if (limited) return limited;
+
+    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
+    if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
+
+    const day = await loadDay(supabase, user.id, dayId);
+    if (!day) {
+      return NextResponse.json({ error: { message: "الدرس غير موجود.", code: "NOT_FOUND" } }, { status: 404 });
+    }
+
+    const lesson = readWhiteboardLesson(body?.whiteboard);
+    if (!lesson || !lesson.chapters.length) {
+      return badRequest("درس السبورة اللي بيتحفظ غير صالح.", "BAD_WHITEBOARD");
+    }
+
+    const { error: saveError } = await supabase.from("lesson_content").upsert(
+      {
+        user_id: user.id,
+        day_id: dayId,
+        whiteboard: lesson,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id,day_id" }
+    );
+    if (saveError) {
+      console.warn("lesson-whiteboard PATCH: الحفظ فشل:", saveError.message);
+      return NextResponse.json(
+        { error: { message: "الحفظ فشل — حاول تاني.", code: "SAVE_FAILED" } },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, whiteboard: lesson });
+  } catch (error) {
+    console.error("lesson-whiteboard PATCH error:", error);
+    return NextResponse.json(
+      { error: { message: "حصل خطأ غير متوقع أثناء الحفظ.", code: "INTERNAL_ERROR" } },
       { status: 500 }
     );
   }

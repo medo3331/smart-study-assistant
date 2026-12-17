@@ -30,7 +30,7 @@ export type ColorScheme = {
 export const CSS_SCHEME: ColorScheme = {
   ink: "var(--wb-ink, #26203B)",
   accent: "var(--wb-accent, #C2410C)",
-  background: "var(--wb-bg, #FBF7EE)",
+  background: "var(--wb-bg, #F1E7CF)",
   palette: {
     red: "var(--wb-red, #DC2626)",
     blue: "var(--wb-blue, #2563EB)",
@@ -43,7 +43,7 @@ export const CSS_SCHEME: ColorScheme = {
 export const PRINT_SCHEME: ColorScheme = {
   ink: "#26203B",
   accent: "#C2410C",
-  background: "#FBF7EE",
+  background: "#F1E7CF",
   palette: {
     red: "#B91C1C",
     blue: "#1D4ED8",

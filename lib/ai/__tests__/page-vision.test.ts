@@ -43,8 +43,16 @@ describe("isPlausibleGeminiKey — صيغة مفتاح Google فقط", () => {
     expect(isPlausibleGeminiKey("AIzaSyD" + "x".repeat(30))).toBe(true);
   });
 
+  it("مفتاح Google الجديد بصيغة AQ. ⇒ true", () => {
+    expect(isPlausibleGeminiKey("AQ.Ab" + "x".repeat(40))).toBe(true);
+  });
+
   it("مفتاح NVIDIA بصيغة sk- (الحالي الباطل) ⇒ false — لا نداءات مضمونة الفشل", () => {
     expect(isPlausibleGeminiKey("sk-or-v1-abcdef1234567890")).toBe(false);
+  });
+
+  it("سلسلة قصيرة بعد AQ. ⇒ false — مش مفتاح حقيقي", () => {
+    expect(isPlausibleGeminiKey("AQ.short")).toBe(false);
   });
 
   it("فارغ/غير معرف ⇒ false", () => {

@@ -3,6 +3,7 @@
 import React, { useRef } from "react";
 import { useNotebook, MAX_NOTE_DRAFT_CHARS } from "../LessonStudioProvider";
 import DockPanel from "../DockPanel";
+import { TutorEchoBanner } from "./TutorPanel";
 
 /* ==========================================================================
    NotebookPanel (§4.3) — النوتة المرتبطة بالدرس: **لوحة مقسومة ثابتة** عبر
@@ -38,6 +39,8 @@ export default function NotebookPanel() {
       title: approved.title.slice(0, 300),
       body: approved.body.slice(0, MAX_NOTE_DRAFT_CHARS),
       source: approved.source.slice(0, 200),
+      // 🖼️ صورة السبورة (dataURL PNG) — الـ listener في النوتة بيتحقق منها.
+      ...(approved.image ? { image: approved.image.slice(0, 2_000_000) } : {}),
     };
     try {
       frameRef.current?.contentWindow?.postMessage(
@@ -93,9 +96,14 @@ export default function NotebookPanel() {
             <p className="text-[11.5px] text-ink-soft leading-relaxed line-clamp-4 whitespace-pre-wrap">
               {notebook.pendingDraft.body}
             </p>
+            {notebook.pendingDraft.image && (
+              <p className="text-[10px] font-bold text-ink">🖼️ ومعاها صورة السبورة (بالنوته والتصحيح)</p>
+            )}
             <p className="text-[10px] text-ink-soft">المصدر: {notebook.pendingDraft.source}</p>
           </div>
         )}
+        {/* ⚡ أمر صوتي/نصي — التأكيد يظهر فوق المعاينة جوه نفس اللوحة. */}
+        <TutorEchoBanner />
 
         {/* ─── نفس الأوريجين — IndexedDB والكوتة بيتقاسموا مع الرئيسية ─── */}
         <iframe

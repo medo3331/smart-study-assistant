@@ -18,6 +18,9 @@ export type { WithRetryOptions };
 
 const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 
+/** ميزانية الطلب الكامل (برومبت + رد) — هامش أمان 500 تحت سقف 8000 TPM. */
+export const GROQ_TPM_BUDGET = 7_500;
+
 /** مهلة كل طلب Groq — بعدها بنعتبره TIMEOUT (504) فيسمح بالـ fallback للراوتر. */
 export const GROQ_TIMEOUT_MS = 20_000;
 
@@ -255,6 +258,22 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
   readonly name = "groq" as const;
 
   async completeChat(input: AiChatRequest): Promise<AiChatResponse> {
+    // 💰 ميزانية TPM عامة — Groq المجاني ليه سقف 8000 توكن/دقيقة والحساب
+    //    بيشمل (البرومبت + سقف الرد). برومبت تقيل + max_tokens كبير ⇒ HTTP 413
+    //    يقتل النداء (413 مش fallback-eligible). بنضغط سقف الرد هنا **مركزيًا**
+    //    عشان كل الميزات (unified-ai، التشخيص، السبورة...) تتحمي من مكان واحد.
+    const promptChars = input.messages.reduce((sum, m) => {
+      const content = typeof m.content === "string" ? m.content : "";
+      return sum + content.length;
+    }, 0);
+    const promptTokens = Math.ceil(promptChars / 2.8);
+    if (input.maxTokens !== undefined && promptTokens + input.maxTokens > GROQ_TPM_BUDGET) {
+      input = {
+        ...input,
+        maxTokens: Math.max(1_500, GROQ_TPM_BUDGET - promptTokens),
+      };
+    }
+
     const model = input.model ?? GROQ_MODELS.advanced;
     // ⏱️ مهلة الطلب: الافتراضية (20s) إلا لو الطلب طلب أطول (توليد امتحان).
     const timeoutMs = resolveGroqTimeoutMs(input.timeoutMs);

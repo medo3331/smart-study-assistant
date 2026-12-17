@@ -179,10 +179,12 @@ function assertLectureUploadMeta(filename: string, size: number, contentType: st
     );
   }
   // نفس فحص المرحلة 1 بالظبط: امتداد + MIME (المتصفح بيبعت نوع فاضي
-  // لامتدادات نادرة زي mkv فبنسمح بيه).
+  // لامتدادات نادرة زي mkv فبنسمح بيه) — مع شيل معامل الـ codecs
+  // اللي بيلحقه بـ MIME تسجيلات المايك (audio/webm;codecs=opus).
+  const mime = contentType.split(";")[0].trim();
   const ext = lectureFileExtension(filename);
   const extAllowed = (ALLOWED_LECTURE_EXTENSIONS as readonly string[]).includes(ext);
-  const mimeAllowed = contentType === "" || ALLOWED_LECTURE_MIME_TYPES.has(contentType);
+  const mimeAllowed = mime === "" || ALLOWED_LECTURE_MIME_TYPES.has(mime);
   if (!extAllowed || !mimeAllowed) {
     throw new TranscriptionError(
       "UNSUPPORTED_TYPE",

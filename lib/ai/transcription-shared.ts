@@ -182,9 +182,12 @@ export function assertLectureFile(file: File): void {
     );
   }
 
+  // المتصفحات بتبلّغ عن تسجيلات المايك بـ MIME زي «audio/webm;codecs=opus» —
+  // بنشيل معامل الـ codecs عشان الفحص يقارن النوع الأساسي بس.
+  const mime = file.type.split(";")[0].trim();
   const ext = lectureFileExtension(file.name);
   const extAllowed = (ALLOWED_LECTURE_EXTENSIONS as readonly string[]).includes(ext);
-  const mimeAllowed = file.type === "" || ALLOWED_LECTURE_MIME_TYPES.has(file.type);
+  const mimeAllowed = mime === "" || ALLOWED_LECTURE_MIME_TYPES.has(mime);
 
   if (!extAllowed || !mimeAllowed) {
     throw new TranscriptionError(
