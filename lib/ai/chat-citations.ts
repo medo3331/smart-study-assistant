@@ -28,8 +28,7 @@ export type ChatCitation = {
 };
 
 /** أقل تغطية معجمية لكلمات الجملة في المصدر حتى تُعدّ موثّقة. */
-const COVERAGE_THRESHOLD = 0.55;
-/** أقل طول جملة إجابة تُفحص — الأقصر (تحيات/عبارات عامة) لا توثيق لها. */
+const COVERAGE_THRESHOLD = 0.55;/** أقل طول جملة إجابة تُفحص — الأقصر (تحيات/عبارات عامة) لا توثيق لها. */
 const MIN_SENTENCE_CHARS = 30;
 /** أقصى عدد اقتباسات لكل إجابة. */
 const MAX_CITATIONS = 4;
@@ -57,6 +56,25 @@ function contentTokens(text: string): string[] {
   return normalizeArabic(text)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+}
+
+/**
+ * مطابقة كلمة بجوهرها — تطابق تام أو بادئة مشتركة ≥4 حروف.
+ * العربي بيصرف كتير (المذاكرة/ذاكرة، الاسترجاع/استرجاع) — التطابق الحرفي
+ * الصارم بيضيّع اقتباسات مشروعة، والبادئة بترفع الاسترجاع بلا التفات عشوائي.
+ */
+function tokensRelated(a: string, b: string): boolean {
+  if (a === b) return true;
+  const n = Math.min(4, a.length, b.length);
+  return n >= 4 && a.slice(0, n) === b.slice(0, n);
+}
+
+function tokenMatches(token: string, set: Set<string>): boolean {
+  if (set.has(token)) return true;
+  for (const w of set) {
+    if (tokensRelated(token, w)) return true;
+  }
+  return false;
 }
 
 /** تقسيم نص المصدر لنوافذ (جُمل متراكبة) — وحدة استخراج المقتطف. */
@@ -100,7 +118,7 @@ export function extractCitations(
     let bestCoverage = 0;
     for (let i = 0; i < windows.length; i++) {
       let matched = 0;
-      for (const t of unique) if (windowSets[i].has(t)) matched++;
+      for (const t of unique) if (tokenMatches(t, windowSets[i])) matched++;
       const coverage = matched / unique.length;
       if (coverage > bestCoverage) {
         bestCoverage = coverage;

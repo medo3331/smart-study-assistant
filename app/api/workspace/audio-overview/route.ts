@@ -28,7 +28,7 @@ const OVERVIEW_MODEL = "openai/gpt-oss-20b";
 type OverviewLine = { speaker: "مذيع" | "د. سارة"; text: string };
 
 function parseScript(raw: string): OverviewLine[] {
-  const cleaned = raw.trim();
+  const cleaned = raw.replace(/```(?:json)?/gi, "").trim();
   const jsonMatch = cleaned.match(/\[[\s\S]*\]/);
   const lines: OverviewLine[] = [];
   const pushLine = (speaker: unknown, text: unknown) => {
@@ -49,11 +49,24 @@ function parseScript(raw: string): OverviewLine[] {
     } catch { /* أسفل: fallback للأسطر */ }
   }
   if (lines.length === 0) {
-    // fallback: أسطر «المذيع: ...» / «د. سارة: ...»
+    // fallback 1: أسطر «المذيع: ...» / «د. سارة: ...»
     for (const line of cleaned.split("\n")) {
       const m = line.match(/^\s*(?:[-*•]\s*)?(مذيع|د\.?\s*سارة|سارة)\s*[:：]\s*(.+)$/);
       if (m) pushLine(m[1].includes("سارة") ? "د. سارة" : "مذيع", m[2]);
     }
+  }
+  if (lines.length < 4) {
+    // fallback 2 (آمن): قسّم النص لفقرات وبدّل المتكلمين — نغطية مفهومة بدل فشل تام.
+    lines.length = 0;
+    const paragraphs = cleaned
+      .replace(/\[[\s\S]*\]/, "") // شيل أي JSON نصفي ناقص
+      .split(/\n{2,}|(?<=[.!؟…])\s{2,}/)
+      .map((p) => p.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim())
+      .filter((p) => p.length >= 25)
+      .slice(0, 12);
+    paragraphs.forEach((p, i) => {
+      lines.push({ speaker: i % 2 === 0 ? "مذيع" : "د. سارة", text: p.slice(0, 600) });
+    });
   }
   return lines.slice(0, 20);
 }
