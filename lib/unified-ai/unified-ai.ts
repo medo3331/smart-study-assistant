@@ -14,7 +14,7 @@
  *   �¢ Router choice logged server-side only; never shown as picker to user.
  *   �¢ OCR failure → continue with prompt only (resilient), log low confidence.
  */
-import type { UnifiedAIInput, UnifiedAIResult, UnifiedChatTurn } from "./types";
+import type { UnifiedAIInput, UnifiedAIResult, UnifiedUsageAttempt, UnifiedChatTurn } from "./types";
 import { routerSelectAgent } from "./router";
 import { extractTextFromFile, ExtractError } from "../extract-text";
 import { GeminiProvider } from "../ai/gemini";
@@ -450,7 +450,7 @@ async function attemptNvidiaFallback(
   history?: UnifiedChatTurn[],
   usage?: AiUsageContext,
   attemptSeq?: { n: number }
-): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string }> {
   const startedAt = Date.now();
   // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزانية.
   const picked: UnifiedChatTurn[] = [];
@@ -492,7 +492,13 @@ async function attemptNvidiaFallback(
         }),
       );
     }
-    return { ok: true, content: res.content, model };
+    return {
+      ok: true,
+      content: res.content,
+      model,
+      promptTokens: res.usage?.promptTokens,
+      completionTokens: res.usage?.completionTokens,
+    };
   } catch (e: unknown) {
     console.error("NVIDIA fallback failed:", e instanceof Error ? e.message : String(e));
     if (usage) {
@@ -618,6 +624,9 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     let extractedText = "";
     let ocrMeta = { engineUsed: 1 as 1 | 3, confidence: "low" as "high" | "medium" | "low" };
     let visionFallback = false;
+    // 💰 التسوية الفعلية (Phase 4) — كل محاولة مزوّد تتسجّل هنا وترجع مع
+    //    النتيجة عشان الراوت يوازن حجز الكريدت مع الاستهلاك الحقيقي.
+    const usageAttempts: UnifiedUsageAttempt[] = [];
 
     // 0. True vision path (Phase 3C) — only if a configured provider supports it.
     const hasImageInput = !!(input.imageInput || input.fileInput);
@@ -694,10 +703,12 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
               mimeType: fileForVision.type,
               prompt: input.prompt,
             });
+            usageAttempts.push({ provider: provider.name, model: candidate.modelId, ok: true, promptTokens: null, completionTokens: null });
             return {
               ok: true,
               agentUsed: `${provider.name}-vision`,
               answer: visionResult.content,
+              usageReport: { attempts: usageAttempts },
               metadata: {
                 imageProcessed: true,
                 visionUsed: true,
@@ -891,6 +902,11 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     //    قادرًا يشيل منها سقف 60s.
     const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 90_000, 25_000), 120_000);
     const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+    usageAttempts.push(
+      primary.ok
+        ? { provider: "groq", model: modelToUse, ok: true, promptTokens: primary.promptTokens ?? null, completionTokens: primary.completionTokens ?? null }
+        : { provider: "groq", model: modelToUse, ok: false, error: primary.error },
+    );
     if (primary.ok) providerResult = primary;
     else {
       lastFailure = primary.error;
@@ -906,7 +922,12 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           candidate.provider === "groq"
             ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
             : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
-        if (r.ok) { providerResult = r; break; }
+        if (r.ok) {
+          usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: true, promptTokens: (r as { promptTokens?: number }).promptTokens ?? null, completionTokens: (r as { completionTokens?: number }).completionTokens ?? null });
+          providerResult = r;
+          break;
+        }
+        usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: false, error: r.error });
         lastFailure = r.error;
         lastPayloadTooLarge = lastPayloadTooLarge || (r as { payloadTooLarge?: boolean }).payloadTooLarge === true;
       }
@@ -941,6 +962,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       agentUsed: decision.agentId,
       answer,
       hasMore,
+      usageReport: { attempts: usageAttempts },
       extractedText: extractedText || undefined,
       metadata: {
         ocrEngine: ocrMeta.engineUsed,
