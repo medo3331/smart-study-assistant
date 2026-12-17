@@ -2175,7 +2175,11 @@ export async function POST(req: Request) {
     };
     // 💰 التسوية الفعلية (Phase 4 — unified-ai-billing): بعد نجاح النداء
     //    بنوازن الحجز مع الاستهلاك الحقيقي (توكنز المحاولات: الأساسية + fallback).
-    //    - تسوية جزئية فقط (settle_ai_credit تقلّل ولا تزيد أبدًا، idempotent).
+    //    - RPC موجود في الإنتاج من Phase F2 (db/economy-phase-f2-settlement.sql):
+    //      settle_ai_credit(user, ref, charge) — clamp هنا قبلها لأنها ترفض
+    //      charge > reserved، والإفراج الجزئي يُكتب كـ ai_refund بنفس المرجع
+    //      ⇒ refund_ai_credit اللاحق يبقى no-op تلقائيًا (idempotency على
+    //      مستوى القاعدة، مش الكود فقط).
     //    - تكلفة غير معروفة ⇒ pending_reconcile ⇒ الحجز يفضل زي ما هو.
     //    - best-effort بالكامل: أي فشل لا يمس الرد (fail-open زي باقي المسارات).
     //    - الأحداث اتسجلت جوه unifiedAI — بنمرر supabase=null عشان ما نتكررش.
@@ -2218,7 +2222,7 @@ export async function POST(req: Request) {
         const res = await supabase.rpc("settle_ai_credit" as unknown as string, {
           p_user_id: userId,
           p_ref_id: reserveRef,
-          p_final_amount: finalAmount,
+          p_charge: finalAmount,
         } as unknown as Record<string, unknown>);
         const msg = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
         if (msg.includes("settle_ai_credit") || msg.includes("function")) {
