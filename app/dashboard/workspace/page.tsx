@@ -885,10 +885,12 @@ export default function WorkspacePage() {
 
   /* ---- افتح المحادثة والمادة مرفوعة معاها ---- */
   const handleAskAssistant = (material: Material) => {
-    setAiSeed(material.title, material.content);
+    // 💬 «اسأل الملف ده» (المرحلة 3) — الشات مربوط بالمصدر نفسه:
+    //    كل رسالة بتتحقق ملكيتها سيرفرًا وتوصل للموديل بمحتوى الملف كامل
+    //    + الإجابة بتطلع موثّقة بالاقتباسات (citations). بدل حشو الـ URL.
     const params = new URLSearchParams();
-    params.set("subject", material.title);
-    params.set("content", material.content.slice(0, 4000));
+    params.set("fileId", material.id);
+    params.set("q", `اشرحلي الملف «${material.title}» — ابدأ بأهم النقاط وأمثلة بسيطة`);
     router.push(`/chat?${params.toString()}`);
   };
 
@@ -1349,6 +1351,13 @@ export default function WorkspacePage() {
                   </Link>
                   )}
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
+                    {/* 💬 اسأل عن المحاضرة — شات مربوط بالمحاضرة دي بس (المرحلة 3) */}
+                    <Link
+                      href={`/chat?lectureId=${lecture.id}&q=${encodeURIComponent(`اشرحلي المحاضرة «${lecture.title}» — ابدأ بأهم النقاط`)}`}
+                      className="btn btn-quiet text-xs px-3 py-1.5"
+                    >
+                      💬 اسأل عنها
+                    </Link>
                     {/* 🎧 أدوات التفريغ والمراجعة — ستوديو المحاضرة في صفحة التسجيلات */}
                     <Link
                       href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
