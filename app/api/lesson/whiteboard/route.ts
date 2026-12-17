@@ -22,7 +22,7 @@ import { resolveServiceTier } from "@/lib/ai/service-registry";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
+import { AiProviderError } from "@/lib/ai/types";
 import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
@@ -30,11 +30,17 @@ import { extractSegments } from "@/lib/lesson/citations";
 import { readSourceMaterial } from "@/lib/lesson/source-material";
 import { splitMarkdownSections } from "@/lib/lesson/outline";
 import {
-  buildWhiteboardMessages,
   buildWhiteboardAiSourceMessages,
-  parseWhiteboardGeneration,
   type WhiteboardSteer,
 } from "@/lib/lesson/whiteboard/generate";
+import {
+  buildWhiteboardChapterMessages,
+  parseWhiteboardChapter,
+  planChaptersFromSlides,
+  transcriptExcerptForChapter,
+  CHAPTER_MAX_TOKENS_STANDARD,
+  CHAPTER_MAX_TOKENS_DEEP,
+} from "@/lib/lesson/whiteboard/chapters";
 import {
   parseWhiteboardSource,
   slidesFromText,
@@ -43,7 +49,7 @@ import {
 import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
-import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
+import { readWhiteboardLesson, type WhiteboardLesson, type WhiteboardChapter } from "@/lib/lesson/whiteboard/types";
 function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
 }
@@ -430,81 +436,107 @@ export async function POST(req: Request) {
          (الـ steer اتباسب بدري فوق — عند مصدر الطلب مباشرة.) */
       const imageCatalog = buildImageCatalog(materialRow);
 
-      const baseMessages = buildWhiteboardMessages({
-        topic,
-        subject,
-        slidesText: slidesToPromptText(slides),
-        contextText: transcriptText,
-        lang: "ar",
-        teachingPlan: plan.planText,
-        imageCatalog,
-        steer,
-      });
+      /* 🧩 التوليد المجزأ (2026-12-18): سلايد = فصل، وكل فصل بنداء صغير متتابع
+         (≈2.5-4k توكن بدل 4-7.5k في نداء واحد) — زي معماارية Gamma/NotebookLM.
+         فصل فاشل بيتجرب تاني ثم بيتساب والدرس بيكمل (partial) — مفيش خطأ صلب
+         إلا لو كل الفصول فشلت. */
+      const chapterPlans = planChaptersFromSlides(
+        slides.map((s) => ({
+          title: s.title,
+          text: s.text,
+          source: s.source === "lecture" ? ("lecture" as const) : ("files" as const),
+        })),
+      );
+      const deepMode = steer?.mode === "deep";
+      const chapterMaxTokens = deepMode ? CHAPTER_MAX_TOKENS_DEEP : CHAPTER_MAX_TOKENS_STANDARD;
+      const lessonChapters: WhiteboardChapter[] = [];
+      const missingChapters: string[] = [];
 
-      // 🎬 النمط المفصّل JSON أطول ⇒ سقف رد أعلى (المزود بيقبل لحد 65k).
-      const maxTokens = steer?.mode === "deep" ? 12_000 : 6_000;
-
-      const completion = await aiRouter.completeChat("chat", {
-        messages: baseMessages,
-        temperature: 0.2,
-        maxTokens,
-        usage,
-      });
-
-      let parsed = parseWhiteboardGeneration(completion.content ?? "");
-      let finalCompletion = completion;
-
-      // محاولة تصحيح واحدة — نفس نمط cited retry في lesson-content.
-      if (!parsed.ok) {
-        console.warn("lesson-whiteboard: رفض التحقق — إعادة محاولة واحدة:", parsed.error);
-        const retryMessages: AiChatMessage[] = [
-          ...baseMessages,
-          { role: "assistant", content: completion.content ?? "" },
-          {
-            role: "user",
-            content:
-              "الـ JSON اللي فات فيه مشاكل: " +
-              parsed.error +
-              " — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد، وتأكد إن كل cue موجودة حرفيًا في narration مقطعها.",
-          },
-        ];
-        const retry = await aiRouter.completeChat("chat", {
-          messages: retryMessages,
-          temperature: 0.2,
-          maxTokens,
-          usage,
+      for (let i = 0; i < chapterPlans.length; i++) {
+        const planItem = chapterPlans[i];
+        const chapterMessages = buildWhiteboardChapterMessages({
+          topic,
+          subject,
+          chapterIndex: i,
+          chapterCount: chapterPlans.length,
+          plan: planItem,
+          transcriptExcerpt: transcriptExcerptForChapter(transcriptText, planItem.title) ||
+            (i === 0 ? transcriptText.slice(0, 600) : ""),
+          prevTitle: i > 0 ? chapterPlans[i - 1].title : undefined,
+          teachingPlan: plan.planText,
+          imageCatalog,
+          steer,
+          // سؤال تفاعلي في فصل من كل تلاتة — زي القاعدة القديمة (2-3 للدرس).
+          wantQuiz: i % 3 === 1,
+          deep: deepMode,
         });
-        const retryParsed = parseWhiteboardGeneration(retry.content ?? "");
-        if (retryParsed.ok) {
-          parsed = retryParsed;
-          finalCompletion = retry;
+
+        let done = false;
+        let lastError = "";
+        for (let attempt = 0; attempt < 2 && !done; attempt++) {
+          try {
+            const completion = await aiRouter.completeChat("chat", {
+              messages: chapterMessages,
+              temperature: 0.2,
+              maxTokens: chapterMaxTokens,
+              usage,
+            });
+            const parsedChapter = parseWhiteboardChapter(completion.content ?? "", topic);
+            if (parsedChapter.ok) {
+              lessonChapters.push(parsedChapter.chapter);
+              void recordAiOperation(supabase, {
+                userId: user.id,
+                provider: completion.provider,
+                model: completion.model,
+                taskType: "chat",
+                status: "completed",
+                usage: completion.usage,
+                contentLength: completion.content?.length ?? 0,
+              });
+              done = true;
+            } else {
+              lastError = parsedChapter.error;
+              // محاولة تصحيح: نبعت الرد الفاسد ونطلب إعادة توليد الفصل بس.
+              chapterMessages.push(
+                { role: "assistant", content: (completion.content ?? "").slice(0, 4_000) },
+                { role: "user", content: `الـ JSON الفصل ده فيه مشكلة: ${parsedChapter.error} — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد.` },
+              );
+            }
+          } catch (e) {
+            // 429/5xx/انقطاع — النداء التالي بيحاول على مرشّح تاني في الراوت.
+            lastError = e instanceof Error ? e.message.slice(0, 160) : String(e);
+            if (attempt === 1) break;
+          }
+        }
+        if (!done) {
+          console.warn(`lesson-whiteboard: فصل ${i + 1}/${chapterPlans.length} «${planItem.title}» فشل — هيتركّب من غيره:`, lastError);
+          missingChapters.push(planItem.title);
         }
       }
 
-      if (!parsed.ok) {
-        console.error("lesson-whiteboard: فشل التحقق بعد المحاولتين:", parsed.error);
-        return NextResponse.json(
-          { error: { message: "الشرح المرئي ماتولّدش بشكل صالح — جرّب تاني.", code: "INVALID_AI_OUTPUT" } },
-          { status: 502 }
-        );
+      if (lessonChapters.length === 0) {
+        // كل الفصول فشلت ⇒ الخطأ القديم (الوحيد اللي لسه بيرجّع خطأ).
+        console.error("lesson-whiteboard: كل الفصول فشلت في التوليد المجزأ");
+        throw new AiProviderError("Whiteboard generation failed: all chapters failed", 502, "groq");
       }
 
-      const lesson: WhiteboardLesson = layoutWhiteboardLesson(parsed.lesson);
+      let lesson: WhiteboardLesson = layoutWhiteboardLesson({
+        version: 1,
+        topic,
+        lang: "ar",
+        chapters: lessonChapters,
+      });
+      if (missingChapters.length > 0) {
+        lesson.partial = true;
+        lesson.missingChapters = missingChapters.slice(0, 8);
+      }
       // ربط السبورة بالمحاضرة — بيتعرض للطالب جوه السبورة.
       if (lectureTitle) lesson.lectureTitle = lectureTitle;
       // 🖼️ صور الملف الأصلي: تنقية ضد الكتالوج + ربط الملف بالدرس.
       sanitizeWhiteboardImages(lesson, imageCatalog);
       if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
-      void recordAiOperation(supabase, {
-        userId: user.id,
-        provider: finalCompletion.provider,
-        model: finalCompletion.model,
-        taskType: "chat",
-        status: "completed",
-        usage: finalCompletion.usage,
-        contentLength: finalCompletion.content?.length ?? 0,
-      });
+      // المحاسبة اتعملت لكل نداء فصل فوق — هنا مفيش نداء إجمالي.
 
       // حفظ مع الدرس — إعادة التشغيل بعدين بلا أي تكلفة. فشل الحفظ ما يمنعش العرض.
       const now = new Date().toISOString();

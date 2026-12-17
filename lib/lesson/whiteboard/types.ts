@@ -260,6 +260,13 @@ export type WhiteboardLesson = {
    * على البورد؛ العارض بيبنى روابط /api/files/[id]/pages/[page]/image عليه.
    */
   imageFileId?: string;
+  /**
+   * 🧩 التدهور الرشيق (التوليد المجزأ): true = بعض الفصول فشلت واتسابت —
+   * الدرس المعروض سليم جزئيًا. العارض ممكن يعرض شارة «شرح جزئي».
+   */
+  partial?: boolean;
+  /** عناوين الفصول اللي فشلت في التوليد المجزأ (≤ MAX_CHAPTERS). */
+  missingChapters?: string[];
 };
 
 export type ParsedWhiteboard =
@@ -353,6 +360,16 @@ export function parseWhiteboardLesson(value: unknown): WhiteboardLesson {
     chapters,
     lectureTitle: optionalString(root, "lectureTitle", 200),
     imageFileId: optionalString(root, "imageFileId", 64),
+    // 🧩 التدهور الرشيق — محفوظة اختياريًا عشان تعيش بعد الحفظ والقراءة.
+    ...(root.partial === true ? { partial: true } : {}),
+    ...(Array.isArray(root.missingChapters)
+      ? {
+          missingChapters: root.missingChapters
+            .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+            .map((m) => m.trim().slice(0, MAX_LABEL_CHARS))
+            .slice(0, MAX_CHAPTERS),
+        }
+      : {}),
   };
 }
 
