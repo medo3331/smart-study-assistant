@@ -768,6 +768,13 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // 1. OCR (Magic existing pipeline — lib/extract-text.ts) — only for non-image files (PDF/docx/text).
     // Images are handled by the vision path above; if we reach here with an image, something is inconsistent.
     if (!input.imageInput && input.fileInput) {
+      // 🗃️ P-Cache — نص مستخرج سابقًا لنفس الملف (نفس checksum) موجود ⇒
+      //    نستخدمه فورًا بدل إعادة الفحص كله (ثواني + كوتة OCR بيتوفروا).
+      if (input.preExtractedText && input.preExtractedText.trim().length > 0) {
+        extractedText = input.preExtractedText.trim();
+        ocrMeta = { engineUsed: 1, confidence: extractedText.length > 50 ? "high" : "medium" };
+        console.log("[UnifiedAI] attachment extraction cache hit —", extractedText.length, "chars reused");
+      } else {
       const file = (input.imageInput || input.fileInput) as File;
       try {
         const text = await extractTextFromFile(file, {
@@ -798,6 +805,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
          extractedText = "";
          ocrMeta = { engineUsed: 3, confidence: "low" };
        }
+      }
     }
 
     // TEXT MODEL ROUTING (Phase H): choose text model by capability, not hardcoded Groq.

@@ -98,6 +98,7 @@ afterEach(() => {
   delete process.env.OPENROUTER_API_KEY;
   delete process.env.PAGE_VISION_MAX_PAGES;
   delete process.env.PAGE_VISION_DISABLED;
+  delete process.env.PAGE_VISION_PRIMARY_MAX_PAGES;
 });
 
 /* ═══════════ 1) مسار الكوتة في callOcrSpace نفسه ═══════════ */
@@ -333,6 +334,9 @@ describe("extractDocument — الرؤية للمشكوك فقط (fetch-mock: oc
   it("OCR كله بيوقّع (مهلة) ⇒ الصفحات تتفسّر بالرؤية viaVision=true والمستند يعيش", async () => {
     process.env.OCR_SPACE_API_KEY = "test-key";
     process.env.OPENROUTER_API_KEY = "test-or-key";
+    // P-V2: بنعطّل الرؤية الأساسية عشان الاختبار ده يختبر مسار «الرؤية
+    // للمشكوك فقط» (بعد فشل OCR) بالظبط زي العقد الأصلي.
+    process.env.PAGE_VISION_PRIMARY_MAX_PAGES = "0";
     let ocrCalls = 0;
     let visionCalls = 0;
     vi.stubGlobal(
@@ -394,6 +398,8 @@ describe("extractDocument — الرؤية للمشكوك فقط (fetch-mock: oc
     process.env.OCR_SPACE_API_KEY = "test-key";
     process.env.OPENROUTER_API_KEY = "test-or-key";
     process.env.PAGE_VISION_MAX_PAGES = "1";
+    // P-V2: تعطيل الرؤية الأساسية — الاختبار ده لسقف «الرؤية للمشكوك».
+    process.env.PAGE_VISION_PRIMARY_MAX_PAGES = "0";
     let visionCalls = 0;
     vi.stubGlobal(
       "fetch",
@@ -443,5 +449,96 @@ describe("extractDocument — الرؤية للمشكوك فقط (fetch-mock: oc
     expect(visionCalls).toBe(0); // لا مزوّد رؤية ⇒ لا نداءات
     expect(doc.unread).toEqual([1]);
     expect(doc.pages[1].text).toContain("Native text page");
+  });
+});
+
+/* ═══════════ 4b) P-V2 — الرؤية الأساسية (قبل ocr.space) ═══════════ */
+
+describe("extractDocument — الرؤية الأساسية (P-V2: Gemini/OpenRouter قبل OCR)", () => {
+  beforeEach(() => {
+    clearVisionCacheForTests();
+  });
+
+  it("الرؤية الأساسية ناجحة ⇒ الصفحات تتفسّر بالرؤية والـ OCR عمره ما اتنادى", async () => {
+    process.env.OCR_SPACE_API_KEY = "test-key";
+    process.env.OPENROUTER_API_KEY = "test-or-key";
+    let ocrCalls = 0;
+    let visionCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("openrouter.ai")) {
+          visionCalls += 1;
+          return openRouterSuccess(VISION_REPLY);
+        }
+        ocrCalls += 1;
+        throw timeoutError();
+      }) as unknown as typeof fetch,
+    );
+
+    const doc = await extractDocument(pdfFile(["p1.", "p2."]), EXTRACT_OPTIONS);
+
+    expect(visionCalls).toBe(2);
+    expect(ocrCalls).toBe(0); // الرؤية حلت الصفحتين — ocr.space مش محتاج
+    for (const page of doc.pages) {
+      expect(page.viaVision).toBe(true);
+      expect(page.text).toContain("B2B e-commerce");
+    }
+    expect(doc.unread).toEqual([]);
+  });
+
+  it("الرؤية الأساسية بتقع ⇒ رجوع لـ OCR كالعادة (عقد الاحتياط محفوظ)", async () => {
+    process.env.OCR_SPACE_API_KEY = "test-key";
+    process.env.OPENROUTER_API_KEY = "test-or-key";
+    let ocrCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("openrouter.ai")) {
+          throw new Error("vision provider down");
+        }
+        ocrCalls += 1;
+        return ocrSuccess(`Native OCR page ${ocrCalls} with plenty of useful text content for the student`);
+      }) as unknown as typeof fetch,
+    );
+
+    const doc = await extractDocument(pdfFile(["p1.", "p2."]), EXTRACT_OPTIONS);
+
+    expect(ocrCalls).toBeGreaterThan(0); // OCR استُخدم كاحتياط فعليًا
+    expect(doc.pages.every((p) => !p.viaVision)).toBe(true);
+    expect(doc.unread).toEqual([]);
+  });
+
+  it("سقف الرؤية الأساسية PAGE_VISION_PRIMARY_MAX_PAGES=1 ⇒ نداء رؤية واحد والباقي بـ OCR", async () => {
+    process.env.OCR_SPACE_API_KEY = "test-key";
+    process.env.OPENROUTER_API_KEY = "test-or-key";
+    process.env.PAGE_VISION_PRIMARY_MAX_PAGES = "1";
+    let ocrCalls = 0;
+    let visionCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if (url.includes("openrouter.ai")) {
+          visionCalls += 1;
+          return openRouterSuccess(VISION_REPLY);
+        }
+        ocrCalls += 1;
+        return ocrSuccess(`Native OCR page ${ocrCalls} with plenty of useful text content for the student`);
+      }) as unknown as typeof fetch,
+    );
+
+    const doc = await extractDocument(pdfFile(["p1.", "p2.", "p3."]), EXTRACT_OPTIONS);
+
+    expect(visionCalls).toBe(1); // السقف اتحترم
+    expect(ocrCalls).toBe(2); // الباقي اتقرا بـ OCR كالعادة
+    expect(doc.pages[0].viaVision).toBe(true);
+    for (const page of doc.pages.slice(1)) {
+      expect(page.viaVision).toBeUndefined();
+      expect(page.text).toContain("Native OCR page");
+    }
+    expect(doc.unread).toEqual([]);
   });
 });

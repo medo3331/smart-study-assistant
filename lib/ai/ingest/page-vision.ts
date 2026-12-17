@@ -46,6 +46,17 @@ export function maxVisionPages(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 4;
 }
 
+/**
+ * سقف صفحات الرؤية **الأساسية** لكل مستند (P-V2) — Gemini يُجرَّب أولًا
+ * قبل ocr.space (أسرع وأدق، ويقطع مهلة 25s/صفحة وكوتة OCR). منفصل عن سقف
+ * «الرؤية للمشكوك» عشان صفحات OCR الفاشلة تفضل ليها فرصتها. default 8،
+ * opt-out بـ PAGE_VISION_PRIMARY_MAX_PAGES=0.
+ */
+export function maxVisionPrimaryPages(): number {
+  const parsed = Number(process.env.PAGE_VISION_PRIMARY_MAX_PAGES);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 8;
+}
+
 /** هل فيه مزوّد رؤية متاح فعليًا؟ (يمنع تفعيل وهمية بلا مفاتيح) */
 export function hasVisionProvider(): boolean {
   return (

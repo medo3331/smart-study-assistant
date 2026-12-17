@@ -931,6 +931,21 @@ export async function POST(req: Request) {
     };
     if (imageInput) input.imageInput = imageInput;
     if (fileInput) input.fileInput = fileInput;
+    // 🗃️ P-Cache — نفس الملف (نفس checksum) اتحلل قبل كده؟ ناخد النص من
+    //    الكاش فورًا ونتخطى OCR/الرؤية خالص. fail-open: أي فشل ⇒ فحص جديد.
+    if (fileInput && userId && supabase && !isAnonymous) {
+      try {
+        const { attachmentChecksum, lookupExtractedTextCache } = await import("@/lib/chat/attachments");
+        const bytes = new Uint8Array(await fileInput.arrayBuffer());
+        const checksum = attachmentChecksum(bytes);
+        const cached = await lookupExtractedTextCache(supabase, userId, checksum);
+        if (cached) {
+          input.preExtractedText = cached;
+        }
+      } catch (cacheErr) {
+        console.warn("[unified-ai] extraction cache lookup failed (non-blocking):", cacheErr);
+      }
+    }
 
     // 🧾 Phase 5-C5: هوية الطلب بتتولّد هنا **مرة واحدة** وبتنزل جوه
     // `unifiedAI` لكل محاولة مزوّد. المسار ده كان بيلفّ على
@@ -1066,42 +1081,225 @@ export async function POST(req: Request) {
     }
     if (userId && supabase && !isAnonymous && !casualChat) {
       try {
-        const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
+        // 🚀 موازاة جمع السياق — كل القراءات دي مستقلة عن بعض وكانت بتتنادى
+        //    واحدة ورا التانية (زمن الرد = مجموعها كله، كان ممكن يوصل 10+ ثواني).
+        //    دلوقتي بتتنادى كلها معًا هنا (fan-out) وزمن الرد = أبطأ واحدة بس.
+        //    سلوك الفشل محفوظ زي الأول: best-effort لكل مصدر بنفس رسائل الـ
+        //    log، وفشل studentContext / toolFacts / weaknesses التكيفية /
+        //    تاريخ المحادثة يلغي البلوك كله (نفس الـ catch الخارجي).
+        let ctxFatal: unknown = null;
+        const fatalGuard = <T>(p: Promise<T>): Promise<T> =>
+          p.catch((e) => { if (ctxFatal === null) ctxFatal = e; return null as unknown as T; });
+        const soft = <T>(p: Promise<T>, log: (e: unknown) => void, fallback: T): Promise<T> =>
+          p.catch((e) => { log(e); return fallback; });
+        const selfImproveSince = new Date(Date.now() - SELF_IMPROVE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+        const ctxP = {
+          // ⚠️ كل نداء داخل async IIFE — عشان خطأ sync (مثال: mock ناقص في
+          //    الاختبارات) يتحول rejection تمسكه soft/fatalGuard، بدل ما
+          //    يكسر بناء الـctxP كله.
+          studentContext: fatalGuard((async () => getStudentContext(supabase, userId, ctxInput, prompt))()),
+          toolFacts: fatalGuard(
+            (async () => getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" }))(),
+          ),
+          workspaceDigest: soft(
+            (async () => getWorkspaceDigest(supabase, userId))(),
+            (e) => console.error("[UNIFIED-AI DEBUG] digest failed:", e),
+            null,
+          ),
+          recentQuestions: soft(
+            (async () => getRecentQuestions(supabase, userId))(),
+            (e) => console.error("[UNIFIED-AI DEBUG] recent questions failed:", e),
+            [] as string[],
+          ),
+          profileBlock: soft(
+            (async () => buildStudentContextBlock(userId))(),
+            (e) => console.warn("[unified-ai] student profile data failed, continuing without it:", e),
+            null,
+          ),
+          finalSurvival: soft(
+            (async () => buildFinalSurvivalBlock(supabase, userId))(),
+            (e) => console.warn("[unified-ai] final survival context failed (non-blocking):", e),
+            null,
+          ),
+          magicStyle: soft(
+            (async () => (await supabase.from("profiles").select("magic_style").eq("id", userId).maybeSingle()).data?.magic_style ?? null)(),
+            (e) => console.warn("[unified-ai] magic style load failed (non-blocking):", e),
+            null,
+          ),
+          weakRows: soft(
+            (async () => (await supabase
+              .from("user_weaknesses")
+              .select("topic_name, error_count, mastery_level")
+              .eq("user_id", userId)
+              .order("error_count", { ascending: false })
+              .limit(3)).data ?? [])(),
+            (e) => console.warn("[unified-ai] weaknesses load failed (non-blocking):", e),
+            [] as Array<{ topic_name: string; error_count: number; mastery_level: number }>,
+          ),
+          pendingTasks: soft(
+            (async () => makeAgentTasksPort(supabase, userId).listTasks())(),
+            (e) => console.warn("[unified-ai] pending tasks context failed (non-blocking):", e),
+            [],
+          ),
+          mentorRow: soft(
+            (async () => {
+              const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
+                fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
+                supabase
+                  .from("materials")
+                  .select("id", { count: "exact", head: true })
+                  .eq("user_id", userId)
+                  .then((r: { count: number | null }) => r.count ?? 0)
+                  .catch(() => 0),
+                supabase
+                  .from("lectures")
+                  .select("id", { count: "exact", head: true })
+                  .eq("user_id", userId)
+                  .then((r: { count: number | null }) => r.count ?? 0)
+                  .catch(() => 0),
+                // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
+                supabase
+                  .from("ai_study_plans")
+                  .select("title, plan_data")
+                  .eq("is_archived", false)
+                  .order("created_at", { ascending: false })
+                  .limit(1)
+                  .maybeSingle()
+                  .catch(() => null),
+              ]);
+              return { planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor };
+            })(),
+            (e) => console.warn("[unified-ai] mentor directive failed (non-blocking):", e),
+            null,
+          ),
+          feedbackRows: soft(
+            (async () => (await supabase
+              .from("magic_message_feedback")
+              .select("rating, note")
+              .eq("user_id", userId)
+              .gte("created_at", selfImproveSince)
+              .order("created_at", { ascending: false })
+              .limit(30)).data ?? null)(),
+            (e) => console.warn("[unified-ai] self-improve load failed (non-blocking):", e),
+            null,
+          ),
+          worship: soft(
+            (async () => {
+              const [worshipRow, worshipSettings] = await Promise.all([
+                supabase
+                  .from("worship_progress")
+                  .select("prayers, adhkar, quran_pages")
+                  .eq("user_id", userId)
+                  .eq("day", todayISO())
+                  .maybeSingle(),
+                supabase
+                  .from("profiles")
+                  .select("worship_settings")
+                  .eq("id", userId)
+                  .maybeSingle(),
+              ]);
+              return { worshipRow, worshipSettings };
+            })(),
+            (e) => console.warn("[unified-ai] worship context failed (non-blocking):", e),
+            null,
+          ),
+          gameRows: soft(
+            (async () => (await supabase
+              .from("game_profiles")
+              .select("game_id, xp, best_score, plays")
+              .eq("user_id", userId)
+              .order("xp", { ascending: false })
+              .limit(5)).data ?? null)(),
+            (e) => console.warn("[unified-ai] games context failed (non-blocking):", e),
+            null,
+          ),
+          community: soft(
+            (async () => {
+              const [postsRes, friendsRes] = await Promise.all([
+                supabase
+                  .from("community_posts")
+                  .select("title, created_at")
+                  .eq("user_id", userId)
+                  .order("created_at", { ascending: false })
+                  .limit(3),
+                supabase
+                  .from("friendships")
+                  .select("id", { count: "exact", head: true })
+                  .or(`user_id.eq.${userId},friend_id.eq.${userId}`),
+              ]);
+              return { postsRes, friendsRes };
+            })(),
+            (e) => console.warn("[unified-ai] community context failed (non-blocking):", e),
+            null,
+          ),
+          attachmentRetrieval:
+            userId && supabase && !isAnonymous && incomingConversationId
+              ? soft(
+                  (async () => buildAttachmentRetrievalBlock(supabase, {
+                    userId,
+                    conversationId: incomingConversationId,
+                    query: prompt,
+                  }))(),
+                  (retrievalError) => console.warn("[unified-ai] attachment retrieval failed (non-blocking):", retrievalError),
+                  null,
+                )
+              : Promise.resolve(null),
+          conversationTurns: incomingConversationId
+            ? fatalGuard((async () => loadConversationTurns(supabase, userId, incomingConversationId))())
+            : Promise.resolve([]),
+          summaryRow: incomingConversationId
+            ? soft(
+                (async () => (await supabase
+                  .from("chat_conversations")
+                  .select("summary")
+                  .eq("id", incomingConversationId)
+                  .eq("user_id", userId)
+                  .maybeSingle()).data)(),
+                (e) => console.warn("[unified-ai] conversation summary load failed (non-blocking):", e),
+                null,
+              )
+            : Promise.resolve(null),
+          // 🎓📈 best-effort (كانت قنبلة مؤجلة: فشلها هنا كان بيكسر بناء
+          //    الـ system prompt كله) — fallback مصفوفة فاضية ⇒ تكييف عام.
+          adaptiveWeaknesses: soft(
+            (async () => getStudentWeaknesses(supabase, userId))(),
+            (e) => console.warn("[unified-ai] adaptive weaknesses load failed (non-blocking):", e),
+            [] as Awaited<ReturnType<typeof getStudentWeaknesses>>,
+          ),
+          studentSnippets:
+            intentResult.intent !== "WORKSPACE_SEARCH" && intentResult.intent !== "RECORDED_LECTURES_SEARCH"
+              ? soft(
+                  (async () => retrieveStudentSnippets(supabase, userId, prompt))(),
+                  (e) => console.error("[UNIFIED-AI DEBUG] student retrieval failed:", e),
+                  null,
+                )
+              : Promise.resolve(null),
+        };
+
+        const studentContext = await ctxP.studentContext;
+        if (ctxFatal) throw ctxFatal;
         const selectedMode = parseMode(rawMode, prompt, intentResult.intent);
 
-        const toolFacts = await getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" });
-        let workspaceDigest: string | null = null;
-        try {
-          workspaceDigest = await getWorkspaceDigest(supabase, userId);
-        } catch (e) {
-          console.error("[UNIFIED-AI DEBUG] digest failed:", e);
-        }
+        const toolFacts = await ctxP.toolFacts;
+        if (ctxFatal) throw ctxFatal;
+        const workspaceDigest = await ctxP.workspaceDigest;
         // 🧠 ذاكرة أسئلة الطالب عبر كل المحادثات — «بيسأل عن ايه قبل كده».
-        let recentQuestions: string[] = [];
-        try {
-          recentQuestions = await getRecentQuestions(supabase, userId);
-        } catch (e) {
-          console.error("[UNIFIED-AI DEBUG] recent questions failed:", e);
-        }
+        const recentQuestions = await ctxP.recentQuestions;
         // 🏗️ Phase 2.3 — تجميع واحد عبر Prompt Architecture: كل البيانات
         //    تُجمع ككتل Zone 2 وتُمرَّر لبنّاي النظام، بدل لصق نصوص متتالية
         //    بعد التعليمات. best-effort لكل كتلة — فشل أي مصدر لا يوقف الشات.
         const dataBlocks: PromptDataBlock[] = [];
-        try {
-          dataBlocks.push(await buildStudentContextBlock(userId));
-        } catch (e) {
-          console.warn("[unified-ai] student profile data failed, continuing without it:", e);
-        }
+        const profileBlock = await ctxP.profileBlock;
+        if (profileBlock) dataBlocks.push(profileBlock);
         // 🧭 Phase 5 — وضع زنقة الفاينل في Zone 2: الوكيل يعرف وضع الطالب
         //    في خطط الامتحانات النشطة (تواريخ/إنجاز/تأخر/مهمة الحالية) ويرد
         //    بصدق. best-effort — فشلها ما يوقفش الشات.
-        try {
+        const finalSurvivalBlock = await ctxP.finalSurvival;
+        if (finalSurvivalBlock) {
           dataBlocks.push({
             label: "وضع زنقة الفاينل (خطط الامتحانات)",
-            content: await buildFinalSurvivalBlock(supabase, userId),
+            content: finalSurvivalBlock,
           });
-        } catch (e) {
-          console.warn("[unified-ai] final survival context failed (non-blocking):", e);
         }
         const magiclySystemExtras: MagiclySystemExtras = { dataBlocks };
         // 🌐 Phase 4.1 (F5) — نتائج الويب Zone 2 (بيانات داخل الغلاف)، وتعليمة
@@ -1113,29 +1311,13 @@ export async function POST(req: Request) {
         if (webUnavailableNotice) lateDirectives.push(webUnavailableNotice);
         // 🎭 طباع ماجيك اللي الطالب اختارها بنفسه (profiles.magic_style) —
         //    نفس العقل الموحد بس النبرة بتتغير. best-effort: فشل = الافتراضي.
-        let magicStyleDirective: string | null = null;
-        try {
-          const { data: styleRow } = await supabase
-            .from("profiles")
-            .select("magic_style")
-            .eq("id", userId)
-            .maybeSingle();
-          magicStyleDirective = buildStyleDirective(styleRow?.magic_style) || null;
-        } catch (e) {
-          console.warn("[unified-ai] magic style load failed (non-blocking):", e);
-        }
+        const magicStyleDirective = buildStyleDirective(await ctxP.magicStyle) || null;
         // 🎯 نقاط ضعفه الفعلية من امتحاناته (user_weaknesses) — ماجيك يقترح
         //    تدريب على اللي بغلط فيه بجد مش تخمين. best-effort.
         //    العدّاد بتاعه بيتقري لتحديد حوار التعارف، والبيانات نفسها كتلة.
         let weakCount = 0;
-        try {
-          const { data: weaknesses } = await supabase
-            .from("user_weaknesses")
-            .select("topic_name, error_count, mastery_level")
-            .eq("user_id", userId)
-            .order("error_count", { ascending: false })
-            .limit(3);
-          const weakRows = (weaknesses ?? []) as Array<{ topic_name: string; error_count: number; mastery_level: number }>;
+        {
+          const weakRows = (await ctxP.weakRows) as Array<{ topic_name: string; error_count: number; mastery_level: number }>;
           weakCount = weakRows.length;
           if (weakRows.length > 0) {
             const weakLines = weakRows
@@ -1146,14 +1328,12 @@ export async function POST(req: Request) {
               content: weakLines,
             });
           }
-        } catch (e) {
-          console.warn("[unified-ai] weaknesses load failed (non-blocking):", e);
         }
         // 📋 مهام الطالب الحالية (planner_goals) — Magic يتابعها معاه (السلوك
         //    المدربي موجود مرة واحدة في الهوية وتعليمات الأدوات).
         let openTasksCountForMentor = 0;
-        try {
-          const pendingTasks = await makeAgentTasksPort(supabase, userId).listTasks();
+        {
+          const pendingTasks = await ctxP.pendingTasks;
           openTasksCountForMentor = pendingTasks.length;
           if (pendingTasks.length > 0) {
             const today = todayISO();
@@ -1164,8 +1344,6 @@ export async function POST(req: Request) {
             });
             dataBlocks.push({ label: "مهام الطالب الحالية (من مخططه)", content: taskLines.join("\n") });
           }
-        } catch (e) {
-          console.warn("[unified-ai] pending tasks context failed (non-blocking):", e);
         }
         // 🔍 حوار التعارف لما البيانات ناقصة — ماجيك يتعرف على الطالب عشان يفيدك بجد
         const knowYou = buildKnowYouDirective({
@@ -1177,44 +1355,24 @@ export async function POST(req: Request) {
         //    best-effort: الخطة وعدّاد الملفات قراءات رخيصة وفشلها = directive بمحتوى عام.
         let mentorDirective: string | null = null;
         try {
-          const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
-            fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
-            supabase
-              .from("materials")
-              .select("id", { count: "exact", head: true })
-              .eq("user_id", userId)
-              .then((r: { count: number | null }) => r.count ?? 0)
-              .catch(() => 0),
-            supabase
-              .from("lectures")
-              .select("id", { count: "exact", head: true })
-              .eq("user_id", userId)
-              .then((r: { count: number | null }) => r.count ?? 0)
-              .catch(() => 0),
-            // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
-            supabase
-              .from("ai_study_plans")
-              .select("title, plan_data")
-              .eq("is_archived", false)
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle()
-              .catch(() => null),
-          ]);
-          const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
-          mentorDirective = buildMentorDirective({
-            hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
-            hasPlan: Boolean(planForMentor.data),
-            tasksCount: openTasksCountForMentor,
-            hasLearningGoal: Boolean(studentContext.learningGoal),
-            hasWeaknesses: weakCount > 0,
-            studioPlan: studioPlanSummary
-              ? {
-                  title: studioPlanSummary.title,
-                  todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
-                }
-              : null,
-          });
+          const mentorRow = await ctxP.mentorRow;
+          if (mentorRow) {
+            const { planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor } = mentorRow;
+            const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
+            mentorDirective = buildMentorDirective({
+              hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
+              hasPlan: Boolean(planForMentor.data),
+              tasksCount: openTasksCountForMentor,
+              hasLearningGoal: Boolean(studentContext.learningGoal),
+              hasWeaknesses: weakCount > 0,
+              studioPlan: studioPlanSummary
+                ? {
+                    title: studioPlanSummary.title,
+                    todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
+                  }
+                : null,
+            });
+          }
         } catch (e) {
           console.warn("[unified-ai] mentor directive failed (non-blocking):", e);
         }
@@ -1222,14 +1380,7 @@ export async function POST(req: Request) {
         //    directive حي بيتحقن في الـ system prompt. best-effort: فشل = بدون توجيه.
         let selfImproveDirective: string | null = null;
         try {
-          const since = new Date(Date.now() - SELF_IMPROVE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
-          const { data: feedbackRows } = await supabase
-            .from("magic_message_feedback")
-            .select("rating, note")
-            .eq("user_id", userId)
-            .gte("created_at", since)
-            .order("created_at", { ascending: false })
-            .limit(30);
+          const feedbackRows = await ctxP.feedbackRows;
           if (feedbackRows && feedbackRows.length > 0) {
             const rows = feedbackRows as Array<{ rating: string; note: string | null }>;
             selfImproveDirective = buildSelfImproveDirective({
@@ -1248,16 +1399,11 @@ export async function POST(req: Request) {
           : null;
         // 📚 مقتطفات دائمة من ملفات الطالب — لما النية مش بحث ملفات (بحث
         //    ملفات بيسيبها لمصدر الـ workspace الكامل عشان ما يتزاحموش).
-        if (intentResult.intent !== "WORKSPACE_SEARCH" && intentResult.intent !== "RECORDED_LECTURES_SEARCH") {
-          try {
-            const snippetBlock = formatStudentSnippets(
-              await retrieveStudentSnippets(supabase, userId, prompt)
-            );
-            if (snippetBlock) {
-              dataBlocks.push({ label: "مقتطفات ذات صلة من ملفات الطالب", content: snippetBlock });
-            }
-          } catch (e) {
-            console.error("[UNIFIED-AI DEBUG] student retrieval failed:", e);
+        const snippetsRaw = await ctxP.studentSnippets;
+        if (snippetsRaw) {
+          const snippetBlock = formatStudentSnippets(snippetsRaw);
+          if (snippetBlock) {
+            dataBlocks.push({ label: "مقتطفات ذات صلة من ملفات الطالب", content: snippetBlock });
           }
         }
         // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها مع الرسالة) —
@@ -1273,34 +1419,22 @@ export async function POST(req: Request) {
         // 🕌 عباداته — لو عليه بيانات عبادة (worship) ماجيك يفتكره بلطف.
         //    best-effort: فشل = بدون كتلة.
         try {
-          const today = todayISO();
-          const [worshipRow, worshipSettings] = await Promise.all([
-            supabase
-              .from("worship_progress")
-              .select("prayers, adhkar, quran_pages")
-              .eq("user_id", userId)
-              .eq("day", today)
-              .maybeSingle(),
-            supabase
-              .from("profiles")
-              .select("worship_settings")
-              .eq("id", userId)
-              .maybeSingle(),
-          ]);
-          const prayers = (worshipRow?.data?.prayers ?? null) as Record<string, unknown> | null;
-          // مؤشر مسلم: بيانات عبادة فعلية أو إعدادات worship على البروفايل —
-          // لو مفيش دليل، مايتكلمش في الموضوع خالص (احترام للخصوصية).
-          const settingsObj = (worshipSettings?.data?.worship_settings ?? null) as Record<string, unknown> | null;
+          const worshipData = await ctxP.worship;
+          if (worshipData) {
+            const prayers = (worshipData.worshipRow?.data?.prayers ?? null) as Record<string, unknown> | null;
+            // مؤشر مسلم: بيانات عبادة فعلية أو إعدادات worship على البروفايل —
+            // لو مفيش دليل، مايتكلمش في الموضوع خالص (احترام للخصوصية).
+            const settingsObj = (worshipData.worshipSettings?.data?.worship_settings ?? null) as Record<string, unknown> | null;
           if (prayers || settingsObj) {
             const prayerNames = ["fajr", "dhuhr", "asr", "maghrib", "isha"] as const;
             const donePrayers = prayers
               ? prayerNames.filter((p) => prayers[p] === true).length
               : null;
-            const adhkarObj = (worshipRow?.data?.adhkar ?? null) as Record<string, unknown> | null;
+            const adhkarObj = (worshipData.worshipRow?.data?.adhkar ?? null) as Record<string, unknown> | null;
             const adhkarTotal = adhkarObj
               ? Object.values(adhkarObj).reduce((a: number, v) => a + (typeof v === "number" ? v : 0), 0)
               : null;
-            const quranPages = typeof worshipRow?.data?.quran_pages === "number" ? worshipRow.data.quran_pages : null;
+            const quranPages = typeof worshipData.worshipRow?.data?.quran_pages === "number" ? worshipData.worshipRow.data.quran_pages : null;
             const quranTarget = typeof settingsObj?.quran_daily_target === "number" ? settingsObj.quran_daily_target : 10;
             const lines: string[] = [];
             if (donePrayers !== null) {
@@ -1320,17 +1454,13 @@ export async function POST(req: Request) {
               });
             }
           }
+          }
         } catch (e) {
           console.warn("[unified-ai] worship context failed (non-blocking):", e);
         }
         // 🎮 ألعابه — ماجيك يستخدمها للتحفيز (استراحة محسوبة بعد مذاكرة).
         try {
-          const { data: gameRows } = await supabase
-            .from("game_profiles")
-            .select("game_id, xp, best_score, plays")
-            .eq("user_id", userId)
-            .order("xp", { ascending: false })
-            .limit(5);
+          const gameRows = await ctxP.gameRows;
           if (gameRows && gameRows.length > 0) {
             const gameLines = (gameRows as Array<{ game_id: string; xp: number; best_score: number; plays: number }>)
               .map((g) => `- ${g.game_id}: XP ${g.xp}، أفضل نتيجة ${g.best_score}، لعب ${g.plays} مرة`)
@@ -1345,20 +1475,10 @@ export async function POST(req: Request) {
         }
         // 👥 نشاطه في المجتمع — ماجيك يربطه بالزمايل والتحديات.
         try {
-          const [postsRes, friendsRes] = await Promise.all([
-            supabase
-              .from("community_posts")
-              .select("title, created_at")
-              .eq("user_id", userId)
-              .order("created_at", { ascending: false })
-              .limit(3),
-            supabase
-              .from("friendships")
-              .select("id", { count: "exact", head: true })
-              .or(`user_id.eq.${userId},friend_id.eq.${userId}`),
-          ]);
-          const posts = (postsRes.data ?? []) as Array<{ title: string | null; created_at: string }>;
-          const friendsCount = friendsRes.count ?? 0;
+          const communityData = await ctxP.community;
+          if (communityData) {
+            const posts = (communityData.postsRes.data ?? []) as Array<{ title: string | null; created_at: string }>;
+            const friendsCount = communityData.friendsRes.count ?? 0;
           if (posts.length > 0 || friendsCount > 0) {
             const communityLines: string[] = [];
             if (friendsCount > 0) communityLines.push(`- أصحابه في المجتمع: ${friendsCount}.`);
@@ -1372,6 +1492,7 @@ export async function POST(req: Request) {
               content: communityLines.join("\n"),
             });
           }
+          }
         } catch (e) {
           console.warn("[unified-ai] community context failed (non-blocking):", e);
         }
@@ -1379,21 +1500,13 @@ export async function POST(req: Request) {
           // 🔎 0.5d — استرجاع أجزاء مرفقات المحادثة السابقة حسب السؤال
           //    (خلف سقف 8000 للمرفق المضمّن) — fail-open، وللمسارين
           //    (بث ونص) لأن input.context مشترك.
-          if (userId && supabase && !isAnonymous) {
-            try {
-              const retrievalBlock = await buildAttachmentRetrievalBlock(supabase, {
-                userId,
-                conversationId: incomingConversationId,
-                query: prompt,
-              });
-              if (retrievalBlock) {
-                (context as Record<string, unknown>).attachmentRetrievalBlock = retrievalBlock;
-              }
-            } catch (retrievalError) {
-              console.warn("[unified-ai] attachment retrieval failed (non-blocking):", retrievalError);
+          {
+            const retrievalBlock = await ctxP.attachmentRetrieval;
+            if (retrievalBlock) {
+              (context as Record<string, unknown>).attachmentRetrievalBlock = retrievalBlock;
             }
           }
-          conversationTurns = await loadConversationTurns(supabase, userId, incomingConversationId);
+          conversationTurns = await ctxP.conversationTurns;
           input.history = conversationTurns.map((t) => ({
             role: t.role === "assistant" ? "assistant" : "user",
             content: String(t.content ?? ""),
@@ -1403,12 +1516,7 @@ export async function POST(req: Request) {
           //    فالمحادثة الأطول من 12 دور كانت تنسى كليًا. حقنه الآن
           //    كبيانات مرجعية (مش تعليمات) — المحتوى مشتق من كلام الطالب.
           try {
-            const { data: summaryRow } = await supabase
-              .from("chat_conversations")
-              .select("summary")
-              .eq("id", incomingConversationId)
-              .eq("user_id", userId)
-              .maybeSingle();
+            const summaryRow = await ctxP.summaryRow;
             const summaryText = (summaryRow as { summary: string | null } | null)?.summary?.trim();
             if (summaryText) {
               dataBlocks.push({
@@ -1482,7 +1590,7 @@ export async function POST(req: Request) {
         // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
         //    (المادة/الدرس/التخصص + نقاط ضعف user_weaknesses + كشف regex للرسالة)
         //    مع عدادات مجمعة (معرفات مجالات وأرقام — بلا نصوص رسائل).
-        const weaknesses = await getStudentWeaknesses(supabase, userId);
+        const weaknesses = await ctxP.adaptiveWeaknesses;
         const adaptive = buildAdaptiveDirectives(studentContext, prompt, weaknesses);
         magiclySystemExtras.domainDirective = adaptive.domainDirective;
         magiclySystemExtras.levelDirective = adaptive.levelDirective;
@@ -2470,6 +2578,9 @@ export async function POST(req: Request) {
                 fileId,
                 status: "processing",
                 brief: computeAttachmentBrief(result.extractedText),
+                // 🗃️ P-Cache — تخزين النص الكامل: المرات الجاية على نفس
+                //    الملف تبدأ من الكاش بدل إعادة الفحص.
+                extractedText: result.extractedText ?? null,
               });
               if (!reg.ok) {
                 console.warn("[unified-ai] attachment registration skipped:", reg.reason);

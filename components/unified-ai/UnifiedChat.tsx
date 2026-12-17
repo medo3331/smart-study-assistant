@@ -276,6 +276,32 @@ export function UnifiedChat({
   // 🌐 بحث في الإنترنت — زر صريح زي ChatGPT: الطالب يتحكم بدل تخمين الكلام.
   const [webSearchOn, setWebSearchOn] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
+  // 🎬 مدرسة بمراحل — بدل «جارٍ التفكير» الثابتة: الرسالة بتتغير كل شوية،
+  //    ولو فيه مرفق بتبدأ بقراءة الملف عشان الطالب يحس إن ماجيك شغال فعلًا.
+  const [stageNote, setStageNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!loading) { setStageNote(null); return; }
+    const withFile = [
+      "بقرا الملف الأول 📎…",
+      "لسه بقرا في الملف…",
+      "خلصت القراءة، بفكر في ردك 🤔…",
+      "بجهز أحسن إجابة…",
+    ];
+    const textOnly = [
+      "بفكر في ردك 🤔…",
+      "بجمع اللي فاكره عنك وبملفاتك…",
+      "بكتب الإجابة على مهلي ✍️…",
+    ];
+    const seq = attachment ? withFile : textOnly;
+    let i = 0;
+    setStageNote(seq[0]);
+    const t = window.setInterval(() => {
+      i = Math.min(i + 1, seq.length - 1);
+      setStageNote(seq[i]);
+    }, 4500);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, attachment?.file.name]);
   const [rateLimitInfo, setRateLimitInfo] = useState<{
     error: string;
     message?: string;
@@ -1356,7 +1382,7 @@ export function UnifiedChat({
         {loading && (
           <div className="flex justify-end">
             <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-[var(--accent)] text-[var(--on-marker)] text-sm flex items-center gap-2">
-              <LoaderCircle className="w-4 h-4 animate-spin" /> جارٍ التفكير…
+              <LoaderCircle className="w-4 h-4 animate-spin" /> {stageNote ?? "جارٍ التفكير…"}
             </div>
           </div>
         )}
