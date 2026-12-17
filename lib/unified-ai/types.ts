@@ -45,6 +45,12 @@ export interface UnifiedAIInput {
    */
   timeoutMs?: number;
   /**
+   * 🗃️ P-Cache — نص مستخرج مسبقًا من كاش المرفقات (نفس checksum لنفس
+   * المستخدم). موجود ⇒ استخراج الملف (OCR/رؤية) بيتخطى خالص والاستدلال
+   * يبدأ فورًا. server-side فقط — العميل لا يرسل شيئًا.
+   */
+  preExtractedText?: string;
+  /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
    * ⚠️ **ليه:** UnifiedChat بيبعت آخر رسالة بس، و`unifiedAI` كان بيبنى
