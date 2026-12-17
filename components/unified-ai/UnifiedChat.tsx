@@ -92,6 +92,20 @@ type LessonContext = {
   description?: string;
 };
 
+/** ⏱ مقطع تفريغ من /api/lectures/[id]/segments (index · start · end · text). */
+type LectureSegment = {
+  index: number;
+  start: number;
+  end: number | null;
+  text: string;
+};
+
+/** ثواني ⇒ «12:30» — عرض توقيت المقطع في الفهرس. */
+function segTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 export function UnifiedChat({
   initialContext,
   lesson,
@@ -202,6 +216,11 @@ export function UnifiedChat({
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   // 📊 شرائح الشات — لوحة واحدة مفتوحة في المرة (index = رقم رسالة المساعد).
   const [slidesPanel, setSlidesPanel] = useState<{ index: number; loading: boolean; topic?: string; slides?: ChatSlide[] } | null>(null);
+  // 📖 عارض مقاطع المحاضرة المفتوحة — زي فهرس صفحة الدرس: قائمة مقاطع التفريغ
+  //    بتوقيتها، والضغط على مقطع بيبعت «اشرح المقطع ده» للشات فورًا.
+  const [lecturePanelOpen, setLecturePanelOpen] = useState(false);
+  const [lectureSegments, setLectureSegments] = useState<LectureSegment[] | null>(null);
+  const [lectureSegLoading, setLectureSegLoading] = useState(false);
   // 🔊 الشرح الصوتي — مقاطع Orpheus بتتشغّل بالترتيب، والزر بيبوّظ الكل.
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
   const audioRefs = useRef<HTMLAudioElement[]>([]);
@@ -648,6 +667,39 @@ export function UnifiedChat({
     }
   };
 
+  /**
+   * 📖 فتح/إغلاق عارض مقاطع المحاضرة المفتوحة — الجلب مرة واحدة (lazy) من
+   *    /api/lectures/[id]/segments (ملكية عبر RLS). الضغط على مقطع بيبعت
+   *    «اشرح المقطع» عبر نفس مسار الإرسال.
+   */
+  const toggleLecturePanel = async () => {
+    if (lecturePanelOpen) {
+      setLecturePanelOpen(false);
+      return;
+    }
+    setLecturePanelOpen(true);
+    if (lectureSegments || lectureSegLoading) return;
+    if (activeSource?.family !== "lecture" || !activeSource.id) return;
+    setLectureSegLoading(true);
+    try {
+      const res = await fetch(`/api/lectures/${activeSource.id}/segments`);
+      const data = await res.json().catch(() => null);
+      const segs = (data?.segments ?? []) as LectureSegment[];
+      setLectureSegments(Array.isArray(segs) ? segs : []);
+    } catch {
+      setLectureSegments([]);
+    } finally {
+      setLectureSegLoading(false);
+    }
+  };
+
+  /** ضغط مقطع في العارض ⇒ أمر شرح مباشر للموديل + إغلاق اللوحة. */
+  const askAboutSegment = (seg: LectureSegment) => {
+    const at = segTime(seg.start);
+    void send(`اشرحلي المقطع رقم ${seg.index + 1} من المحاضرة المفتوحة (بيبدأ من الدقيقة ${at}) بالتفصيل.`);
+    setLecturePanelOpen(false);
+  };
+
   const send = async (overrideText?: string) => {
     const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text && !attachment) return;
@@ -737,6 +789,11 @@ export function UnifiedChat({
       const applySuccess = async (data: SuccessPayload) => {
         // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
         if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
+          // مصدر جديد من السيرفر ⇒ فهرس المقاطع القديم يتصفّر (المصدر ممكن يكون محاضرة تانية).
+          if (activeSource?.id !== data.sourceId) {
+            setLectureSegments(null);
+            setLecturePanelOpen(false);
+          }
           setActiveSource({ id: data.sourceId, family: data.sourceFamily });
           if (typeof data?.sourceTitle === "string" && data.sourceTitle) setSourceTitle(data.sourceTitle);
         }
@@ -1495,17 +1552,53 @@ export function UnifiedChat({
           <span className="text-ink font-medium truncate flex-1">
             {activeSource.family === "lecture" ? "محاضرة مفتوحة: " : "ملف مفتوح: "}
             <b>{sourceTitle || "مصدر مساحة العمل"}</b>
-            <span className="text-ink-soft"> — اسأل عنه أو حدّد سلايد/صفحة، وأي أمر هيتنفذ عليه</span>
           </span>
+          {activeSource.family === "lecture" && (
+            <button
+              type="button"
+              onClick={() => void toggleLecturePanel()}
+              aria-expanded={lecturePanelOpen}
+              className="shrink-0 rounded-lg border border-[var(--accent)]/40 px-2 py-1 font-bold text-[var(--accent)] hover:bg-[var(--accent)]/15 transition"
+            >
+              {lecturePanelOpen ? "✕ إخفاء الفهرس" : "📖 فهرس المقاطع"}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => { setActiveSource(null); setSourceTitle(null); }}
+            onClick={() => { setActiveSource(null); setSourceTitle(null); setLecturePanelOpen(false); }}
             aria-label="إغلاق المصدر المفتوح"
             title="إغلاق المصدر — الشات يرجع عام"
             className="shrink-0 rounded-lg px-2 py-1 text-ink-soft hover:bg-paper-3 transition"
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* 📖 فهرس مقاطع المحاضرة — زي فهرس صفحة الدرس: دوس مقطع ⇒ ماجيك يشرحه */}
+      {lecturePanelOpen && activeSource?.family === "lecture" && (
+        <div className="mb-2 max-h-64 overflow-y-auto rounded-xl border border-rule bg-paper-2 p-2" role="list" aria-label="فهرس مقاطع المحاضرة">
+          {lectureSegLoading && <p className="p-2 text-xs text-ink-soft">⏳ بيجيب مقاطع المحاضرة…</p>}
+          {!lectureSegLoading && lectureSegments && lectureSegments.length === 0 && (
+            <p className="p-2 text-xs text-ink-soft">المحاضرة دي مافيهاش مقاطع موقّتة — اسأل عنها بحرية والنص كامل متاح للشات.</p>
+          )}
+          {!lectureSegLoading && (lectureSegments?.length ?? 0) > 0 && (
+            <ul className="space-y-1">
+              {lectureSegments!.map((seg) => (
+                <li key={seg.index}>
+                  <button
+                    type="button"
+                    onClick={() => askAboutSegment(seg)}
+                    className="w-full rounded-lg px-2 py-1.5 text-right text-xs text-ink hover:bg-paper-3 transition"
+                  >
+                    <span dir="ltr" className="font-mono font-bold text-[var(--accent)]">{segTime(seg.start)}</span>
+                    <span className="text-ink-soft"> — مقطع {seg.index + 1}: </span>
+                    <span>{seg.text.slice(0, 110)}{seg.text.length > 110 ? "…" : ""}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

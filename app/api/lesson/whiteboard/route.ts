@@ -11,6 +11,8 @@
  * المحاسبة: كريدت واحد لكل توليد عبر الـ guard الموحد (حجز/استرجاع idempotent)
  * — إعادة التشغيل والقراءة صفر تكلفة.
  */
+// ⏱ توليد JSON كبير بموديل LLM — من غير المهلة دي Vercel بيقتل الطلب ⇒ 502.
+export const maxDuration = 300;
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
@@ -48,8 +50,6 @@ import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteb
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { readWhiteboardLesson, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
-export const maxDuration = 60;
-
 function badRequest(message: string, code: string) {
   return NextResponse.json({ error: { message, code } }, { status: 400 });
 }

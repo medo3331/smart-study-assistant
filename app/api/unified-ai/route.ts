@@ -26,7 +26,7 @@
  *
  * Anonymous: يبقى مجانًا للـ free models فقط (لا Credits ولا Entitlements) — لا يستخدم رصيد مصادق عليه
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 import { NextResponse } from "next/server";
 import { after } from "next/server";
@@ -91,6 +91,7 @@ import { isModelRuntimeEnabled, refreshModelStateCache } from "@/lib/ai/model-st
 import { routeCandidates } from "@/lib/ai/routing";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
+import { settleUnifiedAiUsage, type UsageAttempt } from "@/lib/ai/unified-ai-billing";
 import { aiRouter } from "@/lib/ai/router";
 import {
   addCoveragePrefix,
@@ -136,7 +137,7 @@ import {
 import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
-import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
+import { MEMORY_EXTRACTION_SYSTEM, buildMemoryDirective, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { buildMentorDirective } from "@/lib/magic/mentor";
@@ -406,6 +407,9 @@ export async function POST(req: Request) {
   let reserveRef: string | null = null;
   // 💳 الكريدت المحجوز فعليًا (سعر الموديل المطلوب) — للتتبع اليومي والرد.
   let creditCost = 1;
+  // 💰 التسوية الفعلية (Phase 4) — اتكتبت تسوية جزئية على الليدجر؟
+  //    لو آه: الاسترداد الكامل بعدها هيبقى over-refund — بمسحه من مسارات الفشل.
+  let settlementCommitted = false;
   // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
   let chatSlotRef: string | null = null;
   let userId: string | null = null;
@@ -1441,6 +1445,11 @@ export async function POST(req: Request) {
         magiclySystemExtras.knowYou = knowYou || null;
         magiclySystemExtras.mentor = mentorDirective;
         magiclySystemExtras.selfImprove = selfImproveDirective;
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        magiclySystemExtras.memoryDirective = buildMemoryDirective(
+          studentContext.memories ?? [],
+          studentContext.firstName ?? null,
+        );
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;
         magiclySystemExtras.examRequestRules = containsExamSignal(prompt);
@@ -2148,6 +2157,12 @@ export async function POST(req: Request) {
     };
 
     const refundReservation = async () => {
+      if (settlementCommitted) {
+        // 💰 التسوية جزئية اتكتبت على الليدجر (نجاح فعلي) — استرداد كامل بعدها
+        //    يرجّع أكتر مما اتحمّل. شغلة الرسالة ترجع كالعادة.
+        await refundChatSlot();
+        return;
+      }
       if (userId && reserveRef && supabase) {
         try {
           await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef });
@@ -2157,6 +2172,69 @@ export async function POST(req: Request) {
       }
       // 💬 فشل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع بنفس السياسة (idempotent).
       await refundChatSlot();
+    };
+    // 💰 التسوية الفعلية (Phase 4 — unified-ai-billing): بعد نجاح النداء
+    //    بنوازن الحجز مع الاستهلاك الحقيقي (توكنز المحاولات: الأساسية + fallback).
+    //    - RPC موجود في الإنتاج من Phase F2 (db/economy-phase-f2-settlement.sql):
+    //      settle_ai_credit(user, ref, charge) — clamp هنا قبلها لأنها ترفض
+    //      charge > reserved، والإفراج الجزئي يُكتب كـ ai_refund بنفس المرجع
+    //      ⇒ refund_ai_credit اللاحق يبقى no-op تلقائيًا (idempotency على
+    //      مستوى القاعدة، مش الكود فقط).
+    //    - تكلفة غير معروفة ⇒ pending_reconcile ⇒ الحجز يفضل زي ما هو.
+    //    - best-effort بالكامل: أي فشل لا يمس الرد (fail-open زي باقي المسارات).
+    //    - الأحداث اتسجلت جوه unifiedAI — بنمرر supabase=null عشان ما نتكررش.
+    const settleFromResult = async (result: UnifiedAIResult) => {
+      try {
+        if (settlementCommitted) return;
+        if (!userId || !supabase || isAnonymous || !reserveRef) return;
+        if (!input.usage) return;
+        const attempts = result.usageReport?.attempts ?? [];
+        if (attempts.length === 0) return;
+        const successIdx = attempts.findIndex((a) => a.ok);
+        if (successIdx < 0) return; // الفشل مساره الاسترداد الكامل
+        const usage = input.usage;
+        const mapped: UsageAttempt[] = attempts.map((a, i) => ({
+          attemptId: `${usage.operationId}:${i}`,
+          operationId: usage.operationId,
+          attemptStatus: i === 0 ? "initial" : "fallback",
+          provider: a.provider,
+          model: a.model,
+          eventStatus: a.ok ? "completed" : "error",
+          inputTokens: a.promptTokens ?? null,
+          outputTokens: a.completionTokens ?? null,
+          cachedTokens: null,
+          estimated: false,
+          latencyMs: null,
+          error: a.error ?? null,
+        }));
+        const settlement = await settleUnifiedAiUsage(
+          null,
+          usage,
+          mapped,
+          successIdx,
+          usage.operationId,
+          attempts[successIdx].model || "unknown", // attempt ناجح من غير موديل مُبلَّغ — اسم محايد بدل null
+          userId,
+        );
+        if (settlement.finalStatus !== "settled") return; // تكلفة غير معروفة ⇒ الحجز يفضل
+        const finalAmount = Math.min(creditCost, Math.max(1, Math.ceil(settlement.credits)));
+        if (finalAmount >= creditCost) return; // الاستهلاك يغطي الحجز — لا فرق يُسترد
+        const res = await supabase.rpc("settle_ai_credit" as unknown as string, {
+          p_user_id: userId,
+          p_ref_id: reserveRef,
+          p_charge: finalAmount,
+        } as unknown as Record<string, unknown>);
+        const msg = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
+        if (msg.includes("settle_ai_credit") || msg.includes("function")) {
+          // الهجرة 185 لسه متطبّقتش على القاعدة — نكمل بالسلوك الحالي (fail-open)
+          console.warn("[settlement] settle_ai_credit unavailable, keeping flat charge:", msg);
+          return;
+        }
+        settlementCommitted = true;
+        console.log(`[settlement] operation=${usage.operationId} reserved=${creditCost} final=${finalAmount} credits=${settlement.credits}`);
+      } catch (e) {
+        console.warn("[settlement] skipped (non-blocking):", (e as Error)?.message || String(e));
+      }
     };
 
     // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
@@ -2230,6 +2308,8 @@ export async function POST(req: Request) {
               controller.close();
               return;
             }
+            // 💰 التسوية الفعلية — النجاح اكتمل، نوازن الحجز مع الاستهلاك الفعلي
+            await settleFromResult(result);
             // الأدوات + grounding — الفقاعة المؤقتة تتقفل قبل الجولة التانية.
             const { answer: finalAnswer, artifacts: agentArtifacts } = await runAgentPipeline(
               result,
@@ -2298,6 +2378,9 @@ export async function POST(req: Request) {
         { status: code === "PAYLOAD_TOO_LARGE" ? 413 : 502 }
       );
     }
+
+    // 💰 التسوية الفعلية — النجاح اكتمل، نوازن الحجز مع الاستهلاك الفعلي
+    await settleFromResult(result);
 
     // 🛠️ حلقة تنفيذ أدوات Magic Agent — بحث/مخطط/صورة/ملف/اختبار بتتنفّذ
     //    فعليًا وبتترجع artifacts للواجهة، وكتل magic-action بتتشال من النص.
@@ -2470,7 +2553,9 @@ export async function POST(req: Request) {
     };
     return NextResponse.json(uiResponse);
   } catch (e: unknown) {
-    if (userId && reserveRef && supabase) {
+    // 💰 لو تسوية جزئية اتكتبت (نجاح فعلي للـAI) — الاسترداد الكامل هيبقى
+    //    over-refund. الرصيد النهائي المكتوب هو الصح.
+    if (userId && reserveRef && supabase && !settlementCommitted) {
       try {
         await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef });
       } catch (re) {
