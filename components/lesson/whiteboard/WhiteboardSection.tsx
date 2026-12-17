@@ -14,7 +14,7 @@ import { Whiteboard } from "./Whiteboard";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
-import { downloadWhiteboardVideo } from "@/lib/lesson/whiteboard/export-whiteboard-video";
+import { downloadWhiteboardVideo, shareWhiteboardVideo, type VideoExportProgress } from "@/lib/lesson/whiteboard/export-whiteboard-video";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
 import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
@@ -83,7 +83,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<OperationNotice | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [exporting, setExporting] = useState<"png" | "pdf" | "video" | null>(null);
+  const [exporting, setExporting] = useState<"png" | "pdf" | "video" | "share" | null>(null);
   /** 🎬 تقدم تصدير الفيديو — رسالة للطالب بدل الانتظار الصامت. */
   const [videoProgress, setVideoProgress] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -403,7 +403,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   }, []);
 
   const runExport = useCallback(
-    async (kind: "png" | "pdf" | "video", lesson: WhiteboardLesson) => {
+    async (kind: "png" | "pdf" | "video" | "share", lesson: WhiteboardLesson) => {
       if (exporting) return;
       setExporting(kind);
       setExportError(null);
@@ -411,19 +411,23 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         if (kind === "png") await exportWhiteboardPng(lesson);
         else if (kind === "pdf") await exportWhiteboardPdf(lesson);
         else {
-          const ext = await downloadWhiteboardVideo(lesson, {
-            dayId,
-            onProgress: (p) =>
-              setVideoProgress(
-                p.phase === "images"
-                  ? "🖼️ بيتجهز الصور…"
-                  : p.phase === "audio"
-                    ? "🎙️ بيتجهز صوت الشرح…"
-                    : `🎬 بيسجل الفيديو… ${Math.round(p.ratio * 100)}%`
-              ),
-          });
-          setVideoProgress(ext === "mp4" ? "✅ الفيديو MP4 اتنزل" : "✅ الفيديو WebM اتنزل (المتصفح مش بيدعم MP4)");
-          setTimeout(() => setVideoProgress(null), 4000);
+          const trackProgress = (p: VideoExportProgress) =>
+            setVideoProgress(
+              p.phase === "images"
+                ? "🖼️ بيتجهز الصور…"
+                : p.phase === "audio"
+                  ? "🎙️ بيتجهز صوت الشرح…"
+                  : `🎬 بيسجل الفيديو… ${Math.round(p.ratio * 100)}%`
+            );
+          if (kind === "share") {
+            const result = await shareWhiteboardVideo(lesson, { dayId, onProgress: trackProgress });
+            setVideoProgress(result === "shared" ? "✅ ورقة المشاركة اتفتحت — ابعت الفيديو لصحابك 📤" : "✅ الفيديو اتنزل — شاركه على واتساب 📤");
+            setTimeout(() => setVideoProgress(null), 5000);
+          } else {
+            const ext = await downloadWhiteboardVideo(lesson, { dayId, onProgress: trackProgress });
+            setVideoProgress(ext === "mp4" ? "✅ الفيديو MP4 اتنزل" : "✅ الفيديو WebM اتنزل (المتصفح مش بيدعم MP4)");
+            setTimeout(() => setVideoProgress(null), 4000);
+          }
         }
       } catch {
         setVideoProgress(null);
@@ -746,6 +750,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                 title="فيديو الشرح — بيسجل البورد وهو بيرسم (صامت)"
               >
                 {exporting === "video" ? "🎬…" : "🎬 فيديو"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runExport("share", lesson)}
+                disabled={exporting !== null}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+                title="شارك فيديو الشرح — واتساب/تليجرام على الموبايل، أو تنزيل مباشر"
+              >
+                {exporting === "share" ? "📤…" : "📤 شارك"}
               </button>
               <button
                 type="button"

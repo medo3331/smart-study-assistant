@@ -212,6 +212,49 @@ function drawFrame(
     for (const p of a.pts.slice(1)) ctx.lineTo(p[0], p[1]);
     ctx.stroke();
   }
+
+  drawWatermark(ctx);
+}
+
+/**
+ * 🔖 واترمارك Magicly — بيتسجل في كل فريم من الفيديو المصدَّر (تسويق مجاني كل ما الطالب يشارك).
+ * بيت رسم في مساحة الشاشة (مش العالم) عشان مكانه ثابت على الشاشة مهما تحركت الكاميرا.
+ * شفاف وخفيف — بيميّز المصدر من غير ما يغطي أي محتوى تعليمي.
+ */
+function drawWatermark(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0); // رجوع لمساحة الشاشة — الكاميرا ما تأثرش عليه.
+
+  const text = "✨ اتعمل مجانًا على Magicly";
+  const fontSize = 16;
+  ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.direction = "rtl";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+
+  const padX = 14;
+  const pillH = fontSize + 14;
+  const pillW = ctx.measureText(text).width + padX * 2;
+  const pillX = 14;
+  const pillY = WHITEBOARD_H * SCALE - pillH - 14;
+
+  // حبة (pill) شفافة غامقة — بتبان على أي خلفية.
+  ctx.globalAlpha = 0.85;
+  ctx.fillStyle = "rgba(15, 18, 30, 0.62)";
+  const r = pillH / 2;
+  ctx.beginPath();
+  ctx.moveTo(pillX + r, pillY);
+  ctx.lineTo(pillX + pillW - r, pillY);
+  ctx.arc(pillX + pillW - r, pillY + r, r, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(pillX + r, pillY + pillH);
+  ctx.arc(pillX + r, pillY + r, r, Math.PI / 2, -Math.PI / 2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, pillX + padX, pillY + pillH / 2 + 1);
+  ctx.restore();
 }
 
 /** فك ترميز ملف صوتي لـ AudioBuffer — null على أي فشل (CORS/فورمات). */
@@ -362,4 +405,51 @@ export async function downloadWhiteboardVideo(
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   return ext;
+}
+
+/** نتيجة المشاركة — "shared" لما نظام المشاركة يفتح، "downloaded" للتحميل الاحتياطي. */
+export type WhiteboardShareResult = "shared" | "downloaded";
+
+/**
+ * 📤 مشاركة فيديو السبورة — Web Share API (ملفات) على الموبايل، وتحميل احتياطي على الديسكتوب.
+ * الفيديو نفسه بيتشارك كملف — المنتج بيدور على واتساب/تليجرام، وده أنضف قناة نمو مجانية.
+ */
+export async function shareWhiteboardVideo(
+  lesson: WhiteboardLesson,
+  opts?: { speed?: number; dayId?: string; onProgress?: (p: VideoExportProgress) => void }
+): Promise<WhiteboardShareResult> {
+  const { blob, ext } = await exportWhiteboardVideo(lesson, opts);
+  const fileName = `${safeFileName(lesson.topic) || "magicly-whiteboard"}-video.${ext}`;
+  const file = new File([blob], fileName, { type: blob.type || "video/webm" });
+  const shareText = `🎬 شرح "${lesson.topic}" بالرسم والصوت — اتعمل مجانًا على Magicly ✨`;
+
+  const nav = navigator as Navigator & {
+    canShare?: (data: ShareData) => boolean;
+    share?: (data: ShareData) => Promise<void>;
+  };
+  const withFiles: ShareData & { files: File[] } = { files: [file], title: lesson.topic, text: shareText };
+  if (typeof nav.share === "function" && nav.canShare?.(withFiles)) {
+    await nav.share(withFiles);
+    return "shared";
+  }
+
+  // المتصفح مش بيدعم مشاركة ملفات (ديسكتوب غالبًا) — نحمّل الفيديو ونحاول نتشارك النص لواحد.
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+  const textOnly: ShareData = { title: lesson.topic, text: shareText };
+  if (typeof nav.share === "function" && nav.canShare?.(textOnly)) {
+    try {
+      await nav.share(textOnly);
+    } catch {
+      /* المستخدم قفل ورقة المشاركة — التحميل اتم على أي حال */
+    }
+  }
+  return "downloaded";
 }
