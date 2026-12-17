@@ -32,6 +32,7 @@ import { NextResponse } from "next/server";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
+import { extractCitations } from "@/lib/ai/chat-citations";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import type { MagicPersonaId } from "@/lib/magic/personas";
 
@@ -1734,6 +1735,8 @@ export async function POST(req: Request) {
     // 🧭 Phase 1 — المصدر النشط بيرجع للواجهة عشان تتبعه كإشارة للرسالة الجاية.
     let workspaceSourceId: string | null = null;
     let workspaceSourceFamily: "lecture" | "material" | null = null;
+    // 📎 Citations (المرحلة 2) — نص المصدر الخام يُحفظ لاستخراج الأدلة بعد الرد.
+    let workspaceSourceContext: string | null = null;
     if (userId && supabase && !isAnonymous && (intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH" || lectureId || materialId)) {
       try {
         const ws = await buildWorkspaceSourceContext({ supabase, userId, message: prompt, lectureId, materialId,
@@ -1747,6 +1750,7 @@ export async function POST(req: Request) {
           workspaceSourceTitle = ws.source.title;
           workspaceSourceId = ws.source.id;
           workspaceSourceFamily = ws.source.family;
+          workspaceSourceContext = ws.context;
           const sourceLabel = ws.source.family === "lecture" ? "محاضرة" : "ملف";
           // 🛡️ Phase 4.2 — إغلاق ثغرة اللصق الباقية: محتوى المصدر (حتى 8000 حرف
           //    غير موثوق) كان يُلصق داخل رسالة الطالب تحت بند يبدأ بـ«تعليمات:» —
@@ -2079,7 +2083,8 @@ export async function POST(req: Request) {
 
     // ---- حفظ المحادثة بعد الرد — مشترك بين مساري الـ stream والـ non-stream ----
     // (نسخة من منطق المسار القديم — continuationPart>0 ياخد رسالة assistant فقط.)
-    const persistConversation = async (finalAnswer: string, extractedText?: string) => {
+    // 📎 Citations (المرحلة 2) — تُخزَّن على رسالة المساعد best-effort.
+    const persistConversation = async (finalAnswer: string, extractedText?: string, citations?: unknown) => {
       let savedId = incomingConversationId;
       if (!(userId && supabase && !isAnonymous && finalAnswer)) return "";
       try {
@@ -2106,10 +2111,10 @@ export async function POST(req: Request) {
             : "";
         if (savedId) {
           const rows = continuationPart > 0
-            ? [{ conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer }]
+            ? [{ conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) }]
             : [
                 { conversation_id: savedId, user_id: userId, role: "user", content: `${userPromptForMemory}${attachmentMemory}` },
-                { conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer },
+                { conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) },
               ];
           await supabase.from("chat_messages").insert(rows);
           await supabase
@@ -2315,7 +2320,11 @@ export async function POST(req: Request) {
               result,
               () => send({ type: "reset" })
             );
-            const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+            // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+            const chatCitations = workspaceSourceId && workspaceSourceFamily
+              ? extractCitations(finalAnswer, { family: workspaceSourceFamily, sourceId: workspaceSourceId, title: workspaceSourceTitle ?? "" }, workspaceSourceContext)
+              : [];
+            const savedConversationId = await persistConversation(finalAnswer, result.extractedText, chatCitations);
             const creditBalance = await readCreditBalance();
             learnFromTurn(userPromptForMemory, finalAnswer);
             // 💬 نجاح المحادثة ⇒ تتبع يومي (تقارير فقط — لا يمس المحفظة).
@@ -2333,6 +2342,7 @@ export async function POST(req: Request) {
               hasMore: result.hasMore === true,
               creditsUsed: creditCost,
               conversationId: savedConversationId || undefined,
+              ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
               ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
               metadata: {
                 ...result.metadata,
@@ -2515,7 +2525,11 @@ export async function POST(req: Request) {
       }
     }
     // SUCCESS → consume is implicit (reserve = consume); no extra ledger write
-    const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+    // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+    const chatCitations = workspaceSourceId && workspaceSourceFamily
+      ? extractCitations(finalAnswer, { family: workspaceSourceFamily, sourceId: workspaceSourceId, title: workspaceSourceTitle ?? "" }, workspaceSourceContext)
+      : [];
+    const savedConversationId = await persistConversation(finalAnswer, result.extractedText, chatCitations);
     const creditBalance = await readCreditBalance();
     learnFromTurn(userPromptForMemory, finalAnswer);
 
@@ -2534,6 +2548,8 @@ export async function POST(req: Request) {
       sourceTitle: workspaceSourceTitle || undefined,
       // 🧭 Phase 1 — تتبع المصدر النشط client-side (إشارة فقط — مش تصريح).
       ...(workspaceSourceId && workspaceSourceFamily ? { sourceId: workspaceSourceId, sourceFamily: workspaceSourceFamily } : {}),
+      // 📎 Citations — الاقتباسات الموثّقة لرسالة المساعدة دي.
+      ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
       // 📊 قياس Understanding الفعلي لهذا الطلب (قرار المستخدم #1) — بدل التقدير.
       understanding: { llmUsed: understandingLlmUsed, decision: understandingDecision },
       agentUsed: result.agentUsed,

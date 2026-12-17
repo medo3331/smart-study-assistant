@@ -24,6 +24,7 @@ import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
 import { isMagicPersonaId } from "@/lib/magic/personas";
 import type { AgentArtifact } from "@/lib/agent/actions";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
+import { CitationsBlock } from "@/components/unified-ai/CitationsBlock";
 import { extractPlanDraft, stripPlanFence } from "@/lib/agent/plan-draft";
 import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
@@ -73,6 +74,8 @@ type ChatMsg = {
   persona?: string;
   /** 📖 عنوان المصدر المرتبط بالإجابة (workspace/lecture) — citation بسيط. */
   sourceTitle?: string;
+  /** 📎 Citations (المرحلة 2) — اقتباسات موثّقة من المصدر، من السيرفر. */
+  citations?: { family: "lecture" | "material"; sourceId: string; title: string; sentence: string; excerpt: string }[];
   /** إجراءات مقترحة (مثال: زر «افتح مولّد الامتحان»). */
   actions?: { label: string; href: string; external?: boolean }[];
   /** 🛠️ نتائج أدوات Magic Agent (مخططات/ملفات/صور/بحث/اختبارات). */
@@ -486,7 +489,11 @@ export function UnifiedChat({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.ok) {
         setConversationId(id);
-        const msgs = (data.messages ?? []).map((m: any) => ({ role: m.role, content: m.content }));
+        const msgs = (data.messages ?? []).map((m: any) => ({
+          role: m.role,
+          content: m.content,
+          ...(Array.isArray(m.citations) && m.citations.length > 0 ? { citations: m.citations } : {}),
+        }));
         setMessages(msgs.length ? msgs : [{ role: "assistant", content: "لا توجد رسائل." }]);
       }
     } catch {}
@@ -780,6 +787,7 @@ export function UnifiedChat({
         artifacts?: AgentArtifact[];
         actions?: { label: string; href: string; external?: boolean }[];
         sourceTitle?: string;
+        citations?: { family: "lecture" | "material"; sourceId: string; title: string; sentence: string; excerpt: string }[];
         sourceId?: string;
         sourceFamily?: "lecture" | "material";
         metadata?: { balance?: number; persona?: string };
@@ -823,6 +831,7 @@ export function UnifiedChat({
             ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
             ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
             ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
+            ...(Array.isArray(data?.citations) && data.citations.length > 0 ? { citations: data.citations } : {}),
             ...(replyActions ? { actions: replyActions } : {}),
             ...(replyArtifacts ? { artifacts: replyArtifacts } : {}),
           },
@@ -1229,6 +1238,13 @@ export function UnifiedChat({
                     );
                   })()}
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
+                  {/* 📎 Citations (المرحلة 2) — إجابة موثّقة: كل جملة بدليلها من مصادرك */}
+                  {msg.citations && msg.citations.length > 0 && (
+                    <CitationsBlock
+                      citations={msg.citations}
+                      onOpenSource={(c) => router.push(`/workspace/lesson/${c.sourceId}`)}
+                    />
+                  )}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
                 </>
               )}

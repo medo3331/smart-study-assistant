@@ -7,9 +7,11 @@
  *   المفتاح اتصحّح واتحقَّق منه حيًا (`gemini-3.6-flash` ⇒ 200)، فـ
  *   `routeCandidates` بيرجّع Gemini تاني — بس **بمكان محسوب**:
  *
- *   ١) `explain` — أساسي (`gemini-3.6-flash`): سياق 1M ياخد المحاضرة كاملة.
- *   ٢) `chat` · `study_plan` · `lesson_analysis` — **آخر احتياطي** فقط:
- *      لو كل موديلات Groq/NVIDIA ضغطت.
+ *   ١) `explain` — أساسي (`gemini-3.6-flash`): سياق 1M ياخد المحاضرة كاملة
+ *      (استثناء مقصود بقرار المالك — Groq بيفشل في الشرح تحديدًا).
+ *   ٢) `chat` · `study_plan` · `lesson_analysis` وباقي المهام الرخيصة —
+ *      **مفيش Gemini أصلًا**: عالية الحجم وكوتة Gemini اليومية الصغيرة
+ *      محجوزة للمهمات التقيلة (شوف gemini-fallback-policy.test.ts).
  *   ٣) المهام المحتكرة لـ Gemini زي ما هي (`file_analysis` · `image_analysis`
  *      · `image_generation` · `image_edit` · `video_generation`).
  *
@@ -63,19 +65,20 @@ describe("routeCandidates — Gemini مرشّح نصّي محسوب", () => {
     expect(candidates[0]).toMatchObject({ provider: "gemini", model: "gemini-3.6-flash" });
   });
 
-  it("✅ الشات فيه Gemini كاحتياطي — موجود ومش أول مرشّح", () => {
+  it("⛔ الشات — مفيش Gemini أصلًا (سياسة الكوتة 2026-12-18): عالي الحجم", () => {
     const candidates = routeCandidates("chat");
-    const geminiIdx = candidates.findIndex((c) => c.provider === "gemini");
-    expect(geminiIdx).toBeGreaterThan(0); // موجود، وبعد المرشّح الأساسي
-    expect(candidates[geminiIdx].model).toBe("gemini-3.6-flash");
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.filter((c) => c.provider === "gemini")).toHaveLength(0);
     expect(candidates[0].provider).not.toBe("gemini");
   });
 
-  it("✅ موجود كاحتياطي في study_plan و lesson_analysis كمان", () => {
+  it("⛔ study_plan و lesson_analysis — مفيش Gemini كمان (مهمات رخيصة)", () => {
     for (const task of ["study_plan", "lesson_analysis"] as const) {
       const candidates = routeCandidates(task);
-      const geminiIdx = candidates.findIndex((c) => c.provider === "gemini");
-      expect(geminiIdx, `المهمة ${task}: مفيش مرشّح Gemini`).toBeGreaterThan(0);
+      expect(
+        candidates.filter((c) => c.provider === "gemini"),
+        `المهمة ${task} رجّعت مرشّح Gemini — الكوتة محجوزة للمهمات التقيلة`,
+      ).toHaveLength(0);
     }
   });
 

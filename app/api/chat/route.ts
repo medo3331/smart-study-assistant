@@ -9,6 +9,7 @@ import { suggestAgentFromText } from "@/lib/ai/agents";
 import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { buildMemoryDirective } from "@/lib/magic/memory";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
+import { extractCitations } from "@/lib/ai/chat-citations";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
@@ -236,6 +237,8 @@ export async function POST(req: Request) {
     //    ⇒ بنحقن نص المصدر بالكامل (٨٠٠٠ حرف) لما الـ resolver يلاقي
     //    مصدر مملوك للطالب.
     let sourceContext = "";
+    // 📎 Citations (المرحلة 2) — المصدر النشط ونصه لاستخراج الأدلة بعد الرد.
+    let activeSource: { family: "lecture" | "material"; sourceId: string; title: string } | null = null;
     if (allowFileSearch) {
       try {
         const built = await buildWorkspaceSourceContext({
@@ -245,6 +248,7 @@ export async function POST(req: Request) {
         });
         if (built.ok && built.context) {
           sourceContext = built.context;
+          activeSource = { family: built.source.family, sourceId: built.source.id, title: built.source.title };
         } else {
         }
       } catch (e) {
@@ -501,12 +505,15 @@ export async function POST(req: Request) {
 
     // الحفظ best-effort: لو migration المحادثات لسه ما اتشغلتش، الشات
     // يفضل شغّال ولا نحرم الطالب من الرد بسبب ميزة تاريخ إضافية.
+    // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+    const chatCitations = extractCitations(answer, activeSource, sourceContext);
     const savedConversationId = await saveTurn(
       supabase,
       user.id,
       conversationId,
       safeMessages.at(-1)?.content ?? "",
-      answer
+      answer,
+      chatCitations
     );
 
     return NextResponse.json({
@@ -516,6 +523,8 @@ export async function POST(req: Request) {
       //   الراية دي بتضمن إن مافيش عميل يرجّع رد فاضي.
       answer: completion.content,
       conversationId: savedConversationId || undefined,
+      // 📎 Citations — الاقتباسات الموثّقة لرسالة المساعدة دي.
+      ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
       suggestedAgent: suggestAgentFromText(safeMessages.at(-1)?.content ?? "") ?? undefined,
       // 💳 شفافية الفوترة للـ UI: المحفوظ/المسدد/المسترجع + الاستخدام الفعلي.
       billing: {
@@ -559,7 +568,8 @@ async function saveTurn(
   userId: string,
   conversationId: string,
   userMessage: string,
-  answer: string
+  answer: string,
+  citations?: unknown
 ) {
   if (!answer) return "";
   try {
@@ -586,7 +596,7 @@ async function saveTurn(
     if (savedId) {
       await supabase.from("chat_messages").insert([
         { conversation_id: savedId, user_id: userId, role: "user", content: userMessage },
-        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer },
+        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) },
       ]);
       await supabase
         .from("chat_conversations")
