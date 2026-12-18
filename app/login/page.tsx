@@ -12,6 +12,7 @@ import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import { ProviderRow } from "@/components/AuthProviders";
 import { openSupport } from "@/lib/support/open-support";
+import { trackEvent } from "@/lib/growth/track";
 import { readLastAccount, saveLastAccount } from "@/lib/auth/last-account";
 
 type PasswordFlow = "signin" | "signup" | "forgot" | "reset";
@@ -201,6 +202,7 @@ function LoginForm() {
       setFlow("reset");
     } else {
       // signup و email_change (ترقية الزائر) — الاثنين بيدخلوا على طول بعد التأكيد.
+      trackEvent("signup_completed");
       saveLastAccount({ email });
       await clearCachedPages();
       router.push(resolveNext());

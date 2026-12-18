@@ -15,6 +15,7 @@ import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { downloadWhiteboardVideo, shareWhiteboardVideo, type VideoExportProgress } from "@/lib/lesson/whiteboard/export-whiteboard-video";
+import { trackEvent } from "@/lib/growth/track";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { useLessonStudio, type NotebookDraft } from "@/app/lesson/[dayId]/studio/LessonStudioProvider";
 import AddToNotebookMenu from "@/app/lesson/[dayId]/studio/tools/AddToNotebookMenu";
@@ -421,10 +422,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             );
           if (kind === "share") {
             const result = await shareWhiteboardVideo(lesson, { dayId, onProgress: trackProgress });
+            trackEvent(result === "shared" ? "whiteboard_shared" : "whiteboard_downloaded");
             setVideoProgress(result === "shared" ? "✅ ورقة المشاركة اتفتحت — ابعت الفيديو لصحابك 📤" : "✅ الفيديو اتنزل — شاركه على واتساب 📤");
             setTimeout(() => setVideoProgress(null), 5000);
           } else {
             const ext = await downloadWhiteboardVideo(lesson, { dayId, onProgress: trackProgress });
+            trackEvent("whiteboard_downloaded");
             setVideoProgress(ext === "mp4" ? "✅ الفيديو MP4 اتنزل" : "✅ الفيديو WebM اتنزل (المتصفح مش بيدعم MP4)");
             setTimeout(() => setVideoProgress(null), 4000);
           }
@@ -599,6 +602,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         }
 
         const cost = paidCost ?? costFor(effSteer);
+        // 📊 تتبع النمو — فيديو سبورة اتولّد (اللحظة الـ«آها» في المنتج).
+        trackEvent("whiteboard_generated", { chapters: merged?.chapters.length ?? 0 });
         setNotice({
           text:
             `✅ الشرح المرئي اتولّد ${sourceLabel}` +
