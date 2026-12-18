@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Crown, Loader2, Send, Timer, Users, X, Paperclip, ImagePlus, Mic, Square, FileText, Copy, Check } from "lucide-react";
 import type { StudyRoomMessageRow, StudyRoomMode, StudyRoomState } from "@/lib/community/types";
-import RoomVoiceCall from "@/components/community/RoomVoiceCall";
+import RoomVoiceCall, { type SpeakerMap } from "@/components/community/RoomVoiceCall";
 
 const MODE_AR: Record<StudyRoomMode, { label: string; emoji: string }> = {
   silent: { label: "صامتة — تركيز", emoji: "🤫" },
@@ -58,6 +58,8 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [codeCopied, setCodeCopied] = useState(false);
+  // C36 — من بيتكلم دلوقتي في المكالمة
+  const [speakingMap, setSpeakingMap] = useState<SpeakerMap>({});
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recSecondsRef = useRef(0);
@@ -402,8 +404,10 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
         )}
       </div>
 
-      {/* المكالمة الصوتية الجماعية — زي ديسكورد */}
-      {isMember && myId && !closed && <RoomVoiceCall roomId={state.room.room_id} myId={myId} />}
+      {/* المكالمة الصوتية الجماعية — واجهة منفصلة زي ديسكورد */}
+      {isMember && myId && !closed && (
+        <RoomVoiceCall roomId={state.room.room_id} myId={myId} members={state.members} onSpeakingChange={setSpeakingMap} />
+      )}
 
       {/* انضمام/خروج */}
       {!closed && (
@@ -626,7 +630,11 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
           <ul className="space-y-2">
             {state.members.map((m) => (
               <li key={m.user_id} className="flex items-center gap-2">
-                <span className="relative shrink-0">
+                <span
+                  className={`relative shrink-0 rounded-full transition-all duration-200 ${
+                    speakingMap[m.user_id] ? "scale-110 ring-[3px] ring-emerald-500 shadow-lg shadow-emerald-400/40" : ""
+                  }`}
+                >
                   {m.avatar_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img src={m.avatar_url} alt="" className="h-8 w-8 rounded-full object-cover" />
@@ -636,9 +644,14 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                     </span>
                   )}
                   {m.online && <span className="absolute -bottom-0.5 -start-0.5 h-2.5 w-2.5 rounded-full border-2 border-paper-2 bg-emerald-500" />}
+                  {speakingMap[m.user_id] && (
+                    <span className="absolute -top-1.5 -end-1.5 text-[10px]" title="بيتكلم دلوقتي">
+                      🗣️
+                    </span>
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-1 truncate text-xs font-bold text-ink">
+                  <p className={`flex items-center gap-1 truncate text-xs font-bold ${speakingMap[m.user_id] ? "text-emerald-600" : "text-ink"}`}>
                     {m.display_name || "طالب"}
                     {m.is_host && <Crown className="h-3 w-3 text-amber-500" />}
                   </p>

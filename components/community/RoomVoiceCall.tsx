@@ -1,38 +1,129 @@
 "use client";
 
 // ===========================================================================
-// MAGICLY — Community C35: مكالمة صوتية جماعية داخل غرفة المذاكرة
-// WebRTC mesh (صوت فقط — حتى 8) + سينالينج عبر Supabase Realtime broadcast.
-// الدور محسوم: اللي الـID بتاعه أكبر هو اللي يبعت الـoffer — من غير glare.
+// MAGICLY — Community C36: مكالمة صوتية جماعية متطورة (زي ديسكورد/زووم)
+// - WebRTC mesh صوت (حتى 8) + سينالينج Supabase Realtime (perfect negotiation)
+// - مؤشر الكلام: AnalyserNode على صوت كل واحد — حلقة خضرا بتتنفس لما يتكلم
+// - مشاركة الشاشة: getDisplayMedia + إعادة تفاوض تلقائية + فيديو كبير للعارض
 // ===========================================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, PhoneOff, Loader2 } from "lucide-react";
+import { Mic, MicOff, MonitorUp, PhoneOff, Loader2, MonitorX } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import type { StudyRoomMemberRow } from "@/lib/community/types";
 
 const MAX_CALLERS = 8;
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
+const SPEAK_THRESHOLD = 0.025;
 
-type PresenceMeta = { user_id: string };
+type PeerCtx = {
+  pc: RTCPeerConnection;
+  polite: boolean;
+  makingOffer: boolean;
+  ignoreOffer: boolean;
+};
 
-export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: string }) {
+type SignalPayload = { from: string; to: string; kind: "offer" | "answer" | "ice"; data: unknown };
+
+export type SpeakerMap = Record<string, boolean>;
+
+export default function RoomVoiceCall({
+  roomId,
+  myId,
+  members,
+  onSpeakingChange,
+}: {
+  roomId: string;
+  myId: string;
+  members: StudyRoomMemberRow[];
+  onSpeakingChange?: (speakers: SpeakerMap) => void;
+}) {
   const [inCall, setInCall] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [peers, setPeers] = useState<string[]>([]);
+  const [sharing, setSharing] = useState(false);
+  const [callers, setCallers] = useState<string[]>([]);
+  const [screenFrom, setScreenFrom] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const channelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
-  const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const peersRef = useRef<Map<string, PeerCtx>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const analysersRef = useRef<Map<string, { ctx: AudioContext; raf: number }>>(new Map());
+  const speakersRef = useRef<SpeakerMap>({});
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const shareTrackRef = useRef<MediaStreamTrack | null>(null);
+  const membersRef = useRef(members);
 
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+
+  // ── مؤشر الكلام: مستوى الصوت من الـanalyser ────────────────────────
+  const [speakers, setSpeakersState] = useState<SpeakerMap>({});
+  const setSpeaking = useCallback(
+    (userId: string, speaking: boolean) => {
+      const prev = speakersRef.current[userId] ?? false;
+      if (prev === speaking) return;
+      const next = { ...speakersRef.current, [userId]: speaking };
+      speakersRef.current = next;
+      setSpeakersState(next);
+      onSpeakingChange?.(next);
+    },
+    [onSpeakingChange],
+  );
+
+  const attachAnalyser = useCallback(
+    (userId: string, stream: MediaStream) => {
+      if (analysersRef.current.has(userId)) return;
+      try {
+        const ctx = new AudioContext();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        const buf = new Uint8Array(analyser.fftSize);
+        const tick = () => {
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / buf.length);
+          setSpeaking(userId, rms > SPEAK_THRESHOLD);
+          const entry = analysersRef.current.get(userId);
+          if (entry) entry.raf = requestAnimationFrame(tick);
+        };
+        analysersRef.current.set(userId, { ctx, raf: requestAnimationFrame(tick) });
+      } catch {
+        // AudioContext مش متاح — المؤشر بس هينقص
+      }
+    },
+    [setSpeaking],
+  );
+
+  const detachAnalyser = useCallback(
+    (userId: string) => {
+      const entry = analysersRef.current.get(userId);
+      if (!entry) return;
+      cancelAnimationFrame(entry.raf);
+      void entry.ctx.close().catch(() => undefined);
+      analysersRef.current.delete(userId);
+      setSpeaking(userId, false);
+    },
+    [setSpeaking],
+  );
+
+  // ── السينالينج ──────────────────────────────────────────────────────
   const sendSignal = useCallback(
-    (to: string, kind: "offer" | "answer" | "ice", data: unknown) => {
+    (to: string, kind: SignalPayload["kind"], data: unknown) => {
       channelRef.current?.send({
         type: "broadcast",
         event: "signal",
@@ -43,19 +134,34 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
   );
 
   const ensurePc = useCallback(
-    (peer: string): RTCPeerConnection => {
-      const existing = pcsRef.current.get(peer);
+    (peer: string): PeerCtx => {
+      const existing = peersRef.current.get(peer);
       if (existing) return existing;
 
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const ctx: PeerCtx = { pc, polite: myId < peer, makingOffer: false, ignoreOffer: false };
 
-      // صوتي لكل النظراء
       for (const track of localStreamRef.current?.getAudioTracks() ?? []) {
         pc.addTrack(track, localStreamRef.current!);
       }
+      // لو فيه شاشة متشاركة قبل ما النظير ينضم
+      if (shareTrackRef.current) {
+        pc.addTrack(shareTrackRef.current, new MediaStream([shareTrackRef.current]));
+      }
 
-      // صوت النظير — عنصر صوت مخفي لكل واحد
+      // صوت النظير
       pc.ontrack = (e) => {
+        if (e.track.kind === "video") {
+          // شاشة متشاركة من النظير
+          setScreenFrom(peer);
+          if (remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = e.streams[0];
+            void remoteVideoRef.current.play().catch(() => undefined);
+          }
+          e.track.onended = () => setScreenFrom((cur) => (cur === peer ? null : cur));
+          e.track.onmute = () => setScreenFrom((cur) => (cur === peer ? null : cur));
+          return;
+        }
         let el = audioElsRef.current.get(peer);
         if (!el) {
           el = document.createElement("audio");
@@ -64,8 +170,8 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
           document.body.appendChild(el);
         }
         el.srcObject = e.streams[0];
+        attachAnalyser(peer, e.streams[0]);
         void el.play().catch(() => {
-          // لو المتصفح منع التشغيل التلقائي — شغّل بعد أول تفاعل
           const resume = () => {
             void el!.play().catch(() => undefined);
             document.removeEventListener("click", resume);
@@ -78,34 +184,23 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
         if (e.candidate) sendSignal(peer, "ice", e.candidate.toJSON());
       };
 
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === "failed") {
-          // محاولة إعادة اتصال بسيطة
-          try {
-            void pc.restartIce();
-          } catch {
-            // تجاهل
-          }
+      // perfect negotiation — الاثنين ممكن يبدأوا تفاوض (شاشة/انضمام) من غير glare
+      pc.onnegotiationneeded = async () => {
+        try {
+          ctx.makingOffer = true;
+          await pc.setLocalDescription();
+          sendSignal(peer, "offer", pc.localDescription?.toJSON());
+        } catch (e) {
+          console.error("[room-call] negotiation failed:", e);
+        } finally {
+          ctx.makingOffer = false;
         }
       };
 
-      pcsRef.current.set(peer, pc);
-      return pc;
+      peersRef.current.set(peer, ctx);
+      return ctx;
     },
-    [sendSignal],
-  );
-
-  const makeOffer = useCallback(
-    async (peer: string) => {
-      const pc = ensurePc(peer);
-      try {
-        await pc.setLocalDescription();
-        sendSignal(peer, "offer", pc.localDescription?.toJSON());
-      } catch (e) {
-        console.error("[room-call] offer failed:", e);
-      }
-    },
-    [ensurePc, sendSignal],
+    [myId, sendSignal, attachAnalyser],
   );
 
   const flushPendingIce = useCallback(async (peer: string, pc: RTCPeerConnection) => {
@@ -122,47 +217,57 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
   }, []);
 
   const handleSignal = useCallback(
-    async (payload: { from: string; to: string; kind: string; data: unknown }) => {
+    async (payload: SignalPayload) => {
       if (payload.to !== myId || payload.from === myId) return;
       const peer = payload.from;
 
       if (payload.kind === "offer") {
-        const pc = ensurePc(peer);
+        const ctx = ensurePc(peer);
+        const pc = ctx.pc;
+        const offerCollision = ctx.makingOffer || pc.signalingState !== "stable";
+        if (!ctx.polite && offerCollision) {
+          ctx.ignoreOffer = true;
+          return;
+        }
         try {
           await pc.setRemoteDescription(payload.data as RTCSessionDescriptionInit);
+          ctx.ignoreOffer = false;
           await flushPendingIce(peer, pc);
-          await pc.setLocalDescription();
-          sendSignal(peer, "answer", pc.localDescription?.toJSON());
+          if (pc.signalingState === "have-remote-offer") {
+            await pc.setLocalDescription();
+            sendSignal(peer, "answer", pc.localDescription?.toJSON());
+          }
         } catch (e) {
-          console.error("[room-call] answer failed:", e);
+          console.error("[room-call] offer handling failed:", e);
         }
         return;
       }
 
       if (payload.kind === "answer") {
-        const pc = pcsRef.current.get(peer);
-        if (pc && pc.signalingState === "have-local-offer") {
-          try {
-            await pc.setRemoteDescription(payload.data as RTCSessionDescriptionInit);
-            await flushPendingIce(peer, pc);
-          } catch (e) {
-            console.error("[room-call] remote desc failed:", e);
-          }
+        const ctx = peersRef.current.get(peer);
+        if (!ctx) return;
+        const offerCollision = ctx.makingOffer || ctx.pc.signalingState !== "stable";
+        if (offerCollision && !ctx.ignoreOffer) return;
+        try {
+          await ctx.pc.setRemoteDescription(payload.data as RTCSessionDescriptionInit);
+          await flushPendingIce(peer, ctx.pc);
+        } catch (e) {
+          console.error("[room-call] answer handling failed:", e);
         }
         return;
       }
 
       if (payload.kind === "ice") {
-        const pc = pcsRef.current.get(peer);
+        const ctx = peersRef.current.get(peer);
         const candidate = payload.data as RTCIceCandidateInit;
-        if (pc && pc.remoteDescription) {
+        if (!ctx || ctx.ignoreOffer) return;
+        if (ctx.pc.remoteDescription) {
           try {
-            await pc.addIceCandidate(candidate);
+            await ctx.pc.addIceCandidate(candidate);
           } catch {
             // تجاهل
           }
         } else {
-          // وصل قبل الـoffer — نأجّله
           const queued = pendingIceRef.current.get(peer) ?? [];
           queued.push(candidate);
           pendingIceRef.current.set(peer, queued);
@@ -175,32 +280,31 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
   const onPresenceSync = useCallback(() => {
     const channel = channelRef.current;
     if (!channel) return;
-    const state = channel.presenceState<PresenceMeta>();
+    const state = channel.presenceState<{ user_id: string }>();
     const userIds = [...new Set(Object.values(state).flatMap((arr) => arr.map((m) => m.user_id)))];
-    setPeers(userIds.filter((u) => u !== myId));
+    setCallers(userIds.filter((u) => u !== myId));
 
-    // مين يبعت offer؟ اللي الـID بتاعه أكبر — دور محسوم
     for (const peer of userIds) {
-      if (peer === myId) continue;
-      if (myId > peer && !pcsRef.current.has(peer)) {
-        void makeOffer(peer);
-      }
+      if (peer !== myId) ensurePc(peer);
     }
-    // نضيف الـpcs بتاعة اللي خرجوا
-    for (const peer of [...pcsRef.current.keys()]) {
+    for (const peer of [...peersRef.current.keys()]) {
       if (!userIds.includes(peer)) {
-        pcsRef.current.get(peer)?.close();
-        pcsRef.current.delete(peer);
+        const { pc } = peersRef.current.get(peer)!;
+        pc.close();
+        peersRef.current.delete(peer);
         const el = audioElsRef.current.get(peer);
         if (el) {
           el.remove();
           audioElsRef.current.delete(peer);
         }
+        detachAnalyser(peer);
         pendingIceRef.current.delete(peer);
+        setScreenFrom((cur) => (cur === peer ? null : cur));
       }
     }
-  }, [myId, makeOffer]);
+  }, [myId, ensurePc, detachAnalyser]);
 
+  // ── دخول/خروج ───────────────────────────────────────────────────────
   const joinCall = useCallback(async () => {
     if (connecting || inCall) return;
     setConnecting(true);
@@ -208,6 +312,7 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       localStreamRef.current = stream;
+      attachAnalyser(myId, stream);
 
       const supabase = createClient();
       const channel = supabase.channel(`study-call:${roomId}`, {
@@ -217,7 +322,7 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
 
       channel.on("presence", { event: "sync" }, onPresenceSync);
       channel.on("broadcast", { event: "signal" }, ({ payload }) => {
-        void handleSignal(payload as { from: string; to: string; kind: string; data: unknown });
+        void handleSignal(payload as SignalPayload);
       });
 
       await new Promise<void>((resolve, reject) => {
@@ -229,33 +334,84 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
       await channel.track({ user_id: myId, joined_at: Date.now() });
       setInCall(true);
     } catch (e) {
-      const msg = e instanceof Error && e.message === "channel" ? "تعذر الاتصال بخدمة الصوت." : "مسموحناش ناخد المايك — اسمح بالميكروفون من المتصفح.";
+      const msg =
+        e instanceof Error && e.message === "channel"
+          ? "تعذر الاتصال بخدمة الصوت."
+          : "مسموحناش ناخد المايك — اسمح بالميكروفون من المتصفح.";
       setError(msg);
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
+      detachAnalyser(myId);
       channelRef.current?.unsubscribe();
       channelRef.current = null;
     } finally {
       setConnecting(false);
     }
-  }, [connecting, inCall, roomId, myId, onPresenceSync, handleSignal]);
+  }, [connecting, inCall, roomId, myId, onPresenceSync, handleSignal, attachAnalyser, detachAnalyser]);
+
+  // ── مشاركة الشاشة ───────────────────────────────────────────────────
+  const stopShare = useCallback(() => {
+    const track = shareTrackRef.current;
+    if (track) {
+      for (const { pc } of peersRef.current.values()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+        if (sender) {
+          try {
+            pc.removeTrack(sender);
+          } catch {
+            // تجاهل
+          }
+        }
+      }
+      track.stop();
+      shareTrackRef.current = null;
+    }
+    setSharing(false);
+    setScreenFrom((cur) => (cur === myId ? null : cur));
+  }, [myId]);
+
+  const startShare = useCallback(async () => {
+    if (sharing) return;
+    try {
+      const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const track = display.getVideoTracks()[0];
+      if (!track) return;
+      shareTrackRef.current = track;
+      track.onended = () => stopShare();
+      for (const { pc } of peersRef.current.values()) {
+        pc.addTrack(track, display);
+      }
+      setSharing(true);
+      setScreenFrom(myId);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = display;
+        void localVideoRef.current.play().catch(() => undefined);
+      }
+    } catch {
+      setError("مشاركة الشاشة اتلغت أو المتصفح مسموحهاش.");
+    }
+  }, [sharing, stopShare, myId]);
 
   const leaveCall = useCallback(() => {
-    pcsRef.current.forEach((pc) => pc.close());
-    pcsRef.current.clear();
+    stopShare();
+    peersRef.current.forEach(({ pc }) => pc.close());
+    peersRef.current.clear();
     audioElsRef.current.forEach((el) => el.remove());
     audioElsRef.current.clear();
+    [...analysersRef.current.keys()].forEach((u) => detachAnalyser(u));
     pendingIceRef.current.clear();
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
     channelRef.current?.unsubscribe();
     channelRef.current = null;
-    setPeers([]);
+    setCallers([]);
     setInCall(false);
     setMuted(false);
-  }, []);
+    setSharing(false);
+    setScreenFrom(null);
+    onSpeakingChange?.({});
+  }, [detachAnalyser, onSpeakingChange]);
 
-  // تنظيف عند الخروج من الصفحة
   useEffect(() => {
     return () => {
       leaveCall();
@@ -269,66 +425,168 @@ export default function RoomVoiceCall({ roomId, myId }: { roomId: string; myId: 
     localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = !next));
   };
 
-  const callFull = !inCall && peers.length >= MAX_CALLERS;
+  // تنظيف عند الخروج من الصفحة أثناء المشاركة
+  useEffect(() => {
+    return () => {
+      shareTrackRef.current?.stop();
+    };
+  }, []);
 
-  return (
-    <div className="rounded-2xl border border-rule bg-paper-2 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <p className="text-sm font-bold text-ink">🔊 مكالمة الغرفة الصوتية</p>
-          <p className="mt-0.5 text-[11px] text-ink-soft">
-            {inCall
-              ? `أنت في المكالمة — ${peers.length + 1} متصل${muted ? " (المايك مقفول)" : ""}`
-              : callFull
+  const memberInfo = useCallback(
+    (userId: string): { name: string; avatar: string | null } => {
+      const m = membersRef.current.find((x) => x.user_id === userId);
+      return { name: m?.display_name || "طالب", avatar: m?.avatar_url ?? null };
+    },
+    [],
+  );
+
+  const callFull = !inCall && callers.length >= MAX_CALLERS;
+
+  // ── الواجهة ─────────────────────────────────────────────────────────
+  if (!inCall && !connecting) {
+    return (
+      <div className="rounded-2xl border border-rule bg-paper-2 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-bold text-ink">🔊 مكالمة الغرفة الصوتية</p>
+            <p className="mt-0.5 text-[11px] text-ink-soft">
+              {callFull
                 ? "المكالمة كملت (8 كحد أقصى)"
-                : "اتكلموا بصوتكم جوه الغرفة زي ديسكورد"}
-          </p>
-        </div>
-        {inCall ? (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={toggleMute}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition ${
-                muted ? "bg-red-100 text-red-600" : "bg-emerald-100 text-emerald-700"
-              }`}
-              aria-pressed={muted}
-              aria-label={muted ? "فتح المايك" : "كتم المايك"}
-            >
-              {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              {muted ? "مكتوم" : "المايك شغال"}
-            </button>
-            <button
-              onClick={leaveCall}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-bold text-white transition hover:bg-red-600"
-              aria-label="خروج من المكالمة"
-            >
-              <PhoneOff className="h-3.5 w-3.5" /> خروج
-            </button>
+                : callers.length > 0
+                  ? `${callers.length + 1} في المكالمة دلوقتي — انضم لسمعهم`
+                  : "اتكلموا بصوتكم جوه الغرفة زي ديسكورد + مشاركة شاشة"}
+            </p>
           </div>
-        ) : (
           <button
             onClick={() => void joinCall()}
-            disabled={connecting || callFull}
+            disabled={callFull}
             className="inline-flex items-center gap-1.5 rounded-lg bg-marker px-4 py-2 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50"
           >
-            {connecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
-            انضم للمكالمة
+            <Mic className="h-3.5 w-3.5" /> انضم للمكالمة
           </button>
-        )}
+        </div>
+        {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-2xl border-2 border-marker/40 bg-gradient-to-b from-indigo-50 to-paper-2 shadow-md">
+      <div className="flex items-center justify-between gap-2 border-b border-marker/20 bg-marker/5 px-4 py-2.5">
+        <p className="flex items-center gap-2 text-sm font-bold text-marker">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+          المكالمة الصوتية — {callers.length + 1} متصل
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => (sharing ? stopShare() : void startShare())}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition ${
+              sharing ? "bg-red-100 text-red-600 hover:bg-red-200" : "border border-rule bg-paper text-ink-soft hover:border-marker hover:text-marker"
+            }`}
+            aria-pressed={sharing}
+          >
+            {sharing ? <MonitorX className="h-3.5 w-3.5" /> : <MonitorUp className="h-3.5 w-3.5" />}
+            {sharing ? "إيقاف المشاركة" : "شارك شاشتك"}
+          </button>
+          <button
+            onClick={toggleMute}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition ${
+              muted ? "bg-red-100 text-red-600" : "bg-emerald-100 text-emerald-700"
+            }`}
+            aria-pressed={muted}
+            aria-label={muted ? "فتح المايك" : "كتم المايك"}
+          >
+            {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+            {muted ? "مكتوم" : "المايك"}
+          </button>
+          <button
+            onClick={leaveCall}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-xs font-bold text-white transition hover:bg-red-600"
+            aria-label="خروج من المكالمة"
+          >
+            <PhoneOff className="h-3.5 w-3.5" /> خروج
+          </button>
+        </div>
       </div>
 
-      {inCall && peers.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-2 border-t border-rule pt-3">
-          {peers.map((p) => (
-            <span key={p} className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              متصل بالصوت
-            </span>
-          ))}
+      {/* الشاشة المتشاركة — زي زووم */}
+      {(screenFrom || sharing) && (
+        <div className="relative bg-black/90">
+          {sharing ? (
+            <video ref={localVideoRef} muted autoPlay playsInline className="max-h-72 w-full object-contain" />
+          ) : (
+            <video ref={remoteVideoRef} autoPlay playsInline className="max-h-72 w-full object-contain" />
+          )}
+          <p className="absolute bottom-2 start-2 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-bold text-white">
+            {sharing
+              ? "أنت بتشارك شاشتك"
+              : `🖥️ شاشة ${memberInfo(screenFrom ?? "").name}`}
+          </p>
         </div>
       )}
 
-      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      {/* شبكة المتصلين بمؤشر الكلام */}
+      <div className="flex flex-wrap items-center justify-center gap-4 px-4 py-4">
+        {connecting ? (
+          <Loader2 className="h-5 w-5 animate-spin text-marker" />
+        ) : (
+          <>
+            {/* أنا */}
+            <SpeakerAvatar name="أنت" avatar={memberInfo(myId).avatar} speaking={!muted && Boolean(speakers[myId])} isMe muted={muted} />
+            {/* النظراء */}
+            {callers.map((p) => (
+              <SpeakerAvatar key={p} name={memberInfo(p).name} avatar={memberInfo(p).avatar} speaking={Boolean(speakers[p])} />
+            ))}
+          </>
+        )}
+      </div>
+
+      {error && <p className="px-4 pb-3 text-xs text-red-600">{error}</p>}
+    </div>
+  );
+}
+
+function SpeakerAvatar({
+  name,
+  avatar,
+  speaking,
+  isMe = false,
+  muted = false,
+}: {
+  name: string;
+  avatar: string | null;
+  speaking: boolean;
+  isMe?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <span
+        className={`relative inline-flex rounded-full transition-all duration-200 ${
+          speaking ? "scale-110 shadow-lg shadow-emerald-400/40 ring-[3px] ring-emerald-500" : "ring-2 ring-transparent"
+        }`}
+      >
+        {avatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={avatar} alt={name} className="h-14 w-14 rounded-full object-cover" />
+        ) : (
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-marker/10 text-lg font-bold text-marker">
+            {name.slice(0, 1)}
+          </span>
+        )}
+        {speaking && (
+          <span className="absolute inset-0 animate-ping rounded-full ring-2 ring-emerald-400/60" aria-hidden="true" />
+        )}
+        {muted && (
+          <span className="absolute -bottom-1 -end-1 flex h-6 w-6 items-center justify-center rounded-full border-2 border-paper-2 bg-red-500 text-white">
+            <MicOff className="h-3 w-3" />
+          </span>
+        )}
+      </span>
+      <span className={`max-w-16 truncate text-[11px] font-bold ${speaking ? "text-emerald-600" : "text-ink-soft"}`}>
+        {isMe ? name : name}
+        {speaking ? " 🗣️" : ""}
+      </span>
     </div>
   );
 }

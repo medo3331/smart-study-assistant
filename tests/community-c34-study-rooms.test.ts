@@ -134,7 +134,44 @@ describe("C35 — تطوير الغرف: تصنيف/كود/وسائط/مكالم
     expect(src).toContain("MAX_CALLERS = 8");
     expect(src).toContain("getUserMedia");
   });
+});
 
+describe("C36 — مؤشر الكلام + مشاركة الشاشة", () => {
+  it("مؤشر الكلام: AnalyserNode + RMS + ستيت يوصل لصفحة الغرفة", () => {
+    const src = read("components/community/RoomVoiceCall.tsx");
+    expect(src).toContain("AnalyserNode");
+    expect(src).toContain("getByteTimeDomainData");
+    expect(src).toContain("SPEAK_THRESHOLD");
+    expect(src).toContain("onSpeakingChange");
+    expect(src).toContain("SpeakerMap");
+    expect(src).toContain("animate-ping");
+  });
+
+  it("مشاركة الشاشة: getDisplayMedia + إعادة تفاوض + إيقاف تلقائي", () => {
+    const src = read("components/community/RoomVoiceCall.tsx");
+    expect(src).toContain("getDisplayMedia");
+    expect(src).toContain("onnegotiationneeded");
+    expect(src).toContain("removeTrack");
+    expect(src).toContain("track.onended");
+    expect(src).toContain("شارك شاشتك");
+  });
+
+  it("perfect negotiation — منع تصادم الـoffers", () => {
+    const src = read("components/community/RoomVoiceCall.tsx");
+    expect(src).toContain("polite");
+    expect(src).toContain("offerCollision");
+    expect(src).toContain("ignoreOffer");
+  });
+
+  it("أفاتار الأعضاء في صفحة الغرفة بيتحرك مع الكلام", () => {
+    const src = read("app/community/study-rooms/[id]/page.tsx");
+    expect(src).toContain("speakingMap");
+    expect(src).toContain("setSpeakingMap");
+    expect(src).toContain("🗣️");
+  });
+});
+
+describe("C35 — الواجهة (تكملة)", () => {
   it("صفحة الغرفة فيها مايك/صور/ملفات وكود الغرفة", () => {
     const src = read("app/community/study-rooms/[id]/page.tsx");
     expect(src).toContain("MediaRecorder");
