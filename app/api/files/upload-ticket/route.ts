@@ -75,6 +75,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 💾 حصة التخزين الإجمالية (الباقة + الفيديو + السقف الفيزيائي) —
+    //    قبل إصدار التذكرة، بالحجم المعلن. complete بيعيد الفحص بالحجم الحقيقي.
+    const { checkWorkspaceStorageQuota } = await import("@/lib/files/storage-quota");
+    const storageQuota = await checkWorkspaceStorageQuota(supabase, {
+      userId: user.id,
+      incomingBytes: size,
+      fileType: category,
+    });
+    if (!storageQuota.allowed) {
+      return NextResponse.json(
+        { error: { code: "STORAGE_QUOTA_EXCEEDED", message: storageQuota.reason } },
+        { status: 413 },
+      );
+    }
+
     const ticket = await createFileUploadTicket({ userId: user.id, filename, size });
 
     // صف الملف — file_type لازم من قائمة القيد، فبنخزن الفئة مش الامتداد.

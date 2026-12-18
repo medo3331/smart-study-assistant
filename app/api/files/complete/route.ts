@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
     // قراءة الصف بالعميل (RLS) — لو مش ملكه مش هيظهر أصلاً.
     const { data: record, error: fetchError } = await supabase
       .from("files")
-      .select("id, storage_path, stage")
+      .select("id, storage_path, stage, profile_id, file_type")
       .eq("id", fileId)
       .maybeSingle();
 
@@ -70,6 +70,29 @@ export async function POST(request: NextRequest) {
         },
         { status: 409 },
       );
+    }
+
+    // 💾 إعادة فحص حصة التخزين بالحجم الحقيقي من التخزين (مش كلام المتصفح)
+    //    — صفوف 'uploading' مش بتتحسب، فده بوابة الفعلي قبل التفعيل.
+    //    الفشل ⇒ مسح الكائن والصف (مفيش ملف يتفعّل فوق حصته).
+    {
+      const { checkWorkspaceStorageQuota } = await import("@/lib/files/storage-quota");
+      const storageQuota = await checkWorkspaceStorageQuota(supabase, {
+        userId: record.profile_id,
+        incomingBytes: verified.size,
+        fileType: record.file_type,
+      });
+      if (!storageQuota.allowed) {
+        try {
+          const { deleteObject } = await import("@/lib/files/storage");
+          await deleteObject(record.storage_path);
+        } catch { /* best-effort */ }
+        await createServiceClient().from("files").delete().eq("id", fileId);
+        return NextResponse.json(
+          { error: { code: "STORAGE_QUOTA_EXCEEDED", message: storageQuota.reason } },
+          { status: 413 },
+        );
+      }
     }
 
     const privileged = createServiceClient();
