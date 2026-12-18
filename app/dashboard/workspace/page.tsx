@@ -1354,64 +1354,64 @@ export default function WorkspacePage() {
     setAsking(true);
     setMessages((prev) => [...prev, { role: "user", content: q }]);
     try {
-      /* الملف المفرد ياخد مساحة أكبر، والمجموعة بتتقسم على سقف إجمالي —
-         كل الأرقام تحت ميزانية Groq (8k توكن/دقيقة) عشان ميترفضش الطلب. */
-      const single = contextMaterials.length === 1;
-      const perFile = single ? 12000 : 4000;
-      const totalCap = 16000;
-      let used = 0;
-      let truncated = false;
-      const sections = contextMaterials.map((m) => {
-        const room = Math.max(0, totalCap - used);
-        const take = Math.min(m.content.length, perFile, room);
-        if (m.content.length > take) truncated = true;
-        used += take;
-        return "### " + m.title + "\n" + m.content.slice(0, take);
-      });
       const names = contextMaterials.map((m) => m.title);
-      const res = await fetch("/api/ai/generate", {
+      const single = contextMaterials.length === 1;
+      const totalChars = contextMaterials.reduce((s, m) => s + m.content.length, 0);
+      /* 📄 الملفات الكبيرة (>14k حرف) بتروح لـ /api/ai/notebook-ask:
+            السيرفر بيقطّعها شرائح آمنة ويجبّها عبر نظام الـ fallback،
+            وكريدت واحد للعملية كلها. والصغيرة بتيجي على /api/ai/generate عادي. */
+      const useChunked = totalChars > 14000;
+      const res = await fetch(useChunked ? "/api/ai/notebook-ask" : "/api/ai/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            "أنت مساعد ماجيكلي جوه دفتر NotebookLM. " +
-            "الملفات المتاحة للسؤال عنها **بالاسم**: " + names.join("، ") + ". " +
-            (single
-              ? "الملف المحدد حاليًا هو «" + names[0] + "» — أجب على سؤاله منه بالتحديد. "
-              : "لو سؤال الطالب بيحدد ملف باسمه، أجب على الملف ده بالظبط. ") +
-            "أجب من المحتوى المرفق فقط — من غير معلومات خارجية، واذكر اسم المصدر في الآخر. " +
-            (truncated
-              ? "ملاحظة: بعض الملفات الكبيرة اتقطعت في النص المرفق — لو المحتوى ناقص لإجابة كاملة، قول للطالب بوضوح."
-              : ""),
-          messages: [
-            {
-              role: "user",
-              content:
-                "سؤال الطالب: " + q + "\n\n--- مصادر الدفتر ---\n" +
-                sections.join("\n\n") + "\n--- نهاية المصادر ---",
-            },
-          ],
-        }),
+        body: useChunked
+          ? JSON.stringify({
+              question: q,
+              sources: contextMaterials.map((m) => ({ title: m.title, content: m.content })),
+            })
+          : JSON.stringify({
+              systemInstruction:
+                "أنت مساعد ماجيكلي جوه دفتر NotebookLM. " +
+                "الملفات المتاحة للسؤال عنها **بالاسم**: " + names.join("، ") + ". " +
+                (single
+                  ? "الملف المحدد حاليًا هو «" + names[0] + "» — أجب على سؤاله منه بالتحديد. "
+                  : "لو سؤال الطالب بيحدد ملف باسمه، أجب على الملف ده بالظبط. ") +
+                "أجب من المحتوى المرفق فقط — من غير معلومات خارجية، واذكر اسم المصدر في الآخر.",
+              messages: [
+                {
+                  role: "user",
+                  content:
+                    "سؤال الطالب: " + q + "\n\n--- مصادر الدفتر ---\n" +
+                    contextMaterials.map((m) => "### " + m.title + "\n" + m.content.slice(0, single ? 12000 : 4000)).join("\n\n") +
+                    "\n--- نهاية المصادر ---",
+                },
+              ],
+            }),
       });
       const data = await res.json().catch(() => null);
-      const answer = (data?.choices?.[0]?.message?.content || "") as string;
-      if (!res.ok || !answer.trim()) {
+      const answer = (useChunked
+        ? data?.answer
+        : data?.choices?.[0]?.message?.content || "") as string;
+      if (!res.ok || !answer || !answer.trim()) {
         const status = data?.error?.providerStatus as number | undefined;
         throw new Error(
           (data?.error?.message as string | undefined) ||
-            (data?.reasonAr as string | undefined) ||
             (status
-              ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب كبير، جرّب ملف أصغر أو بعد شوية."
+              ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب، جرّب بعد شوية."
               : res.status === 429
                 ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين."
                 : "ما قدرناش نجاوبك دلوقتي."),
         );
       }
+      const chunksNote =
+        useChunked && typeof data?.chunks === "number" && data.chunks > 1
+          ? "\n\n— تم التجاوب على " + data.chunks + " شرائح من ملفاتك عبر الموديلات البديلة —"
+          : "";
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: answer,
+          content: answer + chunksNote,
           model: typeof data?.model === "string" ? data.model : undefined,
           sources: names.slice(0, 3),
         },
