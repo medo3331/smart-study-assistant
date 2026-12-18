@@ -3,6 +3,7 @@
 import ServiceTabs from "../components/ServiceTabs";
 import { HUB_CORE_TABS } from "../components/hub-loaders";
 import { HubEmbedContext } from "../components/HubEmbedContext";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
 
 /* ==========================================================================
    🏛️ المركز التعليمي الموحد — /dashboard/hub
@@ -16,6 +17,9 @@ import { HubEmbedContext } from "../components/HubEmbedContext";
 export default function HubPage() {
   return (
     <HubEmbedContext.Provider value={true}>
+      <div className="mx-auto max-w-6xl px-4 pt-4">
+        <PathSystemBanner only="lessons" />
+      </div>
       <ServiceTabs
         basePath="/dashboard/hub"
         groups={HUB_CORE_TABS}

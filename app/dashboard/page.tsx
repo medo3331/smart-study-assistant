@@ -20,6 +20,7 @@ import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
 import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
+import { LEARNING_PATH_HOMES, parseLearningPath } from "@/lib/auth-roles";
 
 import type {
   ActivityLog,
@@ -176,8 +177,8 @@ export default function DashboardPage() {
     })();
   }, [supabase, eduContext?.stageId, eduContext?.gradeId, eduContext?.trackId, eduContext?.universityId, eduContext?.facultyId, eduContext?.departmentId]);
 
-  /* 📓 طالب نظام النوت بوك بيعيش في مساحة العمل بس — أي محاولة تفتح
-     الداشبورد الرئيسي بتحوّله لمساحة العمل مع رسالة توضيح. */
+  /* 📓📚👥 كل طالب بمساره بيعيش في صفحته — أي محاولة تفتح الداشبورد
+     الرئيسي بتحوّله لصفحة نظامه مع رسالة توضيح. */
   useEffect(() => {
     if (!supabase) return;
     void (async () => {
@@ -185,8 +186,10 @@ export default function DashboardPage() {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
         const { data: prof } = await supabase.from("profiles").select("learning_path").eq("id", user.id).maybeSingle();
-        if (prof?.learning_path === "notebook") {
-          router.replace("/dashboard/workspace?system=notebook");
+        const lp = parseLearningPath(prof?.learning_path);
+        if (lp) {
+          const home = LEARNING_PATH_HOMES[lp];
+          router.replace(`${home}${home.includes("?") ? "&" : "?"}system=${lp}`);
         }
       } catch { /* فشل الفحص ⇒ الداشبورد يفضل شغال عادي */ }
     })();
