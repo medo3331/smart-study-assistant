@@ -115,7 +115,7 @@ describe("C35 — تطوير الغرف: تصنيف/كود/وسائط/مكالم
   it("القائمة والإنشاء بيدعموا التصنيف والحالة بترجّع الكود", () => {
     const list = read("app/api/community/study-rooms/route.ts");
     expect(list).toContain("ROOM_CATEGORIES");
-    expect(list).toContain('searchParams.get("category")');
+    expect(list).toContain('params.get("category")');
     const state = read("app/api/community/study-rooms/[id]/route.ts");
     expect(state).toContain("invite_code: room.invite_code");
     expect(read("app/api/community/study-rooms/join-by-code/route.ts")).toContain("join_study_room_by_code");
@@ -168,6 +168,55 @@ describe("C36 — مؤشر الكلام + مشاركة الشاشة", () => {
     expect(src).toContain("speakingMap");
     expect(src).toContain("setSpeakingMap");
     expect(src).toContain("🗣️");
+  });
+});
+
+describe("C37 — صلاحيات المضيف + سجل وملفات الغرف", () => {
+  it("مايجريشن 138: جدول حظر + RPCs للمضيف + فحص الحظر في الانضمام", () => {
+    const sql = read("db/138-room-host-powers.sql");
+    expect(sql).toContain("create table if not exists public.study_room_bans");
+    expect(sql).toContain("kick_room_member");
+    expect(sql).toContain("unban_room_member");
+    expect(sql).toContain("add_room_member_by_code");
+    expect(sql).toContain("update_room_settings");
+    expect(sql).toContain("cant_kick_self");
+    expect(sql).toContain("host_only");
+    expect(sql.match(/study_room_bans where room_id/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("مسار الإدارة: kick/unban/add-member/settings مع فحص محتوى", () => {
+    const src = read("app/api/community/study-rooms/[id]/manage/route.ts");
+    expect(src).toContain("kick_room_member");
+    expect(src).toContain("unban_room_member");
+    expect(src).toContain("add_room_member_by_code");
+    expect(src).toContain("update_room_settings");
+    expect(src).toContain("scanCommunityText");
+    expect(src).toContain("Host only.");
+  });
+
+  it("مسار سجل الملفات بيرجّع الوسائط باسم صاحبها", () => {
+    const src = read("app/api/community/study-rooms/[id]/files/route.ts");
+    expect(src).toContain('not("media_url", "is", null)');
+    expect(src).toContain("author_name");
+  });
+
+  it("الأرشيف: القائمة بتدعم archived=1 والصفحة فيها تاب غرفي المؤرشفة", () => {
+    const list = read("app/api/community/study-rooms/route.ts");
+    expect(list).toContain('archived');
+    expect(list).toContain('eq("status", "closed")');
+    const page = read("app/community/study-rooms/page.tsx");
+    expect(page).toContain("غرفي المؤرشفة");
+    expect(page).toContain("showArchived");
+  });
+
+  it("صفحة الغرفة فيها تابات: شات/ملفات/إدارة + كومبوننتاتها", () => {
+    const page = read("app/community/study-rooms/[id]/page.tsx");
+    expect(page).toContain("RoomHostPanel");
+    expect(page).toContain("RoomFiles");
+    expect(page).toContain("إدارة الغرفة");
+    expect(page).toContain("سجل الملفات");
+    expect(read("components/community/RoomHostPanel.tsx")).toContain("طرد وحظر");
+    expect(read("components/community/RoomFiles.tsx")).toContain("سجل محفوظ");
   });
 });
 

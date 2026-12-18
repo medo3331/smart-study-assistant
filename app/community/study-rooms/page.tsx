@@ -44,14 +44,15 @@ export default function StudyRoomsPage() {
   const [maxMembers, setMaxMembers] = useState(20);
   const [creating, setCreating] = useState(false);
 
-  // فلتر التصنيف + انضمام بالكود
+  // فلتر التصنيف + انضمام بالكود + أرشيف غرفي
   const [activeCategory, setActiveCategory] = useState("الكل");
   const [joinCode, setJoinCode] = useState("");
   const [joiningCode, setJoiningCode] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
-  const load = useCallback(async (cat?: string) => {
+  const load = useCallback(async (cat?: string, archived?: boolean) => {
     try {
-      const q = cat && cat !== "الكل" ? `?category=${encodeURIComponent(cat)}` : "";
+      const q = archived ? "?archived=1" : cat && cat !== "الكل" ? `?category=${encodeURIComponent(cat)}` : "";
       const res = await fetch(`/api/community/study-rooms${q}`);
       if (res.status === 401) {
         setAuthed(false);
@@ -69,15 +70,15 @@ export default function StudyRoomsPage() {
   }, []);
 
   useEffect(() => {
-    void load();
+    void load(undefined, showArchived);
     void fetch("/api/community/profile")
       .then((r) => r.json())
       .then((d) => setAuthed(Boolean(d.success)))
       .catch(() => undefined);
     // تحديث خفيف كل 10 ثواني — عدّادات حية
-    const t = setInterval(() => void load(activeCategory), 10_000);
+    const t = setInterval(() => void load(activeCategory, showArchived), 10_000);
     return () => clearInterval(t);
-  }, [load, activeCategory]);
+  }, [load, activeCategory, showArchived]);
 
   const createRoom = async () => {
     if (creating || !name.trim()) return;
@@ -182,20 +183,30 @@ export default function StudyRoomsPage() {
             </div>
           </div>
 
-          {/* فلتر التصنيفات */}
+          {/* فلتر التصنيفات + الأرشيف */}
           <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1">
-            {CATEGORIES.map((c) => (
-              <button
-                key={c}
-                onClick={() => setActiveCategory(c)}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  activeCategory === c ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
-                }`}
-                aria-pressed={activeCategory === c}
-              >
-                {c}
-              </button>
-            ))}
+            {!showArchived &&
+              CATEGORIES.map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setActiveCategory(c)}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                    activeCategory === c ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
+                  }`}
+                  aria-pressed={activeCategory === c}
+                >
+                  {c}
+                </button>
+              ))}
+            <button
+              onClick={() => setShowArchived((v) => !v)}
+              className={`ms-auto shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                showArchived ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
+              }`}
+              aria-pressed={showArchived}
+            >
+              🗄️ غرفي المؤرشفة
+            </button>
           </div>
 
           {showCreate && (

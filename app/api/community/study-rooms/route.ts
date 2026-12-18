@@ -38,7 +38,58 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
     }
 
-    const category = new URL(req.url).searchParams.get("category");
+    const params = new URL(req.url).searchParams;
+    const category = params.get("category");
+    const archived = params.get("archived") === "1";
+
+    // الأرشيف: الغرف المقفولة اللي كنت عضو فيها (سجل محفوظ)
+    if (archived) {
+      const { data: myMemberships } = await auth.client
+        .from("study_room_members")
+        .select("room_id")
+        .eq("user_id", auth.user.id);
+      const myRoomIds = [...new Set((myMemberships ?? []).map((m: { room_id: string }) => m.room_id))];
+      if (myRoomIds.length === 0) {
+        return NextResponse.json({ success: true, rooms: [] });
+      }
+      const { data: closedRooms } = await auth.client
+        .from("study_rooms")
+        .select("*")
+        .in("id", myRoomIds)
+        .eq("status", "closed")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      const closedIds = ((closedRooms ?? []) as RoomRow[]).map((r) => r.id);
+      const membersRes = closedIds.length
+        ? await auth.client.from("study_room_members").select("room_id, user_id").in("room_id", closedIds)
+        : { data: [], error: null };
+      const hostIds = [...new Set(((closedRooms ?? []) as RoomRow[]).map((r) => r.host_id))];
+      const hostsRes = hostIds.length
+        ? await auth.client.from("profiles").select("id, display_name").in("id", hostIds)
+        : { data: [], error: null };
+      const hostNames = new Map<string, string | null>();
+      for (const h of (hostsRes.data ?? []) as ProfileRow[]) hostNames.set(h.id, h.display_name);
+
+      const rows: StudyRoomRow[] = ((closedRooms ?? []) as RoomRow[]).map((r) => ({
+        room_id: r.id,
+        name: r.name,
+        subject: r.subject,
+        category: r.category,
+        mode: r.mode,
+        room_number: r.room_number,
+        invite_code: r.invite_code,
+        host_id: r.host_id,
+        host_name: hostNames.get(r.host_id) ?? null,
+        host_avatar: null,
+        max_members: r.max_members,
+        member_count: ((membersRes.data ?? []) as MemberRow[]).filter((m) => m.room_id === r.id).length,
+        online_count: 0,
+        session_ends_at: null,
+        created_at: r.created_at,
+      }));
+      return NextResponse.json({ success: true, rooms: rows });
+    }
+
     let query = auth.client
       .from("study_rooms")
       .select("*")

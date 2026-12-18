@@ -10,6 +10,8 @@ import Link from "next/link";
 import { Crown, Loader2, Send, Timer, Users, X, Paperclip, ImagePlus, Mic, Square, FileText, Copy, Check } from "lucide-react";
 import type { StudyRoomMessageRow, StudyRoomMode, StudyRoomState } from "@/lib/community/types";
 import RoomVoiceCall, { type SpeakerMap } from "@/components/community/RoomVoiceCall";
+import RoomHostPanel from "@/components/community/RoomHostPanel";
+import RoomFiles from "@/components/community/RoomFiles";
 
 const MODE_AR: Record<StudyRoomMode, { label: string; emoji: string }> = {
   silent: { label: "صامتة — تركيز", emoji: "🤫" },
@@ -60,6 +62,8 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
   const [codeCopied, setCodeCopied] = useState(false);
   // C36 — من بيتكلم دلوقتي في المكالمة
   const [speakingMap, setSpeakingMap] = useState<SpeakerMap>({});
+  // C37 — تابات الغرفة: شات / سجل الملفات / إدارة (للمضيف)
+  const [roomTab, setRoomTab] = useState<"chat" | "files" | "manage">("chat");
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recSecondsRef = useRef(0);
@@ -448,7 +452,32 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
 
       {error && <p className="mb-3 text-xs text-red-600">{error}</p>}
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
+      {/* تابات الغرفة: شات / سجل الملفات / إدارة (للمضيف) */}
+      <div className="mb-4 flex gap-2">
+        {([
+          ["chat", "💬 الشات"],
+          ["files", "🗂️ سجل الملفات"],
+          ...(isHost ? ([["manage", "⚙️ إدارة الغرفة"]] as const) : []),
+        ] as const).map(([t, label]) => (
+          <button
+            key={t}
+            onClick={() => setRoomTab(t)}
+            className={`rounded-full border px-4 py-1.5 text-xs font-bold transition ${
+              roomTab === t ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
+            }`}
+            aria-pressed={roomTab === t}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {roomTab === "manage" && isHost ? (
+        <RoomHostPanel room={state.room} members={state.members} onRoomUpdated={() => roomId && void loadState(roomId)} />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
+          {roomTab === "chat" ? (
+            <>
         {/* الشات */}
         <section className="rounded-2xl border border-rule bg-paper-2">
           <h2 className="border-b border-rule px-4 py-2.5 text-sm font-bold text-ink">شات الغرفة</h2>
@@ -663,7 +692,14 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
             ))}
           </ul>
         </aside>
-      </div>
+      </>
+          ) : (
+            <div className="lg:col-span-2">
+              <RoomFiles roomId={state.room.room_id} />
+            </div>
+          )}
+        </div>
+      )}
     </main>
   );
 }
