@@ -11,13 +11,15 @@
 /** فئات الملفات — مطابقة لقيد files.file_type في db/epic2. */
 export type FileCategory = "pdf" | "word" | "text" | "image" | "video" | "audio";
 
-/** أقصى حجم ملف لكل فئة (بايت) — نفس حدود `study-files` في storage.ts. */
+/** أقصى حجم ملف لكل فئة (بايت) — نفس حدود `study-files` في storage.ts.
+ *  ⚠️ الفيديو نزل من 1GB لـ200MB: هو أكبر مصدر خطر تكلفة تخزين، وحصة
+ *  الفيديو المنفصلة في lib/files/storage-quota.ts بتحمي كمان من التراكم. */
 export const MAX_FILE_BYTES: Record<FileCategory, number> = {
   pdf: 100 * 1024 * 1024,
   word: 50 * 1024 * 1024,
   text: 5 * 1024 * 1024,
   image: 25 * 1024 * 1024,
-  video: 1024 * 1024 * 1024,
+  video: 200 * 1024 * 1024,
   audio: 300 * 1024 * 1024,
 };
 
