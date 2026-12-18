@@ -45,6 +45,7 @@ import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet"
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
+import { CostConfirm } from "@/components/ui/CostConfirm";
 import { estimateNotebookAsk, estimateNotebookTool, formatCostWarning } from "@/lib/workspace-cost";
 import {
   FileKindIcon,
@@ -1913,28 +1914,13 @@ export default function WorkspacePage() {
           )}
 
           {/* ⚠️ تأكيد التكلفة قبل العمليات الثقيلة */}
-          {confirmRequest ? (
-            <div
-              className="sheet-card p-4 space-y-3"
-              style={{ border: "1.5px dashed var(--rule-strong)" }}
-              role="alertdialog"
-              aria-label="تأكيد تكلفة العملية"
-            >
-              <p className="font-display font-bold text-ink m-0">⚠️ {confirmRequest.title}</p>
-              <p className="text-xs text-ink-soft leading-relaxed m-0">{confirmRequest.message}</p>
-              <p className="text-[10px] text-ink-soft m-0">
-                التفاصيل الكاملة لاستهلاكك في <Link href="/dashboard/usage" className="underline">صفحة الاستهلاك</Link>.
-              </p>
-              <div className="flex gap-2">
-                <button type="button" onClick={confirmRequest.onConfirm} className="btn btn-marker text-xs">
-                  تأكيد ومتابعة
-                </button>
-                <button type="button" onClick={() => setConfirmRequest(null)} className="btn btn-quiet text-xs">
-                  إلغاء
-                </button>
-              </div>
-            </div>
-          ) : null}
+          <CostConfirm
+            open={confirmRequest !== null}
+            title={confirmRequest?.title ?? ""}
+            message={confirmRequest?.message ?? ""}
+            onConfirm={() => confirmRequest?.onConfirm()}
+            onCancel={() => setConfirmRequest(null)}
+          />
 
           {/* 🖊️ سبورة الدفتر */}
           {boardOpen && !openMaterial && (
