@@ -692,7 +692,7 @@ export async function POST(req: Request) {
         sanitizeWhiteboardImages(lesson, imageCatalog);
         if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: finalCompletion.provider,
           model: finalCompletion.model,
@@ -836,7 +836,7 @@ export async function POST(req: Request) {
               if (parsedChapter.ok) {
                 chapter = parsedChapter.chapter;
                 completion = c;
-                void recordAiOperation(supabase, {
+                await recordAiOperation(supabase, {
                   userId: user.id,
                   provider: c.provider,
                   model: c.model,
@@ -961,7 +961,7 @@ export async function POST(req: Request) {
             { status: 502 }
           );
         }
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: aiSource.provider,
           model: aiSource.model,
@@ -1041,7 +1041,7 @@ export async function POST(req: Request) {
               const parsedChapter = parseWhiteboardChapter(completion.content ?? "", topic);
               if (parsedChapter.ok) {
                 lessonChapters.push(parsedChapter.chapter);
-                void recordAiOperation(supabase, {
+                await recordAiOperation(supabase, {
                   userId: user.id,
                   provider: completion.provider,
                   model: completion.model,
@@ -1088,7 +1088,7 @@ export async function POST(req: Request) {
         degraded = deg;
         if (parsed.ok) {
           lessonChapters.push(...parsed.lesson.chapters);
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: finalCompletion.provider,
             model: finalCompletion.model,

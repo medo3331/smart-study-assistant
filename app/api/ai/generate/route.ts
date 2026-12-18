@@ -130,7 +130,7 @@ export async function POST(req: Request) {
     }
 
     const answer = completion.content;
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: answer.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: answer.length });
 
     return NextResponse.json({
       choices: [{ message: { role: "assistant", content: answer } }],

@@ -26,7 +26,7 @@ export async function POST(req: Request) {
     try {
     completion = await aiRouter.analyzeMedia("image_analysis", { data: Buffer.from(await file.arrayBuffer()).toString("base64"), mimeType: file.type, prompt: question });
     } catch (e) { await refundAiCreditIfNeeded(supabase, user.id, guard.refId); throw e; }
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "image_analysis", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "image_analysis", status: "completed", usage: completion.usage, contentLength: completion.content.length });
     return NextResponse.json({ result: completion.content, provider: completion.provider });
   } catch (error) {
     if (error instanceof AiProviderError) return NextResponse.json({ error: { message: "تعذّر تحليل الصورة حاليًا." } }, { status: error.status === 429 ? 429 : 502 });

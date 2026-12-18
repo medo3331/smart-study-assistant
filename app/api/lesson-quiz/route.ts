@@ -170,7 +170,7 @@ async function generateAndRespond(
     );
   }
 
-  void recordAiOperation(supabase, { userId, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+  await recordAiOperation(supabase, { userId, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
   const attemptId = await createAttempt(supabase, userId, questions);
   return NextResponse.json({ questions, attemptId, professorStyle });

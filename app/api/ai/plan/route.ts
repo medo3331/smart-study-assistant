@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       temperature: 0.3,
     });
     } catch (e) { await refundAiCreditIfNeeded(supabase, user.id, guard.refId); throw e; }
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: taskType as AiTaskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: taskType as AiTaskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
     return NextResponse.json({ result: completion.content, provider: completion.provider, taskType });
   } catch (error) {
     if (error instanceof AiProviderError) return NextResponse.json({ error: { message: error.status === 429 ? "Gemini مشغول حاليًا. حاول تاني بعد شوية." : "تعذّر إنشاء الخطة حاليًا." } }, { status: error.status === 429 ? 429 : 502 });

@@ -478,7 +478,7 @@ export async function POST(req: Request) {
 
     const data = completion.payload;
     const answer = completion.content;
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
     // 💳 تسوية المحفظة (سياسة السجل الحالي: الحجز = الخصم النهائي لكل رسالة —
     //    بسعر الموديل المطلوب) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).

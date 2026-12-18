@@ -263,7 +263,7 @@ export async function POST(
       );
     }
 
-    void recordAiOperation(supabase, {
+    await recordAiOperation(supabase, {
       userId: user.id,
       provider: completion.provider,
       model: completion.model,

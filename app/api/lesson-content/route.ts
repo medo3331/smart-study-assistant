@@ -1503,7 +1503,7 @@ export async function POST(req: Request) {
           );
         }
 
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: completion.provider,
           model: completion.model,
@@ -1655,7 +1655,7 @@ export async function POST(req: Request) {
           if (!(error instanceof AiProviderError)) throw error;
           return providerErrorResponse(error, alertCtx);
         }
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: result.completion.provider,
           model: result.completion.model,
@@ -1742,7 +1742,7 @@ export async function POST(req: Request) {
         return providerErrorResponse(error, alertCtx);
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: result.completion.provider,
         model: result.completion.model,
@@ -1859,7 +1859,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2094,7 +2094,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2211,7 +2211,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2271,7 +2271,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2346,7 +2346,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2441,7 +2441,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2538,7 +2538,7 @@ export async function POST(req: Request) {
           );
         }
 
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: completion.provider,
           model: completion.model,
@@ -2627,7 +2627,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2850,7 +2850,7 @@ export async function POST(req: Request) {
           }
           const finalCited = parsed.cited;
 
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: completion.provider,
             model: completion.model,
@@ -2982,7 +2982,7 @@ export async function POST(req: Request) {
           }
           const overlayCited = parsed.cited;
 
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: completion.provider,
             model: completion.model,
@@ -3115,7 +3115,7 @@ export async function POST(req: Request) {
       );
     }
 
-    void recordAiOperation(supabase, {
+    await recordAiOperation(supabase, {
       userId: user.id,
       provider: completion.provider,
       model: completion.model,
