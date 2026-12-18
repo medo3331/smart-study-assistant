@@ -486,6 +486,14 @@ export default function WorkspacePage() {
   /* 🛠️ أدوات المذاكرة على مستوى الدفتر — بتشتغل على كل مصادر الدفتر */
   const [toolLoading, setToolLoading] = useState(false);
   const [notebookResult, setNotebookResult] = useState<{ kind: string; title: string; text: string } | null>(null);
+  /* 🖊️ سبورة الدفتر — الطالب يكتب عليها والموديل يكتب عليها من مصادره.
+        بتتحفظ محليًا لكل دفتر على حدة. */
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [boardText, setBoardText] = useState("");
+  const [boardWriting, setBoardWriting] = useState(false);
+  /* ✍️ تخصيص الأدوات — برومبت من الطالب أو اقتراح من الموديل قبل البودكاست/العرض */
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [promptSuggesting, setPromptSuggesting] = useState(false);
   const refreshUsage = async () => {
     try {
       const res = await fetch("/api/me/plan-quota", { credentials: "include" });
@@ -508,6 +516,14 @@ export default function WorkspacePage() {
     if (typeof window === "undefined") return "";
     return new URLSearchParams(window.location.search).get("subject") ?? "";
   });
+  /* 🖊️ سبورة كل دفتر ليها مساحتها المحفوظة */
+  const boardKey = `notebook-board:${subjectFilter || "all"}`;
+  useEffect(() => {
+    try { setBoardText(window.localStorage.getItem(boardKey) ?? ""); } catch { /* التخزين مقفول */ }
+  }, [boardKey]);
+  useEffect(() => {
+    try { window.localStorage.setItem(boardKey, boardText); } catch { /* التخزين مقفول */ }
+  }, [boardKey, boardText]);
 
   const clearSubjectFilter = () => {
     setSubjectFilter("");
@@ -1486,7 +1502,13 @@ export default function WorkspacePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          systemInstruction: INSTRUCTIONS[kind] + " أجب من المحتوى المرفق فقط.",
+          systemInstruction:
+            INSTRUCTIONS[kind] +
+            /* ✍️ تخصيص الطالب/الموديل — بيتطبق على البودكاست والعرض قبل التوليد */
+            (kind === "podcast" && customPrompt.trim()
+              ? " تعليمات التخصيص المطلوبة: " + customPrompt.trim()
+              : "") +
+            " أجب من المحتوى المرفق فقط.",
           messages: [
             { role: "user", content: "--- مصادر الدفتر ---\n" + sections.join("\n\n") + "\n--- نهاية المصادر ---" },
           ],
@@ -1520,6 +1542,78 @@ export default function WorkspacePage() {
       setNotice("تعذر الحفظ كملاحظة.");
     } finally {
       setToolLoading(false);
+    }
+  };
+
+  /* 🖊️ الموديل بيكتب شرح منظم على سبورة الدفتر من مصادره */
+  const writeOnBoard = async () => {
+    if (boardWriting) return;
+    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
+    setBoardWriting(true);
+    try {
+      const sections = visibleMaterials
+        .map((m) => "### " + m.title + "\n" + m.content.slice(0, 4000))
+        .join("\n\n")
+        .slice(0, 16000);
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction:
+            "اكتب شرح منظم على سبورة الدفتر من مصادره: عناوين فرعية قصيرة ونقاط واضحة بالعربية. " +
+            "اكتب مباشرة المحتوى اللي هيتحط على السبورة — من غير مقدمات أو «فيما يلي».",
+          messages: [
+            { role: "user", content: "--- مصادر الدفتر ---\n" + sections + "\n--- نهاية المصادر ---" },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      const answer = (data?.choices?.[0]?.message?.content || "") as string;
+      if (!res.ok || !answer.trim()) {
+        throw new Error((data?.error?.message as string | undefined) || "ما قدرناش نكتب على السبورة.");
+      }
+      setBoardText((prev) => (prev.trim() ? prev + "\n\n" : "") + answer);
+      setBoardOpen(true);
+      void refreshUsage();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
+    } finally {
+      setBoardWriting(false);
+    }
+  };
+
+  /* ✍️ الموديل بيقترح برومبت تخصيص للأدوات على أساس مصادره الدفتر */
+  const suggestCustomPrompt = async () => {
+    if (promptSuggesting) return;
+    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان نقترح تخصيص."); return; }
+    setPromptSuggesting(true);
+    try {
+      const sections = visibleMaterials
+        .map((m) => "### " + m.title + "\n" + m.content.slice(0, 2000))
+        .join("\n\n")
+        .slice(0, 10000);
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction:
+            "بناءً على مصادر الدفتر دي، اقترح **جملة تعليمات قصيرة** لتخصيص بودكاست/فيديو منها " +
+            "(مثال: «ركز على الأساسيات للي بيبدأ من الصفر» أو «اشرح بأمثلة عملية من الحياة»). " +
+            "رد بالجملة المقترحة بس — من غير شرح.",
+          messages: [
+            { role: "user", content: "--- مصادر الدفتر ---\n" + sections + "\n--- نهاية المصادر ---" },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      const answer = (data?.choices?.[0]?.message?.content || "") as string;
+      if (!res.ok || !answer.trim()) throw new Error("ما قدرنا نقترح دلوقتي.");
+      setCustomPrompt(answer.trim());
+      void refreshUsage();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
+    } finally {
+      setPromptSuggesting(false);
     }
   };
 
@@ -1725,6 +1819,62 @@ export default function WorkspacePage() {
                   {toolLoading ? "…" : `${t.emoji} ${t.label}`}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setBoardOpen((v) => !v)}
+                aria-pressed={boardOpen}
+                className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3"
+              >
+                🖊️ السبورة
+              </button>
+            </div>
+          )}
+
+          {/* ✍️ تخصيص الأدوات — برومبت من الطالب أو اقتراح من الموديل */}
+          {!openMaterial && visibleMaterials.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" aria-label="تخصيص الأدوات">
+              <span className="text-xs font-bold text-ink-soft">✍️ قبل البودكاست/العرض:</span>
+              <input
+                type="text"
+                value={customPrompt}
+                onChange={(e) => setCustomPrompt(e.target.value)}
+                placeholder="اكتب تخصيصك… أو خلّي الموديل يقترحه"
+                aria-label="تعليمات تخصيص الأدوات"
+                className="min-w-[180px] flex-1 rounded-full border border-rule bg-paper px-3 py-1 text-xs text-ink outline-none focus:border-rule-strong"
+              />
+              <button
+                type="button"
+                onClick={() => void suggestCustomPrompt()}
+                disabled={promptSuggesting}
+                className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3 disabled:opacity-50"
+              >
+                {promptSuggesting ? "…" : "✨ اقترح من الموديل"}
+              </button>
+            </div>
+          )}
+
+          {/* 🖊️ سبورة الدفتر */}
+          {boardOpen && !openMaterial && (
+            <div className="sheet-card p-4 space-y-3" aria-label="سبورة الدفتر">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="eyebrow eyebrow-flush m-0">🖊️ سبورة {subjectFilter || "الدفتر"}</p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void writeOnBoard()} disabled={boardWriting} className="btn btn-quiet text-xs">
+                    {boardWriting ? "بيكتب…" : "✨ اكتبها الموديل"}
+                  </button>
+                  <button type="button" onClick={() => setBoardText("")} className="btn btn-quiet text-xs">مسح</button>
+                  <button type="button" onClick={() => setBoardOpen(false)} className="btn btn-quiet text-xs" aria-label="إقفال السبورة">✕</button>
+                </div>
+              </div>
+              <textarea
+                value={boardText}
+                onChange={(e) => setBoardText(e.target.value)}
+                rows={8}
+                placeholder="اكتب ملاحظاتك هنا… أو دوس «اكتبها الموديل» وهيكتبلك شرح الدفتر على السبورة."
+                aria-label="محتوى سبورة الدفتر"
+                className="field text-sm w-full"
+              />
+              <p className="text-[10px] text-ink-soft m-0">السبورة بتتحفظ تلقائيًا على جهازك — كل دفتر ليها سبورة.</p>
             </div>
           )}
 
