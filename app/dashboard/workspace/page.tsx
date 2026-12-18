@@ -548,6 +548,33 @@ export default function WorkspacePage() {
      إنشاء دفتر جديد = صف في workspace_subjects باسمه (من غير مرحلة دراسية). */
   const [newNotebookName, setNewNotebookName] = useState("");
   const [creatingNotebook, setCreatingNotebook] = useState(false);
+  const [organizing, setOrganizing] = useState(false);
+
+  /* 📁 تسمية الدفاتر أوتوماتيك من محتوى الملفات — من غير ما الطالب يكتب اسم */
+  const autoOrganize = async (materialIds: string[]) => {
+    if (!materialIds.length || organizing) return;
+    setOrganizing(true);
+    try {
+      const res = await fetch("/api/workspace/auto-notebook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ materialIds }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error?.message || "تعذر التصنيف أوتوماتيك.");
+      const names = [...new Set((data?.results ?? []).map((r: { notebookName?: string }) => r.notebookName).filter(Boolean))] as string[];
+      setNotice(
+        names.length > 0
+          ? `📁 اترتبت ${data.results.length} مصادر في دفاتر: ${names.slice(0, 4).join("، ")}${names.length > 4 ? "…" : ""}`
+          : "ملفاتك اترتبت.",
+      );
+      refreshMaterials();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
+    } finally {
+      setOrganizing(false);
+    }
+  };
 
   const createNotebook = async () => {
     const name = newNotebookName.trim();
@@ -963,6 +990,10 @@ export default function WorkspacePage() {
           await supabase.from("materials").update({ subject_id: filterSubjectId }).eq("id", created.id);
           setMaterialSubjects((prev) => new Map(prev).set(created.id, filterSubjectId));
         } catch { /* best-effort — الملف اترفع، التنظيم بعدين */ }
+      } else {
+        /* 📁 من غير دفتر مفتوح؟ السيرفر يستنتج اسم الدفتر من محتوى الملف
+           ويصنّفه أوتوماتيك — من غير ما الطالب يكتب اسم. */
+        void autoOrganize([created.id]);
       }
       openFile(created.id);
     } catch (err) {
@@ -1492,6 +1523,15 @@ export default function WorkspacePage() {
   };
 
 
+  /* 🎯 نطاق العمليات: اللي الطالب **حدّده** أولًا، ولّا الملف المفتوح،
+     ولّا كل مصادر الدفتر — عشان «لخّص الدفتر» متلخّصش كل حاجة لو هو
+     اختار ملفات معينة بس. */
+  const scopeMaterials = selectedMaterials.length > 0
+    ? selectedMaterials
+    : openMaterial
+      ? [openMaterial]
+      : visibleMaterials;
+
   /* 🛠️ أدوات المذاكرة على مستوى الدفتر — نفس مصادر الدفتر، نفس ميزانية Groq */
   const NOTEBOOK_TOOLS = [
     { kind: "summary", emoji: "📄", label: "لخّص الدفتر" },
@@ -1502,10 +1542,10 @@ export default function WorkspacePage() {
 
   const runNotebookTool = async (kind: (typeof NOTEBOOK_TOOLS)[number]["kind"], confirmed = false) => {
     if (toolLoading) return;
-    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان الأدوات تشتغل."); return; }
+    if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان الأدوات تشتغل."); return; }
     /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل التشغيل على مصادر كبيرة */
     if (!confirmed) {
-      const est = estimateNotebookTool(visibleMaterials, kind === "podcast" ? { ttsScriptChars: 1500 } : undefined);
+      const est = estimateNotebookTool(scopeMaterials, kind === "podcast" ? { ttsScriptChars: 1500 } : undefined);
       if (est.needsConfirmation) {
         setConfirmRequest({
           title: `أداة «${NOTEBOOK_TOOLS.find((t) => t.kind === kind)?.label}» على مصادر كبيرة`,
@@ -1527,7 +1567,7 @@ export default function WorkspacePage() {
       const perFile = 4000;
       const totalCap = 16000;
       let used = 0;
-      const sections = visibleMaterials.map((m) => {
+      const sections = scopeMaterials.map((m) => {
         const take = Math.min(m.content.length, perFile, Math.max(0, totalCap - used));
         used += take;
         return "### " + m.title + "\n" + m.content.slice(0, take);
@@ -1588,10 +1628,10 @@ export default function WorkspacePage() {
   /* 🖊️ الموديل بيكتب شرح منظم على سبورة الدفتر من مصادره */
   const writeOnBoard = async (confirmed = false) => {
     if (boardWriting) return;
-    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
+    if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
     /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل الكتابة على مصادر كبيرة */
     if (!confirmed) {
-      const est = estimateNotebookTool(visibleMaterials);
+      const est = estimateNotebookTool(scopeMaterials);
       if (est.needsConfirmation) {
         setConfirmRequest({
           title: "كتابة السبورة من مصادر كبيرة",
@@ -1608,7 +1648,7 @@ export default function WorkspacePage() {
     }
     setBoardWriting(true);
     try {
-      const sections = visibleMaterials
+      const sections = scopeMaterials
         .map((m) => "### " + m.title + "\n" + m.content.slice(0, 4000))
         .join("\n\n")
         .slice(0, 16000);
@@ -1642,10 +1682,10 @@ export default function WorkspacePage() {
   /* ✍️ الموديل بيقترح برومبت تخصيص للأدوات على أساس مصادره الدفتر */
   const suggestCustomPrompt = async () => {
     if (promptSuggesting) return;
-    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان نقترح تخصيص."); return; }
+    if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان نقترح تخصيص."); return; }
     setPromptSuggesting(true);
     try {
-      const sections = visibleMaterials
+      const sections = scopeMaterials
         .map((m) => "### " + m.title + "\n" + m.content.slice(0, 2000))
         .join("\n\n")
         .slice(0, 10000);
@@ -1783,6 +1823,18 @@ export default function WorkspacePage() {
                 {creatingNotebook ? "…" : "＋"}
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                const unassigned = materials.filter((m) => !materialSubjects.get(m.id)).map((m) => m.id);
+                void autoOrganize(unassigned.length > 0 ? unassigned : materials.map((m) => m.id));
+              }}
+              disabled={organizing || materials.length === 0}
+              className="mt-1.5 w-full rounded-lg border border-dashed border-rule px-2 py-1 text-[11px] font-bold text-ink-soft transition hover:bg-paper-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              title="الموديل يقرأ أسماء ومحتوى ملفاتك ويصنّفها في دفاتر بأسماء مناسبة — من غير كتابة"
+            >
+              {organizing ? "بيرتّب…" : "✨ رتّب مصادري أوتوماتيك"}
+            </button>
           </div>
           <WorkspaceSourcesPanel
             sources={unifiedSources}

@@ -17,7 +17,7 @@ export type {
   TranscriptWord,
 } from "./transcription-shared";
 
-export const GROQ_STT_MODEL = "whisper-large-v3-turbo";
+export const GROQ_STT_MODEL = "whisper-large-v3";
 export const SCRIBE_MODEL_ID = "scribe_v2";
 
 const STT_TIMEOUT_MS = 5 * 60 * 1000;
