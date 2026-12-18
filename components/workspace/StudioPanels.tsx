@@ -233,6 +233,8 @@ export function WorkspaceToolsPanel({
   onAskSelection,
   isSummarizingSelection = false,
   selectionResult = "",
+  onSaveAsNote,
+  isSavingNote = false,
 }: {
   hasOpenFile: boolean;
   onAskAssistant: () => void;
@@ -243,6 +245,9 @@ export function WorkspaceToolsPanel({
   isSummarizingSelection?: boolean;
   /** ناتج آخر عملية على المحدد — بيتعرض جوه اللوحة */
   selectionResult?: string;
+  /** 📓 حفظ الناتج كملاحظة في مفكرة الطالب (نمط NotebookLM) */
+  onSaveAsNote?: () => void;
+  isSavingNote?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -324,6 +329,17 @@ export function WorkspaceToolsPanel({
                   تنزيل .md
                 </button>
               </div>
+              {onSaveAsNote ? (
+                <button
+                  type="button"
+                  onClick={onSaveAsNote}
+                  disabled={isSavingNote}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rule-strong bg-paper px-2 py-1 text-[11px] font-bold text-ink transition hover:bg-paper-3 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSavingNote ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <NotebookPen size={12} aria-hidden />}
+                  {isSavingNote ? "بيحفظ…" : "احفظه كملاحظة 📓"}
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>

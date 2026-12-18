@@ -204,12 +204,15 @@ export default function OnboardingPage() {
             /* استكمال من وسط التدفّق: كل خطوة اتحفظت بياناتها الطالب مكمل من بعدها.
                الطالب اللي لسه ماوصلش لخطوة المسار بيرجع ليها (مش لخطوة المرحلة). */
             const needsPath = !profile?.learning_path;
+            /* 📓 النوت بوك: رحلة مختلفة — بيانات المرحلة والكويز مش جزء منها */
+            const isNotebook = profile?.learning_path === "notebook";
             const stageSet = !!profile?.education_stage_id;
             const gradeSet = !!profile?.education_grade_id;
             const uniComplete = !!profile?.university_id && !!profile?.department_id && !!profile?.academic_level_id && !!profile?.semester_id;
             const uniPartial = !!profile?.university_id || !!profile?.custom_university;
             if (deepAssess) {
-              /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول */
+              /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول
+                 (وطالب النوت بوك هيتحول لمساحة العمل بضمانة الـ effect) */
               setStep("assess");
             } else if (existing === "student" && uniComplete) {
               /* الجامعة كاملة → خطوة المواد (أو الكويز لو المادة المفتوحة محفوظة) */
@@ -219,28 +222,28 @@ export default function OnboardingPage() {
               setDepartmentId(profile.department_id || null);
               setAcademicLevelId(profile.academic_level_id || null);
               setSemesterId(profile.semester_id || null);
-              if (profile.subject) {
+              if (profile.subject && !isNotebook) {
                 setStep("assess");
               } else {
                 if (Array.isArray(profile.subjects)) setSubSelected(profile.subjects as string[]);
                 setStep("subjects");
               }
             } else if (existing === "student" && uniPartial) {
-              /* جامعي متوقف في نص التدفّق — مكانه بيانات الجامعة مش الصف */
+              /* جامعي متوقف في نص التدفّق — النوت بوك بيكمل على المواد، الباقي على بيانات الجامعة */
               setStudentType("university");
               setUniversityId(profile.university_id || null);
-              setStep(needsPath ? "path" : "stage");
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "stage"));
             } else if (existing === "student" && stageSet && gradeSet) {
               setStudentType("school");
               setStageId(profile.education_stage_id || null);
               setGradeId(profile.education_grade_id || null);
-              setStep(needsPath ? "path" : "track");
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "track"));
             } else if (existing === "student" && stageSet) {
               setStudentType("school");
               setStageId(profile.education_stage_id || null);
-              setStep(needsPath ? "path" : "grade");
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "grade"));
             } else {
-              setStep(existing === "student" ? (needsPath ? "path" : "stage") : "assess");
+              setStep(existing === "student" ? (needsPath ? "path" : (isNotebook ? "subjects" : "stage")) : "assess");
             }
           } else if (deepAssess) {
             setStep("assess");
@@ -370,12 +373,15 @@ export default function OnboardingPage() {
     setSubCustom("");
   }
 
-  /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل) */
+  /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل)
+   *  📓 النوت بوك: المواد اختيارية — ممكن يدخل مساحة العمل فاضي ويبدأ من المصادر. */
   async function saveSubjectsAndContinue(): Promise<void> {
     if (role !== "student" || saving) return;
+    const isNotebook = learningPath === "notebook";
     const selected = Array.from(new Set(subSelected.filter((s) => s.trim())));
-    if (selected.length === 0) { setError(locale === "ar" ? "اختر مادة واحدة على الأقل (أو اكتب مادتك)." : "Pick at least one subject (or type yours)."); return; }
-    if (!openSubject || !selected.includes(openSubject)) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
+    if (!isNotebook && selected.length === 0) { setError(locale === "ar" ? "اختر مادة واحدة على الأقل (أو اكتب مادتك)." : "Pick at least one subject (or type yours)."); return; }
+    if (!isNotebook && (!openSubject || !selected.includes(openSubject))) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
+    if (isNotebook && openSubject && !selected.includes(openSubject)) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
     setSaving(true); setError(null);
     try {
       if (!supabaseRef.current) supabaseRef.current = createClient();
@@ -384,7 +390,7 @@ export default function OnboardingPage() {
       if (!auth.user) { setError(locale === "ar" ? "غير مصرح." : "Not authorized."); setSaving(false); return; }
       const { error: upErr } = await supabase
         .from("profiles")
-        .update({ subjects: selected, subject: openSubject, onboarded_at: new Date().toISOString() })
+        .update({ subjects: selected, subject: openSubject || null, onboarded_at: new Date().toISOString() })
         .eq("id", auth.user.id);
       if (upErr) {
         console.error("subjects upsert failed:", upErr.message);
@@ -664,7 +670,7 @@ export default function OnboardingPage() {
     else if (step === "stage") { setStep("path"); setStageId(null); }
     else if (step === "grade") { setStep("stage"); setGradeId(null); }
     else if (step === "track") { setStep("grade"); setTrackId(null); }
-    else if (step === "subjects") { setStep("stage"); }
+    else if (step === "subjects") { setStep(learningPath === "notebook" ? "path" : "stage"); }
     else if (step === "assess") { setStep(role === "student" ? "subjects" : "role"); }
   }
 
@@ -678,9 +684,19 @@ export default function OnboardingPage() {
   ];
   const visibleProgress = progressSteps.filter((s) => {
     if (role !== "student" && s.key === "academic") return false;
+    /* 📓 النوت بوك: مفيش بيانات دراسية ولا تحديد مستوى — رحلته مختلفة */
+    if (role === "student" && learningPath === "notebook" && (s.key === "academic" || s.key === "assess")) return false;
     return true;
   });
   const activeIndex = visibleProgress.findIndex((s) => s.covers.includes(step));
+
+  /* 📓 ضمانة مزدوجة — طالب النوت بوك مستحيل يشوف شاشة تحديد المستوى:
+     أي وصول ليها (لخبطة resume، رابط قديم، ?step=assess) بيتحول لمساحة العمل فورًا. */
+  useEffect(() => {
+    if (step === "assess" && role === "student" && learningPath === "notebook") {
+      router.replace("/dashboard/workspace");
+    }
+  }, [step, role, learningPath, router]);
 
   if (checking) {
     return (
@@ -953,8 +969,9 @@ export default function OnboardingPage() {
                 disabled={saving}
                 onClick={() => {
                   /* المسار بيتحفظ فورًا (حتى قبل باقي البيانات) — أي refresh بيرجّعه صح،
-                     والتوجيه النهائي بعد الأسسمنت بيقراه من البروفايل. */
-                  void (async () => { await saveProgressNow(); setStep("stage"); })();
+                     والتوجيه النهائي بعد الأسسمنت بيقراه من البروفايل.
+                     📓 النوت بوك نظام مستقل: مفيش مرحلة ولا صف ولا جامعة — المواد على طول. */
+                  void (async () => { await saveProgressNow(); setStep(learningPath === "notebook" ? "subjects" : "stage"); })();
                 }}
               >
                 {saving
@@ -1235,12 +1252,18 @@ export default function OnboardingPage() {
           {step === "subjects" && isStudent && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
-                {locale === "ar" ? "موادك 📚" : "Your subjects 📚"}
+                {learningPath === "notebook"
+                  ? (locale === "ar" ? "📓 نظّم مصادرك" : "📚 Organize your sources")
+                  : (locale === "ar" ? "موادك 📚" : "Your subjects 📚")}
               </h2>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar"
-                  ? "اختار المواد اللي بتذاكرها، وبعدين حدد المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك."
-                  : "Pick the subjects you study, then choose the one to open now — your plan builds on it."}
+                {learningPath === "notebook"
+                  ? (locale === "ar"
+                    ? "اختاري اختياري — سمّي المواد/الدفاتر اللي هترفع فيها محاضراتك، أو ادخل فاضي وابدأ من المصادر على طول."
+                    : "Optional — name the notebooks you'll upload lectures into, or go straight to your sources.")
+                  : (locale === "ar"
+                    ? "اختار المواد اللي بتذاكرها، وبعدين حدد المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك."
+                    : "Pick the subjects you study, then choose the one to open now — your plan builds on it.")}
               </p>
               {loadingSubs ? (
                 <p className="mono muted">{t.login_loading}</p>
@@ -1323,7 +1346,7 @@ export default function OnboardingPage() {
                 </>
               )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || subSelected.length === 0}>
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || (learningPath !== "notebook" && subSelected.length === 0)}>
                   {saving
                     ? t.login_loading
                     : learningPath === "notebook"
@@ -1332,11 +1355,11 @@ export default function OnboardingPage() {
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
-              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
-                {learningPath === "notebook"
-                  ? (locale === "ar" ? "تخطّي — ادخل مساحة العمل على طول" : "Skip — go to workspace")
-                  : (locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard")}
-              </button>
+              {learningPath !== "notebook" && (
+                <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                  {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+                </button>
+              )}
             </>
           )}
 

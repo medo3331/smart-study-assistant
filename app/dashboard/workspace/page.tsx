@@ -37,6 +37,7 @@ import {
   type WorkspaceSource,
 } from "@/components/workspace/StudioPanels";
 import { useNoteRepository } from "@/hooks/useNoteRepository";
+import { importArtifactToNotes } from "@/lib/notes/agent-import";
 import type { StorageNotebook } from "@/lib/notes/types";
 import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkeletons";
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
@@ -463,6 +464,38 @@ export default function WorkspacePage() {
     }
   };
 
+  /* 📓 دفاتر مساحة العمل (نمط NotebookLM) — كل دفتر = مادة، والشات والأدوات جواه.
+     إنشاء دفتر جديد = صف في workspace_subjects باسمه (من غير مرحلة دراسية). */
+  const [newNotebookName, setNewNotebookName] = useState("");
+  const [creatingNotebook, setCreatingNotebook] = useState(false);
+
+  const createNotebook = async () => {
+    const name = newNotebookName.trim();
+    if (!name || creatingNotebook) return;
+    if (!supabase || session.status !== "ready") { setNotice("لازم تسجل دخول الأول."); return; }
+    /* نفس الاسم؟ اختاره بدل ما يتكرر */
+    const existing = [...subjectNames.values()].find((n) => n === name);
+    if (existing) { setSubjectFilter(existing); setNewNotebookName(""); return; }
+    setCreatingNotebook(true);
+    try {
+      const { data, error } = await supabase
+        .from("workspace_subjects")
+        .insert({ user_id: session.user.id, name })
+        .select("id, name")
+        .single();
+      if (error) throw error;
+      const row = data as { id: string; name: string };
+      setSubjectNames((prev) => new Map(prev).set(row.id, row.name));
+      setSubjectFilter(row.name);
+      setNewNotebookName("");
+    } catch (err) {
+      console.error("create notebook failed:", err);
+      setNotice(err instanceof Error ? err.message : "تعذر إنشاء الدفتر.");
+    } finally {
+      setCreatingNotebook(false);
+    }
+  };
+
   const toggleSourceSelection = (fileId: string) => {
     setSelectedSourceIds((prev) => {
       const next = new Set(prev);
@@ -844,6 +877,13 @@ export default function WorkspacePage() {
       }
 
       setMaterials((prev) => [created, ...prev]);
+      /* 📓 رفع جوه دفتر مفتوح؟ الملف بينسب للدفتر على طول */
+      if (filterSubjectId) {
+        try {
+          await supabase.from("materials").update({ subject_id: filterSubjectId }).eq("id", created.id);
+          setMaterialSubjects((prev) => new Map(prev).set(created.id, filterSubjectId));
+        } catch { /* best-effort — الملف اترفع، التنظيم بعدين */ }
+      }
       openFile(created.id);
     } catch (err) {
       console.error("upload failed:", err);
@@ -1163,6 +1203,22 @@ export default function WorkspacePage() {
     }
   };
 
+  /* 📓 حفظ ناتج التلخيص كملاحظة في مفكرة الطالب — نمط NotebookLM */
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const handleSaveSelectionAsNote = async () => {
+    if (!selectionResult.trim() || isSavingNote) return;
+    setIsSavingNote(true);
+    try {
+      await importArtifactToNotes("ملخص مصادري", [{ heading: "", body: selectionResult }]);
+      setNotice("اتحفظت كملاحظة 📓 — تلاقيها في صفحة النوتات.");
+    } catch (err) {
+      console.error("save-as-note failed:", err);
+      setNotice("تعذر الحفظ كملاحظة. حاول تاني.");
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
   const handleAskSelection = () => {
     if (selectedMaterials.length === 0) return;
     const combined = selectedMaterials
@@ -1181,6 +1237,18 @@ export default function WorkspacePage() {
   const filterSubjectId = subjectFilter
     ? ([...subjectNames.entries()].find(([, name]) => name === subjectFilter)?.[0] ?? null)
     : null;
+  /* 📓 قايمة الدفاتر — مرتبة بالأكتر مصادر، والفراغ بيظهر كمان عشان يتنظف */
+  const notebookList = [...subjectNames.entries()]
+    .map(([id, name]) => ({
+      id,
+      name,
+      count:
+        materials.filter((m) => materialSubjects.get(m.id) === id).length +
+        lectures.filter((l) => l.subjectId === id).length,
+    }))
+    .sort((a, b) => b.count - a.count);
+  /* جوه دفتر؟ مفيش نوتات/محادثات عامة في القايمة — بس مصادر الدفتر (نمط NotebookLM) */
+  const notebookScoped = Boolean(filterSubjectId);
   const visibleMaterials = filterSubjectId
     ? materials.filter((m) => materialSubjects.get(m.id) === filterSubjectId)
     : materials;
@@ -1201,19 +1269,28 @@ export default function WorkspacePage() {
       subtitle: STATUS_LABEL[l.status] ?? l.status,
       href: l.subjectId ? `/lectures?subject=${l.subjectId}` : "/lectures",
     })),
-    ...notebooks.map((n) => ({
-      id: `note:${n.id}`,
-      kind: "note" as const,
-      title: n.title,
-      href: `/notes/${n.id}`,
-    })),
-    ...chats.slice(0, 30).map((c) => ({
-      id: `chat:${c.id}`,
-      kind: "chat" as const,
-      title: c.title,
-      href: `/chat?conversation=${c.id}`,
-    })),
+    ...(notebookScoped
+      ? []
+      : [
+          ...notebooks.map((n) => ({
+            id: `note:${n.id}`,
+            kind: "note" as const,
+            title: n.title,
+            href: `/notes/${n.id}`,
+          })),
+          ...chats.slice(0, 30).map((c) => ({
+            id: `chat:${c.id}`,
+            kind: "chat" as const,
+            title: c.title,
+            href: `/chat?conversation=${c.id}`,
+          })),
+        ]),
   ];
+
+  /* ✦ أسئلة مقترحة من مصادرك (نمط NotebookLM) — من الموجز التلقائي لكل ملف */
+  const suggestionChips = visibleMaterials
+    .flatMap((m) => (m.keyQuestions ?? []).slice(0, 2).map((q) => ({ q, m })))
+    .slice(0, 4);
 
   if (isLoading) {
     return (
@@ -1279,6 +1356,52 @@ export default function WorkspacePage() {
       <div className="grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)_205px]">
         {/* 📚 عمود المصادر (يمين) */}
         <aside className="lg:sticky lg:top-4" aria-label="مصادري">
+          {/* 📓 دفاتري — شريط الدفاتر فوق المصادر (نمط NotebookLM) */}
+          <div className="sheet-card mb-2 p-2" aria-label="دفاتري">
+            <p className="mb-1.5 px-1 text-[10px] font-black text-ink-soft">📓 دفاتري</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={clearSubjectFilter}
+                aria-pressed={!subjectFilter}
+                className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${!subjectFilter ? "border-transparent bg-ink text-paper-2" : "border-rule bg-paper text-ink hover:bg-paper-3"}`}
+              >
+                كل المصادر
+              </button>
+              {notebookList.map((nb) => (
+                <button
+                  key={nb.id}
+                  type="button"
+                  onClick={() => setSubjectFilter(nb.name)}
+                  aria-pressed={subjectFilter === nb.name}
+                  title={nb.count ? `${nb.count} مصادر` : "دفتر فاضي — ارفع فيه مصادر"}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${subjectFilter === nb.name ? "border-transparent bg-ink text-paper-2" : nb.count ? "border-rule bg-paper text-ink hover:bg-paper-3" : "border-dashed border-rule bg-paper text-ink-soft hover:bg-paper-3"}`}
+                >
+                  {nb.name}
+                  {nb.count ? <span className="ltr-num ms-1 text-[10px] opacity-70">{nb.count}</span> : null}
+                </button>
+              ))}
+            </div>
+            <div className="mt-1.5 flex gap-1.5">
+              <input
+                type="text"
+                value={newNotebookName}
+                onChange={(e) => setNewNotebookName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void createNotebook(); } }}
+                placeholder="دفتر جديد… (مثلاً: شبكات)"
+                aria-label="اسم الدفتر الجديد"
+                className="min-w-0 flex-1 rounded-lg border border-rule bg-paper px-2 py-1 text-[11px] text-ink outline-none focus:border-rule-strong"
+              />
+              <button
+                type="button"
+                onClick={() => void createNotebook()}
+                disabled={creatingNotebook || !newNotebookName.trim()}
+                className="rounded-lg border border-rule-strong bg-paper-3 px-2 py-1 text-[11px] font-bold text-ink transition hover:bg-paper disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {creatingNotebook ? "…" : "＋"}
+              </button>
+            </div>
+          </div>
           <WorkspaceSourcesPanel
             sources={unifiedSources}
             activeId={openId ? `file:${openId}` : null}
@@ -1298,11 +1421,29 @@ export default function WorkspacePage() {
           {subjectFilter ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="tag">
-                📚 مصادر مادة: <span className="font-bold">{subjectFilter}</span>
+                📓 جوه دفتر: <span className="font-bold">{subjectFilter}</span>
               </span>
               <button type="button" onClick={clearSubjectFilter} className="btn btn-quiet text-xs">
                 كل المصادر ✕
               </button>
+            </div>
+          ) : null}
+
+          {/* ✦ أسئلة مقترحة من المصادر — ضغطة واحدة تفتح الشات عليها */}
+          {suggestionChips.length > 0 && !openId ? (
+            <div className="flex flex-wrap items-center gap-2" role="list" aria-label="أسئلة مقترحة">
+              <span className="text-xs font-bold text-ink-soft">اسأل مصادرك:</span>
+              {suggestionChips.map(({ q, m }) => (
+                <button
+                  key={`${m.id}:${q}`}
+                  type="button"
+                  role="listitem"
+                  onClick={() => router.push(`/chat?subject=${encodeURIComponent(q)}&content=${encodeURIComponent(m.content.slice(0, 4000))}`)}
+                  className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3"
+                >
+                  {q}
+                </button>
+              ))}
             </div>
           ) : null}
 
@@ -2097,6 +2238,8 @@ export default function WorkspacePage() {
             onAskSelection={handleAskSelection}
             isSummarizingSelection={isSummarizingSelection}
             selectionResult={selectionResult}
+            onSaveAsNote={() => void handleSaveSelectionAsNote()}
+            isSavingNote={isSavingNote}
           />
         </aside>
       </div>
