@@ -12,12 +12,16 @@ import type { StudyRoomMode, StudyRoomRow } from "@/lib/community/types";
 export const dynamic = "force-dynamic";
 
 const MODES: StudyRoomMode[] = ["silent", "questions", "challenge"];
+export const ROOM_CATEGORIES = ["عام", "رياضة", "فيزياء", "كيمياء", "أحياء", "لغات", "عربي", "دراسات", "قرآن", "تقنية"];
 
 type RoomRow = {
   id: string;
   name: string;
   subject: string | null;
+  category: string;
   mode: StudyRoomMode;
+  room_number: number | null;
+  invite_code: string | null;
   host_id: string;
   max_members: number;
   created_at: string;
@@ -27,19 +31,24 @@ type SessionRow = { room_id: string; ends_at: string };
 type ProfileRow = { id: string; display_name: string | null };
 type SocialRow = { user_id: string; avatar_url: string | null };
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const auth = await getAuthedClient();
     if (!auth) {
       return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
     }
 
-    const { data: rooms, error } = await auth.client
+    const category = new URL(req.url).searchParams.get("category");
+    let query = auth.client
       .from("study_rooms")
       .select("*")
       .eq("status", "open")
       .order("created_at", { ascending: false })
       .limit(50);
+    if (category && category !== "الكل") {
+      query = query.eq("category", category);
+    }
+    const { data: rooms, error } = await query;
     if (error) {
       console.error("[study-rooms] list error:", error);
       return NextResponse.json({ success: false, error: "Failed to load rooms." }, { status: 500 });
@@ -84,7 +93,10 @@ export async function GET() {
         room_id: r.id,
         name: r.name,
         subject: r.subject,
+        category: r.category,
         mode: r.mode,
+        room_number: r.room_number,
+        invite_code: r.invite_code,
         host_id: r.host_id,
         host_name: hostName.get(r.host_id) ?? null,
         host_avatar: hostAvatar.get(r.host_id) ?? null,
@@ -112,6 +124,7 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => null);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const subject = typeof body?.subject === "string" ? body.subject.trim() : "";
+    const category = typeof body?.category === "string" && ROOM_CATEGORIES.includes(body.category) ? body.category : "عام";
     const mode: StudyRoomMode = MODES.includes(body?.mode) ? body.mode : "silent";
     const maxMembers = Number.isInteger(body?.maxMembers) ? body.maxMembers : 20;
 
@@ -141,6 +154,7 @@ export async function POST(req: Request) {
       .insert({
         name,
         subject: subject || null,
+        category,
         mode,
         host_id: auth.user.id,
         max_members: maxMembers,

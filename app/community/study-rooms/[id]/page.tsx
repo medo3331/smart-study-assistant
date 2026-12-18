@@ -7,8 +7,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Crown, Loader2, Send, Timer, Users, X } from "lucide-react";
+import { Crown, Loader2, Send, Timer, Users, X, Paperclip, ImagePlus, Mic, Square, FileText, Copy, Check } from "lucide-react";
 import type { StudyRoomMessageRow, StudyRoomMode, StudyRoomState } from "@/lib/community/types";
+import RoomVoiceCall from "@/components/community/RoomVoiceCall";
 
 const MODE_AR: Record<StudyRoomMode, { label: string; emoji: string }> = {
   silent: { label: "صامتة — تركيز", emoji: "🤫" },
@@ -45,6 +46,23 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  // C35 — وسائط الشات: صور/ملفات/رسايل صوتية
+  const [pendingMedia, setPendingMedia] = useState<{
+    file: File;
+    kind: "image" | "audio" | "file";
+    previewUrl: string | null;
+    duration?: number;
+  } | null>(null);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const recSecondsRef = useRef(0);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     void params.then((p) => setRoomId(p.id));
@@ -158,22 +176,113 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     }
   };
 
+  // عدّاد التسجيل الصوتي
+  useEffect(() => {
+    if (!recording) return;
+    const t = setInterval(() => {
+      recSecondsRef.current += 1;
+      setRecSeconds(recSecondsRef.current);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [recording]);
+
+  const startRecording = async () => {
+    if (recording || pendingMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
+      chunksRef.current = [];
+      recSecondsRef.current = 0;
+      setRecSeconds(0);
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      mr.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        if (blob.size > 0) {
+          setPendingMedia({
+            file: new File([blob], `voice-${Date.now()}.webm`, { type: "audio/webm" }),
+            kind: "audio",
+            previewUrl: null,
+            duration: Math.max(1, recSecondsRef.current),
+          });
+        }
+        setRecording(false);
+      };
+      recorderRef.current = mr;
+      mr.start();
+      setRecording(true);
+    } catch {
+      setError("مسموحناش ناخد المايك — اسمح بالميكروفون من المتصفح.");
+    }
+  };
+
+  const stopRecording = () => {
+    recorderRef.current?.stop();
+    recorderRef.current = null;
+  };
+
+  const pickMedia = (file: File | undefined, kind: "image" | "file") => {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setError("الملف كبير — الحد الأقصى 10 MB للملفات و5 MB للصور.");
+      return;
+    }
+    setPendingMedia({ file, kind, previewUrl: kind === "image" ? URL.createObjectURL(file) : null });
+    setError(null);
+  };
+
+  const copyCode = async () => {
+    if (!state?.room.invite_code) return;
+    try {
+      await navigator.clipboard.writeText(state.room.invite_code);
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      // تجاهل
+    }
+  };
+
   const sendMessage = async () => {
     const text = draft.trim();
-    if (!text || sending || !roomId) return;
+    if ((!text && !pendingMedia) || sending || !roomId) return;
     setSending(true);
     setDraft("");
+    let mediaPayload: { url: string; kind: string } | null = null;
     try {
+      if (pendingMedia) {
+        setUploadingMedia(true);
+        const fd = new FormData();
+        fd.append("file", pendingMedia.file);
+        const upRes = await fetch("/api/conversations/upload", { method: "POST", body: fd });
+        const upData = await upRes.json().catch(() => null);
+        if (!upRes.ok || !upData?.success) {
+          setError(upData?.error || "تعذّر رفع الملف.");
+          setDraft(text);
+          return;
+        }
+        mediaPayload = { url: upData.url as string, kind: upData.kind as string };
+      }
       const res = await fetch(`/api/community/study-rooms/${roomId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: text }),
+        body: JSON.stringify({
+          body: text,
+          mediaUrl: mediaPayload?.url,
+          mediaKind: mediaPayload?.kind,
+          mediaName: pendingMedia?.file.name,
+          mediaSize: pendingMedia?.file.size,
+          mediaDuration: pendingMedia?.duration,
+        }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
         setError(data?.error || "الرسالة ماتبعتش.");
         setDraft(text);
       } else {
+        if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
+        setPendingMedia(null);
         void loadMessages(roomId);
       }
     } catch {
@@ -181,6 +290,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
       setError("مشكلة شبكة — حاول تاني.");
     } finally {
       setSending(false);
+      setUploadingMedia(false);
     }
   };
 
@@ -210,11 +320,25 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     <main className="mx-auto w-full max-w-3xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
       <header className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="truncate text-xl font-extrabold text-ink">{state.room.name}</h1>
+          <h1 className="truncate text-xl font-extrabold text-ink">
+            {state.room.room_number ? <span className="text-ink-soft">#{state.room.room_number} </span> : null}
+            {state.room.name}
+          </h1>
           <p className="mt-0.5 text-xs text-ink-soft">
             {modeInfo.emoji} {modeInfo.label}
             {state.room.subject ? ` · 📚 ${state.room.subject}` : ""} · المضيف: {state.room.host_name || "طالب"}
           </p>
+          {state.room.invite_code && (
+            <button
+              onClick={() => void copyCode()}
+              className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-marker/10 px-2.5 py-0.5 text-[11px] font-bold text-marker transition hover:bg-marker/20"
+              aria-label="نسخ كود الغرفة"
+              title="دوس لنسخ الكود — شاركه مع صحابك"
+            >
+              {codeCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              كود الغرفة: {state.room.invite_code} {codeCopied ? "— اتنسخ ✅" : ""}
+            </button>
+          )}
         </div>
         <Link href="/community/study-rooms" className="shrink-0 text-xs text-ink-soft hover:text-marker">
           ← الغرف
@@ -277,6 +401,9 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
           </>
         )}
       </div>
+
+      {/* المكالمة الصوتية الجماعية — زي ديسكورد */}
+      {isMember && myId && !closed && <RoomVoiceCall roomId={state.room.room_id} myId={myId} />}
 
       {/* انضمام/خروج */}
       {!closed && (
@@ -343,7 +470,30 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                     <p className="text-[11px] font-bold text-ink-soft">
                       {m.author_id === myId ? "أنت" : m.author_name || "طالب"} · {timeAgo(m.created_at)}
                     </p>
-                    <p className="break-words text-sm text-ink">{m.body}</p>
+                    {m.media_kind === "image" && m.media_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={m.media_url} alt={m.media_name || "صورة"} className="mt-1 max-h-64 rounded-lg object-contain" />
+                    )}
+                    {m.media_kind === "audio" && m.media_url && (
+                      <audio controls src={m.media_url} className="mt-1 h-9 w-56" preload="metadata" />
+                    )}
+                    {m.media_kind === "file" && m.media_url && (
+                      <a
+                        href={m.media_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 flex items-center gap-2 rounded-lg border border-rule bg-paper-2 px-2.5 py-2 transition hover:border-marker"
+                      >
+                        <FileText className="h-4 w-4 shrink-0 text-marker" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-semibold text-ink">{m.media_name || "ملف"}</span>
+                          <span className="block text-[10px] text-ink-soft">
+                            {m.media_size ? `${(m.media_size / 1024 / 1024).toFixed(1)} MB` : "اضغط للتحميل"}
+                          </span>
+                        </span>
+                      </a>
+                    )}
+                    {m.body && <p className="break-words text-sm text-ink">{m.body}</p>}
                   </div>
                 </div>
               ))
@@ -351,29 +501,115 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
             <div ref={chatEndRef} />
           </div>
           {isMember && !closed ? (
-            <div className="flex gap-2 border-t border-rule p-3">
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void sendMessage();
-                  }
-                }}
-                placeholder="اكتب رسالة..."
-                className="w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker"
-                maxLength={500}
-                aria-label="رسالة الغرفة"
-              />
-              <button
-                onClick={() => void sendMessage()}
-                disabled={sending || !draft.trim()}
-                className="inline-flex items-center justify-center rounded-xl bg-marker px-3 text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50"
-                aria-label="إرسال"
-              >
-                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              </button>
+            <div className="border-t border-rule p-3">
+              {/* معاينة الوسائط المرفقة */}
+              {pendingMedia && (
+                <div className="mb-2 flex items-center gap-2 rounded-lg border border-marker/30 bg-marker/5 px-2.5 py-1.5">
+                  {pendingMedia.previewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={pendingMedia.previewUrl} alt="" className="h-10 w-10 rounded object-cover" />
+                  ) : pendingMedia.kind === "audio" ? (
+                    <Mic className="h-4 w-4 text-marker" />
+                  ) : (
+                    <FileText className="h-4 w-4 text-marker" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-xs text-ink">
+                    {pendingMedia.kind === "audio"
+                      ? `🎙️ تسجيل صوتي — ${pendingMedia.duration ?? 0} ثانية`
+                      : pendingMedia.file.name}
+                  </span>
+                  <button
+                    onClick={() => {
+                      if (pendingMedia.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
+                      setPendingMedia(null);
+                    }}
+                    className="text-ink-soft hover:text-red-600"
+                    aria-label="إزالة المرفق"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+              {recording && (
+                <p className="mb-2 flex items-center gap-2 text-xs font-bold text-red-600">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" />
+                  جارٍ التسجيل... {recSeconds} ثانية
+                </p>
+              )}
+              <div className="flex gap-2">
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void sendMessage();
+                    }
+                  }}
+                  placeholder="اكتب رسالة..."
+                  className="w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker"
+                  maxLength={500}
+                  aria-label="رسالة الغرفة"
+                />
+                {/* صور */}
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    pickMedia(e.target.files?.[0], "image");
+                    e.target.value = "";
+                  }}
+                  aria-label="اختر صورة"
+                />
+                {/* ملفات */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.doc,.docx"
+                  className="hidden"
+                  onChange={(e) => {
+                    pickMedia(e.target.files?.[0], "file");
+                    e.target.value = "";
+                  }}
+                  aria-label="اختر ملف"
+                />
+                <button
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={recording || Boolean(pendingMedia)}
+                  className="inline-flex items-center justify-center rounded-xl border border-rule px-2.5 text-ink-soft transition hover:border-marker hover:text-marker disabled:opacity-40"
+                  aria-label="إرسال صورة"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={recording || Boolean(pendingMedia)}
+                  className="inline-flex items-center justify-center rounded-xl border border-rule px-2.5 text-ink-soft transition hover:border-marker hover:text-marker disabled:opacity-40"
+                  aria-label="إرفاق ملف"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => (recording ? stopRecording() : void startRecording())}
+                  disabled={Boolean(pendingMedia) || sending || uploadingMedia}
+                  className={`inline-flex items-center justify-center rounded-xl px-2.5 transition disabled:opacity-40 ${
+                    recording ? "bg-red-500 text-white" : "border border-rule text-ink-soft hover:border-marker hover:text-marker"
+                  }`}
+                  aria-label={recording ? "إيقاف التسجيل" : "تسجيل رسالة صوتية"}
+                >
+                  {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                </button>
+                <button
+                  onClick={() => void sendMessage()}
+                  disabled={sending || uploadingMedia || (!draft.trim() && !pendingMedia)}
+                  className="inline-flex items-center justify-center rounded-xl bg-marker px-3 text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-50"
+                  aria-label="إرسال"
+                >
+                  {sending || uploadingMedia ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
           ) : (
             <p className="border-t border-rule p-3 text-center text-xs text-ink-soft">

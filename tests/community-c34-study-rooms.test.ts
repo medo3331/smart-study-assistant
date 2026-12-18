@@ -101,3 +101,52 @@ describe("C34 — الواجهة", () => {
     expect(src).toContain("StudyRoomMessageRow");
   });
 });
+
+describe("C35 — تطوير الغرف: تصنيف/كود/وسائط/مكالمة", () => {
+  it("مايجريشن 137: تصنيف + رقم تسلسلي + كود دعوة + وسائط الرسائل", () => {
+    const sql = read("db/137-room-upgrades.sql");
+    expect(sql).toContain("study_room_number_seq");
+    expect(sql).toContain("invite_code");
+    expect(sql).toContain("media_kind");
+    expect(sql).toContain("join_study_room_by_code");
+    expect(sql).toContain("study_rooms_invite_code_idx");
+  });
+
+  it("القائمة والإنشاء بيدعموا التصنيف والحالة بترجّع الكود", () => {
+    const list = read("app/api/community/study-rooms/route.ts");
+    expect(list).toContain("ROOM_CATEGORIES");
+    expect(list).toContain('searchParams.get("category")');
+    const state = read("app/api/community/study-rooms/[id]/route.ts");
+    expect(state).toContain("invite_code: room.invite_code");
+    expect(read("app/api/community/study-rooms/join-by-code/route.ts")).toContain("join_study_room_by_code");
+  });
+
+  it("شات الغرفة بيقبل وسائط مع فحص رابط التخزين", () => {
+    const chat = read("app/api/community/study-rooms/[id]/messages/route.ts");
+    expect(chat).toContain("mediaUrl");
+    expect(chat).toContain("/storage/v1/object/public/");
+  });
+
+  it("كومبوننت المكالمة الصوتية: WebRTC + سينالينج Realtime + حد 8", () => {
+    const src = read("components/community/RoomVoiceCall.tsx");
+    expect(src).toContain("RTCPeerConnection");
+    expect(src).toContain("study-call:");
+    expect(src).toContain("MAX_CALLERS = 8");
+    expect(src).toContain("getUserMedia");
+  });
+
+  it("صفحة الغرفة فيها مايك/صور/ملفات وكود الغرفة", () => {
+    const src = read("app/community/study-rooms/[id]/page.tsx");
+    expect(src).toContain("MediaRecorder");
+    expect(src).toContain("/api/conversations/upload");
+    expect(src).toContain("RoomVoiceCall");
+    expect(src).toContain("كود الغرفة");
+  });
+
+  it("صفحة القائمة فيها تصنيفات وانضمام بالكود", () => {
+    const src = read("app/community/study-rooms/page.tsx");
+    expect(src).toContain("join-by-code");
+    expect(src).toContain("CATEGORIES");
+    expect(src).toContain("activeCategory");
+  });
+});

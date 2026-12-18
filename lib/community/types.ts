@@ -101,12 +101,15 @@ export type PostReactionsSummary = {
 /** نمط غرفة المذاكرة (C34). */
 export type StudyRoomMode = "silent" | "questions" | "challenge";
 
-/** صف غرفة في قائمة الغرف الحية (C34). */
+/** صف غرفة في قائمة الغرف الحية (C34 + C35: تصنيف/رقم/كود). */
 export type StudyRoomRow = {
   room_id: string;
   name: string;
   subject: string | null;
+  category: string;
   mode: StudyRoomMode;
+  room_number: number | null;
+  invite_code: string | null;
   host_id: string;
   host_name: string | null;
   host_avatar: string | null;
@@ -128,7 +131,7 @@ export type StudyRoomMemberRow = {
   completed_sessions: number;
 };
 
-/** رسالة في شات الغرفة (C34). */
+/** رسالة في شات الغرفة (C34 + C35: وسائط). */
 export type StudyRoomMessageRow = {
   message_id: string;
   body: string;
@@ -136,6 +139,11 @@ export type StudyRoomMessageRow = {
   author_id: string;
   author_name: string | null;
   author_avatar: string | null;
+  media_kind: "image" | "audio" | "file" | null;
+  media_url: string | null;
+  media_name: string | null;
+  media_size: number | null;
+  media_duration: number | null;
 };
 
 /** حالة الغرفة الكاملة لصفحة الغرفة (C34). */
@@ -144,7 +152,10 @@ export type StudyRoomState = {
     room_id: string;
     name: string;
     subject: string | null;
+    category: string;
     mode: StudyRoomMode;
+    room_number: number | null;
+    invite_code: string | null;
     host_id: string;
     host_name: string | null;
     max_members: number;

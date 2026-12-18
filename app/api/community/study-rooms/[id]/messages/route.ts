@@ -13,7 +13,17 @@ export const dynamic = "force-dynamic";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type MsgRow = { id: string; author_id: string; body: string; created_at: string };
+type MsgRow = {
+  id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  media_kind: string | null;
+  media_url: string | null;
+  media_name: string | null;
+  media_size: number | string | null;
+  media_duration: number | null;
+};
 type ProfileRow = { id: string; display_name: string | null };
 type SocialRow = { user_id: string; avatar_url: string | null };
 
@@ -67,6 +77,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         author_id: m.author_id,
         author_name: names.get(m.author_id) ?? null,
         author_avatar: avatars.get(m.author_id) ?? null,
+        media_kind: (m.media_kind as StudyRoomMessageRow["media_kind"]) ?? null,
+        media_url: m.media_url ?? null,
+        media_name: m.media_name ?? null,
+        media_size: m.media_size === null ? null : Number(m.media_size),
+        media_duration: m.media_duration ?? null,
       }))
       .reverse(); // الأقدم الأول للعرض
 
@@ -89,21 +104,44 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     const body = await req.json().catch(() => null);
     const text = typeof body?.body === "string" ? body.body.trim() : "";
-    if (text.length < 1 || text.length > 500) {
-      return NextResponse.json({ success: false, error: "الرسالة من 1 لـ 500 حرف." }, { status: 400 });
+    const mediaKind = typeof body?.mediaKind === "string" && ["image", "audio", "file"].includes(body.mediaKind) ? body.mediaKind : null;
+    const mediaUrl = typeof body?.mediaUrl === "string" && body.mediaUrl.length < 1000 ? body.mediaUrl : null;
+    const mediaName = typeof body?.mediaName === "string" ? body.mediaName.slice(0, 120) : null;
+    const mediaSize = Number.isFinite(body?.mediaSize) ? Math.max(0, Math.floor(Number(body.mediaSize))) : null;
+    const mediaDuration = Number.isFinite(body?.mediaDuration) ? Math.max(0, Math.floor(Number(body.mediaDuration))) : null;
+
+    if (text.length > 500) {
+      return NextResponse.json({ success: false, error: "الرسالة حتى 500 حرف." }, { status: 400 });
+    }
+    if (!text && !mediaUrl) {
+      return NextResponse.json({ success: false, error: "اكتب رسالة أو أرفق وسائط." }, { status: 400 });
+    }
+    if (mediaUrl && (!mediaKind || !mediaUrl.includes("/storage/v1/object/public/"))) {
+      return NextResponse.json({ success: false, error: "رابط الوسائط غير صالح." }, { status: 400 });
     }
 
-    // 🛡️ فحص المحتوى (fail-open)
-    const { data: hasBlockedWord } = await auth.client.rpc("community_text_has_blocked_word", { p_text: text });
-    if (hasBlockedWord === true) {
-      return NextResponse.json({ success: false, code: "content_blocked", error: "الرسالة فيها عبارة مخالفة لقواعد المجتمع." }, { status: 409 });
-    }
-    const scan = await scanCommunityText(text);
-    if (scan.violation) {
-      return NextResponse.json({ success: false, code: "content_blocked", error: "Rejected." }, { status: 409 });
+    // 🛡️ فحص المحتوى (fail-open) — للنص بس
+    if (text) {
+      const { data: hasBlockedWord } = await auth.client.rpc("community_text_has_blocked_word", { p_text: text });
+      if (hasBlockedWord === true) {
+        return NextResponse.json({ success: false, code: "content_blocked", error: "الرسالة فيها عبارة مخالفة لقواعد المجتمع." }, { status: 409 });
+      }
+      const scan = await scanCommunityText(text);
+      if (scan.violation) {
+        return NextResponse.json({ success: false, code: "content_blocked", error: "Rejected." }, { status: 409 });
+      }
     }
 
-    const { error } = await auth.client.from("study_room_messages").insert({ room_id: id, author_id: auth.user.id, body: text });
+    const { error } = await auth.client.from("study_room_messages").insert({
+      room_id: id,
+      author_id: auth.user.id,
+      body: text,
+      media_kind: mediaUrl ? mediaKind : null,
+      media_url: mediaUrl,
+      media_name: mediaName,
+      media_size: mediaSize,
+      media_duration: mediaDuration,
+    });
     if (error) {
       // RLS يرفض لو مش عضو أو الغرفة مقفولة
       console.error("[study-rooms/messages] insert error:", error);

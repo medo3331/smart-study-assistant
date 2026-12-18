@@ -7,8 +7,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Brain, Loader2, Plus, Timer, Users } from "lucide-react";
+import { Brain, Loader2, Plus, Timer, Users, Hash, KeyRound } from "lucide-react";
 import type { StudyRoomMode, StudyRoomRow } from "@/lib/community/types";
+
+const CATEGORIES = ["الكل", "عام", "رياضة", "فيزياء", "كيمياء", "أحياء", "لغات", "عربي", "دراسات", "قرآن", "تقنية"];
 
 const MODE_AR: Record<StudyRoomMode, { label: string; emoji: string; cls: string }> = {
   silent: { label: "صامتة — تركيز", emoji: "🤫", cls: "bg-indigo-100 text-indigo-700" },
@@ -37,13 +39,20 @@ export default function StudyRoomsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [subject, setSubject] = useState("");
+  const [category, setCategory] = useState("عام");
   const [mode, setMode] = useState<StudyRoomMode>("silent");
   const [maxMembers, setMaxMembers] = useState(20);
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
+  // فلتر التصنيف + انضمام بالكود
+  const [activeCategory, setActiveCategory] = useState("الكل");
+  const [joinCode, setJoinCode] = useState("");
+  const [joiningCode, setJoiningCode] = useState(false);
+
+  const load = useCallback(async (cat?: string) => {
     try {
-      const res = await fetch("/api/community/study-rooms");
+      const q = cat && cat !== "الكل" ? `?category=${encodeURIComponent(cat)}` : "";
+      const res = await fetch(`/api/community/study-rooms${q}`);
       if (res.status === 401) {
         setAuthed(false);
         setRooms([]);
@@ -66,9 +75,9 @@ export default function StudyRoomsPage() {
       .then((d) => setAuthed(Boolean(d.success)))
       .catch(() => undefined);
     // تحديث خفيف كل 10 ثواني — عدّادات حية
-    const t = setInterval(() => void load(), 10_000);
+    const t = setInterval(() => void load(activeCategory), 10_000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, activeCategory]);
 
   const createRoom = async () => {
     if (creating || !name.trim()) return;
@@ -78,7 +87,7 @@ export default function StudyRoomsPage() {
       const res = await fetch("/api/community/study-rooms", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), subject: subject.trim(), mode, maxMembers }),
+        body: JSON.stringify({ name: name.trim(), subject: subject.trim(), category, mode, maxMembers }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
@@ -90,6 +99,30 @@ export default function StudyRoomsPage() {
       setError("مشكلة شبكة — حاول تاني.");
     } finally {
       setCreating(false);
+    }
+  };
+
+  const joinByCode = async () => {
+    const code = joinCode.trim().toUpperCase();
+    if (joiningCode || code.length < 4) return;
+    setJoiningCode(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/community/study-rooms/join-by-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        window.location.href = `/community/study-rooms/${data.roomId}`;
+      } else {
+        setError(data.code === "not_found" ? "مفيش غرفة بالكود ده." : data.code === "room_full" ? "الغرفة كملت سعتها." : "معرفناش نضمتك للغرفة.");
+      }
+    } catch {
+      setError("مشكلة شبكة — حاول تاني.");
+    } finally {
+      setJoiningCode(false);
     }
   };
 
@@ -119,12 +152,51 @@ export default function StudyRoomsPage() {
         </div>
       ) : (
         <>
-          <button
-            onClick={() => setShowCreate((v) => !v)}
-            className="mb-4 inline-flex items-center gap-2 rounded-xl bg-marker px-4 py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90"
-          >
-            <Plus className="h-4 w-4" /> اعمل غرفة مذاكرة
-          </button>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowCreate((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-xl bg-marker px-4 py-2.5 text-sm font-bold text-[var(--on-accent)] transition hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" /> اعمل غرفة مذاكرة
+            </button>
+            <div className="flex items-center gap-1.5 rounded-xl border border-rule bg-paper-2 px-2.5 py-1.5">
+              <KeyRound className="h-3.5 w-3.5 text-marker" />
+              <input
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void joinByCode();
+                }}
+                placeholder="كود غرفة"
+                className="w-24 bg-transparent text-sm font-bold tracking-wider text-ink outline-none placeholder:font-normal placeholder:text-ink-soft"
+                maxLength={12}
+                aria-label="كود الغرفة"
+              />
+              <button
+                onClick={() => void joinByCode()}
+                disabled={joiningCode || joinCode.trim().length < 4}
+                className="rounded-lg bg-marker px-2.5 py-1 text-xs font-bold text-[var(--on-accent)] transition hover:opacity-90 disabled:opacity-40"
+              >
+                {joiningCode ? "..." : "انضم"}
+              </button>
+            </div>
+          </div>
+
+          {/* فلتر التصنيفات */}
+          <div className="mb-4 flex gap-1.5 overflow-x-auto pb-1">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c}
+                onClick={() => setActiveCategory(c)}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  activeCategory === c ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
+                }`}
+                aria-pressed={activeCategory === c}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
 
           {showCreate && (
             <div className="mb-5 space-y-3 rounded-2xl border border-rule bg-paper-2 p-4">
@@ -157,22 +229,37 @@ export default function StudyRoomsPage() {
                     {MODE_AR[m].emoji} {MODE_AR[m].label}
                   </button>
                 ))}
-                <label className="ms-auto flex items-center gap-2 text-xs text-ink-soft">
-                  السعة
-                  <select
-                    value={maxMembers}
-                    onChange={(e) => setMaxMembers(Number(e.target.value))}
-                    className="rounded-lg border border-rule bg-paper px-2 py-1 text-xs text-ink"
-                    aria-label="سعة الغرفة"
-                  >
-                    {[10, 20, 30, 50].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-ink-soft">التصنيف:</span>
+                {CATEGORIES.filter((c) => c !== "الكل").map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setCategory(c)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      category === c ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
+                    }`}
+                    aria-pressed={category === c}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <label className="ms-auto flex items-center gap-2 text-xs text-ink-soft">
+                السعة
+                <select
+                  value={maxMembers}
+                  onChange={(e) => setMaxMembers(Number(e.target.value))}
+                  className="rounded-lg border border-rule bg-paper px-2 py-1 text-xs text-ink"
+                  aria-label="سعة الغرفة"
+                >
+                  {[10, 20, 30, 50].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <p className="text-[11px] text-ink-soft">
                 💡 أنت هتبقى مضيف الغرفة — وأنت اللي بتشغّل مؤقت الجلسة للكل (25 أو 50 دقيقة).
               </p>
@@ -211,8 +298,20 @@ export default function StudyRoomsPage() {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-ink">{r.name}</p>
-                        {r.subject && <p className="mt-0.5 text-xs text-ink-soft">📚 {r.subject}</p>}
+                        <p className="truncate text-sm font-bold text-ink">
+                          {r.room_number ? <span className="text-ink-soft">#{r.room_number} </span> : null}
+                          {r.name}
+                          {r.invite_code && (
+                            <span className="ms-2 inline-flex items-center gap-1 rounded-full bg-marker/10 px-2 py-0.5 text-[10px] font-bold text-marker">
+                              <Hash className="h-2.5 w-2.5" />
+                              {r.invite_code}
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-soft">
+                          {r.category !== "عام" ? `🏷️ ${r.category}${r.subject ? " · " : ""}` : ""}
+                          {r.subject ? `📚 ${r.subject}` : ""}
+                        </p>
                         <p className="mt-1 text-[11px] text-ink-soft">المضيف: {r.host_name || "طالب"}</p>
                       </div>
                       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${modeInfo.cls}`}>
