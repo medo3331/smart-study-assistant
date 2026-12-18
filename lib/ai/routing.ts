@@ -323,6 +323,21 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   ],
 };
 
+/**
+ * ⏱️ حد أدنى للمهلة حسب المهمة — المهمات الاستدلالية الطويلة (JSON متتابع كبير)
+ * كانت بتقع في مهلة المزوّد الافتراضية (Groq 20s / NVIDIA 30s) **قبل ما الموديل
+ * يكمّل إطلاقًا** — أدلة حقيقية: `explain` على groq-120b وقع عند 21.5s،
+ * و`lesson-whiteboard`/`explain` على nemotron-ultra وقعوا عند 30.0s بالظبط
+ * (2026-12-17/18) ⇒ «All AI candidates failed» رغم إن الموديلات كانت هتكمّل.
+ * الراوتر بيرفع المهلة للأرضية دي قبل الاستدعاء، والمزوّد ياخد أطول قيمة.
+ */
+export const TASK_TIMEOUT_FLOOR_MS: Partial<Record<AiTaskType, number>> = {
+  explain: 60_000,
+  whiteboard_tutor: 60_000,
+  exam_generation: 60_000,
+  lesson_analysis: 60_000,
+};
+
 export function capabilitiesForTask(task: AiTaskType): AiCapability[] {
   return TASK_CAPABILITIES[task];
 }
@@ -662,7 +677,13 @@ export class AiRouter {
         continue;
       }
 
-      const request: AiChatRequest = candidate.model ? { ...input, model: candidate.model } : input;
+      // ⏱️ أرضية المهلة حسب المهمة — أطول قيمة بين طلب المستدعي وأرضية المهمة.
+      //    `|| undefined` يحافظ على غياب المهلة لو الاتنين فاضيين (سلوك المزوّد الافتراضي).
+      const timeoutFloorMs = TASK_TIMEOUT_FLOOR_MS[task] ?? 0;
+      const effectiveTimeoutMs = Math.max(input.timeoutMs ?? 0, timeoutFloorMs) || undefined;
+      const request: AiChatRequest = candidate.model
+        ? { ...input, model: candidate.model, timeoutMs: effectiveTimeoutMs }
+        : { ...input, timeoutMs: effectiveTimeoutMs };
       const startedAt = Date.now();
       // 🧾 ترقيم المحاولات: بنلتقط القيمة **قبل** الزيادة، فالأول = 0.
       //
