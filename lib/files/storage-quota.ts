@@ -149,3 +149,24 @@ export async function checkWorkspaceStorageQuota(
     return { allowed: true, usedBytes: 0, capBytes: totalCap };
   }
 }
+
+/**
+ * حالة التخزين للعرض في الواجهة (بدون فحص) — المستخدم/السقف حسب الباقة.
+ * فشل العدّ ⇒ صفر (الواجهة تعرض الحالة بدل إنذار كاذب).
+ */
+export async function getWorkspaceStorageStatus(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<{ usedBytes: number; capBytes: number }> {
+  let tier: keyof typeof TIER_TOTAL_MULTIPLIERS = "free";
+  try {
+    tier = (await resolveServiceTier(supabase, userId)) as keyof typeof TIER_TOTAL_MULTIPLIERS;
+  } catch { /* free */ }
+  const capBytes = BASE_TOTAL_BYTES * (TIER_TOTAL_MULTIPLIERS[tier] ?? 1);
+  try {
+    const usedBytes = await sumFileBytes(supabase, { userId });
+    return { usedBytes, capBytes };
+  } catch {
+    return { usedBytes: 0, capBytes };
+  }
+}
