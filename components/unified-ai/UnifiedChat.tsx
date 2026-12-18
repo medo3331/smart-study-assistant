@@ -733,13 +733,113 @@ export function UnifiedChat({
     setLecturePanelOpen(false);
   };
 
+  /**
+   * 📤 P-Big — ملف أكبر من ما الشات يقدر يحلله فورًا ⇒ رفع مباشر لمساحة
+   * العمل (تذكرة موقّعة — الملف عمره ما بيلمس الفانكشن فبيتجاوز حد Vercel
+   * ~4.5MB) + قصصه وفهرسته بنفس pipeline مساحة العمل. بدل إيرور خام:
+   * ماجيك بيستلم الملف ويرد برسالة بسيطة وواضحة.
+   */
+  const sendLargeFileViaWorkspace = async (file: File): Promise<void> => {
+    const name = file.name;
+    const failureText =
+      `📂 «${name}» حجمه كبير على الفحص الفوري في الشات، والرفع التلقائي لمساحة عملك فشل.\n` +
+      `جرّب تاني، أو ارفعه بنفسك من مساحة العمل (صفحة الملفات ← ارفع ملف) وابعتلي اسمه هنا وهشرحهولي صفحة صفحة 👌`;
+    try {
+      // 1) تذكرة موقّعة — نفس مسار رفع مساحة العمل بالظبط
+      const ticketRes = await fetch("/api/files/upload-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      const ticket = await ticketRes.json().catch(() => null);
+      if (!ticketRes.ok || !ticket?.ok) {
+        setMessages((m) => [...m, { role: "assistant", content: failureText }]);
+        setAttachment(null);
+        return;
+      }
+      // 2) رفع مباشر للتخزين من جهاز الطالب — يتجاوز حد Vercel
+      const put = await fetch(ticket.signedUrl as string, {
+        method: "PUT",
+        body: file,
+        headers: { "content-type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) throw new Error("storage put failed");
+      // 3) إقرار + استخراج + فهرسة/تقطيع بنفس pipeline مساحة العمل
+      const completeRes = await fetch("/api/files/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: ticket.fileId }),
+      });
+      const complete = await completeRes.json().catch(() => null);
+      if (!completeRes.ok || !complete?.ok) throw new Error("complete failed");
+      const material = complete?.material as { id: string; title?: string } | undefined;
+      const unread = ((complete?.document?.unread_pages ?? []) as number[]) ?? [];
+      if (material?.id) {
+        setActiveSource({ id: material.id, family: "material" });
+        setSourceTitle(material.title || name);
+      }
+      setAttachment(null);
+      setMessages((m) => [...m, {
+        role: "assistant",
+        content:
+          `📂 استلمت «${name}» ✅ حجمه كبير على الفحص الفوري في الشات، فحفظته في مساحة عملك وقصصته هناك عشان أفهمه صفحة صفحة ✂️\n` +
+          (unread.length > 0 ? `ملحوظة: ${unread.length} صفحة مصوّرة مش متفهرسة — الباقي كله متاح.\n` : "") +
+          `اسألني عنه براحتك: «اشرحلي ${name}» أو «ملخص الملف» أو أي جزء منه 👌`,
+        sourceTitle: material?.title || name,
+      }]);
+      setFileIndexing({ name });
+      setFileIndexStatus(unread.length > 0 ? "partial" : "ready");
+    } catch {
+      setMessages((m) => [...m, { role: "assistant", content: failureText }]);
+      setAttachment(null);
+    }
+  };
+
   const send = async (overrideText?: string) => {
     const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text && !attachment) return;
     // ⚡ أوامر محلية (سبورة/نوتة) — بتتنفذ عند المستضيف ومتتبعتش للـ AI.
     if (beforeSend && beforeSend(text)) return;
 
-    const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: attachment?.file.name };
+    // 📎 P-Big — فحص الحجم قبل الإرسال: بدل إيرور خام، الملف الكبير يتحوّل
+    //    تلقائيًا لرفع مباشر لمساحة العمل (تذكرة موقّعة) وقصص هناك، والصورة
+    //    الكبيرة تتضغط أولًا بنفس منطق مساحة العمل.
+    let effAttachment = attachment;
+    if (effAttachment) {
+      const f = effAttachment.file;
+      const isImg = f.type.startsWith("image/");
+      if (isImg && f.size > 2 * 1024 * 1024) {
+        try {
+          const { prepareFileForUpload } = await import("@/lib/image-compress");
+          const prepared = await prepareFileForUpload(f);
+          if (prepared.error) {
+            setMessages((m) => [...m, { role: "assistant", content: prepared.error as string }]);
+            setAttachment(null);
+            return;
+          }
+          if (prepared.file.size <= 2 * 1024 * 1024) {
+            effAttachment = { ...effAttachment, file: prepared.file };
+            setAttachment(effAttachment);
+          }
+        } catch { /* فشل الضغط ⇒ السيرفر هيرد بالرسالة المناسبة */ }
+      }
+      // حد جسم الطلب على Vercel ~4.5MB — فوق كده الشات مش هيوصل أصلًا
+      // فنحوّل لمساحة العمل مباشرة (PDF لغاية 100MB هناك).
+      const CHAT_FILE_BODY_LIMIT = 4_400_000;
+      const CHAT_IMAGE_VISION_LIMIT = 2 * 1024 * 1024;
+      const effLimit = effAttachment.file.type.startsWith("image/") ? CHAT_IMAGE_VISION_LIMIT : CHAT_FILE_BODY_LIMIT;
+      if (effAttachment.file.size > effLimit) {
+        setLoading(true);
+        try {
+          await sendLargeFileViaWorkspace(effAttachment.file);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+    }
+
+    const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: effAttachment?.file.name };
     setMessages((m) => [...m, userMsg]);
     setInput("");
     setLoading(true);
@@ -748,11 +848,11 @@ export function UnifiedChat({
       // Build FormData for /api/unified-ai (supports prompt + file/photo)
       const formData = new FormData();
       formData.append("prompt", text);
-      if (attachment) {
-        if (attachment.kind === "image") {
-          formData.append("imageInput", attachment.file, attachment.file.name);
+      if (effAttachment) {
+        if (effAttachment.kind === "image") {
+          formData.append("imageInput", effAttachment.file, effAttachment.file.name);
         } else {
-          formData.append("file", attachment.file, attachment.file.name);
+          formData.append("file", effAttachment.file, effAttachment.file.name);
         }
       }
       // Pass context language + lesson context (                )
@@ -800,7 +900,7 @@ export function UnifiedChat({
       } catch { /* بدون نوتات — الشات عادي */ }
 
       // ⚡ البث الحقيقي — بدون مرفقات فقط (مسار السيرفر stream للشات النصي).
-      const wantsStreamHere = !attachment;
+      const wantsStreamHere = !effAttachment;
       if (wantsStreamHere) formData.append("stream", "1");
 
       type SuccessPayload = {
