@@ -39,8 +39,18 @@ export async function GET() {
     // صفر = لا دليل على رصيد — الواجهة تعرض الحالة بدل إنذار كاذب.
   }
 
+  // 💾 حالة تخزين مساحة العمل (files stage='ready') — للعرض في واجهة الرصيد.
+  //    الفيديو له حصة منفصلة (TIER_VIDEO_TOTAL_BYTES) — هنا الإجمالي للعرض.
+  let storage: { usedBytes: number; capBytes: number } | null = null;
+  try {
+    const { getWorkspaceStorageStatus } = await import("@/lib/files/storage-quota");
+    storage = await getWorkspaceStorageStatus(supabase, user.id);
+  } catch {
+    // null = الواجهة بتخفي سطر التخزين بدل إنذار كاذب.
+  }
+
   return NextResponse.json(
-    { ...status, creditsBalance },
+    { ...status, creditsBalance, storage },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

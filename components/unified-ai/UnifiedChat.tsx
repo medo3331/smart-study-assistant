@@ -261,6 +261,7 @@ export function UnifiedChat({
     rolling: { remaining: number; limit: number; resetAt: string | null; windowHours: number };
     daily: { messages: number; creditsConsumed: number };
     creditsBalance: number;
+    storage?: { usedBytes: number; capBytes: number } | null;
   } | null>(null);
   const loadChatUsage = useCallback(async () => {
     try {
@@ -753,7 +754,11 @@ export function UnifiedChat({
       });
       const ticket = await ticketRes.json().catch(() => null);
       if (!ticketRes.ok || !ticket?.ok) {
-        setMessages((m) => [...m, { role: "assistant", content: failureText }]);
+        // رسالة السيرفر (حصة تخزين/نوع/حجم) أوضح للطالب من نص عام.
+        setMessages((m) => [...m, {
+          role: "assistant",
+          content: (ticket?.error?.message as string) || failureText,
+        }]);
         setAttachment(null);
         return;
       }
@@ -1888,6 +1893,10 @@ export function UnifiedChat({
           {`⚡ كريدتس النهارده: ${chatUsage?.daily.creditsConsumed ?? 0} — الطلب = ${CREDIT_COSTS["unified-ai"]} · الشرائح = ${CREDIT_COSTS["generate-slides"]} · الشرح الطويل يكمّل تلقائيًا على أجزاء (حتى ${MAX_CONTINUATION_PARTS})`}
           {chatUsage && (
             <>{" · "}💬 رسايل النهارده: {chatUsage.daily.messages} · متاح في النافذة: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} (5 ساعات)</>
+          )}
+          {/* 💾 مساحة ملفات مساحة العمل — حسب الباقة (server-authoritative). */}
+          {chatUsage?.storage && chatUsage.storage.capBytes > 0 && (
+            <>{" · "}💾 مساحة الملفات: {(chatUsage.storage.usedBytes / (1024 * 1024 * 1024)).toFixed(1)} من {(chatUsage.storage.capBytes / (1024 * 1024 * 1024)).toFixed(0)} جيجا</>
           )}
         </p>
         <div className="flex items-center gap-1 text-[11px] text-ink-soft">
