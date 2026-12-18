@@ -45,6 +45,7 @@ import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet"
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
+import { estimateNotebookAsk, estimateNotebookTool, formatCostWarning } from "@/lib/workspace-cost";
 import {
   FileKindIcon,
   fileKindFor,
@@ -476,6 +477,12 @@ export default function WorkspacePage() {
   >([]);
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState(false);
+  /* ⚠️ تأكيد التكلفة قبل العمليات الثقيلة — بيتعرض قبل أي طلب على مصادر كبيرة */
+  const [confirmRequest, setConfirmRequest] = useState<{
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
   /* 💳 شريط الاستخدام — الرصيد والحد اليومي للشات (من /api/me/plan-quota) */
   const [usage, setUsage] = useState<{
     credits: number | null;
@@ -1378,7 +1385,7 @@ export default function WorkspacePage() {
 
   /* 📓 شات الدفتر — السؤال بيتجاب من مصادر الدفتر (أو المحدد / المفتوح),
      وأسماء الملفات بتتكتب للموديل صراحة عشان ميقولش "مفيش ملف محدد". */
-  const sendWorkspaceMessage = async (preset?: string) => {
+  const sendWorkspaceMessage = async (preset?: string, confirmed = false) => {
     const q = (preset ?? draft).trim();
     if (!q || asking) return;
     const contextMaterials =
@@ -1390,6 +1397,21 @@ export default function WorkspacePage() {
     if (contextMaterials.length === 0) {
       setNotice("ارفع مصدر الأول من عمود المصادر، وبعدين اسأل عليه.");
       return;
+    }
+    /* ⚠️ ملف كبير؟ تقييم التكلفة + تأكيد الطالب قبل أي طلب */
+    if (!confirmed) {
+      const est = estimateNotebookAsk(contextMaterials);
+      if (est.needsConfirmation) {
+        setConfirmRequest({
+          title: "سؤال على مصادر الدفتر الكبيرة",
+          message: formatCostWarning(est),
+          onConfirm: () => {
+            setConfirmRequest(null);
+            void sendWorkspaceMessage(q, true);
+          },
+        });
+        return;
+      }
     }
     setDraft("");
     setAsking(true);
@@ -1477,9 +1499,26 @@ export default function WorkspacePage() {
     { kind: "podcast", emoji: "🎧", label: "سكريبت بودكاست" },
   ] as const;
 
-  const runNotebookTool = async (kind: (typeof NOTEBOOK_TOOLS)[number]["kind"]) => {
+  const runNotebookTool = async (kind: (typeof NOTEBOOK_TOOLS)[number]["kind"], confirmed = false) => {
     if (toolLoading) return;
     if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان الأدوات تشتغل."); return; }
+    /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل التشغيل على مصادر كبيرة */
+    if (!confirmed) {
+      const est = estimateNotebookTool(visibleMaterials, kind === "podcast" ? { ttsScriptChars: 1500 } : undefined);
+      if (est.needsConfirmation) {
+        setConfirmRequest({
+          title: `أداة «${NOTEBOOK_TOOLS.find((t) => t.kind === kind)?.label}» على مصادر كبيرة`,
+          message:
+            `مصادر الدفتر كبيرة (${est.totalChars.toLocaleString("ar-EG")} حرف) ⇒ الأداة هتبعت ~${est.approxPromptTokens.toLocaleString("ar-EG")} توكن برومبت، ` +
+            `التكلفة ≈ ${est.credits} كريدت${est.ttsCredits ? ` (منها ${est.ttsCredits} كريدت لصوت البودكاست)` : ""}.`,
+          onConfirm: () => {
+            setConfirmRequest(null);
+            void runNotebookTool(kind, true);
+          },
+        });
+        return;
+      }
+    }
     const def = NOTEBOOK_TOOLS.find((t) => t.kind === kind);
     setToolLoading(true);
     setNotebookResult(null);
@@ -1546,9 +1585,26 @@ export default function WorkspacePage() {
   };
 
   /* 🖊️ الموديل بيكتب شرح منظم على سبورة الدفتر من مصادره */
-  const writeOnBoard = async () => {
+  const writeOnBoard = async (confirmed = false) => {
     if (boardWriting) return;
     if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
+    /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل الكتابة على مصادر كبيرة */
+    if (!confirmed) {
+      const est = estimateNotebookTool(visibleMaterials);
+      if (est.needsConfirmation) {
+        setConfirmRequest({
+          title: "كتابة السبورة من مصادر كبيرة",
+          message:
+            `مصادر الدفتر كبيرة (${est.totalChars.toLocaleString("ar-EG")} حرف) ⇒ الكتابة هتبعت ~${est.approxPromptTokens.toLocaleString("ar-EG")} توكن برومبت، ` +
+            `التكلفة ≈ ${est.credits} كريدت.`,
+          onConfirm: () => {
+            setConfirmRequest(null);
+            void writeOnBoard(true);
+          },
+        });
+        return;
+      }
+    }
     setBoardWriting(true);
     try {
       const sections = visibleMaterials
@@ -1776,7 +1832,10 @@ export default function WorkspacePage() {
                     />
                   </div>
                   <p className="text-[10px] text-ink-soft m-0 mt-1">
-                    كل عملية AI = 1 كريدت · الباقة: {usage.tier}
+                    كل عملية AI = 1 كريدت · الباقة: {usage.tier} ·{" "}
+                    <Link href="/dashboard/usage" className="underline hover:text-ink">
+                      تفاصيل الاستهلاك ←
+                    </Link>
                   </p>
                 </div>
               ) : null}
@@ -1852,6 +1911,30 @@ export default function WorkspacePage() {
               </button>
             </div>
           )}
+
+          {/* ⚠️ تأكيد التكلفة قبل العمليات الثقيلة */}
+          {confirmRequest ? (
+            <div
+              className="sheet-card p-4 space-y-3"
+              style={{ border: "1.5px dashed var(--rule-strong)" }}
+              role="alertdialog"
+              aria-label="تأكيد تكلفة العملية"
+            >
+              <p className="font-display font-bold text-ink m-0">⚠️ {confirmRequest.title}</p>
+              <p className="text-xs text-ink-soft leading-relaxed m-0">{confirmRequest.message}</p>
+              <p className="text-[10px] text-ink-soft m-0">
+                التفاصيل الكاملة لاستهلاكك في <Link href="/dashboard/usage" className="underline">صفحة الاستهلاك</Link>.
+              </p>
+              <div className="flex gap-2">
+                <button type="button" onClick={confirmRequest.onConfirm} className="btn btn-marker text-xs">
+                  تأكيد ومتابعة
+                </button>
+                <button type="button" onClick={() => setConfirmRequest(null)} className="btn btn-quiet text-xs">
+                  إلغاء
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* 🖊️ سبورة الدفتر */}
           {boardOpen && !openMaterial && (
