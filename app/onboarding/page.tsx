@@ -165,7 +165,7 @@ export default function OnboardingPage() {
             return;
           }
           const doneRole = personaToRole(profile.persona);
-          router.replace(doneRole ? roleHome(doneRole) : "/dashboard");
+          router.replace(doneRole ? landingHome(doneRole, profile.learning_path) : "/dashboard");
           return;
         }
         if (!cancelled) {
@@ -367,7 +367,14 @@ export default function OnboardingPage() {
       void supabase.auth.updateUser({ data: { role: "student", onboarded_at: new Date().toISOString() } })
         .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
       setSaving(false);
-      setStep("assess");
+      if (learningPath === "notebook") {
+        /* 🎯 مسار النوت بوك — المواد آخر خطوة: دخول مباشر على مساحة العمل
+           بكل أدوات الشرح ونظام النوت بوك، من غير كويز تحديد المستوى. */
+        router.push("/dashboard/workspace");
+        router.refresh();
+      } else {
+        setStep("assess");
+      }
     } catch {
       setError(locale === "ar" ? "حصلت مشكلة." : "Something went wrong.");
       setSaving(false);
@@ -1282,12 +1289,18 @@ export default function OnboardingPage() {
               )}
               <div className="row" style={{ gap: "10px" }}>
                 <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || subSelected.length === 0}>
-                  {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
+                  {saving
+                    ? t.login_loading
+                    : learningPath === "notebook"
+                      ? (locale === "ar" ? "يلا ندخل مساحة العمل" : "Open your workspace")
+                      : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
               <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
-                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+                {learningPath === "notebook"
+                  ? (locale === "ar" ? "تخطّي — ادخل مساحة العمل على طول" : "Skip — go to workspace")
+                  : (locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard")}
               </button>
             </>
           )}
