@@ -221,9 +221,44 @@ export default function DashboardPage() {
   const [streak, setStreak] = useState(1);
   const [theme, setTheme] = useState<ThemeColor>("amber");
 
+  /* 📓 دفاتري على الداشبورد — نفس دفاتر مساحة العمل (workspace_subjects).
+     كل دفتر بيفتح المساحة مفلترة عليه بـ?subject=<الاسم>.
+     best-effort: فشل الجدول (migration ناقص/RLS) ⇒ القسم مش بيظهر خالص. */
+  const [workspaceNotebooks, setWorkspaceNotebooks] = useState<Array<{ id: string; name: string; count: number }>>([]);
+
   /* ًںگ£ الرفيق الملبوس — استعلام واحد، وأي فشل معناه الرفيق الأصلي.
      مش داخل في `isInitialized` عن قصد: الصفحة مالهاش تستنى إيموجي. */
   const companion = useEquippedCompanion(supabase, authUser?.id ?? null);
+
+  /* 📓 جلب الدفاتر (best-effort) — عداد المصادر من materials.subject_id. */
+  useEffect(() => {
+    if (!supabase || !authUser) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [subjectsRes, materialsRes] = await Promise.all([
+          supabase.from("workspace_subjects").select("id, name").eq("user_id", authUser.id).limit(200),
+          supabase.from("materials").select("id, subject_id").eq("user_id", authUser.id),
+        ]);
+        if (cancelled) return;
+        if (subjectsRes.error || !subjectsRes.data) return;
+        const counts = new Map<string, number>();
+        for (const m of (materialsRes.data ?? []) as Array<{ subject_id: string | null }>) {
+          if (m.subject_id) counts.set(m.subject_id, (counts.get(m.subject_id) ?? 0) + 1);
+        }
+        setWorkspaceNotebooks(
+          subjectsRes.data
+            .filter((s): s is { id: string; name: string } => Boolean(s.name))
+            .map((s) => ({ id: s.id, name: s.name, count: counts.get(s.id) ?? 0 }))
+        );
+      } catch {
+        /* الداشبورد مايستناش الدفاتر — فشلهم صامت */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, supabase]);
 
   const level = levelFromXp(xp);
   const xpForCurrentLevelStart = (level - 1) * XP_PER_LEVEL;
@@ -1826,6 +1861,43 @@ export default function DashboardPage() {
             {/* P1-B2.2 — Smart Notes Feature Discovery (تعريف سياقي، مش إجباري) */}
             {!isEmergencyMode && <SmartNotesDiscoveryCard />}
           </DashboardSection>
+
+          {/* 📓 دفاتري — دفاتر مساحة العمل (نظام النوت بوك) على الداشبورد.
+              بيظهر بس للي عنده دفاتر — طالب الخطة الدراسية مش بيتزحم. */}
+          {workspaceNotebooks.length > 0 && (
+            <DashboardSection
+              id="notebooks"
+              title="📓 دفاتري"
+              hint="مساحة عمل النوت بوك — اضغط دفتر يفتحلك مصادره وأدواته"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {workspaceNotebooks.map((nb) => (
+                  <button
+                    key={nb.id}
+                    type="button"
+                    onClick={() => router.push(`/dashboard/workspace?subject=${encodeURIComponent(nb.name)}`)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                      nb.count
+                        ? "border-rule bg-paper text-ink hover:bg-paper-3"
+                        : "border-dashed border-rule bg-paper text-ink-soft hover:bg-paper-3"
+                    }`}
+                    title={`افتح دفتر «${nb.name}» في مساحة العمل`}
+                  >
+                    📓 {nb.name}
+                    {nb.count ? <span className="ms-1 text-[10px] text-ink-soft">· {nb.count} مصدر</span> : null}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/workspace")}
+                  className="rounded-full border border-rule-strong bg-paper-3 px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-paper"
+                  title="افتح مساحة العمل واعمل دفتر جديد"
+                >
+                  ＋ دفتر جديد
+                </button>
+              </div>
+            </DashboardSection>
+          )}
 
           <DashboardSection id="materials" title="المواد الدراسية" hint={headerSubtitle} defaultOpen>
             <StudySections
