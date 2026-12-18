@@ -39,3 +39,20 @@ describe("C40 — كارت الإحالات في الداشبورد", () => {
     expect(src).toContain("!isGuestUser && <ReferralInviteCard />");
   });
 });
+
+describe("C40 — مكافأة الإحالات قابلة للتعديل من الأدمن (25 كريديت)", () => {
+  it("مايجريشن 140: 25 كريديت + تفعيل القاعدة", () => {
+    const sql = readFileSync("db/140-referral-reward.sql", "utf8");
+    expect(sql).toContain("'referral_reward', 25, 10, true, false");
+    expect(sql).toContain("on conflict (id) do update");
+  });
+
+  it("لوحة الأدمن /admin/economy بتعرض كل القواعد وتعدّل المبلغ والتفعيل", () => {
+    const client = readFileSync("app/admin/economy/EconomyBalancingClient.tsx", "utf8");
+    expect(client).toContain("coin_source_rules");
+    expect(client).toContain("rules.map");
+    expect(client).toContain("onSave");
+    const lib = readFileSync("lib/admin/economy-balancing.ts", "utf8");
+    expect(lib).toContain("FROM coin_source_rules");
+  });
+});
