@@ -736,6 +736,185 @@ export async function POST(req: Request) {
       }
     }
 
+    /* ── 🧩 وضع فصول-كمراحل (2026-12-18): لما المصدر سلايدات (محاضرة/ملف/درس)
+        والفصول أكتر من واحد — نفس عقد المراحل بالظبط: نداء لكل **فصل**،
+        كريديت في الفصل الأول بس، تذكرة HMAC للباقي، والقلم يبدأ يكتب أول
+        فصل فورًا بينما الباقي بيتولد ورا بعضه.
+        الفصل اللي يفشل محاولتين بيرجع chapterFailed=true (HTTP 200) —
+        الكلاينت بيسجل العنوان وبيكمل، والدرس بيتولد كله من غير 502 صلب.
+        دي معمارية Gamma/NotebookLM: اللوحة ثابتة والقلم بيكتب جزء جزء. ── */
+    if (slides.length > 0) {
+      const chapterPlans = planChaptersFromSlides(
+        slides.map((s) => ({
+          title: s.title,
+          text: s.text,
+          source: s.source === "lecture" ? ("lecture" as const) : ("files" as const),
+        })),
+      );
+      if (chapterPlans.length > 1) {
+        const total = chapterPlans.length;
+        if (stageIndex < 0) stageIndex = 0; // نداء بدون stage ⇒ أول فصل (توافق الكلاينت القديم)
+        if (stageIndex >= total) return badRequest("رقم الفصل خارج نطاق الشرح.", "BAD_STAGE");
+        const chapterSourceHash = hashSourceText(slidesToPromptText(slides));
+        if (stageIndex > 0) {
+          // فصل مدفوع مسبقًا — تذكرة صالحة بس، بدون أي حجز كريدت جديد.
+          const tokenOk = verifyStageToken(stageTokenRaw, { userId: user.id, dayId, sourceHash: chapterSourceHash, total });
+          if (!tokenOk) {
+            return NextResponse.json(
+              { error: { message: "جلسة التوليد انتهت أو التذكرة مش صالحة — ابدأ من الأول.", code: "STAGE_TOKEN_INVALID" } },
+              { status: 403 }
+            );
+          }
+        }
+
+        const { subject, level } = await loadSubject(supabase, day.config_id);
+        const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
+        const tier = await resolveServiceTier(supabase, user.id);
+        const cost = getCreditCost(steer?.mode === "deep" ? "whiteboard-deep" : "whiteboard");
+
+        let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>> | null = null;
+        if (stageIndex === 0) {
+          const candidates = routeCandidates("whiteboard_tutor");
+          const hasEnt = async (k: string, v: string) => {
+            const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
+            return Boolean(data);
+          };
+          const accessible = await filterAccessibleModels(candidates, hasEnt);
+          if (accessible.length === 0 && candidates.length > 0) {
+            return NextResponse.json(
+              { error: { message: "الميزة دي محتاجة صلاحية. اشترِها من المتجر.", code: "MODEL_ACCESS_REQUIRED" } },
+              { status: 403 }
+            );
+          }
+          guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+            cost,
+          });
+          if (!guard.ok) return guard.response;
+        }
+
+        try {
+          const deepMode = steer?.mode === "deep";
+          const chapterMaxTokens = deepMode ? CHAPTER_MAX_TOKENS_DEEP : CHAPTER_MAX_TOKENS_STANDARD;
+          const planItem = chapterPlans[stageIndex];
+          const plan = buildWhiteboardTeachingPlan({
+            subject,
+            topic: `${topic} — الفصل ${stageIndex + 1} من ${total}`,
+            sourceText: `${planItem.text ?? ""}\n${transcriptText}`.slice(0, 4_000),
+            level,
+          });
+          const imageCatalog = buildImageCatalog(materialRow);
+          const chapterMessages = buildWhiteboardChapterMessages({
+            topic,
+            subject,
+            chapterIndex: stageIndex,
+            chapterCount: total,
+            plan: planItem,
+            transcriptExcerpt: transcriptExcerptForChapter(transcriptText, planItem.title) ||
+              (stageIndex === 0 ? transcriptText.slice(0, 600) : ""),
+            prevTitle: stageIndex > 0 ? chapterPlans[stageIndex - 1].title : undefined,
+            teachingPlan: plan.planText,
+            imageCatalog,
+            steer,
+            wantQuiz: stageIndex % 3 === 1,
+            deep: deepMode,
+          });
+
+          // محاولتان لنفس نداء الفصل — الثانية بعد تجديد نافذة TPM (فلسفة المسار الموحد).
+          let chapter: WhiteboardChapter | null = null;
+          let completion: Awaited<ReturnType<typeof aiRouter.completeChat>> | null = null;
+          let lastError = "";
+          for (let attempt = 0; attempt < 2 && !chapter; attempt++) {
+            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 2_000));
+            try {
+              const c = await aiRouter.completeChat("whiteboard_tutor", {
+                messages: chapterMessages,
+                temperature: 0.2,
+                maxTokens: chapterMaxTokens,
+                usage,
+              });
+              const parsedChapter = parseWhiteboardChapter(c.content ?? "", topic);
+              if (parsedChapter.ok) {
+                chapter = parsedChapter.chapter;
+                completion = c;
+                void recordAiOperation(supabase, {
+                  userId: user.id,
+                  provider: c.provider,
+                  model: c.model,
+                  taskType: "whiteboard_tutor",
+                  status: "completed",
+                  usage: c.usage,
+                  contentLength: c.content?.length ?? 0,
+                });
+              } else {
+                lastError = parsedChapter.error;
+                chapterMessages.push(
+                  { role: "assistant", content: (c.content ?? "").slice(0, 4_000) },
+                  { role: "user", content: `الـ JSON الفصل ده فيه مشكلة: ${parsedChapter.error} — أعد توليد الـ JSON كاملًا صحيحًا بنفس القواعد.` },
+                );
+              }
+            } catch (e) {
+              lastError = e instanceof Error ? e.message.slice(0, 160) : String(e);
+            }
+          }
+
+          // 🛟 فشل الفصل بعد المحاولتين ⇒ HTTP 200 مع chapterFailed — الديناميكية:
+          //    الطالب بيشوف باقي الفصول بيتولد فورًا، والعنوان بيتسجل كناقص.
+          if (!chapter) {
+            console.warn(`lesson-whiteboard: فصل ${stageIndex + 1}/${total} «${planItem.title}» فشل — بيكمل من غيره:`, lastError);
+            return NextResponse.json({
+              ok: true,
+              chapterFailed: true,
+              whiteboard: null,
+              cost: stageIndex === 0 ? cost : 0,
+              tier,
+              sourceKind: source.kind,
+              stage: { index: stageIndex, total, title: planItem.title },
+              ...(stageIndex === 0
+                ? { stageToken: createStageToken({ userId: user.id, dayId, sourceHash: chapterSourceHash, total }) }
+                : {}),
+            });
+          }
+
+          const lesson: WhiteboardLesson = layoutWhiteboardLesson({ version: 1, topic, lang: "ar", chapters: [chapter] });
+          if (lectureTitle) lesson.lectureTitle = lectureTitle;
+          sanitizeWhiteboardImages(lesson, imageCatalog);
+          if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
+
+          // حفظ الفصل الأول (مقاومة للانقطاع) — الدمج النهائي بيتحفظ بـ PATCH من الكلاينت.
+          let saved = false;
+          if (stageIndex === 0) {
+            const now = new Date().toISOString();
+            const { error: saveError } = await supabase.from("lesson_content").upsert(
+              { user_id: user.id, day_id: dayId, whiteboard: lesson, updated_at: now },
+              { onConflict: "user_id,day_id" }
+            );
+            saved = !saveError;
+            if (saveError) console.warn("lesson-whiteboard: حفظ الفصل الأول فشل:", saveError.message);
+          }
+
+          return NextResponse.json({
+            ok: true,
+            whiteboard: lesson,
+            cached: false,
+            saved,
+            cost: stageIndex === 0 ? cost : 0,
+            tier,
+            sourceKind: source.kind,
+            degraded: false,
+            stage: { index: stageIndex, total, title: planItem.title },
+            ...(stageIndex === 0
+              ? { stageToken: createStageToken({ userId: user.id, dayId, sourceHash: chapterSourceHash, total }) }
+              : {}),
+          });
+        } catch (e) {
+          if (stageIndex === 0 && guard) await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+          const mapped = aiErrorResponse(e);
+          if (mapped) return mapped;
+          throw e;
+        }
+      }
+    }
+
     const { subject, level } = await loadSubject(supabase, day.config_id);
     const usage = resolveUsageRequestContext(req, user.id, { feature: "lesson-whiteboard" });
 

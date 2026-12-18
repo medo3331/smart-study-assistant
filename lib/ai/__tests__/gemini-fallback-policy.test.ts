@@ -5,7 +5,7 @@
  * 🎯 **الادعاء اللي الملف ده بياثبته:**
  *
  *   مفتاح Google صالح (صيغة `AQ.` — متحقق منه حيًا: قائمة الموديلات +
- *   `gemini-3.6-flash` متاح). القرار الجديد من المالك: Gemini بقى
+ *   `gemini-3.1-flash-lite` متاح). القرار الجديد من المالك: Gemini بقى
  *   **وقاية الوقع** للمهمات التقيلة — آخر مرشّح بعد كل البديل المجاني.
  *
  *   ⚠️ **ليه آخر مرشّح بس؟** الكوتة المجانية صغيرة (~20 طلب/يوم لـ
@@ -96,7 +96,7 @@ describe("routeCandidates — سياسة Gemini كوقاية الوقع", () => 
       // الأول Gemini ومفيش مرشّحات تانية قبله.
       expect(candidates.length).toBeGreaterThan(0);
       expect(candidates[0].provider).toBe("gemini");
-      expect(candidates[0].model).toBe("gemini-3.6-flash");
+      expect(candidates[0].model).toBe("gemini-3.1-flash-lite");
     }
   });
 

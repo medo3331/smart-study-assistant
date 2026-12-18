@@ -688,7 +688,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         const buffer = new Uint8Array(await fileForVision.arrayBuffer());
         const base64 = Buffer.from(buffer).toString('base64');
         const candidates = [
-          { modelId: "gemini-3.6-flash", available: !!process.env.GEMINI_API_KEY?.trim(), create: () => new GeminiProvider() },
+          { modelId: "gemini-3.1-flash-lite", available: !!process.env.GEMINI_API_KEY?.trim(), create: () => new GeminiProvider() },
           // llama-3.2-11b-vision-preview اتشالت من Groq (تأكيد 2026-11-06) — كانت بتضيّع
           // محاولة 404 مضمونة قبل البديل؛ super-vl:free متحقّق حيًّا (VALID ✓).
           { modelId: "nvidia/nemotron-3.5-super-vl:free", available: !!process.env.OPENROUTER_API_KEY?.trim(), create: () => new OpenRouterProvider() },

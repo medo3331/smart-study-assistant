@@ -516,6 +516,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         let tier: string | null = null;
         let anyDegraded = false;
         let savedAll = true;
+        // 🧩 عناوين الفصول اللي فشلت — بيتولّدوا بـ«أعد الرسم» بدل ما الدرس يقف.
+        const failedTitles: string[] = [];
         // eslint-disable-next-line no-constant-condition -- حلقة المراحل بتقفل لما index يوصل total
         while (true) {
           const res = await fetch("/api/lesson/whiteboard", {
@@ -536,13 +538,31 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                 tier?: unknown;
                 saved?: unknown;
                 degraded?: unknown;
-                stage?: { index?: unknown; total?: unknown };
+                chapterFailed?: unknown;
+                stage?: { index?: unknown; total?: unknown; title?: unknown };
                 stageToken?: unknown;
                 error?: { message?: string };
               }
             | null;
           const stageLesson = res.ok ? readWhiteboardLesson(data?.whiteboard) : null;
           if (!stageLesson) {
+            /* 🧩 فصل فشل (chapterFailed — HTTP 200): ديناميكي بدل الخطأ الصلب —
+               نسجّل عنوانه، وناخد الفصل اللي بعده فورًا. الدرس بيكمل يتولد،
+               والفاقد بيتعلّم في التنبيه النهائي وبيتولد بـ«أعد الرسم». */
+            if (res.ok && data?.chapterFailed === true) {
+              if (data?.stage && typeof data.stage.total === "number" && data.stage.total >= 1) {
+                total = Math.floor(data.stage.total);
+              }
+              if (typeof data?.stageToken === "string" && !token) token = data.stageToken;
+              failedTitles.push(
+                typeof data?.stage?.title === "string" && data.stage.title.trim()
+                  ? data.stage.title.slice(0, 120)
+                  : `الجزء ${index + 1}`,
+              );
+              index += 1;
+              if (index >= total) break;
+              continue;
+            }
             if (merged) {
               // فشل متأخر — نعرض اللي اتولد فعلًا بدل ما نرميه.
               setState({ kind: "ready", lesson: layoutWhiteboardLesson(merged) });
@@ -591,6 +611,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           if (index >= total) break;
         }
 
+        // 🧩 الفصول الفاشلة بتتعلّم على الدرس المدموج (partial) عشان الحفظ والعرض.
+        if (failedTitles.length > 0 && merged) {
+          merged = {
+            ...merged,
+            partial: true,
+            missingChapters: [...(merged.missingChapters ?? []), ...failedTitles].slice(0, 8),
+          };
+        }
+
         // حفظ الدمج النهائي — لو تعددت المراحل (كل مرحلة بتحفظ جزءها الأول بس).
         if (total > 1 && merged) {
           const patch = await fetch("/api/lesson/whiteboard", {
@@ -608,12 +637,14 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           text:
             `✅ الشرح المرئي اتولّد ${sourceLabel}` +
             (total > 1 ? ` على ${total} مراحل` : "") +
+            (failedTitles.length > 0 ? ` (⚠️ فشل ${failedTitles.length}: ${failedTitles.join("، ")})` : "") +
             ` — اتحسب ${cost} كريدت` +
             (tier ? ` (باقتك: ${tier === "free" ? "مجانية" : tier})` : "") +
             (savedAll ? " — العرض والتشغيل مجاني من دلوقتي." : " — تنبيه: الحفظ المؤقت فشل، هيتولد تاني لما تفتح.") +
             // 🛟 Fallback — الخدمة كانت مضغوطة فاتولّد بوضع مضغوط.
-            (anyDegraded ? " ⚠️ الخدمة كانت مشغولة — جزء من الشرح اتولّد بوضع مضغوط، ولّده تاني لو عايزه مفصّل أكتر." : ""),
-          tone: savedAll && !anyDegraded ? "ok" : "warn",
+            (anyDegraded ? " ⚠️ الخدمة كانت مشغولة — جزء من الشرح اتولّد بوضع مضغوط، ولّده تاني لو عايزه مفصّل أكتر." : "") +
+            (failedTitles.length > 0 ? " — دوس «♻️ أعد الرسم» لتوليد الأجزاء الناقصة." : ""),
+          tone: savedAll && !anyDegraded && failedTitles.length === 0 ? "ok" : "warn",
         });
       } catch {
         setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });

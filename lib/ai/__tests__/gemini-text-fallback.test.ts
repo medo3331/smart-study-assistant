@@ -4,10 +4,10 @@
  *
  * 🎯 **اللي الملف ده بياثبته:**
  *
- *   المفتاح اتصحّح واتحقَّق منه حيًا (`gemini-3.6-flash` ⇒ 200)، فـ
+ *   المفتاح اتصحّح واتحقَّق منه حيًا (`gemini-3.1-flash-lite` ⇒ 200 (1.1s قياس حي))، فـ
  *   `routeCandidates` بيرجّع Gemini تاني — بس **بمكان محسوب**:
  *
- *   ١) `explain` — أساسي (`gemini-3.6-flash`): سياق 1M ياخد المحاضرة كاملة
+ *   ١) `explain` — أساسي (`gemini-3.1-flash-lite`): سياق 1M ياخد المحاضرة كاملة
  *      (استثناء مقصود بقرار المالك — Groq بيفشل في الشرح تحديدًا).
  *   ٢) `chat` · `study_plan` · `lesson_analysis` وباقي المهام الرخيصة —
  *      **مفيش Gemini أصلًا**: عالية الحجم وكوتة Gemini اليومية الصغيرة
@@ -62,7 +62,7 @@ describe("routeCandidates — Gemini مرشّح نصّي محسوب", () => {
   it("✅ الشرح أساسيه Gemini — أول مرشّح في السلسلة", () => {
     const candidates = routeCandidates("explain");
     expect(candidates.length).toBeGreaterThan(0);
-    expect(candidates[0]).toMatchObject({ provider: "gemini", model: "gemini-3.6-flash" });
+    expect(candidates[0]).toMatchObject({ provider: "gemini", model: "gemini-3.1-flash-lite" });
   });
 
   it("⛔ الشات — مفيش Gemini أصلًا (سياسة الكوتة 2026-12-18): عالي الحجم", () => {

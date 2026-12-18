@@ -64,7 +64,7 @@ function mapAttemptStatus(error: unknown): UsageStatus {
 export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> = {
   chat: "groq",
   // B4-ROUTER (2026-12-18): الشرح اتنقل لـ Gemini — مفتاح صالح متحقَّق منه حيًا
-  // (gemini-3.6-flash بيرجّع 200) + سياق 1M ياخد المحاضرة كاملة.
+  // (gemini-3.1-flash-lite — 1.1s قياس حي) + سياق 1M ياخد المحاضرة كاملة.
   explain: "gemini",
   summarize: "groq",
   content: "groq",
@@ -210,17 +210,18 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3-ultra-550b-a55b",
     "openai/gpt-oss-120b",            // آخر resort (استدلال — أبطأ)
     // 🛟 Gemini آخر أمل — بعد كل البديل. JSON بيتحقق عندنا فمفيش مشكلة.
-    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
   ],
   /**
    * 🔥 **الشرح** — Gemini أولاً (B4-ROUTER 2026-12-18).
    *
-   * ⚠️ **ليه**: المفتاح اتصحّح واتحقق منه حيًا (200 على gemini-3.6-flash).
+   * ⚠️ **ليه**: المفتاح اتصحّح واتحقق منه حيًا — والموديل gemini-3.1-flash-lite
+   *    سريع جدًا (1.1s قياس حي؛ 3.6-flash كان بياخد 57s واتوقّف).
    *    سياق 1M يعني المحاضرة/الملف الطويل يدخل كامل من غير تقسيم، والشرح
    *    محتاج تفكير — وgpt-oss-120b فضل بديل أول لو Gemini ضغط/فشل.
    */
   explain: [
-    "gemini-3.6-flash",               // Gemini — سياق 1M + رؤية (متحقَّق حيًا)
+    "gemini-3.1-flash-lite",          // Gemini — سياق 1M + رؤية (1.1s قياس حي)
     "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -318,7 +319,7 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // 🛟 وقاية الوقع — لما Groq وNVIDIA يقعوا كلهم (زي حوادث 429/413 المتكررة)
     // Gemini يستلم المهمة بدل ما الطالب يشوف فشل. كوته اليومية صغيرة
     // (~20 طلب) فبتتكفي كطوارئ، والحد بيتفرض من جدول ai_models.
-    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
   ],
 };
 

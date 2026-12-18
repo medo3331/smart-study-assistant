@@ -20,7 +20,8 @@ describe("chatCreditCostForModel — سُلّم 1/2/4", () => {
     expect(chatCreditCostForModel("openai/gpt-oss-120b")).toBe(2);
     expect(chatCreditCostForModel("nvidia/nemotron-3-super-120b-a12b")).toBe(2);
     expect(chatCreditCostForModel("deepseek-ai/deepseek-v4-flash-0731")).toBe(2);
-    expect(chatCreditCostForModel("gemini-3.6-flash")).toBe(2);
+    expect(chatCreditCostForModel("gemini-3.1-flash-lite")).toBe(2);
+    expect(chatCreditCostForModel("gemini-3-flash-preview")).toBe(2);
   });
 
   it("flagship = 4", () => {
