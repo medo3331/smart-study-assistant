@@ -445,6 +445,10 @@ export default function WorkspacePage() {
   const [selectedSourceIds, setSelectedSourceIds] = useState<ReadonlySet<string>>(new Set());
   const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
   const [selectionResult, setSelectionResult] = useState("");
+  /* 📓 شات الدفتر (NotebookLM) — محلي للجلسة، الإجابات مبنية على مصادر الدفتر */
+  const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [draft, setDraft] = useState("");
+  const [asking, setAsking] = useState(false);
 
   /* 🔗 ربط الدرس بمركز المصادر: ?subject=<اسم المادة> — بيفتح من أداة
      «مصادري» في ستوديو الدرس، والقايمة بتتفلتر على مادة الدرس. */
@@ -1292,6 +1296,57 @@ export default function WorkspacePage() {
     .flatMap((m) => (m.keyQuestions ?? []).slice(0, 2).map((q) => ({ q, m })))
     .slice(0, 4);
 
+  /* 📓 شات الدفتر — السؤال بيتجاب من مصادر الدفتر (أو المحدد لو فيه),
+     والإجابة بتظهر جوه الشات زي NotebookLM بالظبط. */
+  const sendWorkspaceMessage = async (preset?: string) => {
+    const q = (preset ?? draft).trim();
+    if (!q || asking) return;
+    const contextMaterials = selectedMaterials.length > 0 ? selectedMaterials : visibleMaterials;
+    if (contextMaterials.length === 0) {
+      setNotice("ارفع مصدر الأول من عمود المصادر، وبعدين اسأل عليه.");
+      return;
+    }
+    setDraft("");
+    setAsking(true);
+    setMessages((prev) => [...prev, { role: "user", content: q }]);
+    try {
+      const combined = contextMaterials
+        .map((m) => `### ${m.title}\n${m.content.slice(0, 3000)}`)
+        .join("\n\n")
+        .slice(0, 12000);
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction:
+            "أنت مساعد ماجيكلي جوه دفتر NotebookLM. أجب من المصادر المرفقة فقط — من غير معلومات خارجية. اذكر اسم المصدر اللي جاوبت منه في الآخر، ولو المصادر مش كافية قول للطالب بوضوح.",
+          messages: [
+            {
+              role: "user",
+              content: `سؤال الطالب: ${q}\n\n--- مصادر الدفتر ---\n${combined}\n--- نهاية المصادر ---`,
+            },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      const answer: string = data?.choices?.[0]?.message?.content || "";
+      if (!res.ok || !answer.trim()) {
+        throw new Error(
+          (data?.reasonAr as string | undefined) ||
+            (res.status === 429 ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين." : "ما قدرناش نجاوبك دلوقتي."),
+        );
+      }
+      setMessages((prev) => [...prev, { role: "assistant", content: answer }]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: err instanceof Error ? err.message : "حصل خطأ — حاول تاني." },
+      ]);
+    } finally {
+      setAsking(false);
+    }
+  };
+
   if (isLoading) {
     return (
       <PageShell
@@ -1353,7 +1408,7 @@ export default function WorkspacePage() {
       {/* 🧠 هيكل «مركز المصادر» — ٣ أعمدة بنمط NotebookLM:
           المصادر يمين، المحتوى في الوسط، أدوات الاستوديو شمال.
           على الموبايل الأعمدة بتترص فوق بعض. */}
-      <div className="grid items-start gap-4 lg:grid-cols-[250px_minmax(0,1fr)_205px]">
+      <div className="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
         {/* 📚 عمود المصادر (يمين) */}
         <aside className="lg:sticky lg:top-4" aria-label="مصادري">
           {/* 📓 دفاتري — شريط الدفاتر فوق المصادر (نمط NotebookLM) */}
@@ -1415,315 +1470,48 @@ export default function WorkspacePage() {
           />
         </aside>
 
-        {/* الوسط — المحتوى الحالي زي ما هو */}
+        {/* الوسط — دفتر NotebookLM: شات على مصادر الدفتر */}
         <div className="min-w-0 space-y-4">
-          {/* 🔗 فلتر مادة الدرس — جاي من أداة «مصادري» في ستوديو الدرس */}
-          {subjectFilter ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="tag">
-                📓 جوه دفتر: <span className="font-bold">{subjectFilter}</span>
-              </span>
+          {/* هيدر الدفتر */}
+          <div className="sheet-card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="eyebrow eyebrow-flush m-0">📓 Notebook</p>
+              <h1 className="font-display font-extrabold text-xl text-ink m-0 mt-0.5 break-words">
+                {subjectFilter || "كل المصادر"}
+              </h1>
+              <p className="text-xs text-ink-soft m-0 mt-1">
+                <span className="ltr-num">{visibleMaterials.length}</span> ملف ·{" "}
+                <span className="ltr-num">{visibleLectures.length}</span> محاضرة — اسأل مصادرك وإجاباتك هتتبني عليها
+              </p>
+            </div>
+            {subjectFilter ? (
               <button type="button" onClick={clearSubjectFilter} className="btn btn-quiet text-xs">
                 كل المصادر ✕
               </button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
 
-          {/* ✦ أسئلة مقترحة من المصادر — ضغطة واحدة تفتح الشات عليها */}
-          {suggestionChips.length > 0 && !openId ? (
-            <div className="flex flex-wrap items-center gap-2" role="list" aria-label="أسئلة مقترحة">
-              <span className="text-xs font-bold text-ink-soft">اسأل مصادرك:</span>
-              {suggestionChips.map(({ q, m }) => (
-                <button
-                  key={`${m.id}:${q}`}
-                  type="button"
-                  role="listitem"
-                  onClick={() => router.push(`/chat?subject=${encodeURIComponent(q)}&content=${encodeURIComponent(m.content.slice(0, 4000))}`)}
-                  className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3"
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-
-      {/* ملخص سريع */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3" aria-label="ملخص مساحة العمل">
-        {TAB_META.map(({ id, label, icon: Icon }) => {
-          const count = id === "chats" ? chatCount : id === "lectures" ? lectureCount : totalFiles;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => changeTab(id)}
-              aria-pressed={tab === id}
-              className={`sheet-card p-4 text-right transition hover:bg-paper-3 ${
-                tab === id ? "sheet-card-live" : ""
-              }`}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-ink-soft">
-                  <Icon size={17} aria-hidden />
-                  <span className="text-xs font-bold">{label}</span>
-                </span>
-                <span className="font-display font-extrabold text-2xl text-ink ltr-num">
-                  {count.toLocaleString("ar-EG")}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </section>
-
-      {/* لمحة سريعة بدون أي استدعاء AI */}
-      {insight && (
-        <section className="sheet-card p-4 flex flex-wrap items-center gap-3">
-          <span className="w-9 h-9 shrink-0 rounded-full bg-paper-3 border border-rule flex items-center justify-center text-ink-soft">
-            <Sparkles size={16} aria-hidden />
-          </span>
-          <p className="text-sm text-ink flex-1 min-w-0 m-0">{insight.text}</p>
-          <button type="button" onClick={() => changeTab(insight.tab)} className="btn btn-quiet text-xs">
-            افتح
-          </button>
-        </section>
-      )}
-
-      {/* التابات */}
-      <div
-        role="tablist"
-        aria-label="أقسام مساحة العمل"
-        className="flex flex-wrap items-center gap-1 bg-paper border border-rule p-1 rounded-[var(--r-sm)]"
-      >
-        {TAB_META.map(({ id, label, icon: Icon }) => {
-          const count = id === "chats" ? chatCount : id === "lectures" ? lectureCount : totalFiles;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              id={`workspace-tab-${id}`}
-              aria-selected={tab === id}
-              aria-controls={tab === id ? `workspace-panel-${id}` : undefined}
-              onClick={() => changeTab(id)}
-              className={`flex-1 min-w-[7rem] inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-[6px] text-sm font-semibold transition ${
-                tab === id ? "bg-ink text-paper-2" : "text-ink-soft hover:text-ink hover:bg-paper-3"
-              }`}
-            >
-              <Icon size={15} aria-hidden />
-              <span>{label}</span>
-              <span className={`mono text-[10px] ${tab === id ? "text-paper-2/70" : "text-ink-soft/70"}`}>
-                {count.toLocaleString("ar-EG")}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ================= المحادثات ================= */}
-      {tab === "chats" && (
-        <section
-          id="workspace-panel-chats"
-          role="tabpanel"
-          aria-labelledby="workspace-tab-chats"
-          className="space-y-3"
-        >
-          {chats.length === 0 ? (
-            <EmptyState
-              icon="💬"
-              title="مفيش محادثات لسه"
-              body="ابدأ محادثة مع المعلم الذكي، وهتلاقي كل محادثاتك محفوظة هنا."
-              action={
-                <Link href="/chat" className="btn btn-marker text-sm">
-                  محادثة جديدة
-                </Link>
-              }
-            />
-          ) : (
-            <div className="grid gap-3">
-              {chats.map((chat) => (
-                <Link
-                  key={chat.id}
-                  href={`/chat?conversation=${chat.id}`}
-                  className="sheet-card p-4 block text-right transition hover:bg-paper-3 card-interactive"
-                >
-                  <div className="flex items-start gap-3">
-                    <span className="w-9 h-9 shrink-0 rounded-full bg-paper-3 border border-rule flex items-center justify-center text-ink-soft">
-                      <MessageCircle size={16} aria-hidden />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="text-sm font-bold text-ink truncate m-0">{chat.title}</h3>
-                        <span className="text-[11px] text-ink-soft shrink-0 inline-flex items-center gap-1">
-                          <Clock size={11} aria-hidden />
-                          {formatRelativeTime(chat.updatedAt)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-ink-soft leading-relaxed mt-1 mb-0 line-clamp-2">
-                        {chat.lastMessage || "محادثة جديدة"}
-                      </p>
-                      <span className="tag tag-quiet mt-2 inline-flex">
-                        {chat.messageCount.toLocaleString("ar-EG")} رسالة
-                      </span>
-                    </div>
-                    <ChevronLeft size={16} className="text-ink-soft shrink-0 mt-1" aria-hidden />
-                  </div>
-                </Link>
-              ))}
+          {/* شريط الأدوات على المصادر المحددة */}
+          {selectedMaterials.length > 0 && (
+            <div className="sheet-card p-2 flex flex-wrap items-center gap-2" role="toolbar" aria-label="أدوات على المصادر المحددة">
+              <span className="tag">المحدد · <span className="ltr-num">{selectedMaterials.length}</span></span>
+              <button type="button" onClick={() => void handleSummarizeSelection()} disabled={isSummarizingSelection} className="btn btn-quiet text-xs">
+                {isSummarizingSelection ? "بيلخّص…" : "لخّص المحدد"}
+              </button>
+              <button type="button" onClick={handleAskSelection} className="btn btn-quiet text-xs">
+                اسأل عن المحدد
+              </button>
+              <button type="button" onClick={() => setSelectedSourceIds(new Set())} className="btn btn-quiet text-xs">
+                مسح التحديد ✕
+              </button>
             </div>
           )}
-        </section>
-      )}
 
-      {/* ================= التسجيلات الصوتية ================= */}
-      {tab === "lectures" && (
-        <section
-          id="workspace-panel-lectures"
-          role="tabpanel"
-          aria-labelledby="workspace-tab-lectures"
-          className="space-y-3"
-        >
-          {lectures.length === 0 ? (
-            <EmptyState
-              icon="🎙️"
-              title="مفيش تسجيلات صوتية لسه"
-              body="ارفع تسجيل محاضرة أو ملف صوتي، وهتلاقي التفريغ وكل تسجيلاتك هنا."
-              action={
-                <Link href="/lecture-transcription" className="btn btn-marker text-sm">
-                  تسجيل جديد
-                </Link>
-              }
-            />
-          ) : (
-            <div className="space-y-6">
-              {lectureGroups.map((group) => (
-                <div key={group.key}>
-                  {lecturesGrouped && (
-                    <p className="eyebrow mb-3">
-                      {group.label} · <span className="ltr-num">{group.items.length}</span>
-                    </p>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {group.items.map((lecture) => (
-                <div
-                  key={lecture.id}
-                  className="sheet-card p-4 space-y-3"
-                >
-                  {renamingId === lecture.id ? (
-                    /* ✏️ وضع إعادة التسمية */
-                    <div className="flex items-center gap-2">
-                      <input
-                        autoFocus
-                        value={renameDraft}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void commitRename("lecture", lecture.id);
-                          if (e.key === "Escape") cancelRename();
-                        }}
-                        aria-label="اسم المحاضرة"
-                        className="field py-1.5 text-sm font-bold flex-1"
-                        disabled={isRenaming}
-                      />
-                      <button
-                        onClick={() => void commitRename("lecture", lecture.id)}
-                        disabled={isRenaming}
-                        className="btn btn-marker text-xs px-2.5 py-1.5 shrink-0"
-                        title="حفظ الاسم"
-                      >
-                        ✓
-                      </button>
-                      <button onClick={cancelRename} className="btn btn-quiet text-xs px-2 py-1.5 shrink-0" title="إلغاء">
-                        ✕
-                      </button>
-                    </div>
-                  ) : (
-                  <Link
-                    href={`/workspace/lesson/${lecture.id}`}
-                    className="block text-right"
-                  >
-                  <div className="flex items-start gap-3">
-                    <span className="w-10 h-10 shrink-0 rounded-[var(--r-sm)] bg-paper-3 border border-rule flex items-center justify-center text-ink-soft">
-                      <Mic size={17} aria-hidden />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-bold text-ink break-words m-0">{lecture.title}</h3>
-                        <span className="tag tag-quiet shrink-0">
-                          {STATUS_LABEL[lecture.status] ?? lecture.status}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-ink-soft mt-1 mb-0 flex flex-wrap items-center gap-2">
-                        <span>{formatArabicDate(lecture.createdAt)}</span>
-                        <span>·</span>
-                        <span>{SOURCE_LABEL[lecture.sourceType] ?? lecture.sourceType}</span>
-                        {lecture.durationSeconds ? (
-                          <>
-                            <span>·</span>
-                            <span className="ltr-num">{formatDuration(lecture.durationSeconds)}</span>
-                          </>
-                        ) : null}
-                      </p>
-                      <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
-                        <CheckCircle2 size={12} aria-hidden />
-                        افتح مساحة الدرس 🚀
-                      </span>
-                    </div>
-                  </div>
-                  </Link>
-                  )}
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
-                    {/* 💬 اسأل عن المحاضرة — شات مربوط بالمحاضرة دي بس (المرحلة 3) */}
-                    <Link
-                      href={`/chat?lectureId=${lecture.id}&q=${encodeURIComponent(`اشرحلي المحاضرة «${lecture.title}» — ابدأ بأهم النقاط`)}`}
-                      className="btn btn-quiet text-xs px-3 py-1.5"
-                    >
-                      💬 اسأل عنها
-                    </Link>
-                    {/* 🎧 أدوات التفريغ والمراجعة — ستوديو المحاضرة في صفحة التسجيلات */}
-                    <Link
-                      href={lecture.subjectId ? `/lectures?subject=${lecture.subjectId}` : "/lectures"}
-                      className="btn btn-quiet text-xs px-3 py-1.5"
-                    >
-                      🎧 أدوات التفريغ
-                    </Link>
-                    <button
-                      onClick={() => startRename(lecture.id, lecture.title)}
-                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs"
-                      title="تعديل الاسم"
-                    >
-                      ✏️ اسم
-                    </button>
-                    <button
-                      onClick={() => void handleDeleteLecture(lecture)}
-                      className="mono text-ink-soft hover:text-redpen px-2 py-1.5 rounded-[6px] transition text-xs"
-                      title="حذف المحاضرة"
-                    >
-                      🗑 حذف
-                    </button>
-                  </div>
-                </div>
-              ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ================= المستندات ================= */}
-      {tab === "files" && (
-        <section
-          id="workspace-panel-files"
-          role="tabpanel"
-          aria-labelledby="workspace-tab-files"
-          className="space-y-3"
-        >
           {openMaterial ? (
             /* ===== عارض مادة واحدة — نفس الوظائف القديمة ===== */
             <div className="space-y-4">
               <button onClick={closeFile} className="mono text-ink-soft hover:text-ink transition">
-                → كل الملفات
+                → رجوع للدفتر
               </button>
 
               <div className="sheet-card sheet-card-live p-5 space-y-4">
@@ -1948,300 +1736,105 @@ export default function WorkspacePage() {
                 </p>
               </details>
             </div>
-          ) : materials.length === 0 ? (
-            <div className="space-y-3">
-              {/* 🧪 ساحة التجربة (المرحلة 4) — أول 60 ثانية للطالب الجديد */}
-              <div className="sheet-card p-5 space-y-3 border-2 border-dashed border-rule">
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div>
-                    <p className="eyebrow eyebrow-flush">أول مرة؟ جرّب في 60 ثانية ⚡</p>
-                    <p className="text-xs text-ink-soft leading-relaxed mt-1">
-                      هنحطلك مصدر نموذجي جاهز — شوف الملخص والأسئلة المفتاحية بيتولدوا لوحدهم، واسأله أي حاجة.
-                      كل ميزات مساحة العمل هتلاقيها عليه جاهزة للتجربة.
-                    </p>
-                  </div>
-                  <button
-                    onClick={handleSeedPlayground}
-                    disabled={isSeedingPlayground}
-                    className="btn btn-marker text-sm shrink-0"
-                  >
-                    {isSeedingPlayground ? "بيجهز…" : "🧪 جرّب بنفسك دلوقتي"}
-                  </button>
-                </div>
-              </div>
-              <EmptyState
-                icon="🗂️"
-                title="المكتبة لسه فاضية"
-                body="ارفع أول مادة — محاضرة PDF، ملف Word، أو صورة صفحة من كتاب. النص بيتستخرج مرة واحدة ويفضل معاك."
-                action={uploadButton}
-              />
-            </div>
           ) : (
-            <div className="space-y-6">
-              <p className="tag w-fit">
-                <span className="ltr-num">{materials.length}</span> ملف في مكتبتك
-              </p>
-
-              {materialGroups.map((group) => (
-                <div key={group.key}>
-                  {filesGrouped && (
-                    <p className="eyebrow mb-3">
-                      {group.label} · <span className="ltr-num">{group.items.length}</span>
+            /* شات الدفتر — NotebookLM */
+            <div className="sheet-card flex flex-col overflow-hidden" style={{ minHeight: "55vh" }}>
+              <div className="flex-1 overflow-y-auto p-4 space-y-4" aria-live="polite">
+                {messages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-10">
+                    <span className="text-3xl" aria-hidden>📓</span>
+                    <p className="font-display font-bold text-ink m-0">اسأل مصادرك</p>
+                    <p className="text-xs text-ink-soft m-0 max-w-sm leading-relaxed">
+                      {visibleMaterials.length === 0
+                        ? "ارفع ملف أو محاضرة من عمود المصادر، وبعدين اسأل أي حاجة عنها."
+                        : "اكتب سؤالك تحت، أو اختار سؤال مقترح من مصادرك."}
                     </p>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {group.items.map((material) => {
-                // 📄 المستند المرتبط بالمادة (معاينة + حالة + عدد صفحات).
-                const doc = documents.get(material.id);
-                const kind = fileKindFor(material.fileType, material.title);
-                const spine = doc
-                  ? statusSpine(doc.status as "ready" | "partial" | "failed")
-                  : fileKindSpine(kind);
-                return (
-                <div
-                  key={material.id}
-                  className="sheet-card p-4 space-y-3"
-                  style={{ borderInlineStartColor: spine }}
-                >
-                  {/* 🚀 الفتح الأساسي = مساحة الدرس (ستوديو الدرس الموحد) —
-                      العارض التفصيلي بقا زرار ثانوي. */}
-                  {material.content.trim() ? (
-                    <Link
-                      href={`/workspace/lesson/${material.id}`}
-                      className="w-full flex items-start gap-3 min-w-0 text-right"
-                    >
-                    {doc?.thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={doc.thumbnail}
-                        alt=""
-                        className="h-14 w-11 shrink-0 rounded-md border border-rule object-cover object-top"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden
-                        className="grid h-12 w-12 shrink-0 place-items-center rounded-xl"
-                        style={{
-                          background: `color-mix(in srgb, ${fileKindTint(kind)} 14%, transparent)`,
-                          color: fileKindTint(kind),
-                        }}
-                      >
-                        <FileKindIcon kind={kind} size={20} />
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold text-ink truncate">{material.title}</span>
-                      <span className="tag mt-1">
-                        {doc ? (
-                          <>
-                            <span>{kindLabel(kind)}</span>
-                            <span>
-                              {doc.source_unit === "segment"
-                                ? `${doc.page_count} مقطع`
-                                : `${doc.page_count} ${kindUnitLabel(kind)}`}
-                            </span>
-                            {doc.unread_pages.length > 0 && (
-                              <span className="text-amber-600 dark:text-amber-400">
-                                {doc.unread_pages.length} متقراش
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span>{formatArabicDate(material.createdAt)}</span>
-                        )}
-                        {material.summary && <span>ملخّصة</span>}
-                        {material.keyQuestions && material.keyQuestions.length > 0 && <span>⚡ أسئلة مفتاحية</span>}
-                        {material.note.trim() && <span>عليها ملاحظات</span>}
-                      </span>
-                      {material.summary && (
-                        <span className="block text-[11px] text-ink-soft leading-relaxed mt-1.5 line-clamp-2">
-                          {material.summary}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft mt-2">
-                        <CheckCircle2 size={12} aria-hidden />
-                        افتح مساحة الدرس 🚀
-                      </span>
-                    </span>
-                    </Link>
-                  ) : (
-                  <button
-                    onClick={() => openFile(material.id)}
-                    className="w-full flex items-start gap-3 min-w-0 text-right"
-                  >
-                    {/* 📄 المعاينة المصغّرة (ولّا أيقونة النوع) */}
-                    {doc?.thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={doc.thumbnail}
-                        alt=""
-                        className="h-14 w-11 shrink-0 rounded-md border border-rule object-cover object-top"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden
-                        className="grid h-12 w-12 shrink-0 place-items-center rounded-xl"
-                        style={{
-                          background: `color-mix(in srgb, ${fileKindTint(kind)} 14%, transparent)`,
-                          color: fileKindTint(kind),
-                        }}
-                      >
-                        <FileKindIcon kind={kind} size={20} />
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold text-ink truncate">{material.title}</span>
-                      <span className="tag mt-1">
-                        {doc ? (
-                          <>
-                            <span>{kindLabel(kind)}</span>
-                            <span>
-                              {doc.source_unit === "segment"
-                                ? `${doc.page_count} مقطع`
-                                : `${doc.page_count} ${kindUnitLabel(kind)}`}
-                            </span>
-                            {doc.unread_pages.length > 0 && (
-                              <span className="text-amber-600 dark:text-amber-400">
-                                {doc.unread_pages.length} متقراش
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span>{formatArabicDate(material.createdAt)}</span>
-                        )}
-                        {material.summary && <span>ملخّصة</span>}
-                        {material.note.trim() && <span>عليها ملاحظات</span>}
-                      </span>
-                    </span>
-                  </button>
-                  )}
-
-                  {/* ✦ action sheet — بتظهر بعد الرفع مباشرة */}
-                  {actionSheetId === material.id && (
-                    <DocumentActionSheet
-                      materialId={material.id}
-                      title={material.title}
-                      content={material.content}
-                      fileType={material.fileType}
-                      onDeck={() => setDeckMaterialId(material.id)}
-                      onClose={() => setActionSheetId(null)}
-                    />
-                  )}
-
-                  {/* 🎬 لوحة العرض التقديمي — بتنفتح تحت الكارت */}
-                  {deckMaterialId === material.id && (
-                    <DeckPanel
-                      materialId={material.id}
-                      onClose={() => setDeckMaterialId(null)}
-                    />
-                  )}
-
-                  {/* ✏️ وضع إعادة التسمية */}
-                  {renamingId === material.id && (
-                    <div className="flex items-center gap-2">
-                      <input
-                        autoFocus
-                        value={renameDraft}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void commitRename("material", material.id);
-                          if (e.key === "Escape") cancelRename();
-                        }}
-                        aria-label="اسم الملف"
-                        className="field py-1.5 text-sm font-bold flex-1"
-                        disabled={isRenaming}
-                      />
+                    {materials.length === 0 && (
                       <button
-                        onClick={() => void commitRename("material", material.id)}
-                        disabled={isRenaming}
-                        className="btn btn-marker text-xs px-2.5 py-1.5 shrink-0"
-                        title="حفظ الاسم"
+                        type="button"
+                        onClick={() => void handleSeedPlayground()}
+                        disabled={isSeedingPlayground}
+                        className="btn btn-quiet text-xs"
                       >
-                        ✓
+                        {isSeedingPlayground ? "بيجهز…" : "🧪 جرّب بمصدر نموذجي"}
                       </button>
-                      <button onClick={cancelRename} className="btn btn-quiet text-xs px-2 py-1.5 shrink-0" title="إلغاء">
-                        ✕
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-rule pt-2">
-                    {/* 📄 العارض التفصيلي — الملخص والملاحظات ومستكشف الصفحات */}
-                    <button
-                      onClick={() => openFile(material.id)}
-                      className="btn btn-quiet text-xs px-3 py-1.5"
-                    >
-                      📄 العارض
-                    </button>
-                    <button
-                      onClick={() => startRename(material.id, material.title)}
-                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs"
-                      title="تعديل الاسم"
-                    >
-                      ✏️ اسم
-                    </button>
-                    <button
-                      onClick={() => handleAskAssistant(material)}
-                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs"
-                    >
-                      اسأل
-                    </button>
-                    {/* ⚠️ العرض متاح للملفات اللي ليها صفحات (PDF/PPTX/DOCX).
-                        النص العادي والصور مالهمش صفحات ⇒ الزرار مش بيظهر. */}
-                    {isDeckCapable(material.fileType) && (
-                      <button
-                        onClick={() =>
-                          setDeckMaterialId(
-                            deckMaterialId === material.id ? null : material.id,
-                          )
+                    )}
+                    {suggestionChips.length > 0 && (
+                      <div className="flex flex-wrap justify-center gap-2 max-w-lg">
+                        {suggestionChips.map(({ q }) => (
+                          <button
+                            key={q}
+                            type="button"
+                            onClick={() => void sendWorkspaceMessage(q)}
+                            className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3"
+                          >
+                            {q}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {messages.map((m, i) => (
+                      <div
+                        key={i}
+                        className={
+                          "max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap " +
+                          (m.role === "user"
+                            ? "bg-ink text-paper-2 ms-auto"
+                            : "bg-paper-3 text-ink border border-rule")
                         }
-                        aria-expanded={deckMaterialId === material.id}
-                        className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs inline-flex items-center gap-1"
                       >
-                        <Presentation size={13} aria-hidden />
-                        <span>عرض</span>
-                      </button>
-                    )}
-                    {/* ✦ «ماذا تحب نعمل بيه؟» — تفتحها يدويًا كمان */}
+                        {m.content}
+                      </div>
+                    ))}
+                    {asking ? <p className="text-xs text-ink-soft m-0">ماجيكلي بيكتب…</p> : null}
+                  </>
+                )}
+              </div>
+
+              {selectionResult ? (
+                <div className="border-t border-rule p-3 space-y-2">
+                  <p className="eyebrow eyebrow-flush m-0">ملخص المحدد</p>
+                  <div className="max-h-40 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap text-ink">
+                    {selectionResult}
+                  </div>
+                  <div className="flex gap-2">
                     <button
-                      onClick={() =>
-                        setActionSheetId(
-                          actionSheetId === material.id ? null : material.id,
-                        )
-                      }
-                      aria-expanded={actionSheetId === material.id}
-                      className="mono text-ink-soft hover:text-ink px-2 py-1.5 rounded-[6px] transition text-xs inline-flex items-center gap-1"
+                      type="button"
+                      onClick={() => void handleSaveSelectionAsNote()}
+                      disabled={isSavingNote}
+                      className="btn btn-quiet text-xs"
                     >
-                      <Sparkles size={13} aria-hidden />
-                      <span>خيارات</span>
+                      {isSavingNote ? "بيحفظ…" : "احفظه كملاحظة 📓"}
+                    </button>
+                    <button type="button" onClick={() => setSelectionResult("")} className="btn btn-quiet text-xs">
+                      إخفاء ✕
                     </button>
                   </div>
                 </div>
-                );
-              })}
-                  </div>
-                </div>
-              ))}
+              ) : null}
+
+              <form
+                onSubmit={(e) => { e.preventDefault(); void sendWorkspaceMessage(); }}
+                className="border-t border-rule p-3 flex items-center gap-2"
+              >
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={visibleMaterials.length ? "اسأل عن مصادرك…" : "ارفع مصدر الأول…"}
+                  aria-label="سؤالك عن المصادر"
+                  className="min-w-0 flex-1 rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-rule-strong"
+                />
+                <button type="submit" disabled={asking || !draft.trim()} className="btn btn-marker text-sm shrink-0">
+                  {asking ? "…" : "أرسل"}
+                </button>
+              </form>
             </div>
           )}
-        </section>
-      )}
         </div>
 
-        {/* 🛠️ عمود أدوات الاستوديو (شمال) */}
-        <aside className="lg:sticky lg:top-4" aria-label="أدوات الاستوديو">
-          <WorkspaceToolsPanel
-            hasOpenFile={Boolean(openMaterial)}
-            onAskAssistant={() => openMaterial && handleAskAssistant(openMaterial)}
-            selectedCount={selectedMaterials.length}
-            onSummarizeSelection={() => void handleSummarizeSelection()}
-            onAskSelection={handleAskSelection}
-            isSummarizingSelection={isSummarizingSelection}
-            selectionResult={selectionResult}
-            onSaveAsNote={() => void handleSaveSelectionAsNote()}
-            isSavingNote={isSavingNote}
-          />
-        </aside>
       </div>
     </PageShell>
   );
