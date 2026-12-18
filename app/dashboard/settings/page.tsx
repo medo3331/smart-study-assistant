@@ -58,10 +58,9 @@ export default function SettingsPage() {
      زي ما الداشبورد بيكتبه. لوحده مش نظام data-theme (ThemeId) اللي
      العجلة ودرج الشكل بيغيّروه — الاتنين بيترقّوا على بعض زي ما كانوا. */
   const [themeColor, setThemeColor] = useState<ThemeColor>("amber");
-  /* 🎯 مسار التعلّم (notebook/lessons/social) — الطالب يقدر يغيّره في أي وقت */
+  /* 🎯 مسار التعلّم (notebook/lessons/social) — بيتقرأ من البروفايل وبيتغيّر من الأونبوردنج (?edit=1) */
   const [isStudent, setIsStudent] = useState(false);
   const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
-  const [savingPath, setSavingPath] = useState<LearningPath | null>(null);
 
   /* ---------- تعديل البروفايل ---------- */
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -215,31 +214,6 @@ export default function SettingsPage() {
       setMsg(err instanceof Error ? err.message : "تعذر رفع الصورة.");
     } finally {
       setUploading(false);
-    }
-  }
-
-  /* ---------- حفظ مسار التعلّم (profiles.learning_path) ---------- */
-  const PATH_OPTIONS: { value: LearningPath; label: string; desc: string; emoji: string }[] = [
-    { value: "notebook", label: "نظام النوت بوك", desc: "ارفع محاضراتك واستخدم الأدوات عليها في مساحة العمل", emoji: "📓" },
-    { value: "lessons", label: "الدروس والخطة", desc: "المركز التعليمي الموحد — دروسك وخطة مذاكرتك ومراحلك", emoji: "📚" },
-    { value: "social", label: "التعلّم مع الأصدقاء", desc: "المجتمع وغرف المذاكرة الجماعية", emoji: "👥" },
-  ];
-  async function handleSetLearningPath(path: LearningPath) {
-    if (!userId || savingPath) return;
-    setSavingPath(path);
-    setMsg(null);
-    try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ learning_path: path })
-        .eq("id", userId);
-      if (error) throw error;
-      setLearningPath(path);
-      setMsg("تم تحديث مسارك — المرة الجاية هتفتح من الصفحة بتاعته.");
-    } catch (err: unknown) {
-      setMsg(err instanceof Error ? err.message : "تعذر حفظ المسار.");
-    } finally {
-      setSavingPath(null);
     }
   }
 
@@ -486,38 +460,22 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* ---- مسار التعلّم — الطالب بس ---- */}
+        {/* ---- تغيير النظام — الطالب بس ---- */}
         {isStudent && (
-          <section className={CARD} aria-label="مسارك">
-            <p className={SECTION_TITLE}>مسارك</p>
+          <section className={CARD} aria-label="تغيير النظام">
+            <p className={SECTION_TITLE}>تغيير النظام</p>
             <p className="text-xs leading-5 text-ink-soft m-0">
-              إنت بتحب تشتغل إزاي؟ اختار المسار اللي يريّحك — وهنفتحلك الموقع من عنده. تقدر تغيّره في أي وقت.
+              نظامك الحالي: <b>{learningPath === "notebook" ? "📓 نظام النوت بوك" : learningPath === "lessons" ? "📚 الدروس والخطة" : learningPath === "social" ? "👥 التعلّم مع الأصدقاء" : "مش محدد بعد"}</b>.
+              عايز تجرب نظام تاني — مواد وكده؟ هنرجعك تختار من الأول وهنوصلك للصفحة بتاعة النظام الجديد.
             </p>
-            <div className="mt-3 grid gap-2">
-              {PATH_OPTIONS.map((opt) => {
-                const active = learningPath === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={savingPath !== null}
-                    onClick={() => void handleSetLearningPath(opt.value)}
-                    className="text-start rounded-xl border px-3 py-2.5 transition-colors disabled:opacity-60"
-                    style={{
-                      borderColor: active ? "var(--accent, #f59e0b)" : "var(--line, rgba(255,255,255,.12))",
-                      background: active ? "rgba(245,158,11,.08)" : "transparent",
-                      cursor: savingPath ? "wait" : "pointer",
-                    }}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span aria-hidden>{opt.emoji}</span>
-                      <span className="text-sm font-semibold">{opt.label}</span>
-                      {active && <span className="text-[11px] text-ink-soft">• مسارك الحالي</span>}
-                    </span>
-                    <span className="block text-[11px] text-ink-soft mt-0.5">{opt.desc}</span>
-                  </button>
-                );
-              })}
+            <div className="mt-3">
+              <Link
+                href="/onboarding?edit=1"
+                className="btn btn-marker text-sm"
+                style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
+              >
+                🔄 غيّر نظامك
+              </Link>
             </div>
           </section>
         )}

@@ -46,6 +46,8 @@ export default function OnboardingPage() {
 
   /* 🎯 مسار التعلّم — الخطوة التوجيهية بعد الهوية (هجرة 183) */
   const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
+  /* 🔁 وضع تغيير النظام (?edit=1) — مستخدم مكتمل بيرجع من الإعدادات يختار مسار ومواد من جديد */
+  const [editMode, setEditMode] = useState(false);
 
   /* Taxonomy state */
   const [stages, setStages] = useState<StageRow[]>([]);
@@ -155,8 +157,33 @@ export default function OnboardingPage() {
 
         /* Deep link ?step=assess — إعادة تحديد المستوى من الداشبورد: نفس الصفحة الموحدة، الكويز على طول */
         const deepAssess = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "assess";
+        /* 🔁 ?edit=1 — تغيير النظام من الإعدادات: مستخدم مكتمل بيرجع يختار مساره ومواده من جديد */
+        const editPath = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("edit") === "1";
 
         if (!cancelled && profile?.onboarded_at) {
+          if (editPath) {
+            const doneRole = personaToRole(profile.persona);
+            if (doneRole) setRole(doneRole);
+            setLearningPath(parseLearningPath(profile.learning_path ?? null));
+            /* تعبئة بياناته المحفوظة — الخطوات الجاية جاهزة وهو بيراجع/يغيّر براحته */
+            if (profile.education_stage_id) setStageId(profile.education_stage_id);
+            if (profile.education_grade_id) setGradeId(profile.education_grade_id);
+            if (profile.education_track_id) setTrackId(profile.education_track_id);
+            if (profile.university_id) setUniversityId(profile.university_id);
+            if (profile.faculty_id) setFacultyId(profile.faculty_id);
+            if (profile.department_id) setDepartmentId(profile.department_id);
+            if (profile.academic_level_id) setAcademicLevelId(profile.academic_level_id);
+            if (profile.semester_id) setSemesterId(profile.semester_id);
+            if (profile.custom_university) setCustomUniversity(profile.custom_university);
+            if (Array.isArray(profile.subjects) && profile.subjects.length) setSubSelected(profile.subjects as string[]);
+            if (profile.subject) setOpenSubject(profile.subject);
+            if (profile.university_id || profile.custom_university) setStudentType("university");
+            else if (profile.education_stage_id) setStudentType("school");
+            setEditMode(true);
+            setStep("path");
+            setChecking(false);
+            return;
+          }
           if (deepAssess) {
             const doneRole = personaToRole(profile.persona);
             if (doneRole) setRole(doneRole);
@@ -848,12 +875,18 @@ export default function OnboardingPage() {
           {step === "path" && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
-                {locale === "ar" ? "🎯 عايز تستخدم Magiclly إزاي؟" : "🎯 How do you want to use Magiclly?"}
+                {editMode
+                  ? (locale === "ar" ? "🔄 غيّر نظامك" : "🔄 Change your system")
+                  : (locale === "ar" ? "🎯 عايز تستخدم Magiclly إزاي؟" : "🎯 How do you want to use Magiclly?")}
               </h2>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar"
-                  ? "اختر مسارك — دي الصفحة اللي هنفتحها لك. تقدر تغيّره في أي وقت، وكل حاجة هتفضل متاحة."
-                  : "Pick your path — it only decides your landing page. Change it anytime; everything stays available."}
+                {editMode
+                  ? (locale === "ar"
+                    ? "اختار النظام الجديد — بعد كده هتعدي على موادك تاني وهنوصلك للصفحة بتاعته."
+                    : "Pick the new system — you'll review your subjects next, then we'll take you there.")
+                  : (locale === "ar"
+                    ? "اختر مسارك — دي الصفحة اللي هنفتحها لك. تقدر تغيّره في أي وقت، وكل حاجة هتفضل متاحة."
+                    : "Pick your path — it only decides your landing page. Change it anytime; everything stays available.")}
               </p>
               <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "مسارك" : "Your path"}>
                 {[
@@ -924,7 +957,9 @@ export default function OnboardingPage() {
                   void (async () => { await saveProgressNow(); setStep("stage"); })();
                 }}
               >
-                {saving ? t.login_loading : (locale === "ar" ? "استمر — آخر خطوة وهنبدأ 🚀" : "Continue")}
+                {saving
+                  ? t.login_loading
+                  : (locale === "ar" ? (editMode ? "استمر" : "استمر — آخر خطوة وهنبدأ 🚀") : "Continue")}
               </button>
               <button
                 type="button"
@@ -939,7 +974,7 @@ export default function OnboardingPage() {
               >
                 {locale === "ar" ? "مش متأكد — حددلي بعدين" : "Not sure — decide later"}
               </button>
-              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setStep("role")} disabled={saving}>
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => { if (editMode) router.push("/dashboard/settings"); else setStep("role"); }} disabled={saving}>
                 {locale === "ar" ? "← رجوع" : "← Back"}
               </button>
             </>
