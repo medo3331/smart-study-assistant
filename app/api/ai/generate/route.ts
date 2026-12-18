@@ -12,9 +12,9 @@ import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 
 /** أقصى عدد رسايل بنمررها للموديل (الأحدث بس). */
 const MAX_MESSAGES = 30;
-/** أقصى طول لأي رسالة واحدة — مرفوع عشان ملفات الدرس الكبيرة توصل للموديل
- *  (كان 8000 بيقطع الملفات الطويلة نصّين). */
-const MAX_MESSAGE_CHARS = 32000;
+/** أقصى طول لأي رسالة واحدة — مضبوط على ميزانية Groq المجاني (8k توكن/دقيقة
+ *  ≈ 22k حرف للبرومبت كله مع النظام والرد). 32k كانت بتسبب 413 ⇒ 502. */
+const MAX_MESSAGE_CHARS = 16000;
 
 type IncomingMessage = { role?: unknown; content?: unknown };
 
@@ -124,6 +124,9 @@ export async function POST(req: Request) {
               ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
               : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
             code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+            /* تفاصيل المزود للتوشّوت — بتساعد نفرّق بين كوتة وحجم طلب وخطأ شبكة */
+            provider: error.provider,
+            providerStatus: error.status,
           },
         },
         { status: isUnavailable ? 503 : isRate ? 429 : 502 }

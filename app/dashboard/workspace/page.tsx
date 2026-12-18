@@ -458,6 +458,9 @@ export default function WorkspacePage() {
     rollingLimit: number;
     tier: string;
   } | null>(null);
+  /* 🛠️ أدوات المذاكرة على مستوى الدفتر — بتشتغل على كل مصادر الدفتر */
+  const [toolLoading, setToolLoading] = useState(false);
+  const [notebookResult, setNotebookResult] = useState<{ kind: string; title: string; text: string } | null>(null);
   const refreshUsage = async () => {
     try {
       const res = await fetch("/api/me/plan-quota", { credentials: "include" });
@@ -1351,11 +1354,11 @@ export default function WorkspacePage() {
     setAsking(true);
     setMessages((prev) => [...prev, { role: "user", content: q }]);
     try {
-      /* الملف المفرد ياخد مساحة أكبر (ملف كبير كامل تقريبًا),
-         والمجموعة بتتقسم على سقف إجمالي. */
+      /* الملف المفرد ياخد مساحة أكبر، والمجموعة بتتقسم على سقف إجمالي —
+         كل الأرقام تحت ميزانية Groq (8k توكن/دقيقة) عشان ميترفضش الطلب. */
       const single = contextMaterials.length === 1;
-      const perFile = single ? 20000 : 5000;
-      const totalCap = 28000;
+      const perFile = single ? 12000 : 4000;
+      const totalCap = 16000;
       let used = 0;
       let truncated = false;
       const sections = contextMaterials.map((m) => {
@@ -1393,9 +1396,15 @@ export default function WorkspacePage() {
       const data = await res.json().catch(() => null);
       const answer = (data?.choices?.[0]?.message?.content || "") as string;
       if (!res.ok || !answer.trim()) {
+        const status = data?.error?.providerStatus as number | undefined;
         throw new Error(
-          (data?.reasonAr as string | undefined) ||
-            (res.status === 429 ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين." : "ما قدرناش نجاوبك دلوقتي."),
+          (data?.error?.message as string | undefined) ||
+            (data?.reasonAr as string | undefined) ||
+            (status
+              ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب كبير، جرّب ملف أصغر أو بعد شوية."
+              : res.status === 429
+                ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين."
+                : "ما قدرناش نجاوبك دلوقتي."),
         );
       }
       setMessages((prev) => [
@@ -1418,6 +1427,76 @@ export default function WorkspacePage() {
     }
   };
 
+
+  /* 🛠️ أدوات المذاكرة على مستوى الدفتر — نفس مصادر الدفتر، نفس ميزانية Groq */
+  const NOTEBOOK_TOOLS = [
+    { kind: "summary", emoji: "📄", label: "لخّص الدفتر" },
+    { kind: "flashcards", emoji: "🃏", label: "كروت مراجعة" },
+    { kind: "quiz", emoji: "🧪", label: "امتحان سريع" },
+    { kind: "podcast", emoji: "🎧", label: "سكريبت بودكاست" },
+  ] as const;
+
+  const runNotebookTool = async (kind: (typeof NOTEBOOK_TOOLS)[number]["kind"]) => {
+    if (toolLoading) return;
+    if (visibleMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان الأدوات تشتغل."); return; }
+    const def = NOTEBOOK_TOOLS.find((t) => t.kind === kind);
+    setToolLoading(true);
+    setNotebookResult(null);
+    try {
+      const perFile = 4000;
+      const totalCap = 16000;
+      let used = 0;
+      const sections = visibleMaterials.map((m) => {
+        const take = Math.min(m.content.length, perFile, Math.max(0, totalCap - used));
+        used += take;
+        return "### " + m.title + "\n" + m.content.slice(0, take);
+      });
+      const INSTRUCTIONS: Record<string, string> = {
+        summary: "لخّص مصادر الدفتر دي في نقاط عربية مرتبة: الفكرة الأساسية لكل مصدر، أهم النقاط، والروابط بينها. من غير حشو.",
+        flashcards: "حوّل مصادر الدفتر دي لكروت مراجعة: سؤال على اليمين وإجابة قصيرة على الشمال. 10 كروت على الأقل، بصيغة: السؤال؟\nالإجابة.",
+        quiz: "اعمل امتحان سريع من مصادر الدفتر: 5 أسئلة اختيار من متعدد (أ/ب/ج/د)، وكل سؤال تحته الإجابة الصحيحة مع explaining بسيط.",
+        podcast: "اكتب سكريبت بودكاست قصير (حوار بين مذيع ود. سارة) بيلخّص مصادر الدفتر ويشرح أهم النقاط بأمثلة — 15 سطر تقريبًا.",
+      };
+      const res = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: INSTRUCTIONS[kind] + " أجب من المحتوى المرفق فقط.",
+          messages: [
+            { role: "user", content: "--- مصادر الدفتر ---\n" + sections.join("\n\n") + "\n--- نهاية المصادر ---" },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      const answer = (data?.choices?.[0]?.message?.content || "") as string;
+      if (!res.ok || !answer.trim()) {
+        const status = data?.error?.providerStatus as number | undefined;
+        throw new Error(
+          (data?.error?.message as string | undefined) ||
+            (status ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب، جرّب بعد شوية." : "ما قدرناش نجهّز الأداة دلوقتي."),
+        );
+      }
+      setNotebookResult({ kind, title: def ? def.emoji + " " + def.label : "نتيجة", text: answer });
+      void refreshUsage();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
+    } finally {
+      setToolLoading(false);
+    }
+  };
+
+  const saveNotebookResultAsNote = async () => {
+    if (!notebookResult || toolLoading) return;
+    setToolLoading(true);
+    try {
+      await importArtifactToNotes(notebookResult.title, [{ heading: "", body: notebookResult.text }]);
+      setNotice("اتحفظ كملاحظة 📓 — تلاقيها في صفحة النوتات.");
+    } catch {
+      setNotice("تعذر الحفظ كملاحظة.");
+    } finally {
+      setToolLoading(false);
+    }
+  };
 
   if (isLoading) {
     return (
@@ -1603,6 +1682,24 @@ export default function WorkspacePage() {
               <button type="button" onClick={() => setSelectedSourceIds(new Set())} className="btn btn-quiet text-xs">
                 مسح التحديد ✕
               </button>
+            </div>
+          )}
+
+          {/* 🛠️ أدوات المذاكرة على الدفتر */}
+          {!openMaterial && visibleMaterials.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" aria-label="أدوات المذاكرة للدفتر">
+              <span className="text-xs font-bold text-ink-soft">🛠️ أدوات الدفتر:</span>
+              {NOTEBOOK_TOOLS.map((t) => (
+                <button
+                  key={t.kind}
+                  type="button"
+                  onClick={() => void runNotebookTool(t.kind)}
+                  disabled={toolLoading}
+                  className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3 disabled:opacity-50"
+                >
+                  {toolLoading ? "…" : `${t.emoji} ${t.label}`}
+                </button>
+              ))}
             </div>
           )}
 
@@ -1915,6 +2012,28 @@ export default function WorkspacePage() {
                       {isSavingNote ? "بيحفظ…" : "احفظه كملاحظة 📓"}
                     </button>
                     <button type="button" onClick={() => setSelectionResult("")} className="btn btn-quiet text-xs">
+                      إخفاء ✕
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {notebookResult ? (
+                <div className="border-t border-rule p-3 space-y-2">
+                  <p className="eyebrow eyebrow-flush m-0">{notebookResult.title}</p>
+                  <div className="max-h-64 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap text-ink">
+                    {notebookResult.text}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void saveNotebookResultAsNote()}
+                      disabled={toolLoading}
+                      className="btn btn-quiet text-xs"
+                    >
+                      احفظه كملاحظة 📓
+                    </button>
+                    <button type="button" onClick={() => setNotebookResult(null)} className="btn btn-quiet text-xs">
                       إخفاء ✕
                     </button>
                   </div>
