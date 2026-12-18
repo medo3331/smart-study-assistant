@@ -446,9 +446,33 @@ export default function WorkspacePage() {
   const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
   const [selectionResult, setSelectionResult] = useState("");
   /* 📓 شات الدفتر (NotebookLM) — محلي للجلسة، الإجابات مبنية على مصادر الدفتر */
-  const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [messages, setMessages] = useState<
+    { role: "user" | "assistant"; content: string; model?: string; sources?: string[] }[]
+  >([]);
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState(false);
+  /* 💳 شريط الاستخدام — الرصيد والحد اليومي للشات (من /api/me/plan-quota) */
+  const [usage, setUsage] = useState<{
+    credits: number | null;
+    rollingUsed: number;
+    rollingLimit: number;
+    tier: string;
+  } | null>(null);
+  const refreshUsage = async () => {
+    try {
+      const res = await fetch("/api/me/plan-quota", { credentials: "include" });
+      if (!res.ok) return;
+      const q = await res.json();
+      setUsage({
+        credits: typeof q?.credits === "number" ? q.credits : null,
+        rollingUsed: typeof q?.chat?.rolling?.used === "number" ? q.chat.rolling.used : 0,
+        rollingLimit: typeof q?.chat?.rolling?.limit === "number" ? q.chat.rolling.limit : 100,
+        tier: typeof q?.tier === "string" ? q.tier : "free",
+      });
+    } catch { /* الشريط best-effort */ }
+  };
+  /* تحميل شريط الاستخدام أول ما الصفحة تفتح */
+  useEffect(() => { void refreshUsage(); }, []);
 
   /* 🔗 ربط الدرس بمركز المصادر: ?subject=<اسم المادة> — بيفتح من أداة
      «مصادري» في ستوديو الدرس، والقايمة بتتفلتر على مادة الدرس. */
@@ -1253,24 +1277,36 @@ export default function WorkspacePage() {
     .sort((a, b) => b.count - a.count);
   /* جوه دفتر؟ مفيش نوتات/محادثات عامة في القايمة — بس مصادر الدفتر (نمط NotebookLM) */
   const notebookScoped = Boolean(filterSubjectId);
-  const visibleMaterials = filterSubjectId
+  /* 📂 تصنيف المصادر حسب المادة — القايمة مرتبة بالدفتر، واسم الدفتر ظاهر
+     جنب كل مصدر عشان يعرف ملف بتاع إيه من أول نظرة. */
+  const subjectNameOf = (subjectId: string | null | undefined): string =>
+    (subjectId ? subjectNames.get(subjectId) : undefined) ?? "";
+  const bySubjectThenNewest = <T,>(a: T, b: T, subjectOf: (x: T) => string, dateOf: (x: T) => string): number =>
+    subjectOf(a).localeCompare(subjectOf(b), "ar") || dateOf(b).localeCompare(dateOf(a));
+  const visibleMaterials = (filterSubjectId
     ? materials.filter((m) => materialSubjects.get(m.id) === filterSubjectId)
-    : materials;
-  const visibleLectures = filterSubjectId
+    : materials
+  )
+    .slice()
+    .sort((a, b) => bySubjectThenNewest(a, b, (m) => subjectNameOf(materialSubjects.get(m.id)), (m) => m.createdAt));
+  const visibleLectures = (filterSubjectId
     ? lectures.filter((l) => l.subjectId === filterSubjectId)
-    : lectures;
+    : lectures
+  )
+    .slice()
+    .sort((a, b) => bySubjectThenNewest(a, b, (l) => subjectNameOf(l.subjectId), (l) => l.createdAt));
   const unifiedSources: WorkspaceSource[] = [
     ...visibleMaterials.slice(0, 30).map((m) => ({
       id: `file:${m.id}`,
       kind: "file" as const,
       title: m.title,
-      subtitle: formatArabicDate(m.createdAt),
+      subtitle: [subjectNameOf(materialSubjects.get(m.id)), formatArabicDate(m.createdAt)].filter(Boolean).join(" · "),
     })),
     ...visibleLectures.slice(0, 30).map((l) => ({
       id: `lecture:${l.id}`,
       kind: "lecture" as const,
       title: l.title,
-      subtitle: STATUS_LABEL[l.status] ?? l.status,
+      subtitle: [subjectNameOf(l.subjectId), STATUS_LABEL[l.status] ?? l.status].filter(Boolean).join(" · "),
       href: l.subjectId ? `/lectures?subject=${l.subjectId}` : "/lectures",
     })),
     ...(notebookScoped
@@ -1296,12 +1332,17 @@ export default function WorkspacePage() {
     .flatMap((m) => (m.keyQuestions ?? []).slice(0, 2).map((q) => ({ q, m })))
     .slice(0, 4);
 
-  /* 📓 شات الدفتر — السؤال بيتجاب من مصادر الدفتر (أو المحدد لو فيه),
-     والإجابة بتظهر جوه الشات زي NotebookLM بالظبط. */
+  /* 📓 شات الدفتر — السؤال بيتجاب من مصادر الدفتر (أو المحدد / المفتوح),
+     وأسماء الملفات بتتكتب للموديل صراحة عشان ميقولش "مفيش ملف محدد". */
   const sendWorkspaceMessage = async (preset?: string) => {
     const q = (preset ?? draft).trim();
     if (!q || asking) return;
-    const contextMaterials = selectedMaterials.length > 0 ? selectedMaterials : visibleMaterials;
+    const contextMaterials =
+      selectedMaterials.length > 0
+        ? selectedMaterials
+        : openMaterial
+          ? [openMaterial]
+          : visibleMaterials;
     if (contextMaterials.length === 0) {
       setNotice("ارفع مصدر الأول من عمود المصادر، وبعدين اسأل عليه.");
       return;
@@ -1310,33 +1351,63 @@ export default function WorkspacePage() {
     setAsking(true);
     setMessages((prev) => [...prev, { role: "user", content: q }]);
     try {
-      const combined = contextMaterials
-        .map((m) => `### ${m.title}\n${m.content.slice(0, 3000)}`)
-        .join("\n\n")
-        .slice(0, 12000);
+      /* الملف المفرد ياخد مساحة أكبر (ملف كبير كامل تقريبًا),
+         والمجموعة بتتقسم على سقف إجمالي. */
+      const single = contextMaterials.length === 1;
+      const perFile = single ? 20000 : 5000;
+      const totalCap = 28000;
+      let used = 0;
+      let truncated = false;
+      const sections = contextMaterials.map((m) => {
+        const room = Math.max(0, totalCap - used);
+        const take = Math.min(m.content.length, perFile, room);
+        if (m.content.length > take) truncated = true;
+        used += take;
+        return "### " + m.title + "\n" + m.content.slice(0, take);
+      });
+      const names = contextMaterials.map((m) => m.title);
       const res = await fetch("/api/ai/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           systemInstruction:
-            "أنت مساعد ماجيكلي جوه دفتر NotebookLM. أجب من المصادر المرفقة فقط — من غير معلومات خارجية. اذكر اسم المصدر اللي جاوبت منه في الآخر، ولو المصادر مش كافية قول للطالب بوضوح.",
+            "أنت مساعد ماجيكلي جوه دفتر NotebookLM. " +
+            "الملفات المتاحة للسؤال عنها **بالاسم**: " + names.join("، ") + ". " +
+            (single
+              ? "الملف المحدد حاليًا هو «" + names[0] + "» — أجب على سؤاله منه بالتحديد. "
+              : "لو سؤال الطالب بيحدد ملف باسمه، أجب على الملف ده بالظبط. ") +
+            "أجب من المحتوى المرفق فقط — من غير معلومات خارجية، واذكر اسم المصدر في الآخر. " +
+            (truncated
+              ? "ملاحظة: بعض الملفات الكبيرة اتقطعت في النص المرفق — لو المحتوى ناقص لإجابة كاملة، قول للطالب بوضوح."
+              : ""),
           messages: [
             {
               role: "user",
-              content: `سؤال الطالب: ${q}\n\n--- مصادر الدفتر ---\n${combined}\n--- نهاية المصادر ---`,
+              content:
+                "سؤال الطالب: " + q + "\n\n--- مصادر الدفتر ---\n" +
+                sections.join("\n\n") + "\n--- نهاية المصادر ---",
             },
           ],
         }),
       });
       const data = await res.json().catch(() => null);
-      const answer: string = data?.choices?.[0]?.message?.content || "";
+      const answer = (data?.choices?.[0]?.message?.content || "") as string;
       if (!res.ok || !answer.trim()) {
         throw new Error(
           (data?.reasonAr as string | undefined) ||
             (res.status === 429 ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين." : "ما قدرناش نجاوبك دلوقتي."),
         );
       }
-      setMessages((prev) => [...prev, { role: "assistant", content: answer }]);
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: answer,
+          model: typeof data?.model === "string" ? data.model : undefined,
+          sources: names.slice(0, 3),
+        },
+      ]);
+      void refreshUsage();
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -1346,6 +1417,7 @@ export default function WorkspacePage() {
       setAsking(false);
     }
   };
+
 
   if (isLoading) {
     return (
@@ -1483,6 +1555,33 @@ export default function WorkspacePage() {
                 <span className="ltr-num">{visibleMaterials.length}</span> ملف ·{" "}
                 <span className="ltr-num">{visibleLectures.length}</span> محاضرة — اسأل مصادرك وإجاباتك هتتبني عليها
               </p>
+              {usage ? (
+                <div className="mt-2 max-w-sm" aria-label="الاستخدام والرصيد">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-ink-soft">
+                    <span>
+                      💳 الرصيد: <b className="text-ink ltr-num">{usage.credits ?? "…"}</b> كريدت
+                    </span>
+                    <span>
+                      شات ٥ ساعات: <span className="ltr-num">{usage.rollingUsed}</span>/<span className="ltr-num">{usage.rollingLimit}</span>
+                    </span>
+                  </div>
+                  <div
+                    className="mt-1 h-1.5 rounded-full bg-paper-3 overflow-hidden"
+                    role="progressbar"
+                    aria-valuenow={usage.rollingUsed}
+                    aria-valuemax={usage.rollingLimit}
+                    aria-label="الحد اليومي للشات"
+                  >
+                    <div
+                      className="h-full bg-ink transition-all"
+                      style={{ width: `${Math.min(100, (usage.rollingUsed / Math.max(1, usage.rollingLimit)) * 100)}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] text-ink-soft m-0 mt-1">
+                    كل عملية AI = 1 كريدت · الباقة: {usage.tier}
+                  </p>
+                </div>
+              ) : null}
             </div>
             {subjectFilter ? (
               <button type="button" onClick={clearSubjectFilter} className="btn btn-quiet text-xs">
@@ -1787,6 +1886,12 @@ export default function WorkspacePage() {
                         }
                       >
                         {m.content}
+                        {m.role === "assistant" && (m.sources?.length || m.model) ? (
+                          <p className="mt-1.5 pt-1.5 border-t border-rule/60 text-[10px] text-ink-soft m-0">
+                            {m.sources?.length ? `من: ${m.sources.join("، ")}` : null}
+                            {m.model ? ` · ⚡ ${m.model}` : null}
+                          </p>
+                        ) : null}
                       </div>
                     ))}
                     {asking ? <p className="text-xs text-ink-soft m-0">ماجيكلي بيكتب…</p> : null}

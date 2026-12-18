@@ -12,8 +12,9 @@ import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 
 /** أقصى عدد رسايل بنمررها للموديل (الأحدث بس). */
 const MAX_MESSAGES = 30;
-/** أقصى طول لأي رسالة واحدة. */
-const MAX_MESSAGE_CHARS = 8000;
+/** أقصى طول لأي رسالة واحدة — مرفوع عشان ملفات الدرس الكبيرة توصل للموديل
+ *  (كان 8000 بيقطع الملفات الطويلة نصّين). */
+const MAX_MESSAGE_CHARS = 32000;
 
 type IncomingMessage = { role?: unknown; content?: unknown };
 
