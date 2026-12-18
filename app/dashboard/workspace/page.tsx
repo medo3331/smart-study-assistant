@@ -288,6 +288,7 @@ export default function WorkspacePage() {
   const [notice, setNotice] = useState<string | null>(null);
   /* 🎯 شريط المسار — تذكير خفيف بالمسار المختار في الأونبوردنج + رابط تغييره */
   const [pathHint, setPathHint] = useState<string | null>(null);
+  const [pathKind, setPathKind] = useState<string | null>(null);
   const [pathHintClosed, setPathHintClosed] = useState(false);
 
   // المادة المفتوحة. null = عارض القايمة.
@@ -620,7 +621,9 @@ export default function WorkspacePage() {
   /* 🎯 شريط المسار — نجيب المسار المختار مرة واحدة */
   useEffect(() => {
     if (!supabase || session.status !== "ready") return;
-    if (typeof window !== "undefined" && window.localStorage.getItem("hint:path-closed") === "1") {
+    /* لو جاي من تحويل الداشبورد (?system=notebook) — الرسالة تظهر حتى لو اتاخدت قبلين */
+    const fromDashboard = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("system") === "notebook";
+    if (!fromDashboard && typeof window !== "undefined" && window.localStorage.getItem("hint:path-closed") === "1") {
       setPathHintClosed(true);
       return;
     }
@@ -632,6 +635,7 @@ export default function WorkspacePage() {
           .eq("id", session.user.id)
           .maybeSingle();
         const lp = (data as { learning_path?: string | null } | null)?.learning_path;
+        setPathKind(lp ?? null);
         if (lp === "notebook") setPathHint("نظام النوت بوك — ارفع محاضراتك واشتغل عليها بالأدوات من هنا");
         else if (lp === "lessons") setPathHint("الدروس والخطة — دروسك وخطة مذاكرتك في المركز التعليمي");
         else if (lp === "social") setPathHint("التعلّم مع الأصدقاء — المجتمع وغرف المذاكرة");
@@ -1752,10 +1756,21 @@ export default function WorkspacePage() {
         >
           <span aria-hidden>🎯</span>
           <span className="flex-1 text-ink-soft">
-            مسارك: {pathHint} —{" "}
-            <Link href="/dashboard/settings" className="underline hover:text-ink">
-              غيّره من الإعدادات
-            </Link>
+            {pathKind === "notebook" ? (
+              <>
+                إنت في <b className="text-ink">نظام النوت بوك 📓</b> — دي صفحتك الرئيسية. لو عايز **الدروس والمواد وباقي مميزات ماجيكلي**،{" "}
+                <Link href="/onboarding?edit=1" className="underline hover:text-ink font-bold">
+                  حوّل لنظام الدروس 📚
+                </Link>
+              </>
+            ) : (
+              <>
+                مسارك: {pathHint} —{" "}
+                <Link href="/dashboard/settings" className="underline hover:text-ink">
+                  غيّره من الإعدادات
+                </Link>
+              </>
+            )}
           </span>
           <button
             type="button"

@@ -176,6 +176,22 @@ export default function DashboardPage() {
     })();
   }, [supabase, eduContext?.stageId, eduContext?.gradeId, eduContext?.trackId, eduContext?.universityId, eduContext?.facultyId, eduContext?.departmentId]);
 
+  /* 📓 طالب نظام النوت بوك بيعيش في مساحة العمل بس — أي محاولة تفتح
+     الداشبورد الرئيسي بتحوّله لمساحة العمل مع رسالة توضيح. */
+  useEffect(() => {
+    if (!supabase) return;
+    void (async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data: prof } = await supabase.from("profiles").select("learning_path").eq("id", user.id).maybeSingle();
+        if (prof?.learning_path === "notebook") {
+          router.replace("/dashboard/workspace?system=notebook");
+        }
+      } catch { /* فشل الفحص ⇒ الداشبورد يفضل شغال عادي */ }
+    })();
+  }, [supabase, router]);
+
   useEffect(() => {
     if (!supabase) return;
     void (async () => {
