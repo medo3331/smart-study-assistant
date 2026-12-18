@@ -122,11 +122,27 @@ export async function POST(request: NextRequest) {
           let content: string | null = null;
           let extracted: Awaited<ReturnType<typeof extractDocument>> | null = null;
           if (kind) {
+            // 🔭 سقوف الرؤية حسب باقة صاحب الملف (fail-open ⇒ افتراضيات free).
+            let visionPrimaryMaxPages: number | undefined;
+            let visionMaxPages: number | undefined;
+            try {
+              const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+              const tier = await resolveServiceTier(supabase, metaRow.profile_id);
+              if (tier === "ultra") {
+                visionPrimaryMaxPages = 32;
+                visionMaxPages = 12;
+              } else if (tier === "pro") {
+                visionPrimaryMaxPages = 16;
+                visionMaxPages = 8;
+              }
+            } catch { /* افتراضيات free */ }
             extracted = await extractDocument(uploadFile, {
               // نفس سقف سياسة الرفع (MAX_FILE_BYTES.pdf) — مش 50MB قديمة.
               maxFileBytes: MAX_FILE_BYTES.pdf,
               maxImageBytes: 1024 * 1024,
               maxTextChars: 200_000,
+              ...(visionPrimaryMaxPages !== undefined ? { visionPrimaryMaxPages } : {}),
+              ...(visionMaxPages !== undefined ? { visionMaxPages } : {}),
             });
             content = extracted.text;
           }

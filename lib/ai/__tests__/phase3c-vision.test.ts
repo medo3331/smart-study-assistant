@@ -69,7 +69,8 @@ describe("Phase 3C vision", () => {
   });
 
   it("oversized image returns error", async () => {
-    const file = makeFile("image/png", 3 * 1024 * 1024);
+    // سقف الرؤية اترفع لـ5MB — الصورة الضخمة (6MB) هي اللي بتترفض دلوقتي.
+    const file = makeFile("image/png", 6 * 1024 * 1024);
     const res = await unifiedAI({ prompt: "x", imageInput: file, language: "en" });
     expect(res.ok).toBe(false);
     expect(res.code).toBe("IMAGE_TOO_LARGE");

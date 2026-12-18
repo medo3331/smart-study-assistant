@@ -51,6 +51,12 @@ export interface UnifiedAIInput {
    */
   preExtractedText?: string;
   /**
+   * 🔭 سقوف صفحات الرؤية حسب الباقة (server-side فقط — الـ route بيحسبها
+   * من `resolveServiceTier`): pro/ultra بيترفعوا عن الافتراضي.
+   */
+  visionMaxPages?: number;
+  visionPrimaryMaxPages?: number;
+  /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
    * ⚠️ **ليه:** UnifiedChat بيبعت آخر رسالة بس، و`unifiedAI` كان بيبنى

@@ -477,6 +477,16 @@ export type ExtractOptions = {
    * الافتراضي `OCR_TIME_BUDGET_MS` (150s). قيمة 0 ⇒ قطع فوري (بلا نداءات).
    */
   ocrTimeBudgetMs?: number;
+  /**
+   * 🔭 سقف صفحات الرؤية للمشكوك فقط (بعد فشل OCR) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPages()`).
+   */
+  visionMaxPages?: number;
+  /**
+   * 🚀 سقف صفحات الرؤية الأساسية (Gemini قبل ocr.space) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPrimaryPages()`).
+   */
+  visionPrimaryMaxPages?: number;
 };
 
 /* ═══════════════════════════ استخراج PPTX ═══════════════════════════ */
@@ -867,12 +877,19 @@ export async function extractDocument(
       const ocrStartedAt = Date.now();
       const ocrBudgetMs = Math.max(options.ocrTimeBudgetMs ?? OCR_TIME_BUDGET_MS, 0);
       // 🔭 P3: سقف صفحات الرؤية لكل مستند — للمشكوك فقط (بعد فشل OCR).
-      let visionBudget = isPageVisionEnabled() && hasVisionProvider() ? maxVisionPages() : 0;
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
+      let visionBudget =
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionMaxPages ?? 0, maxVisionPages())
+          : 0;
       // 🚀 P-V2: الرؤية **الأساسية** — Gemini يُجرَّب قبل ocr.space لكل صفحة
       //    ممسوحة (أسرع بكتير من مهلة 25s/صفحة، وأدق في العربية، ومش بياخد
       //    من كوتة OCR). منفصلة عن سقف المشكوك عشان الفشل بعد OCR يفضل له فرصة.
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
       let visionPrimaryBudget =
-        isPageVisionEnabled() && hasVisionProvider() ? maxVisionPrimaryPages() : 0;
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionPrimaryMaxPages ?? 0, maxVisionPrimaryPages())
+          : 0;
       for (const page of pages) {
         if (!page.viaOcr) continue;
         // ⏱️ ميزانية الزمن: ما خلصت ⇒ الباقي يتعلّم غير مقروء (partial صادق)

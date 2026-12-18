@@ -801,6 +801,10 @@ export function UnifiedChat({
     // ⚡ أوامر محلية (سبورة/نوتة) — بتتنفذ عند المستضيف ومتتبعتش للـ AI.
     if (beforeSend && beforeSend(text)) return;
 
+    // 🎫 P-Ticket — ref ملف اترفع للتخزين بالتذكرة الموقّعة (بدون بايتات في
+    //    جسم الطلب). بيتحط في FormData بدل الملف الخام والسيرفر بيقراه.
+    let fileRef: { path: string; name: string; type: string; size: number } | null = null;
+
     // 📎 P-Big — فحص الحجم قبل الإرسال: بدل إيرور خام، الملف الكبير يتحوّل
     //    تلقائيًا لرفع مباشر لمساحة العمل (تذكرة موقّعة) وقصص هناك، والصورة
     //    الكبيرة تتضغط أولًا بنفس منطق مساحة العمل.
@@ -808,7 +812,8 @@ export function UnifiedChat({
     if (effAttachment) {
       const f = effAttachment.file;
       const isImg = f.type.startsWith("image/");
-      if (isImg && f.size > 2 * 1024 * 1024) {
+      // 🖼️ سقف الرؤية اترفع لـ5MB — نضغط فقط فوق كده (كان 2MB بيفقد جودة بلا داعي).
+      if (isImg && f.size > 5 * 1024 * 1024) {
         try {
           const { prepareFileForUpload } = await import("@/lib/image-compress");
           const prepared = await prepareFileForUpload(f);
@@ -817,25 +822,50 @@ export function UnifiedChat({
             setAttachment(null);
             return;
           }
-          if (prepared.file.size <= 2 * 1024 * 1024) {
+          if (prepared.file.size <= 5 * 1024 * 1024) {
             effAttachment = { ...effAttachment, file: prepared.file };
             setAttachment(effAttachment);
           }
         } catch { /* فشل الضغط ⇒ السيرفر هيرد بالرسالة المناسبة */ }
       }
+      const effFile = effAttachment.file;
+      const effIsImg = effFile.type.startsWith("image/");
       // حد جسم الطلب على Vercel ~4.5MB — فوق كده الشات مش هيوصل أصلًا
       // فنحوّل لمساحة العمل مباشرة (PDF لغاية 100MB هناك).
       const CHAT_FILE_BODY_LIMIT = 4_400_000;
-      const CHAT_IMAGE_VISION_LIMIT = 2 * 1024 * 1024;
-      const effLimit = effAttachment.file.type.startsWith("image/") ? CHAT_IMAGE_VISION_LIMIT : CHAT_FILE_BODY_LIMIT;
-      if (effAttachment.file.size > effLimit) {
+      const CHAT_IMAGE_VISION_LIMIT = 5 * 1024 * 1024;
+      const effLimit = effIsImg ? CHAT_IMAGE_VISION_LIMIT : CHAT_FILE_BODY_LIMIT;
+      if (effFile.size > effLimit) {
         setLoading(true);
         try {
-          await sendLargeFileViaWorkspace(effAttachment.file);
+          await sendLargeFileViaWorkspace(effFile);
         } finally {
           setLoading(false);
         }
         return;
+      }
+      // 🎫 فوق ~900KB: رفع بالتذكرة الموقّعة — الملف عمره ما بيلمس جسم
+      //    الطلب والسيرفر بيقراه من التخزين. فشلها ⇒ مسار البايتات عادي.
+      const CHAT_TICKET_THRESHOLD = 900_000;
+      if (effFile.size > CHAT_TICKET_THRESHOLD) {
+        try {
+          const ticketRes = await fetch("/api/chat/upload-ticket", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: effFile.name, size: effFile.size }),
+          });
+          const ticket = await ticketRes.json().catch(() => null);
+          if (ticketRes.ok && ticket?.ok && typeof ticket.path === "string" && typeof ticket.signedUrl === "string") {
+            const put = await fetch(ticket.signedUrl as string, {
+              method: "PUT",
+              body: effFile,
+              headers: { "content-type": effFile.type || "application/octet-stream" },
+            });
+            if (put.ok) {
+              fileRef = { path: ticket.path as string, name: effFile.name, type: effFile.type, size: effFile.size };
+            }
+          }
+        } catch { /* التذكرة فشلت ⇒ مسار البايتات المباشر تحت */ }
       }
     }
 
@@ -849,7 +879,10 @@ export function UnifiedChat({
       const formData = new FormData();
       formData.append("prompt", text);
       if (effAttachment) {
-        if (effAttachment.kind === "image") {
+        if (fileRef) {
+          // 🎫 الملف اترفع للتخزين بالتذكرة — بيبعت المرجع بس (بدون بايتات).
+          formData.append("fileRef", JSON.stringify(fileRef));
+        } else if (effAttachment.kind === "image") {
           formData.append("imageInput", effAttachment.file, effAttachment.file.name);
         } else {
           formData.append("file", effAttachment.file, effAttachment.file.name);

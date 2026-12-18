@@ -12,6 +12,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { resolveServiceTier } from "@/lib/ai/service-registry";
 
 export interface DocQuotas {
   /** أقصى عدد مرفقات لكل محادثة. */
@@ -66,6 +67,18 @@ export async function readDocQuotas(supabase: SupabaseClient): Promise<DocQuotas
 export type QuotaDecision = { allowed: true } | { allowed: false; reason: string };
 
 /**
+ * 🆙 مضاعفات الحصص حسب الباقة (resolveServiceTier — fail-open ⇒ free):
+ *   بايتات المستخدم · بايتات المحادثة · رفع/ساعة. القيم من default الحصة
+ *   في app_settings — الباقات المدفوعة بياخدوا مساحة وسرعة أكبر بوضوح.
+ */
+const TIER_QUOTA_MULTIPLIERS = {
+  free: { userTotal: 1, convTotal: 1, uploadsPerHour: 1 },
+  basic: { userTotal: 3, convTotal: 2, uploadsPerHour: 2 },
+  pro: { userTotal: 10, convTotal: 5, uploadsPerHour: 3 },
+  ultra: { userTotal: 25, convTotal: 10, uploadsPerHour: 5 },
+} as const;
+
+/**
  * فحص الحصص قبل تسجيل مرفق جديد — أربعة قيود (تصميم 0.5 §2):
  *   عدد الملفات/محادثة · بايتات المحادثة · بايتات المستخدم · رفع/ساعة.
  * فشل أي استعلام ⇒ allowed (fail-open) — الحماية الأساسية RLS + TTL.
@@ -75,6 +88,18 @@ export async function checkAttachmentQuota(
   input: { userId: string; conversationId: string; incomingBytes: number },
 ): Promise<QuotaDecision> {
   const quotas = await readDocQuotas(supabase);
+  // 🆙 الباقة بتضاعف الحصص — فشل حل الباقة ⇒ free (المضاعف 1، سلوك قديم).
+  let tier: keyof typeof TIER_QUOTA_MULTIPLIERS = "free";
+  try {
+    tier = await resolveServiceTier(supabase, input.userId) as keyof typeof TIER_QUOTA_MULTIPLIERS;
+  } catch { /* free */ }
+  const mult = TIER_QUOTA_MULTIPLIERS[tier] ?? TIER_QUOTA_MULTIPLIERS.free;
+  const effQuotas = {
+    maxFilesPerConv: quotas.maxFilesPerConv,
+    convTotalBytes: quotas.convTotalBytes * mult.convTotal,
+    userTotalBytes: quotas.userTotalBytes * mult.userTotal,
+    uploadsPerHour: quotas.uploadsPerHour * mult.uploadsPerHour,
+  };
   const safeBytes = Number.isFinite(input.incomingBytes) && input.incomingBytes > 0 ? input.incomingBytes : 0;
 
   // ١) عدد الملفات في المحادثة + ٢) بايتات المحادثة.
@@ -85,14 +110,14 @@ export async function checkAttachmentQuota(
       .eq("user_id", input.userId)
       .eq("conversation_id", input.conversationId);
     if (!error && Array.isArray(convRows)) {
-      if (convRows.length >= quotas.maxFilesPerConv) {
-        return { allowed: false, reason: `وصلت للحد الأقصى (${quotas.maxFilesPerConv} ملفات في المحادثة).` };
+      if (convRows.length >= effQuotas.maxFilesPerConv) {
+        return { allowed: false, reason: `وصلت للحد الأقصى (${effQuotas.maxFilesPerConv} ملفات في المحادثة).` };
       }
       const convBytes = convRows.reduce(
         (sum, r) => sum + (typeof r.file_size === "number" ? r.file_size : 0),
         0,
       );
-      if (convBytes + safeBytes > quotas.convTotalBytes) {
+      if (convBytes + safeBytes > effQuotas.convTotalBytes) {
         return { allowed: false, reason: "مساحة مرفقات المحادثة ممتلئة — ابدأ محادثة جديدة أو احذف ملفات قديمة." };
       }
     }
@@ -111,7 +136,7 @@ export async function checkAttachmentQuota(
     if (!error && Array.isArray(userRows)) {
       const hourUploads = userRows.length;
       // بايتات المستخدم الإجمالية تحتاج استعلامًا بلا حد زمني — عدّ خفيف عمود واحد.
-      if (hourUploads >= quotas.uploadsPerHour) {
+      if (hourUploads >= effQuotas.uploadsPerHour) {
         return { allowed: false, reason: "سرعة رفع عالية — حاول بعد قليل." };
       }
       const { data: allRows, error: allError } = await supabase
@@ -123,7 +148,7 @@ export async function checkAttachmentQuota(
           (sum, r) => sum + (typeof r.file_size === "number" ? r.file_size : 0),
           0,
         );
-        if (userBytes + safeBytes > quotas.userTotalBytes) {
+        if (userBytes + safeBytes > effQuotas.userTotalBytes) {
           return { allowed: false, reason: "مساحة التخزين الكلية ممتلئة — امسح ملفات قديمة أو رقّ خطتك." };
         }
       }
