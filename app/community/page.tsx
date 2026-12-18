@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine, Brain } from "lucide-react";
+import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine, Brain, Home, MoreHorizontal, ChevronDown } from "lucide-react";
 import type { SocialProfileSummary, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
@@ -62,7 +62,7 @@ type SocialProfile = {
   show_academic_info: boolean;
 };
 
-type Tab = "feed" | "discover" | "friends" | "requests" | "saved" | "profile";
+type Tab = "feed" | "community" | "requests" | "saved" | "profile" | "rank";
 
 const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed";
 const primaryBtn = `${btn} bg-marker text-[var(--on-accent)] hover:opacity-90`;
@@ -70,18 +70,24 @@ const ghostBtn = `${btn} border border-rule text-ink hover:bg-paper-2`;
 const smallBtn = "inline-flex items-center gap-1.5 rounded-lg border border-rule px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-paper-2 disabled:opacity-50";
 const inputCls = "w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-marker";
 
-const TABS: { id: Tab; label: string; icon: typeof Search }[] = [
-  { id: "feed", label: "المنشورات", icon: Rss },
-  { id: "discover", label: "اكتشف", icon: Search },
-  { id: "friends", label: "الأصدقاء", icon: Users },
-  { id: "requests", label: "الطلبات", icon: Bell },
+// C39 — redesign: 5 أقسام واضحة في التنقل + «المزيد» للقائمة الفرعية
+const MAIN_TABS: { id: Tab; label: string; icon: typeof Search }[] = [
+  { id: "feed", label: "الرئيسية", icon: Home },
+  { id: "community", label: "المجتمع", icon: Users },
+];
+const MORE_TABS: { id: Tab; label: string; icon: typeof Search }[] = [
+  { id: "rank", label: "🏆 الترتيب والصدارة", icon: Trophy },
   { id: "saved", label: "المحفوظات", icon: Bookmark },
+  { id: "requests", label: "طلبات الصداقة", icon: Bell },
   { id: "profile", label: "ملفي", icon: UserIcon },
 ];
+const NAV_LINK_CLS =
+  "inline-flex shrink-0 items-center gap-2 rounded-full border border-rule bg-paper-2 px-4 py-2 text-sm font-semibold text-ink shadow-sm transition hover:bg-paper/50";
 
 export default function CommunityHubPage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("feed");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
@@ -437,22 +443,6 @@ export default function CommunityHubPage() {
               انشر إنجازك، اسأل زمايلك، شارك في التحديات — وكل ده بمجتمع بيذاكر زيّك.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Link
-              href="/community/groups"
-              className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25"
-            >
-              <Users className="h-4 w-4" />
-              المجموعات
-            </Link>
-            <Link
-              href="/community/competitions"
-              className="inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-2 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/25"
-            >
-              <Trophy className="h-4 w-4" />
-              التحديات
-            </Link>
-          </div>
         </div>
         <div className="mt-5 flex flex-wrap gap-3" aria-label="إحصائيات المجتمع">
           {[
@@ -475,10 +465,10 @@ export default function CommunityHubPage() {
         </div>
       )}
 
-      {/* C32 — أقسام المجتمع: شريط لاصق مع blur */}
+      {/* C39 — redesign: تنقل واضح — 5 أقسام + المزيد */}
       <div className="sticky top-0 z-20 -mx-3 mb-5 bg-paper/80 px-3 py-2 backdrop-blur sm:-mx-5 sm:px-5">
-        <nav className="flex gap-2 overflow-x-auto pb-1" aria-label="أقسام المجتمع">
-          {TABS.map(({ id, label, icon: Icon }) => (
+        <nav className="flex items-center gap-2 overflow-x-auto pb-1" aria-label="أقسام المجتمع">
+          {MAIN_TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setTab(id)}
@@ -491,19 +481,59 @@ export default function CommunityHubPage() {
             >
               <Icon className="h-4 w-4" />
               {label}
-              {id === "requests" && pendingCount > 0 && (
-                <span className="rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
-              )}
             </button>
           ))}
-          {/* C34 — غرف المذاكرة: صفحة مستقلة بذاكر جماعي حي */}
-          <Link
-            href="/community/study-rooms"
-            className="inline-flex shrink-0 items-center gap-2 rounded-full border border-marker/40 bg-marker/10 px-4 py-2 text-sm font-semibold text-marker shadow-sm transition hover:bg-marker/20"
-          >
+          <Link href="/community/study-rooms" className={NAV_LINK_CLS}>
             <Brain className="h-4 w-4" />
             غرف المذاكرة
           </Link>
+          <Link href="/community/competitions" className={NAV_LINK_CLS}>
+            <Trophy className="h-4 w-4" />
+            المسابقات
+          </Link>
+          <Link href="/community/communication-center" className={NAV_LINK_CLS}>
+            <MessageCircle className="h-4 w-4" />
+            رسائلي
+          </Link>
+          {/* المزيد — القائمة الفرعية */}
+          <div className="relative shrink-0">
+            <button
+              onClick={() => setMoreOpen((v) => !v)}
+              className={`${NAV_LINK_CLS} ${moreOpen || MORE_TABS.some((t) => t.id === tab) ? "border-marker/40 text-marker" : ""}`}
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              المزيد
+              <ChevronDown className="h-3 w-3" />
+            </button>
+            {moreOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setMoreOpen(false)} aria-hidden="true" />
+                <div className="absolute end-0 top-full z-30 mt-1 w-52 rounded-xl border border-rule bg-paper-2 p-1.5 shadow-lg" role="menu">
+                  {MORE_TABS.map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      role="menuitem"
+                      onClick={() => {
+                        setTab(id);
+                        setMoreOpen(false);
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                        tab === id ? "bg-marker/10 text-marker" : "text-ink hover:bg-paper"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                      {id === "requests" && pendingCount > 0 && (
+                        <span className="ms-auto rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </nav>
       </div>
 
@@ -527,6 +557,60 @@ export default function CommunityHubPage() {
 
       {/* -------------------------------------------------------- الفيد --- */}
       {tab === "feed" && (
+        <section className="space-y-4">
+          {/* الحالات (ستوريز — C18) */}
+          <StoriesBar />
+
+          {/* الكومبوزر (C7 — مطوّر + Magic AI) */}
+          <div id="community-composer">
+            <CommunityComposer
+              displayName={profile?.display_name}
+              openSignal={composerSignal}
+              onPublished={() => {
+                setFeedDone(false);
+                void loadFeed(null, false);
+                void loadTrending();
+              }}
+            />
+          </div>
+
+          {/* المنشورات */}
+          {feedLoading && feed.length === 0 ? (
+            <p className="rounded-xl border border-rule bg-paper-2 px-4 py-6 text-center text-sm text-ink-soft">
+              جارٍ تحميل الفيد...
+            </p>
+          ) : feed.length === 0 ? (
+            <p className="rounded-xl border border-rule bg-paper-2 px-4 py-6 text-center text-sm text-ink-soft">
+              الفيد فاضي لسه — انشر أول منشور، أو ضيف أصدقاء من تاب «المجتمع» عشان تشوف منشوراتهم هنا.
+            </p>
+          ) : (
+            <>
+              {feed.map((p) => (
+                <PostCard
+                  key={p.post_id}
+                  post={p}
+                  currentUserId={currentUserId}
+                  onDeleted={(id) => setFeed((prev) => prev.filter((x) => x.post_id !== id))}
+                  onQuoted={() => void loadFeed(null, false)}
+                  reactions={reactionsMap[p.post_id] ?? null}
+                />
+              ))}
+              {!feedDone && feedBefore && (
+                <button
+                  onClick={() => void loadFeed(feedBefore, true)}
+                  disabled={feedLoading}
+                  className={`${ghostBtn} mx-auto block`}
+                >
+                  {feedLoading ? "جارٍ التحميل..." : "تحميل المزيد"}
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
+      {/* --------------------------------------------------- الترتيب --- */}
+      {tab === "rank" && (
         <section className="space-y-4">
           {/* الصدارة — ترتيب الطلاب حسب XP (أسبوعي / الكل) */}
           {(lbScope === "week" ? weeklyBoard : leaderboard).length > 0 && (
@@ -612,54 +696,6 @@ export default function CommunityHubPage() {
             </div>
           )}
 
-          {/* الحالات (ستوريز — C18) */}
-          <StoriesBar />
-
-          {/* الكومبوزر (C7 — مطوّر + Magic AI) */}
-          <div id="community-composer">
-            <CommunityComposer
-              displayName={profile?.display_name}
-              openSignal={composerSignal}
-              onPublished={() => {
-                setFeedDone(false);
-                void loadFeed(null, false);
-                void loadTrending();
-              }}
-            />
-          </div>
-
-          {/* المنشورات */}
-          {feedLoading && feed.length === 0 ? (
-            <p className="rounded-xl border border-rule bg-paper-2 px-4 py-6 text-center text-sm text-ink-soft">
-              جارٍ تحميل الفيد...
-            </p>
-          ) : feed.length === 0 ? (
-            <p className="rounded-xl border border-rule bg-paper-2 px-4 py-6 text-center text-sm text-ink-soft">
-              الفيد فاضي لسه — انشر أول منشور، أو ضيف أصدقاء من تاب «اكتشف» عشان تشوف منشوراتهم هنا.
-            </p>
-          ) : (
-            <>
-              {feed.map((p) => (
-                <PostCard
-                  key={p.post_id}
-                  post={p}
-                  currentUserId={currentUserId}
-                  onDeleted={(id) => setFeed((prev) => prev.filter((x) => x.post_id !== id))}
-                  onQuoted={() => void loadFeed(null, false)}
-                  reactions={reactionsMap[p.post_id] ?? null}
-                />
-              ))}
-              {!feedDone && feedBefore && (
-                <button
-                  onClick={() => void loadFeed(feedBefore, true)}
-                  disabled={feedLoading}
-                  className={`${ghostBtn} mx-auto block`}
-                >
-                  {feedLoading ? "جارٍ التحميل..." : "تحميل المزيد"}
-                </button>
-              )}
-            </>
-          )}
         </section>
       )}
 
@@ -687,8 +723,18 @@ export default function CommunityHubPage() {
         </section>
       )}
 
-      {/* ------------------------------------------------------- اكتشف --- */}
-      {tab === "discover" && (
+      {/* ------------------------------------------------------- المجتمع: اكتشف + جروبات --- */}
+      {tab === "community" && (
+        <>
+          <Link
+            href="/community/groups"
+            className="mb-4 flex items-center justify-between rounded-2xl border border-rule bg-paper-2 p-4 transition hover:border-marker"
+          >
+            <span className="flex items-center gap-2 text-sm font-bold text-ink">
+              <Users className="h-4 w-4 text-marker" /> تصفّح جروبات الدراسة
+            </span>
+            <span className="text-xs text-marker">←</span>
+          </Link>
         <section>
           <form
             onSubmit={(e) => {
@@ -770,16 +816,17 @@ export default function CommunityHubPage() {
             </>
           )}
         </section>
+        </>
       )}
 
-      {/* ---------------------------------------------------- الأصدقاء --- */}
-      {tab === "friends" && (
+      {/* ---------------------------------------------------- الأصدقاء (جوّه تاب المجتمع) --- */}
+      {tab === "community" && (
         <section>
           {relationsLoading ? (
             <p className="text-sm text-ink-soft">جارٍ التحميل...</p>
           ) : friends.length === 0 ? (
             <p className="rounded-xl border border-rule bg-paper-2 px-4 py-6 text-center text-sm text-ink-soft">
-              لسه مفيش أصدقاء — ابدأ من تاب «اكتشف» وابعت طلبات صداقة.
+              لسه مفيش أصدقاء — ابدأ من تاب «المجتمع» وابعت طلبات صداقة.
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
