@@ -436,6 +436,9 @@ export async function POST(req: Request) {
     let previousTail = "";
     // ⚡ البث الحقيقي — العميل يطلب NDJSON streaming (chat فقط، بدون مرفقات).
     let wantsStream = false;
+    // 🎫 P-Ticket — مرجع ملف مرفوع مسبقًا للتخزين بالتذكرة الموقّعة
+    //    (بدل بايتات في جسم الطلب): { path, name, type, size }.
+    let fileRef: { path: string; name: string; type: string; size: number } | null = null;
     // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها) — بيانات غير موثوقة.
     let notesContext = "";
 
@@ -447,6 +450,20 @@ export async function POST(req: Request) {
       if (f instanceof File) fileInput = f;
       const i = formData.get("imageInput");
       if (i instanceof File) imageInput = i;
+      const fr = formData.get("fileRef");
+      if (typeof fr === "string" && fr.trim()) {
+        try {
+          const parsed = JSON.parse(fr) as { path?: unknown; name?: unknown; type?: unknown; size?: unknown };
+          if (typeof parsed.path === "string" && typeof parsed.name === "string") {
+            fileRef = {
+              path: parsed.path,
+              name: parsed.name,
+              type: typeof parsed.type === "string" ? parsed.type : "",
+              size: typeof parsed.size === "number" ? parsed.size : 0,
+            };
+          }
+        } catch { /* ignore */ }
+      }
       const lang = formData.get("language");
       if (typeof lang === "string") language = lang;
       const nc = formData.get("notesContext");
@@ -488,14 +505,27 @@ export async function POST(req: Request) {
       wantsStream = rawStream === true || rawStream === "1";
       const rawNotes = (body as Record<string, unknown>).notesContext;
       if (typeof rawNotes === "string") notesContext = rawNotes;
+      // 🎫 P-Ticket — مرجع ملف مرفوع مسبقًا للتخزين (مسار JSON).
+      const rawFileRef = (body as Record<string, unknown>).fileRef;
+      if (rawFileRef && typeof rawFileRef === "object") {
+        const fr = rawFileRef as { path?: unknown; name?: unknown; type?: unknown; size?: unknown };
+        if (typeof fr.path === "string" && typeof fr.name === "string") {
+          fileRef = {
+            path: fr.path,
+            name: fr.name,
+            type: typeof fr.type === "string" ? fr.type : "",
+            size: typeof fr.size === "number" ? fr.size : 0,
+          };
+        }
+      }
       // Legacy: body.model as X handled above
     }
 
     // 📎 مرفق بدون نص رسالة سؤال صالح — كان بيرجّع 400 وكان الطالب مش قادر
     //    يبعت محاضرة من غير ما يكتب كلام معاها. الاسم بيتحفظ في ذاكرة المحادثة.
-    const attachmentName = fileInput?.name || imageInput?.name || "";
+    const attachmentName = fileInput?.name || imageInput?.name || fileRef?.name || "";
     if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
-      if (!imageInput && !fileInput) {
+      if (!imageInput && !fileInput && !fileRef) {
         return NextResponse.json({ ok: false, error: "المطلوب نص (prompt)", code: "INVALID_REQUEST" }, { status: 400 });
       }
       prompt = "حلل المرفق واشرحه لي بالتفصيل.";
@@ -516,6 +546,34 @@ export async function POST(req: Request) {
     } catch {
       userId = null;
       isAnonymous = false;
+    }
+
+    // ---- 🎫 P-Ticket: مرجع ملف مرفوع مسبقًا للتخزين ⇒ تحميله وبنائه كـ File ----
+    // الملكية صارمة: المسار لازم يبدأ بـ {userId}/chat/ — غير كده نتجاهله.
+    // fail-open للحالة المشروعة (فشل التحميل ⇒ رسالة واضحة للطالب).
+    if (fileRef && userId && supabase) {
+      const { isOwnedChatAttachmentPath, CHAT_ATTACHMENT_BUCKET } = await import("@/lib/chat/upload-ticket");
+      const { downloadFileBytes } = await import("@/lib/files/storage");
+      if (!isOwnedChatAttachmentPath(fileRef.path, userId)) {
+        return NextResponse.json(
+          { ok: false, error: "مرجع الملف غير صالح.", code: "INVALID_FILE_REF" },
+          { status: 400 },
+        );
+      }
+      try {
+        const bytes = await downloadFileBytes(fileRef.path, CHAT_ATTACHMENT_BUCKET);
+        const built = new File([bytes as unknown as BlobPart], fileRef.name, {
+          type: fileRef.type || "application/octet-stream",
+        });
+        if (built.type.startsWith("image/")) imageInput = built;
+        else fileInput = built;
+      } catch (refErr) {
+        console.warn("[unified-ai] fileRef download failed:", refErr);
+        return NextResponse.json(
+          { ok: false, error: "مقدرتش أقرا الملف المرفوع — جرّب تبعته تاني.", code: "FILE_REF_UNREADABLE" },
+          { status: 502 },
+        );
+      }
     }
 
     // ---- Phase H: Model resolution + Access Policy (BEFORE reserve) ----
@@ -931,6 +989,24 @@ export async function POST(req: Request) {
     };
     if (imageInput) input.imageInput = imageInput;
     if (fileInput) input.fileInput = fileInput;
+    // 🔭 سقوف صفحات الرؤية حسب الباقة (server-side فقط): pro/ultra بيتحلل
+    //    لهم صفحات ممسوحة أكتر في المحاضرات والملفات. fail-open ⇒ free.
+    if (fileInput && userId && supabase && !isAnonymous) {
+      try {
+        const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+        const tier = await resolveServiceTier(supabase, userId);
+        if (tier === "ultra") {
+          input.visionPrimaryMaxPages = 32;
+          input.visionMaxPages = 12;
+        } else if (tier === "pro") {
+          input.visionPrimaryMaxPages = 16;
+          input.visionMaxPages = 8;
+        }
+        // basic/free: الافتراضيات (8 أساسية / 4 مشكوك) زي ما هي.
+      } catch (tierErr) {
+        console.warn("[unified-ai] vision tier resolution failed (non-blocking):", tierErr);
+      }
+    }
     // 🗃️ P-Cache — نفس الملف (نفس checksum) اتحلل قبل كده؟ ناخد النص من
     //    الكاش فورًا ونتخطى OCR/الرؤية خالص. fail-open: أي فشل ⇒ فحص جديد.
     if (fileInput && userId && supabase && !isAnonymous) {

@@ -674,7 +674,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           metadata: { imageProcessed: true },
         };
       }
-      if (fileForVision.size > 2 * 1024 * 1024) {
+      if (fileForVision.size > 5 * 1024 * 1024) {
         return {
           ok: false,
           agentUsed: 'unknown',
@@ -733,7 +733,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           try {
             const text = await extractTextFromFile(fileForVision as File, {
               maxFileBytes: 10 * 1024 * 1024,
-              maxImageBytes: 2 * 1024 * 1024,
+              maxImageBytes: 5 * 1024 * 1024,
               maxTextChars: 24_000,
             });
             extractedText = (text || '').trim();
@@ -779,8 +779,11 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       try {
         const text = await extractTextFromFile(file, {
           maxFileBytes: 10 * 1024 * 1024,
-          maxImageBytes: 2 * 1024 * 1024,
+          maxImageBytes: 5 * 1024 * 1024,
           maxTextChars: 24_000,
+          // 🔭 سقوف الرؤية حسب الباقة — الـ route بيحسبها (pro/ultra أعلى).
+          ...(input.visionMaxPages !== undefined ? { visionMaxPages: input.visionMaxPages } : {}),
+          ...(input.visionPrimaryMaxPages !== undefined ? { visionPrimaryMaxPages: input.visionPrimaryMaxPages } : {}),
         });
         extractedText = text.trim();
         ocrMeta = { engineUsed: 1, confidence: extractedText.length > 50 ? "high" : "medium" };

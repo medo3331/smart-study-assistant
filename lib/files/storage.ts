@@ -188,6 +188,26 @@ export async function readFileUrl(path: string): Promise<string> {
   return data.signedUrl;
 }
 
+/**
+ * 📥 تحميل بايتات ملف من التخزين — لمسار الشات بالتذكرة الموقّعة:
+ * الملف اترفع مباشرة من جهاز الطالب، والسيرفر بيقراه من هنا بدل ما
+ * يستلمه في جسم الطلب (بيتجاوز حد Vercel ~4.5MB).
+ */
+export async function downloadFileBytes(
+  path: string,
+  bucket: string = FILE_BUCKET,
+): Promise<Uint8Array> {
+  const { data, error } = await storage().from(bucket).download(path);
+  if (error || !data) {
+    throw new FileStorageError(
+      "DOWNLOAD_FAILED",
+      `فشل قراءة الملف من التخزين — ${error?.message ?? "غير موجود"}`,
+      404,
+    );
+  }
+  return new Uint8Array(await data.arrayBuffer());
+}
+
 /** حذف كائن من التخزين (best-effort — الحذف هنا مش بيرمي). */
 export async function deleteObject(path: string): Promise<void> {
   try {
