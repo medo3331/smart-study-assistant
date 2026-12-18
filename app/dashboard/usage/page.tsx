@@ -15,6 +15,7 @@ type QuotaResponse = {
     rolling?: { used?: number; limit?: number; remaining?: number; resetAt?: string | null; windowHours?: number };
   };
   todayBreakdown?: { agent: string; label: string; credits: number; requests: number }[];
+  providersToday?: { provider: string; requests: number }[];
   services?: { id: string; label: string; limit: number; used: number; remaining: number }[];
 };
 
@@ -130,6 +131,24 @@ export default function UsagePage() {
               <p className="text-xs text-ink-soft m-0">مفيش استهلاك مسجل النهاردة.</p>
             )}
           </section>
+
+          {/* 🧾 المزوّد اللي جاوب فعلًا نهاردة */}
+          {data.providersToday && data.providersToday.length > 0 ? (
+            <section className="sheet-card p-4" aria-label="المزوّدات اللي جاوبت نهاردة">
+              <p className="eyebrow eyebrow-flush">🧾 المزوّد اللي جاوب فعلًا نهاردة</p>
+              <div className="flex flex-wrap gap-2">
+                {data.providersToday.map((p) => (
+                  <span key={p.provider} className="tag">
+                    {p.provider === "groq" ? "⚡ Groq" : p.provider === "elevenlabs" ? "🎙️ ElevenLabs" : p.provider} ·{" "}
+                    <span className="ltr-num">{p.requests.toLocaleString("ar-EG")}</span> طلب
+                  </span>
+                ))}
+              </div>
+              <p className="text-[10px] text-ink-soft m-0 mt-2">
+                من سجل العمليات الناجحة — بيوريك تفريغك وصوتك وشاتك على مين بالظبط.
+              </p>
+            </section>
+          ) : null}
 
           {/* حدود الخدمات */}
           {data.services && data.services.length > 0 ? (

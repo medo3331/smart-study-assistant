@@ -9,6 +9,7 @@
 // على أي جهاز، والشات كله بيغير نبرته تلقائيًا.
 
 import { useEffect, useRef, useState } from "react";
+import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import {
   MAGIC_STYLES,
   MAGIC_VOICES,
@@ -78,7 +79,7 @@ export default function MagicPersonaPicker({
     }).catch(() => undefined);
   };
 
-  const playSample = async (voiceId: string) => {
+  const playSampleInner = async (voiceId: string) => {
     sampleRef.current?.pause();
     setPlayingId(voiceId);
     try {
@@ -110,8 +111,16 @@ export default function MagicPersonaPicker({
     }
   };
 
+  /* 🔊 معاينة الصوت بتعدّي على تأكيد التكلفة لو النص طلع طويل */
+  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
+  const playSample = (voiceId: string) => {
+    const sampleText = `أهلاً بيك! أنا ${MAGIC_STYLES[style].name}، وده صوتي. عايز أساعدك تذاكر بقى؟`;
+    requestTts(sampleText, () => playSampleInner(voiceId));
+  };
+
   return (
     <div>
+      {ttsConfirmElement}
       <p className={`${compact ? "text-[11px]" : "text-sm"} font-black text-ink`}>
         🎭 طباع ماجيك — مين اللي بيساعدك؟
       </p>

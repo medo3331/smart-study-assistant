@@ -212,18 +212,17 @@ async function transcribeBlob(
   mimeType: string,
   metering?: ShadowMeterContext,
 ): Promise<LectureTranscript> {
-  /* ═══ ترتيب المزوّدين مقصود ═══
-   * محاضرات الجامعة عندنا عربي مشروح بمصطلحات إنجليزي (code-switching).
-   * ElevenLabs scribe_v2 أقواهم في الوضع ده: بيكتشف اللغة لوحده وكتابته
-   * للمصطلح الإنجليزي جوّه كلام عربي أنضف من الكل. بعده Groq (whisper
-   * large-v3-turbo — بيكتشف اللغة لوحده بعد إلغاء فرض العربي)، بعدين
-   * AssemblyAI، وDeepgram آخر واحد (عربي بس). */
+  /* ═══ ترتيب المزوّدين (قرار المنتج): Groq Whisper أساسي — مجاني وسريع،
+   * بعده ElevenLabs scribe_v2 (لوGroQ فشل أو الملف كبير أوي)، بعدين
+   * AssemblyAI، وDeepgram آخر واحد. */
   const providers: Array<{ name: string; run: () => Promise<LectureTranscript> }> = [];
-  if (process.env.ELEVENLABS_API_KEY) {
-    providers.push({ name: "elevenlabs", run: () => transcribeWithElevenLabs(blob, fileName) });
-  }
+  /* 🔀 Groq Whisper هو الأساسي (قرار المنتج: مجاني وسريع وشغال)،
+     وElevenLabs scribe_v2 يبقى الاحتياطي لوGroQ فشل أو الملف فوق سقفه. */
   if (blob.size <= GROQ_MAX_BYTES && process.env.GROQ_API_KEY) {
     providers.push({ name: "groq", run: () => transcribeWithGroq(blob, fileName) });
+  }
+  if (process.env.ELEVENLABS_API_KEY) {
+    providers.push({ name: "elevenlabs", run: () => transcribeWithElevenLabs(blob, fileName) });
   }
   if (process.env.ASSEMBLYAI_API_KEY) {
     providers.push({ name: "assemblyai", run: () => transcribeWithAssemblyAI(blob) });

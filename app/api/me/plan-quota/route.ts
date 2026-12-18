@@ -153,11 +153,48 @@ export async function GET() {
     // fail-open — التوزيع يفضل فاضي والواجهة تعرض الباقي عادي
   }
 
+  /* 🧾 «المزوّد اللي جاوب فعلًا» نهاردة — من ai_operations + ai_usage_events
+   * (الحالات الناجحة بس). بيجمع الاتنين عشان يغطي الشات والأدوات والصوت. */
+  let providersToday: { provider: string; requests: number }[] = [];
+  try {
+    const service = createServiceClient();
+    const dayStart = new Date();
+    dayStart.setUTCHours(0, 0, 0, 0);
+    const since = dayStart.toISOString();
+    const [opsRes, eventsRes] = await Promise.all([
+      service
+        .from("ai_operations")
+        .select("provider, status")
+        .eq("user_id", user.id)
+        .eq("status", "completed")
+        .gte("created_at", since),
+      service
+        .from("ai_usage_events")
+        .select("provider, status")
+        .eq("user_id", user.id)
+        .eq("status", "completed")
+        .gte("created_at", since),
+    ]);
+    const byProvider = new Map<string, number>();
+    const bump = (provider: unknown) => {
+      const p = typeof provider === "string" && provider ? provider : "unknown";
+      byProvider.set(p, (byProvider.get(p) ?? 0) + 1);
+    };
+    for (const row of opsRes.data ?? []) bump((row as { provider?: string }).provider);
+    for (const row of eventsRes.data ?? []) bump((row as { provider?: string }).provider);
+    providersToday = [...byProvider.entries()]
+      .map(([provider, requests]) => ({ provider, requests }))
+      .sort((a, b) => b.requests - a.requests);
+  } catch {
+    /* fail-open — القسم بيختفي من الواجهة من غير ما تسقط الصفحة */
+  }
+
   return NextResponse.json(
     {
       tier,
       planPeriod,
       credits,
+      providersToday,
       messages: { used: messagesUsed, limit: messagesLimit },
       chat: {
         messagesToday: messagesUsed,
