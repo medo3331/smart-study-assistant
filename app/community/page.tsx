@@ -495,46 +495,41 @@ export default function CommunityHubPage() {
             <MessageCircle className="h-4 w-4" />
             رسائلي
           </Link>
-          {/* المزيد — القائمة الفرعية */}
-          <div className="relative shrink-0">
-            <button
-              onClick={() => setMoreOpen((v) => !v)}
-              className={`${NAV_LINK_CLS} ${moreOpen || MORE_TABS.some((t) => t.id === tab) ? "border-marker/40 text-marker" : ""}`}
-              aria-expanded={moreOpen}
-              aria-haspopup="menu"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-              المزيد
-              <ChevronDown className="h-3 w-3" />
-            </button>
-            {moreOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setMoreOpen(false)} aria-hidden="true" />
-                <div className="absolute end-0 top-full z-30 mt-1 w-52 rounded-xl border border-rule bg-paper-2 p-1.5 shadow-lg" role="menu">
-                  {MORE_TABS.map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      role="menuitem"
-                      onClick={() => {
-                        setTab(id);
-                        setMoreOpen(false);
-                      }}
-                      className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                        tab === id ? "bg-marker/10 text-marker" : "text-ink hover:bg-paper"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      {label}
-                      {id === "requests" && pendingCount > 0 && (
-                        <span className="ms-auto rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          {/* المزيد — قائمة full-width تحت الـnav (موبيل وديسكتوب) */}
+          <button
+            onClick={() => setMoreOpen((v) => !v)}
+            className={`${NAV_LINK_CLS} ${moreOpen || MORE_TABS.some((t) => t.id === tab) ? "border-marker/40 text-marker" : ""}`}
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+            المزيد
+            <ChevronDown className={`h-3 w-3 transition-transform ${moreOpen ? "rotate-180" : ""}`} />
+          </button>
         </nav>
+        {moreOpen && (
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4" role="menu" aria-label="أقسام إضافية">
+            {MORE_TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                role="menuitem"
+                onClick={() => {
+                  setTab(id);
+                  setMoreOpen(false);
+                }}
+                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${
+                  tab === id ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper-2 text-ink hover:border-marker"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{label}</span>
+                {id === "requests" && pendingCount > 0 && (
+                  <span className="ms-auto rounded-full bg-danger px-1.5 text-xs font-bold text-[var(--on-danger)]">{pendingCount}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 🛡️ C9 — رابط لوحة الإشراف للمشرفين (يظهر للمخوّلين فقط) */}

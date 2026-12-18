@@ -108,6 +108,7 @@ import { PreparatoryDashboard } from "@/components/dashboard/preparatory/Prepara
 import { SecondaryDashboard } from "@/components/dashboard/secondary/SecondaryDashboard";
 import { BaccalaureateDashboard } from "@/components/dashboard/baccalaureate/BaccalaureateDashboard";
 import { UniversityDashboard } from "@/components/dashboard/university/UniversityDashboard";
+import ReferralInviteCard from "@/app/dashboard/components/ReferralInviteCard";
 
 // âڑ”ï¸ڈ تقسيم الأيام لفصول (Chapters) كل 5 أيام - يشغّل زرار Boss Fight بعد كل فصل مكتمل
 // ✅ ملحوظة: نفس القيمة دي متعرّفة جوه StudySections.tsx كمان (بيستخدمها في عرض زرار البوس) -
@@ -1673,6 +1674,9 @@ export default function DashboardPage() {
           isLagging={showLagWarning}
           avatarUrl={railAccountFromUser(authUser)?.avatarUrl}
         />
+
+        {/* 🎁 كارت الإحالات — ابعت لصاحبك وذاكر معاه واكسب كريديت (C40) */}
+        {!isGuestUser && <ReferralInviteCard />}
 
         {/* ⚡ Magic — ترحيب واقتراح اليوم (Next Best Action من بيانات حقيقية) */}
         <MagicWelcome />
