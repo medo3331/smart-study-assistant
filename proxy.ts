@@ -154,8 +154,10 @@ export async function proxy(request: NextRequest) {
 
   if (pathname === "/onboarding" && onboardedHint) {
     // خلّص خلاص؟ على طول لدوره — الصفحة نفسها هتتحقق من الداتابيز كمان.
-    // الاستثناء: ?step=assess — إعادة تحديد المستوى من الداشبورد (نفس الصفحة الموحدة).
-    if (request.nextUrl.searchParams.get("step") !== "assess") {
+    // الاستثناءات: ?step=assess — إعادة تحديد المستوى من الداشبورد (نفس الصفحة الموحدة)،
+    // و ?edit=1 — تغيير النظام من الإعدادات (خطوة المسار ببياناته المحفوظة).
+    const sp = request.nextUrl.searchParams;
+    if (sp.get("step") !== "assess" && sp.get("edit") !== "1") {
       return redirectWith(roleHome(meta.role), request);
     }
     return supabaseResponse;
