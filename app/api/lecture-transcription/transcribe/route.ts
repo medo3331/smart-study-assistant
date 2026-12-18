@@ -222,6 +222,15 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
+    /* 💳 لو التفريغ نجح على **Groq Whisper المجاني** مش على ElevenLabs
+     * المدفوع (زي دلوقتي لما رصيد ElevenLabs خلص) — نرجّع حجز الكريدت
+     * للطالب: هو ماظلمش، ونفس نمط /api/voice/speak بالظبط.
+     * مزوّدين تانيين (AssemblyAI/Deepgram) بيبقو متصورين مدفوعين ⇒ مفيش استرجاع. */
+    if (guardRefId && claimant.userId && transcript.provider === "groq") {
+      await refundAiCreditIfNeeded(await createClient(), claimant.userId, guardRefId).catch(() => {});
+      guardRefId = null;
+    }
+
     /* ٤) التذكرة اتعملت — **قبل** الحفظ وبنجاح التفريغ نفسه.
      * لو الحفظ فشل بعدها، مفيش إعادة تفريغ على نفس التذكرة: النص
      * وصل للطالب في الرد، و«حاول تاني» على نفس التذكرة هيبقى
