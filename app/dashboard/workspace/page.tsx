@@ -44,6 +44,7 @@ import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
+import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
 import {
   FileKindIcon,
   fileKindFor,
@@ -177,6 +178,30 @@ function formatRelativeTime(iso: string): string {
   if (diffHours < 24) return `منذ ${diffHours} ساعة`;
   if (diffHours < 48) return "إمبارح";
   return formatArabicDate(iso);
+}
+
+/** 📽️ تقسيم الملخص على سلايدات — فقرات حوالي 500 حرف لكل سلايد،
+ *  عشان ExplanationSlidePager يتنقل بينهم صفحة صفحة. */
+function summarySlides(text: string, maxChars = 500): React.ReactNode[] {
+  const paras = text.split(/\n{2,}|\n(?=\d+[.)]\s)/).map((p) => p.trim()).filter(Boolean);
+  const groups: string[][] = [];
+  let current: string[] = [];
+  let len = 0;
+  for (const p of paras) {
+    if (len + p.length > maxChars && current.length > 0) {
+      groups.push(current);
+      current = [];
+      len = 0;
+    }
+    current.push(p);
+    len += p.length;
+  }
+  if (current.length > 0) groups.push(current);
+  return groups.map((g, i) => (
+    <p key={i} className="text-xs text-ink leading-relaxed whitespace-pre-wrap m-0">
+      {g.join("\n\n")}
+    </p>
+  ));
 }
 
 function formatDuration(seconds: number | null): string {
@@ -1746,6 +1771,49 @@ export default function WorkspacePage() {
                 </div>
               </div>
 
+              {/* 🛠️ أدوات الدرس جوه العارض — نفس أدوات مساحة الدرس على الملف ده */}
+              <div className="flex flex-wrap items-center gap-2" aria-label="أدوات الدرس للملف">
+                <button
+                  type="button"
+                  onClick={() => setDeckMaterialId(deckMaterialId === openMaterial.id ? null : openMaterial.id)}
+                  aria-expanded={deckMaterialId === openMaterial.id}
+                  className="btn btn-quiet text-xs"
+                >
+                  🎬 عرض تقديمي
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActionSheetId(actionSheetId === openMaterial.id ? null : openMaterial.id)}
+                  aria-expanded={actionSheetId === openMaterial.id}
+                  className="btn btn-quiet text-xs"
+                >
+                  ✨ ماذا تحب نعمل بيه؟
+                </button>
+                <Link
+                  href={`/workspace/lesson/${openMaterial.id}`}
+                  className="btn btn-quiet text-xs"
+                >
+                  🚀 مساحة الدرس الكاملة
+                </Link>
+              </div>
+
+              {/* 🎬 العرض التقديمي من الملف */}
+              {deckMaterialId === openMaterial.id && (
+                <DeckPanel materialId={openMaterial.id} onClose={() => setDeckMaterialId(null)} />
+              )}
+
+              {/* ✨ «ماذا تحب نعمل بيه؟» */}
+              {actionSheetId === openMaterial.id && (
+                <DocumentActionSheet
+                  materialId={openMaterial.id}
+                  title={openMaterial.title}
+                  content={openMaterial.content}
+                  fileType={openMaterial.fileType}
+                  onDeck={() => setDeckMaterialId(openMaterial.id)}
+                  onClose={() => setActionSheetId(null)}
+                />
+              )}
+
               {/* ---- الملخص ---- */}
               <div className="sheet-card p-5 space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -1758,7 +1826,11 @@ export default function WorkspacePage() {
                 </div>
 
                 {openMaterial.summary ? (
-                  <p className="text-xs text-ink leading-relaxed whitespace-pre-wrap">{openMaterial.summary}</p>
+                  /* 📽️ الملخص سلايد سلايد — نفس فكرة ExplanationSlidePager من مساحة الدرس */
+                  <ExplanationSlidePager
+                    ariaLabel="ملخص الملف — سلايد سلايد"
+                    slides={summarySlides(openMaterial.summary)}
+                  />
                 ) : (
                   <p className="text-xs text-ink-soft leading-relaxed">
                     لسه مفيش ملخص. لما تعمله بيتحفظ مع المادة، فمش هتستنى تاني ولا هتاخد نسخة مختلفة كل مرة.
