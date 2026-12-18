@@ -124,7 +124,7 @@ describe("C35 — تطوير الغرف: تصنيف/كود/وسائط/مكالم
   it("شات الغرفة بيقبل وسائط مع فحص رابط التخزين", () => {
     const chat = read("app/api/community/study-rooms/[id]/messages/route.ts");
     expect(chat).toContain("mediaUrl");
-    expect(chat).toContain("/storage/v1/object/public/");
+    expect(chat).toContain("rooms/");
   });
 
   it("كومبوننت المكالمة الصوتية: WebRTC + سينالينج Realtime + حد 8", () => {
@@ -220,11 +220,50 @@ describe("C37 — صلاحيات المضيف + سجل وملفات الغرف",
   });
 });
 
+describe("C38 — رقابة المساعد الأمني على غرف المذاكرة", () => {
+  it("مايجريشن 139: جدول مخالفات + RPCs (تحذير أول مرة + تقييد يوم للتكرار)", () => {
+    const sql = read("db/139-room-moderation.sql");
+    expect(sql).toContain("create table if not exists public.community_violations");
+    expect(sql).toContain("register_room_violation");
+    expect(sql).toContain("check_room_restriction");
+    expect(sql).toContain("interval '1 day'");
+    expect(sql).toContain("'action', 'warning'");
+    expect(sql).toContain("'action', 'restricted'");
+    expect(sql).toContain("revoke all on public.community_violations");
+  });
+
+  it("مسار رفع وسائط الغرفة: أعضاء بس + فحص AI للصور + مسار rooms", () => {
+    const src = read("app/api/community/study-rooms/[id]/upload/route.ts");
+    expect(src).toContain("analyzeMedia");
+    expect(src).toContain("register_room_violation");
+    expect(src).toContain("sexual_image");
+    expect(src).toContain("study_room_members");
+    expect(src).toContain("rooms/");
+    expect(src).toContain("check_room_restriction");
+  });
+
+  it("مسار الرسائل: فحص تقييد + تسجيل مخالفة + روابط الغرفة فقط", () => {
+    const src = read("app/api/community/study-rooms/[id]/messages/route.ts");
+    expect(src).toContain("check_room_restriction");
+    expect(src).toContain("register_room_violation");
+    expect(src).toContain("rooms/");
+    expect(src).toContain("⚠️ تحذير");
+    expect(src).toContain("🔒");
+  });
+
+  it("الواجهة: رفع من مسار الغرفة + تنبيه تحذير/تقييد", () => {
+    const src = read("app/community/study-rooms/[id]/page.tsx");
+    expect(src).toContain("/upload`");
+    expect(src).toContain("startsWith(\"⚠️\")");
+    expect(src).toContain("startsWith(\"🔒\")");
+  });
+});
+
 describe("C35 — الواجهة (تكملة)", () => {
   it("صفحة الغرفة فيها مايك/صور/ملفات وكود الغرفة", () => {
     const src = read("app/community/study-rooms/[id]/page.tsx");
     expect(src).toContain("MediaRecorder");
-    expect(src).toContain("/api/conversations/upload");
+    expect(src).toContain("/upload`");
     expect(src).toContain("RoomVoiceCall");
     expect(src).toContain("كود الغرفة");
   });

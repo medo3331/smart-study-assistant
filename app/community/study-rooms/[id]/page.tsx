@@ -261,7 +261,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
         setUploadingMedia(true);
         const fd = new FormData();
         fd.append("file", pendingMedia.file);
-        const upRes = await fetch("/api/conversations/upload", { method: "POST", body: fd });
+        const upRes = await fetch(`/api/community/study-rooms/${roomId}/upload`, { method: "POST", body: fd });
         const upData = await upRes.json().catch(() => null);
         if (!upRes.ok || !upData?.success) {
           setError(upData?.error || "تعذّر رفع الملف.");
@@ -450,7 +450,20 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
         </div>
       )}
 
-      {error && <p className="mb-3 text-xs text-red-600">{error}</p>}
+      {/* تنبيهات المخالفات: تحذير ⚠️ / تقييد 🔒 — C38 */}
+      {error && (error.startsWith("⚠️") || error.startsWith("🔒") ? (
+        <div
+          role="alert"
+          className={`mb-3 flex items-start gap-2 rounded-xl border px-4 py-3 text-sm font-semibold ${
+            error.startsWith("🔒") ? "border-red-300 bg-red-50 text-red-700" : "border-amber-300 bg-amber-50 text-amber-800"
+          }`}
+        >
+          <span className="text-lg leading-none">{error.startsWith("🔒") ? "🔒" : "⚠️"}</span>
+          <span>{error.slice(2).trim()}</span>
+        </div>
+      ) : (
+        <p className="mb-3 text-xs text-red-600">{error}</p>
+      ))}
 
       {/* تابات الغرفة: شات / سجل الملفات / إدارة (للمضيف) */}
       <div className="mb-4 flex gap-2">

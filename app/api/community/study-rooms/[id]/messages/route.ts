@@ -104,6 +104,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     }
     const body = await req.json().catch(() => null);
     const text = typeof body?.body === "string" ? body.body.trim() : "";
+
+    // 🔒 فحص التقييد (C38) — ممنوع الرسالة لو التقييد شغال
+    const { data: restriction } = await auth.client.rpc("check_room_restriction", { p_user_id: auth.user.id });
+    const r = restriction as { allowed?: boolean; until?: string } | null;
+    if (r && r.allowed === false) {
+      return NextResponse.json(
+        { success: false, code: "restricted", until: r.until, error: "🔒 حسابك مقيد 24 ساعة في الغرف بسبب تكرار المخالفة." },
+        { status: 403 },
+      );
+    }
+
     const mediaKind = typeof body?.mediaKind === "string" && ["image", "audio", "file"].includes(body.mediaKind) ? body.mediaKind : null;
     const mediaUrl = typeof body?.mediaUrl === "string" && body.mediaUrl.length < 1000 ? body.mediaUrl : null;
     const mediaName = typeof body?.mediaName === "string" ? body.mediaName.slice(0, 120) : null;
@@ -116,19 +127,26 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!text && !mediaUrl) {
       return NextResponse.json({ success: false, error: "اكتب رسالة أو أرفق وسائط." }, { status: 400 });
     }
-    if (mediaUrl && (!mediaKind || !mediaUrl.includes("/storage/v1/object/public/"))) {
+    // الوسائط لازم تكون مرفوعة من الغرفة دي نفسها (مش من شات تاني)
+    if (mediaUrl && (!mediaKind || !mediaUrl.includes(`/rooms/${id}/`))) {
       return NextResponse.json({ success: false, error: "رابط الوسائط غير صالح." }, { status: 400 });
     }
 
-    // 🛡️ فحص المحتوى (fail-open) — للنص بس
+    // 🛡️ فحص المحتوى + نظام التحذير/التقييد (C38)
     if (text) {
       const { data: hasBlockedWord } = await auth.client.rpc("community_text_has_blocked_word", { p_text: text });
-      if (hasBlockedWord === true) {
-        return NextResponse.json({ success: false, code: "content_blocked", error: "الرسالة فيها عبارة مخالفة لقواعد المجتمع." }, { status: 409 });
-      }
-      const scan = await scanCommunityText(text);
+      const scan = hasBlockedWord === true ? { violation: true as const, category: "blocked_word" } : await scanCommunityText(text);
       if (scan.violation) {
-        return NextResponse.json({ success: false, code: "content_blocked", error: "Rejected." }, { status: 409 });
+        const { data: violation } = await auth.client.rpc("register_room_violation", {
+          p_user_id: auth.user.id,
+          p_category: scan.category ?? "ai_unsafe",
+        });
+        const v = violation as { action?: string; until?: string } | null;
+        const msg =
+          v?.action === "warning"
+            ? "⚠️ تحذير: رسالتك فيها مخالفة لقواعد المجتمع. لو كررت المخالفة هيتقييد حسابك 24 ساعة في الغرف."
+            : "🔒 اتقييدك 24 ساعة في الغرف بسبب تكرار المخالفة.";
+        return NextResponse.json({ success: false, code: "content_blocked", violation: v?.action, until: v?.until, error: msg }, { status: 409 });
       }
     }
 
