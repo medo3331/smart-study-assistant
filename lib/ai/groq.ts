@@ -277,6 +277,10 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
     const model = input.model ?? GROQ_MODELS.advanced;
     // ⏱️ مهلة الطلب: الافتراضية (20s) إلا لو الطلب طلب أطول (توليد امتحان).
     const timeoutMs = resolveGroqTimeoutMs(input.timeoutMs);
+    // الراوتر بيطلب عدم إعادة محاولة 429 جوه نفس النداء: تدوير كل المفاتيح
+    // بيحصل جوه callGroqWithKeys، وبعدها لازم الراوتر ينتقل للبديل فورًا
+    // بدل ما ينتظر retry-after ويستهلك مهلة دالة Vercel.
+    const retryOnRateLimit = input.retryOnRateLimit !== false;
 
     // 🔁 إعادة المحاولة بتلفّ **نفس الطلب** اللي فيه تدوير المفاتيح:
     //    429 على مفتاح ⇒ جرب المفتاح اللي بعده (نفس الطلب)؛ ولو كلهم
@@ -287,7 +291,11 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
         // ⚠️ أساس التباعد من البيئة (`GROQ_RETRY_BASE_MS`) — بيخلّي
         //    الاختبارات سريعة وأي تشغيل بإعدادات مختلفة شغال.
         baseDelayMs: groqRetryBaseMs(),
-        isRetryable: (error) => isRetryableGroqError(error),
+        isRetryable: (error) => {
+          const status = (error as { status?: unknown } | null)?.status;
+          if (!retryOnRateLimit && status === 429) return false;
+          return isRetryableGroqError(error);
+        },
         onRetry: ({ attempt: nextAttempt, delayMs, error }) => {
           console.warn("[ai/groq] retrying after transient failure", {
             attempt: nextAttempt,

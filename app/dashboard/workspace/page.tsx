@@ -47,6 +47,7 @@ import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
 import { CostConfirm } from "@/components/ui/CostConfirm";
 import { estimateNotebookAsk, estimateNotebookTool, formatCostWarning } from "@/lib/workspace-cost";
+import { selectedWorkspaceMaterials } from "@/lib/workspace/selection";
 import {
   FileKindIcon,
   fileKindFor,
@@ -1270,7 +1271,7 @@ export default function WorkspacePage() {
   /* ✦ أدوات على المصادر المحددة (نمط NotebookLM):
      التلخيص بيمر على /api/ai/generate بمحتوى مدمج من المصادر،
      والسؤال بيبعت المحدد للشات الموحد بسياقه. */
-  const selectedMaterials = materials.filter((m) => selectedSourceIds.has(m.id));
+  const selectedMaterials = selectedWorkspaceMaterials(materials, selectedSourceIds);
 
   const handleSummarizeSelection = async () => {
     if (selectedMaterials.length === 0 || isSummarizingSelection) return;

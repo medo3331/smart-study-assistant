@@ -681,9 +681,13 @@ export class AiRouter {
       //    `|| undefined` يحافظ على غياب المهلة لو الاتنين فاضيين (سلوك المزوّد الافتراضي).
       const timeoutFloorMs = TASK_TIMEOUT_FLOOR_MS[task] ?? 0;
       const effectiveTimeoutMs = Math.max(input.timeoutMs ?? 0, timeoutFloorMs) || undefined;
-      const request: AiChatRequest = candidate.model
-        ? { ...input, model: candidate.model, timeoutMs: effectiveTimeoutMs }
-        : { ...input, timeoutMs: effectiveTimeoutMs };
+      const request: AiChatRequest = {
+        ...input,
+        ...(candidate.model ? { model: candidate.model } : {}),
+        timeoutMs: effectiveTimeoutMs,
+        // كوتة مزوّد مش تستاهل انتظار جوه النداء: الراوتر هيتقل للبديل فورًا.
+        retryOnRateLimit: false,
+      };
       const startedAt = Date.now();
       // 🧾 ترقيم المحاولات: بنلتقط القيمة **قبل** الزيادة، فالأول = 0.
       //

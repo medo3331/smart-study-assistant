@@ -3,11 +3,16 @@ import { requireUser, checkRateLimit } from "@/lib/api-guard";
 import { createClient } from "@/lib/supabase/server";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
-import { aiRouter } from "@/lib/ai/router";
+import { aiRouter, AiRouteError } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { summarizeProviderFailure } from "@/lib/ai/errors";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { recordAiOperation } from "@/lib/ai/operations";
+
+// كل شريحة من الملف ممكن تاخد fallback على مزوّد تاني؛ مهلة كافية تمنع 502
+// من دالة Vercel قبل ما الراوتر يكمّل الإجابة.
+export const maxDuration = 300;
 
 /**
  * /api/ai/notebook-ask — شات الدفتر على الملفات الكبيرة:
@@ -174,9 +179,12 @@ export async function POST(req: Request) {
       const { data: { user } } = await supabaseCtx.auth.getUser().catch(() => ({ data: { user: null } }));
       if (user) await refundAiCreditIfNeeded(supabaseCtx, user.id, reserved.refId).catch(() => {});
     }
-    if (error instanceof AiProviderError) {
-      const isRate = error.status === 429;
-      const isUnavailable = error.status === 503 || error.status === 504;
+    if (error instanceof AiProviderError || error instanceof AiRouteError) {
+      const failure = summarizeProviderFailure(error);
+      const providerStatus = failure.status;
+      const isRate = providerStatus === 429 || failure.allRateLimited;
+      const isUnavailable = providerStatus === 503 || providerStatus === 504 || failure.hasTimeout;
+      const provider = error instanceof AiProviderError ? error.provider : failure.attempts[0]?.provider;
       return NextResponse.json(
         {
           error: {
@@ -184,8 +192,8 @@ export async function POST(req: Request) {
               ? "كل الموديلات مشغولة دلوقتي — جرّب بعد شوية."
               : "حصل خطأ أثناء المعالجة. حاول تاني.",
             code: isRate ? "PROVIDER_RATE_LIMIT" : "PROVIDER_ERROR",
-            provider: error.provider,
-            providerStatus: error.status,
+            provider,
+            providerStatus,
           },
         },
         { status: isUnavailable ? 503 : isRate ? 429 : 502 },

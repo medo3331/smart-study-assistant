@@ -1683,6 +1683,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+        <div className="max-w-6xl mx-auto space-y-6">
         <WelcomeCard
           initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
           name={displayName}
@@ -1694,19 +1695,30 @@ export default function DashboardPage() {
           avatarUrl={railAccountFromUser(authUser)?.avatarUrl}
         />
 
-        {/* 🎁 كارت الإحالات — ابعت لصاحبك وذاكر معاه واكسب كريديت (C40) */}
-        {!isGuestUser && <ReferralInviteCard />}
-
-        {/* ⚡ Magic — ترحيب واقتراح اليوم (Next Best Action من بيانات حقيقية) */}
-        <MagicWelcome />
-
+        {/* المزايا الجانبية محفوظة، لكن مقفولة افتراضيًا عشان البداية تفضل هادية */}
+        <DashboardSection id="magic-and-referrals" title="ماجيك والإحالات" hint="ترحيب المساعد ودعوة الأصدقاء" defaultOpen={false}>
+          {!isGuestUser && <ReferralInviteCard />}
+          <MagicWelcome />
+        </DashboardSection>
+        </div>
 
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+          {/* أهم إجراء للطالب قبل أي قسم جانبي */}
+          <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
+            <NextBestAction
+              action={nextBestAction}
+              onAction={handleNextBestAction}
+              onOpenAi={handleOpenAiAssistant}
+            />
+          </div>
+
           {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
           <ExamCountdownCard />
 
-          {/* 🎮 رحلة زنقة الفاينل — ماجيك والسلم التدريجي لدروس المادة الجارية */}
-          <FinalSurvivalCard />
+          {/* 🎮 رحلة زنقة الفاينل — متاحة دائمًا داخل قسم قابل للطي */}
+          <DashboardSection id="final-survival" title="زنقة الفاينل" hint="رحلتك نحو الامتحان" defaultOpen={false}>
+            <FinalSurvivalCard />
+          </DashboardSection>
 
           {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
           <AssistantGreetingBanner
@@ -1733,7 +1745,7 @@ export default function DashboardPage() {
 
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (
-          <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة">
+          <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة" defaultOpen={false}>
               <div className="motion-safe:group-open:animate-[mw-spin-in_700ms_cubic-bezier(0.22,1,0.36,1)]">
               <MagicWheelDashboard
             currentDay={currentDayNumber}
@@ -1758,13 +1770,6 @@ export default function DashboardPage() {
           </DashboardSection>
           )}
 
-        <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
-          <NextBestAction
-            action={nextBestAction}
-            onAction={handleNextBestAction}
-            onOpenAi={handleOpenAiAssistant}
-          />
-        </div>
         {isPrimary && primaryDashboardSafe ? (
           <div className="space-y-6">
             {primaryDashboardSafe}
@@ -1968,7 +1973,7 @@ export default function DashboardPage() {
               ومهامه ومواده بس، مش إحصائيات ولا متجر ولا جيميفيكيشن */}
           {!isEmergencyMode && (
           <>
-          <DashboardSection id="progress" title="تقدمي وإنجازاتي" defaultOpen>
+          <DashboardSection id="progress" title="تقدمي وإنجازاتي" hint="الإحصائيات والرفيق والدوري" defaultOpen={false}>
             <DashboardStats
               streak={streak}
               progressPct={days.length > 0 ? overallProgress : null}
@@ -2221,24 +2226,28 @@ export default function DashboardPage() {
         }
       />
 
-          {eduContext && eduContext.stageId && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule">
-              <h3 className="font-display text-lg mb-3">{eduContext.stageId ? (eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك") : "موادك"}</h3>
-              {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {eduSubjects.map((s: any) => (
-                    <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
-                      <div className="font-semibold text-sm">{s.name}</div>
-                      <div className="text-xs text-ink-soft">من المنهج</div>
+          <div className="max-w-6xl mx-auto mt-6">
+            <DashboardSection id="education-subjects" title="مواد المنهج" hint="المواد المرتبطة بملفك التعليمي" defaultOpen={false}>
+              {eduContext && eduContext.stageId && (
+                <div className="w-full">
+                  <h3 className="font-display text-lg mb-3">{eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك"}</h3>
+                  {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {eduSubjects.map((s: any) => (
+                        <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
+                          <div className="font-semibold text-sm">{s.name}</div>
+                          <div className="text-xs text-ink-soft">من المنهج</div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {(!eduContext || !eduContext.stageId) && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
-          )}
+              {(!eduContext || !eduContext.stageId) && (
+                <div className="w-full text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
+              )}
+            </DashboardSection>
+          </div>
     </div>
   );
 }

@@ -37,6 +37,8 @@ import {
   readPendingChoice,
 } from "@/lib/user-persona";
 import { landingHome, personaToRole, safeNext, type LearningPath } from "@/lib/auth-roles";
+import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
+import UniversitySelect from "@/components/UniversitySelect";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import {
   CURRICULUM_MAX_FOCUS_TOPIC_CHARS,
@@ -177,7 +179,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [tracksDB, setTracksDB] = useState<{ id: string; stage_id: string; grade_id: string | null; name: string; code: string }[]>([]);
   const [tracksLoading, setTracksLoading] = useState(false);
   // University branch — sequential DB-driven wizard: university, faculty, department, level, semester
-  const [universitiesDB, setUniversitiesDB] = useState<{ id: string; name: string }[]>([]);
+  const [universitiesDB, setUniversitiesDB] = useState<{ id: string; name: string; code?: string | null }[]>([]);
+  const [universitiesLoading, setUniversitiesLoading] = useState(false);
   const [facultiesDB, setFacultiesDB] = useState<{ id: string; name: string; university_id: string }[]>([]);
   const [departmentsDB, setDepartmentsDB] = useState<{ id: string; name: string; faculty_id: string }[]>([]);
   const [levelsDB, setLevelsDB] = useState<{ id: string; name: string; order_index: number }[]>([]);
@@ -215,7 +218,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, learning_path, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university").eq("id", user.id).maybeSingle();
+        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, learning_path, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university, custom_faculty, custom_department").eq("id", user.id).maybeSingle();
         if (p) {
           if (p.persona && isPersona(p.persona)) setPersona(p.persona);
           if (p.learning_path) setProfileLearningPath(p.learning_path);
@@ -228,6 +231,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           if (p.department_id) { setDepartmentId(p.department_id); }
           if (p.academic_level_id) { setAcademicLevelId(p.academic_level_id); }
           if (p.semester_id) { setSemesterId(p.semester_id); }
+          if (p.custom_university) { setCustomUniversity(p.custom_university); }
+          if (p.custom_faculty) { setCustomFaculty(p.custom_faculty); }
+          if (p.custom_department) { setCustomDepartment(p.custom_department); }
           if (Array.isArray(p.subjects) && p.subjects.length) { setSelectedSubjects(p.subjects as string[]); }
           /* الدمج مع الأونبوردينج: بيانات الهوية (persona/مرحلة/جامعة) متجمعان
              هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول.
@@ -296,6 +302,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
     if (stageCode !== "UNIVERSITY" || universitiesDB.length > 0) return;
     void (async () => {
+      setUniversitiesLoading(true);
       try {
         const [univ, fac, dept, lvl, sem] = await Promise.all([
           supabase.from("universities").select("id, name, code").order("name"),
@@ -309,7 +316,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
         setDepartmentsDB((dept.data ?? []) as typeof departmentsDB);
         setLevelsDB((lvl.data ?? []) as typeof levelsDB);
         setSemestersDB((sem.data ?? []) as typeof semestersDB);
-      } catch {}
+      } catch {} finally {
+        setUniversitiesLoading(false);
+      }
     })();
   }, [eduStageId, stagesDB, universitiesDB.length, supabase]);
 
@@ -317,14 +326,18 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   // Track-specific when a track is chosen; base curriculum otherwise. Never hardcoded.
   useEffect(() => {
     if (persona !== "student") { setSubjectsAuto([]); return; }
-    /* الجامعي بنموذج الأونبوردنج: university_id + department_id — حتى لو
-       education_stage_id فاضي (ده كان بيخلي قايمة مواد الجامعي فاضية دايمًا).
-       الاستعلام بالجامعة والقسم بس: المواد المزروعة عامة لكل الفرق والترمات. */
+    /* الجامعي بنموذج الأونبوردنج: نفس فلتر الجامعة+الكلية+القسم+المستوى+الترم.
+       لو سياق الترّم ناقص بنرجّع فاضي بدل مواد من ترم تاني. */
     if (universityId && departmentId) {
       void (async () => {
         try {
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
-          const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
+          const names = await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          });
           setSubjectsAuto(names);
           setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
         } catch { setSubjectsAuto([]); }
@@ -337,8 +350,13 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       if (!(universityId && facultyId && departmentId && academicLevelId && semesterId)) { setSubjectsAuto([]); return; }
       void (async () => {
         try {
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId).eq("academic_level_id", academicLevelId).eq("semester_id", semesterId);
-          const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
+          const names = await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          });
           setSubjectsAuto(names);
           setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
         } catch { setSubjectsAuto([]); }
@@ -907,21 +925,18 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                   {eduStageId && stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY" && (
                     <div className="space-y-4">
                       <div>
-                        <p className="field-label">{locale === "ar" ? "جامعتك؟" : "Your university?"}</p>
-                        <div className="chip-row" role="list">
-                          {universitiesDB.map((u) => (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => { resetUniversity(); setUniversityId(u.id); }}
-                              aria-pressed={universityId === u.id}
-                              className={`chip transition ${universityId === u.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {u.name}
-                            </button>
-                          ))}
-                          {universitiesDB.length === 0 && <span className="text-xs text-ink-soft">{locale === "ar" ? "جارِي التحميل…" : "Loading…"}</span>}
-                        </div>
+                        <UniversitySelect
+                          id="assessment-university"
+                          label={locale === "ar" ? "جامعتك؟" : "Your university?"}
+                          options={universitiesDB}
+                          value={universityId}
+                          loading={universitiesLoading}
+                          onChange={(id) => {
+                            if (id === universityId) return;
+                            resetUniversity();
+                            setUniversityId(id);
+                          }}
+                        />
                         {/* الإدخال الحر ظاهر دايمًا — الكتابة بتلغي اختيار الـchip */}
                         <label className="field-label" htmlFor="af-uni-custom" style={{ marginTop: "10px" }}>
                           {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
@@ -929,7 +944,18 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                         <input
                           id="af-uni-custom"
                           value={customUniversity}
-                          onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) { setUniversityId(null); setFacultyId(null); setDepartmentId(null); setAcademicLevelId(null); setSemesterId(null); } }}
+                          onChange={(e) => {
+                            setCustomUniversity(e.target.value);
+                            if (e.target.value.trim()) {
+                              setUniversityId(null);
+                              setFacultyId(null);
+                              setCustomFaculty("");
+                              setDepartmentId(null);
+                              setCustomDepartment("");
+                              setAcademicLevelId(null);
+                              setSemesterId(null);
+                            }
+                          }}
                           placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
                           maxLength={120}
                           className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"

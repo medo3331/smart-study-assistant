@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, MoreHorizontal, Sparkles, LayoutDashboard } from "lucide-react";
+import { BookOpen, FolderOpen, MoreHorizontal, Sparkles, LayoutDashboard } from "lucide-react";
 
 const OPEN_NAV_EVENT = "magicly:open-nav";
 
 const DESTINATIONS = [
   { href: "/dashboard", label: "الرئيسية", icon: LayoutDashboard, match: (p: string) => p === "/dashboard" },
+  { href: "/dashboard/workspace", label: "مساحتك", icon: FolderOpen, match: (p: string) => p.startsWith("/dashboard/workspace") },
   { href: "/dashboard/hub?g=learning&t=courses", label: "المواد", icon: BookOpen, match: (p: string) => p.startsWith("/dashboard/courses") || p.startsWith("/dashboard/hub") },
   { href: "/chat", label: "المعلم الذكي", icon: Sparkles, match: (p: string) => p.startsWith("/chat") },
 ] as const;
@@ -20,7 +21,7 @@ export function MagicBottomNav() {
       aria-label="التنقل السريع"
       className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-border)] bg-[var(--color-surface-1)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
     >
-      <div className="grid grid-cols-4">
+      <div className="grid grid-cols-5">
         {DESTINATIONS.map(({ href, label, icon: Icon, match }) => {
           const active = match(pathname);
           return (

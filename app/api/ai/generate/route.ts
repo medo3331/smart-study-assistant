@@ -2,13 +2,18 @@ import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
-import { aiRouter } from "@/lib/ai/router";
+import { aiRouter, AiRouteError } from "@/lib/ai/router";
 import { AiProviderError, type AiChatResponse } from "@/lib/ai/types";
+import { summarizeProviderFailure } from "@/lib/ai/errors";
 import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, type MagiclyContextInput } from "@/lib/magicly-ai";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
+
+// الشرح والبودكاست ممكن ياخدوا fallback على أكتر من مزوّد؛ نديهم مهلة كافية
+// بدل ما دالة Vercel تقفلهم في النص وتطلع 502 للطالب.
+export const maxDuration = 300;
 
 /** أقصى عدد رسايل بنمررها للموديل (الأحدث بس). */
 const MAX_MESSAGES = 30;
@@ -105,15 +110,18 @@ export async function POST(req: Request) {
       });
     } catch (error) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      if (!(error instanceof AiProviderError)) throw error;
-      const isRate = error.status === 429;
-      const isUnavailable = error.status === 503;
+      if (!(error instanceof AiProviderError) && !(error instanceof AiRouteError)) throw error;
+      const failure = summarizeProviderFailure(error);
+      const providerStatus = failure.status;
+      const isRate = providerStatus === 429 || failure.allRateLimited;
+      const isUnavailable = providerStatus === 503 || failure.hasTimeout;
+      const provider = error instanceof AiProviderError ? error.provider : failure.attempts[0]?.provider;
       alertOwnerOfError({
         route: "/api/ai/generate",
         code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
         httpStatus: isUnavailable ? 503 : isRate ? 429 : 502,
         message: error.message,
-        provider: error.provider,
+        provider,
         userId: user.id,
         userEmail: user.email ?? undefined,
       });
@@ -125,8 +133,8 @@ export async function POST(req: Request) {
               : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
             code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
             /* تفاصيل المزود للتوشّوت — بتساعد نفرّق بين كوتة وحجم طلب وخطأ شبكة */
-            provider: error.provider,
-            providerStatus: error.status,
+            provider,
+            providerStatus,
           },
         },
         { status: isUnavailable ? 503 : isRate ? 429 : 502 }

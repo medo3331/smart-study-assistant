@@ -37,6 +37,8 @@ const GROQ_TTS_MAX_CHUNKS = 20; // فصل كامل أطول من دردشة — 
 const ARABIC_RE = /[\u0600-\u06FF]/g;
 /** سقف نص الفصل — نفس سقف voice/speak. */
 const MAX_NARRATION_CHARS = 2400;
+/** صوت Adam الافتراضي — متاح على الخطة المجانية واتجرب بنجاح. */
+const DEFAULT_WHITEBOARD_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
 
 /** تقسيم على حدود الجُمل — نفس منطق voice/speak. */
 function chunkForOrpheus(text: string): string[] {
@@ -178,13 +180,20 @@ export async function POST(req: Request) {
            Egyptian من مكتبة الأصوات — السكريبت نفسه بيجي مصري من
            tutor-persona.ts (المصري المنطوق + المصطلح بالإنجليزية) وده
            أنجح عامل في الطبيعية. */
-        const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || "pNInz6obpgDQGcFmaJgB";
+        const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || DEFAULT_WHITEBOARD_VOICE_ID;
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
-        const result = await postElevenTTS(voiceId, {
+        const ttsBody = {
           text: narration,
           model_id: modelId,
           voice_settings: { stability: 0.45, similarity_boost: 0.8, speed: 1.1 },
-        });
+        };
+        let result = await postElevenTTS(voiceId, ttsBody);
+        // صوت المكتبة أو صوت غير متاح للمفتاح بيرجّع 400/402/404.
+        // نجرب الصوت الافتراضي الحر قبل ما نضطر لفallback Groq.
+        if (!result.ok && voiceId !== DEFAULT_WHITEBOARD_VOICE_ID && [400, 402, 404].includes(result.status)) {
+          console.warn("lesson-whiteboard-audio: retrying with default voice", result.status, result.error ?? "");
+          result = await postElevenTTS(DEFAULT_WHITEBOARD_VOICE_ID, ttsBody);
+        }
         if (result.ok) {
           audioBuffer = Buffer.from(await result.res.arrayBuffer());
           format = "mp3";
@@ -200,7 +209,7 @@ export async function POST(req: Request) {
             status: "completed",
           });
         } else {
-          console.warn("lesson-whiteboard-audio: elevenlabs error", result.status, "— fallback لـGroq");
+          console.warn("lesson-whiteboard-audio: elevenlabs error", result.status, result.error ? `(${result.error})` : "", "— fallback لـGroq");
           void recordShadowUsage({
             ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
             feature: "tts",

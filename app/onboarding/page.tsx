@@ -8,6 +8,7 @@ import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import AssessmentFlow from "@/components/assessment/AssessmentFlow";
+import UniversitySelect from "@/components/UniversitySelect";
 import {
   landingHome,
   parseLearningPath,
@@ -15,6 +16,7 @@ import {
   roleHome,
   safeNext,
 } from "@/lib/auth-roles";
+import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
 
 type Role = "student" | "graduate" | "freelancer";
 type LearningPath = "notebook" | "lessons" | "social";
@@ -58,6 +60,7 @@ export default function OnboardingPage() {
   const [trackId, setTrackId] = useState<string | null>(null);
 
   const [loadingTax, setLoadingTax] = useState(false);
+  const [uniLoading, setUniLoading] = useState(false);
 
   /* University student sub-type (from PersonaPicker) */
   const [studentType, setStudentType] = useState<"school" | "university" | null>(null);
@@ -99,6 +102,7 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (studentType !== 'university' || uniData.universities.length > 0) return;
     void (async () => {
+      setUniLoading(true);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
@@ -111,11 +115,13 @@ export default function OnboardingPage() {
         ]);
         const uData = { universities: univ || [], faculties: fac || [], departments: dept || [], levels: lvl || [], semesters: sem || [] };
         setUniData(uData);
-        // If there's a pre-selected university (resume / localStorage), keep it; else default to first
+        // Never silently choose the first university. A returning student can resume
+        // their saved choice; a new student must explicitly pick one from the list.
         const preUni = typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null;
-        const firstUniId = (univ && univ[0]) ? univ[0].id : null;
-        setUniversityId((prev) => prev ?? preUni ?? firstUniId);
-      } catch { /* silent */ }
+        setUniversityId((prev) => prev ?? preUni);
+      } catch { /* silent */ } finally {
+        setUniLoading(false);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [studentType]);
@@ -151,7 +157,7 @@ export default function OnboardingPage() {
       if (!cancelled && user) {
         const { data: profile } = await supabase
           .from("profiles")
-          .select("persona, onboarded_at, learning_path, education_stage_id, education_grade_id, education_track_id, university_id, faculty_id, department_id, academic_level_id, semester_id, subject, subjects, custom_university")
+          .select("persona, onboarded_at, learning_path, education_stage_id, education_grade_id, education_track_id, university_id, faculty_id, department_id, academic_level_id, semester_id, subject, subjects, custom_university, custom_faculty, custom_department")
           .eq("id", user.id)
           .maybeSingle();
 
@@ -175,6 +181,8 @@ export default function OnboardingPage() {
             if (profile.academic_level_id) setAcademicLevelId(profile.academic_level_id);
             if (profile.semester_id) setSemesterId(profile.semester_id);
             if (profile.custom_university) setCustomUniversity(profile.custom_university);
+            if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+            if (profile.custom_department) setCustomDepartment(profile.custom_department);
             if (Array.isArray(profile.subjects) && profile.subjects.length) setSubSelected(profile.subjects as string[]);
             if (profile.subject) setOpenSubject(profile.subject);
             if (profile.university_id || profile.custom_university) setStudentType("university");
@@ -218,10 +226,13 @@ export default function OnboardingPage() {
               /* الجامعة كاملة → خطوة المواد (أو الكويز لو المادة المفتوحة محفوظة) */
               setStudentType("university");
               setUniversityId(profile.university_id);
+              if (profile.custom_university) setCustomUniversity(profile.custom_university);
               setFacultyId(profile.faculty_id || null);
               setDepartmentId(profile.department_id || null);
               setAcademicLevelId(profile.academic_level_id || null);
               setSemesterId(profile.semester_id || null);
+              if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+              if (profile.custom_department) setCustomDepartment(profile.custom_department);
               if (profile.subject && !isNotebook) {
                 setStep("assess");
               } else {
@@ -232,6 +243,9 @@ export default function OnboardingPage() {
               /* جامعي متوقف في نص التدفّق — النوت بوك بيكمل على المواد، الباقي على بيانات الجامعة */
               setStudentType("university");
               setUniversityId(profile.university_id || null);
+              if (profile.custom_university) setCustomUniversity(profile.custom_university);
+              if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+              if (profile.custom_department) setCustomDepartment(profile.custom_department);
               setStep(needsPath ? "path" : (isNotebook ? "subjects" : "stage"));
             } else if (existing === "student" && stageSet && gradeSet) {
               setStudentType("school");
@@ -255,6 +269,32 @@ export default function OnboardingPage() {
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* لما context الدراسي يتغير بعد تحميل البروفايل، المواد القديمة من السياق
+     السابق لازم تتشال. أول سياق بعد checking بيتسجّل بس من غير مسح. */
+  const subjectContextKey = JSON.stringify([
+    studentType,
+    universityId,
+    facultyId,
+    departmentId,
+    academicLevelId,
+    semesterId,
+    stageId,
+    gradeId,
+    trackId,
+  ]);
+  const subjectContextRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (checking) return;
+    if (subjectContextRef.current === null) {
+      subjectContextRef.current = subjectContextKey;
+      return;
+    }
+    if (subjectContextRef.current === subjectContextKey) return;
+    subjectContextRef.current = subjectContextKey;
+    setSubSelected([]);
+    setOpenSubject("");
+  }, [checking, subjectContextKey]);
 
   /* ---- Load stages (once) ---- */
   useEffect(() => {
@@ -337,10 +377,14 @@ export default function OnboardingPage() {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
         if (studentType === 'university') {
-          /* مواد الجامعة: بالجامعة والقسم — المزروع عام لكل الفرق والترمات */
-          if (!(universityId && departmentId)) { setSubOptions([]); return; }
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
-          setSubOptions(((subs ?? []) as { name: string }[]).map((s) => s.name));
+          /* نفس سياق الأسيسمنت: الجامعة+الكلية+القسم+المستوى+الترم بالظبط. */
+          setSubOptions(await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          }));
         } else {
           if (!(stageId && gradeId)) { setSubOptions([]); return; }
           let ids: string[] = [];
@@ -360,7 +404,7 @@ export default function OnboardingPage() {
       } catch { setSubOptions([]); }
       finally { setLoadingSubs(false); }
     })();
-  }, [step, role, studentType, universityId, departmentId, stageId, gradeId, trackId]);
+  }, [step, role, studentType, universityId, facultyId, departmentId, academicLevelId, semesterId, stageId, gradeId, trackId]);
 
   function toggleSub(name: string): void {
     setSubSelected((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
@@ -580,10 +624,13 @@ export default function OnboardingPage() {
   /* ---- حمولة الحفظ المشتركة (الإنهاء + الحفظ التلقائي) ---- */
   function buildAcademicPayload() {
     /* studentType بيتحدد جوّه الأونبوردنج نفسه (أو من PersonaPicker عن طريق التخزين) — الحالة أولاً */
-    const studentTypeFromStorage = typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
+    /* في وضع تغيير النظام بنعتمد على profiles فقط؛ pending... القديمة
+       ممكن تكون لجامعة/كلية تانية وتغذي المواد العشوائية. */
+    const studentTypeFromStorage = !editMode && typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
     const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
-    /* بيانات الجامعة من الحالة مباشرة — التخزين fallback للتوافق مع PersonaPicker */
-    const storageUni = (key: string): string | null => (typeof window !== 'undefined' ? window.localStorage.getItem(key) || null : null);
+    /* University fields come from the current form state. Pending localStorage values
+       are copied into state on mount; using them again here would resurrect an old
+       selection after the student changes or clears the university. */
     const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
     return {
       persona,
@@ -592,11 +639,11 @@ export default function OnboardingPage() {
       stageId: (role === "student" && studentTypeParam !== 'university') ? stageId : null,
       gradeId: (role === "student" && studentTypeParam !== 'university') ? gradeId : null,
       trackId: (role === "student" && studentTypeParam !== 'university' && stageId && stages.find(s => s.id === stageId)?.code === "BACCALAUREATE") ? trackId : null,
-      universityId: studentTypeParam === 'university' ? (universityId || storageUni('pendingUniversityId')) : null,
-      facultyId: studentTypeParam === 'university' ? (facultyId || storageUni('pendingFacultyId')) : null,
-      departmentId: studentTypeParam === 'university' ? (departmentId || storageUni('pendingDepartmentId')) : null,
-      academicLevelId: studentTypeParam === 'university' ? (academicLevelId || storageUni('pendingAcademicLevelId')) : null,
-      semesterId: studentTypeParam === 'university' ? (semesterId || storageUni('pendingSemesterId')) : null,
+      universityId: studentTypeParam === 'university' ? universityId : null,
+      facultyId: studentTypeParam === 'university' ? facultyId : null,
+      departmentId: studentTypeParam === 'university' ? departmentId : null,
+      academicLevelId: studentTypeParam === 'university' ? academicLevelId : null,
+      semesterId: studentTypeParam === 'university' ? semesterId : null,
       customUniversity: studentTypeParam === 'university' ? customUniversity : null,
       customFaculty: studentTypeParam === 'university' ? customFaculty : null,
       customDepartment: studentTypeParam === 'university' ? customDepartment : null,
@@ -611,7 +658,10 @@ export default function OnboardingPage() {
     setSaving(true); setError(null);
     const { ok, error: err } = await persist({ ...buildAcademicPayload(), onboardedAtIso: new Date().toISOString(), setOnboarded: false });
     setSaving(false);
-    if (!ok) console.error("onboarding progress save failed:", err);
+    if (!ok) {
+      console.error("onboarding progress save failed:", err);
+      setError(err || (locale === "ar" ? "حفظ فشل. جرّب تاني." : "Save failed. Try again."));
+    }
     return ok;
   }
 
@@ -622,13 +672,14 @@ export default function OnboardingPage() {
     if (role === "student" && p.studentType !== 'university' && !p.stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
     if (role === "student" && p.studentType !== 'university' && p.stageId && !p.gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
     if (role === "student" && p.studentType === 'university' && !(p.universityId || customUniversity.trim())) { setError(locale === "ar" ? "اختر الجامعة أو اكتب اسمها." : "Select a university or type its name."); setSaving(false); return; }
-    if (role === "student" && p.studentType === 'university' && !((facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
+    if (role === "student" && p.studentType === 'university' && !((p.facultyId || customFaculty.trim()) && (p.departmentId || customDepartment.trim()) && p.academicLevelId && p.semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
     const { ok, error: err } = await persist({ ...p, onboardedAtIso: new Date().toISOString(), setOnboarded: false });
     if (!ok) {
       setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
       setSaving(false); return;
     }
     /* الخطوة التالية: الطالب → خطوة المواد (onboarded_at بيتكتب فيها). غير الطالب → الأسسمنت على طول. */
+    setSaving(false);
     setStep(role === "student" ? "subjects" : "assess");
   }
 
@@ -873,7 +924,7 @@ export default function OnboardingPage() {
                   /* الحفظ التلقائي من أول خطوة: الـpersona بيتكتب قبل الانتقال —
                      عشان الأسسمنت (وأي refresh) يعرف مين المستخدم من غير إعادة سؤال.
                      🎯 الطالب → خطوة «مسارك» الأولى (هجرة 183) قبل البيانات الدراسية. */
-                  if (role === "student") { void (async () => { await saveProgressNow(); setStep("path"); })(); }
+                  if (role === "student") { void (async () => { if (await saveProgressNow()) setStep("path"); })(); }
                   else { void finish(); }
                 }}
                 disabled={saving}
@@ -971,7 +1022,7 @@ export default function OnboardingPage() {
                   /* المسار بيتحفظ فورًا (حتى قبل باقي البيانات) — أي refresh بيرجّعه صح،
                      والتوجيه النهائي بعد الأسسمنت بيقراه من البروفايل.
                      📓 النوت بوك نظام مستقل: مفيش مرحلة ولا صف ولا جامعة — المواد على طول. */
-                  void (async () => { await saveProgressNow(); setStep(learningPath === "notebook" ? "subjects" : "stage"); })();
+                  void (async () => { if (await saveProgressNow()) setStep(learningPath === "notebook" ? "subjects" : "stage"); })();
                 }}
               >
                 {saving
@@ -985,7 +1036,7 @@ export default function OnboardingPage() {
                 onClick={() => {
                   /* «حددني بعدين» — null صريح بيتحفظ، والوصول يفضل الافتراضي */
                   setLearningPath(null);
-                  void (async () => { await saveProgressNow(); setStep("stage"); })();
+                  void (async () => { if (await saveProgressNow()) setStep("stage"); })();
                 }}
                 disabled={saving}
               >
@@ -1053,12 +1104,24 @@ export default function OnboardingPage() {
               <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "الجامعة" : "University"}>
                 {/* University — قايمة من الداتابيز + إدخال حر لو مش موجودة */}
                 <div>
-                  <b className="small">{locale === "ar" ? "الجامعة" : "University"}</b>
-                  <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                    {uniData.universities.map((u) => (
-                      <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id && !customUniversity.trim()} onClick={() => { setUniversityId(u.id); setCustomUniversity(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--paper)", color: universityId === u.id && !customUniversity.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
-                    ))}
-                  </div>
+                  <UniversitySelect
+                    id="onb-university"
+                    label={locale === "ar" ? "الجامعة" : "University"}
+                    options={uniData.universities}
+                    value={universityId}
+                    loading={uniLoading}
+                    onChange={(id) => {
+                      if (id === universityId) return;
+                      setUniversityId(id);
+                      setCustomUniversity("");
+                      setFacultyId(null);
+                      setCustomFaculty("");
+                      setDepartmentId(null);
+                      setCustomDepartment("");
+                      setAcademicLevelId(null);
+                      setSemesterId(null);
+                    }}
+                  />
                   {/* الإدخال الحر ظاهر دايمًا كعرض أساسي — مش مخبي ورا لينك. الكتابة بتلغي اختيار الـchip والعكس. */}
                   <label className="field-label" htmlFor="onb-uni-custom" style={{ marginTop: "10px" }}>
                     {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
@@ -1068,7 +1131,18 @@ export default function OnboardingPage() {
                     className="field"
                     style={{ fontSize: "1.05rem", padding: "12px 14px" }}
                     value={customUniversity}
-                    onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) setUniversityId(null); }}
+                    onChange={(e) => {
+                      setCustomUniversity(e.target.value);
+                      if (e.target.value.trim()) {
+                        setUniversityId(null);
+                        setFacultyId(null);
+                        setCustomFaculty("");
+                        setDepartmentId(null);
+                        setCustomDepartment("");
+                        setAcademicLevelId(null);
+                        setSemesterId(null);
+                      }
+                    }}
                     placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
                     maxLength={120}
                   />
@@ -1187,7 +1261,7 @@ export default function OnboardingPage() {
                   const stageCode = stages.find((s) => s.id === stageId)?.code;
                   if (stageCode === "BACCALAUREATE") {
                     /* البكالوريا → خطوة الشعبة: بنحفظ المرحلة والصف فورًا قبلها */
-                    void (async () => { await saveProgressNow(); setStep("track"); })();
+                    void (async () => { if (await saveProgressNow()) setStep("track"); })();
                   } else { void finish(); }
                 }} disabled={saving || !gradeId}>
                   {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}

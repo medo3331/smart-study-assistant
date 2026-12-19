@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { requireUser, checkRateLimit } from "@/lib/api-guard";
-import { callGroqWithModel } from "@/lib/unified-ai/unified-ai";
+import { aiRouter } from "@/lib/ai/router";
+import { refreshModelStateCache } from "@/lib/ai/model-state";
 import {
   guardAiAccessAndReserve,
   refundAiCreditIfNeeded,
@@ -78,6 +79,8 @@ export async function POST(request: NextRequest) {
   const limited = await checkRateLimit(`audio-overview:${user.id}`, 4, 60_000, "message");
   if (limited) return limited;
 
+  await refreshModelStateCache();
+
   const body = (await request.json().catch(() => null)) as { materialId?: unknown } | null;
   const materialId = typeof body?.materialId === "string" ? body.materialId : "";
   if (!materialId) {
@@ -123,8 +126,17 @@ ${base.slice(0, 6000)}`;
 
   let lines: OverviewLine[] = [];
   try {
-    const res = await callGroqWithModel(prompt, OVERVIEW_MODEL, "ar", "أنت كاتب سكريبتات بودكاست تعليمي دقيق: تُلخّص فقط المحتوى المُعطى ولا تخترع أبدًا.", undefined, undefined, 90_000);
-    if (!res.ok) throw new Error(res.error);
+    const res = await aiRouter.completeChat("chat", {
+      messages: [
+        {
+          role: "system",
+          content: "أنت كاتب سكريبتات بودكاست تعليمي دقيق: تُلخّص فقط المحتوى المُعطى ولا تخترع أبدًا.",
+        },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.3,
+      timeoutMs: 90_000,
+    });
     lines = parseScript(res.content);
   } catch (providerError) {
     await refundAiCreditIfNeeded(supabase, user.id, guard.refId);

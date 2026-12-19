@@ -153,7 +153,10 @@ export function summarizeProviderFailure(error: unknown): ProviderFailureSummary
     for (const attempt of error.reasons) {
       attempts.push({ provider: attempt.provider, reason: attempt.reason ?? "unknown" });
     }
-    const failed = error.reasons.find((attempt) => !attempt.ok) ?? error.reasons[0];
+    const failed =
+      error.reasons.find((attempt) => !attempt.ok && parseAttemptStatus(attempt.reason) !== undefined) ??
+      error.reasons.find((attempt) => !attempt.ok) ??
+      error.reasons[0];
     status = parseAttemptStatus(failed?.reason);
     if (failed?.reason === "EMPTY_RESPONSE") reasonCode = "EMPTY_RESPONSE";
   } else if (error instanceof AiProviderError) {
