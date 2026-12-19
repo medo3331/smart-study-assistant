@@ -14,6 +14,7 @@ import {
   podcastTtsChars,
   type NotebookDialect,
   type NotebookSource,
+  type PodcastLength,
   type PodcastLine,
 } from "./notebook-core";
 
@@ -29,12 +30,13 @@ export async function runNotebookPodcast(input: {
   userId: string;
   sources: NotebookSource[];
   dialect: NotebookDialect;
+  length?: PodcastLength;
   customPrompt?: string;
   isAnonymous?: boolean;
 }) {
-  const { req, supabase, userId, sources, dialect, customPrompt, isAnonymous } = input;
+  const { req, supabase, userId, sources, dialect, length = "short", customPrompt, isAnonymous } = input;
   const requestId = crypto.randomUUID();
-  const estimate = estimateNotebookOperation("podcast", sources);
+  const estimate = estimateNotebookOperation("podcast", sources, length);
   const usage = resolveUsageRequestContext(req, userId);
   const scriptGuard = await guardAiAccessAndReserve(supabase, userId, "chat", {
     isAnonymous: Boolean(isAnonymous),
@@ -56,14 +58,14 @@ export async function runNotebookPodcast(input: {
         },
         {
           role: "user",
-          content: `${podcastScriptInstructions(dialect, customPrompt)}\n\n--- المصادر ---\n${context}`,
+          content: `${podcastScriptInstructions(dialect, customPrompt, length)}\n\n--- المصادر ---\n${context}`,
         },
       ],
       temperature: 0.4,
-      maxTokens: 1_800,
+      maxTokens: length === "medium" ? 2_800 : 1_800,
       usage,
     });
-    const lines = parsePodcastScript(completion.content);
+    const lines = parsePodcastScript(completion.content, length);
     const scriptChars = lines.reduce((sum, line) => sum + line.text.length, 0);
     const ttsChars = podcastTtsChars(lines);
     const ttsCost = ttsCreditCost(ttsChars);

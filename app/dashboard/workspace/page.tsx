@@ -44,7 +44,21 @@ import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkel
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
 import { PodcastPlayer, type PodcastPlayerSegment } from "@/components/workspace/PodcastPlayer";
-import type { NotebookAction, NotebookCostEstimate, NotebookDialect } from "@/lib/workspace/notebook-core";
+import { CitedAnswer } from "@/components/workspace/CitedAnswer";
+import { StudioArtifactsList } from "@/components/workspace/StudioArtifactsList";
+import { AddSourceDialog } from "@/components/workspace/AddSourceDialog";
+import { NotebookMindMapView } from "@/components/workspace/NotebookMindMapView";
+import { NotebookBoardPanel } from "@/components/workspace/NotebookBoardPanel";
+import type { NotebookAction, NotebookCitation, NotebookCostEstimate, NotebookDialect, PodcastLength } from "@/lib/workspace/notebook-core";
+import {
+  clearNotebookChat,
+  loadNotebookChat,
+  loadStudioArtifacts,
+  saveNotebookChat,
+  saveStudioArtifacts,
+  type StoredChatMessage,
+  type StudioArtifact,
+} from "@/lib/workspace/notebook-storage";
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
@@ -428,10 +442,13 @@ export default function WorkspacePage() {
   const [selectedSourceIds, setSelectedSourceIds] = useState<ReadonlySet<string>>(new Set());
   const [isSummarizingSelection, setIsSummarizingSelection] = useState(false);
   const [selectionResult, setSelectionResult] = useState("");
-  /* 📓 شات الدفتر (NotebookLM) — محلي للجلسة، الإجابات مبنية على مصادر الدفتر */
-  const [messages, setMessages] = useState<
-    { role: "user" | "assistant"; content: string; model?: string; sources?: string[] }[]
-  >([]);
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  /* 📓 شات الدفتر (NotebookLM) — متعدد الأدوار ومحفوظ لكل دفتر مع استشهادات مرقّمة */
+  const [messages, setMessages] = useState<StoredChatMessage[]>([]);
+  const [studioArtifacts, setStudioArtifacts] = useState<StudioArtifact[]>([]);
+  const [savingArtifactId, setSavingArtifactId] = useState<string | null>(null);
+  const skipChatSaveRef = useRef(true);
+  const skipArtifactsSaveRef = useRef(true);
   const [draft, setDraft] = useState("");
   const [asking, setAsking] = useState(false);
   /* ⚠️ تأكيد التكلفة قبل العمليات الثقيلة — بيتعرض قبل أي طلب على مصادر كبيرة */
@@ -451,6 +468,7 @@ export default function WorkspacePage() {
   const [toolLoading, setToolLoading] = useState(false);
   const [estimatingTool, setEstimatingTool] = useState(false);
   const [podcastDialect, setPodcastDialect] = useState<NotebookDialect>("eg");
+  const [podcastLength, setPodcastLength] = useState<PodcastLength>("short");
   const [notebookResult, setNotebookResult] = useState<{
     kind: string;
     title: string;
@@ -511,8 +529,12 @@ export default function WorkspacePage() {
     return data;
   };
 
-  const estimateNotebookAction = async (action: NotebookAction, materials: Material[]) => {
-    const data = await requestNotebook(action, materials, {}, true);
+  const estimateNotebookAction = async (
+    action: NotebookAction,
+    materials: Material[],
+    extra: Record<string, unknown> = {},
+  ) => {
+    const data = await requestNotebook(action, materials, extra, true);
     return data.estimate as NotebookCostEstimate;
   };
 
@@ -540,6 +562,43 @@ export default function WorkspacePage() {
     }
     try { window.localStorage.setItem(boardKey, boardText); } catch { /* التخزين مقفول */ }
   }, [boardKey, boardText]);
+
+  /* 🗂️ حفظ الشات ومخرجات الاستوديو لكل (طالب × دفتر) */
+  const storageUserId = session.status === "ready" ? session.user.id : "";
+  useEffect(() => {
+    if (!storageUserId) return;
+    skipChatSaveRef.current = true;
+    skipArtifactsSaveRef.current = true;
+    setMessages(loadNotebookChat(storageUserId, subjectFilter));
+    setStudioArtifacts(loadStudioArtifacts(storageUserId, subjectFilter));
+  }, [storageUserId, subjectFilter]);
+
+  useEffect(() => {
+    if (!storageUserId) return;
+    if (skipChatSaveRef.current) {
+      skipChatSaveRef.current = false;
+      return;
+    }
+    saveNotebookChat(storageUserId, subjectFilter, messages);
+  }, [storageUserId, subjectFilter, messages]);
+
+  useEffect(() => {
+    if (!storageUserId) return;
+    if (skipArtifactsSaveRef.current) {
+      skipArtifactsSaveRef.current = false;
+      return;
+    }
+    saveStudioArtifacts(storageUserId, subjectFilter, studioArtifacts);
+  }, [storageUserId, subjectFilter, studioArtifacts]);
+
+  const appendStudioArtifact = (artifact: Omit<StudioArtifact, "id" | "createdAt">) => {
+    const entry: StudioArtifact = {
+      ...artifact,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+    };
+    setStudioArtifacts((prev) => [entry, ...prev].slice(0, 20));
+  };
 
   const clearSubjectFilter = () => {
     setSubjectFilter("");
@@ -1232,7 +1291,16 @@ export default function WorkspacePage() {
     setNotice(null);
     try {
       const data = await requestNotebook("summary", selectedMaterials);
-      setSelectionResult(typeof data.text === "string" && data.text.trim() ? data.text : "رجع ملخص فاضي. حاول تاني.");
+      const text = typeof data.text === "string" && data.text.trim() ? data.text : "رجع ملخص فاضي. حاول تاني.";
+      setSelectionResult(text);
+      if (typeof data.text === "string" && data.text.trim()) {
+        appendStudioArtifact({
+          kind: "summary",
+          title: `📄 ملخص ${selectedMaterials.length} مصدر`,
+          text: data.text,
+          sourceTitles: selectedMaterials.map((m) => m.title),
+        });
+      }
       if (data.truncated) setNotice("تم التلخيص على جزء من المصادر بسبب سقف السياق.");
       void refreshUsage();
     } catch (err) {
@@ -1377,21 +1445,42 @@ export default function WorkspacePage() {
     }
     setDraft("");
     setAsking(true);
-    setMessages((prev) => [...prev, { role: "user", content: q }]);
+    const historyPayload = messages
+      .slice(-8)
+      .map((m) => ({ role: m.role, content: m.content }));
+    setMessages((prev) => [...prev, { role: "user", content: q, createdAt: new Date().toISOString() }]);
     try {
-      const data = await requestNotebook("ask", contextMaterials, { question: q });
+      const data = await requestNotebook("ask", contextMaterials, {
+        question: q,
+        history: historyPayload,
+      });
       const answer = typeof data.answer === "string" ? data.answer : "";
       if (!answer.trim()) throw new Error("رجع رد فاضي. حاول تاني.");
-      const chunksNote = typeof data.chunks === "number" && data.chunks > 1
-        ? `\n\n— تم التجاوب على ${data.chunks} شرائح عبر الموديلات البديلة —`
-        : "";
+      const citations = Array.isArray(data.citations) ? data.citations as NotebookCitation[] : undefined;
+      const usedCitationIndices = Array.isArray(data.usedCitationIndices)
+        ? data.usedCitationIndices as number[]
+        : undefined;
+      const retrievalMode =
+        data.retrievalMode === "semantic" ||
+        data.retrievalMode === "hybrid" ||
+        data.retrievalMode === "keyword" ||
+        data.retrievalMode === "overview"
+          ? data.retrievalMode
+          : undefined;
+      const totalChunksScanned =
+        typeof data.totalChunksScanned === "number" ? data.totalChunksScanned : undefined;
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          content: answer + chunksNote,
+          content: answer,
           model: typeof data.model === "string" ? data.model : undefined,
           sources: contextMaterials.map((material) => material.title).slice(0, 3),
+          citations,
+          usedCitationIndices,
+          retrievalMode,
+          totalChunksScanned,
+          createdAt: new Date().toISOString(),
         },
       ]);
       if (typeof data.truncatedSources === "number" && data.truncatedSources > 0) {
@@ -1421,8 +1510,12 @@ export default function WorkspacePage() {
   /* 🛠️ أدوات المذاكرة على مستوى الدفتر — نفس مصادر الدفتر، نفس ميزانية Groq */
   const NOTEBOOK_TOOLS = [
     { kind: "summary", emoji: "📄", label: "لخّص الدفتر" },
+    { kind: "study_guide", emoji: "📘", label: "دليل مذاكرة" },
+    { kind: "mindmap", emoji: "🗺️", label: "خريطة ذهنية" },
     { kind: "flashcards", emoji: "🃏", label: "كروت مراجعة" },
     { kind: "quiz", emoji: "🧪", label: "امتحان سريع" },
+    { kind: "faq", emoji: "❓", label: "أسئلة شائعة" },
+    { kind: "timeline", emoji: "🕒", label: "تسلسل زمني" },
     { kind: "podcast", emoji: "🎧", label: "بودكاست صوتي" },
   ] as const;
 
@@ -1432,7 +1525,11 @@ export default function WorkspacePage() {
     if (!confirmed) {
       setEstimatingTool(true);
       try {
-        const estimate = await estimateNotebookAction(kind, scopeMaterials);
+        const estimate = await estimateNotebookAction(
+          kind,
+          scopeMaterials,
+          kind === "podcast" ? { length: podcastLength } : {},
+        );
         if (kind === "podcast" || estimate.truncated) {
           setConfirmRequest({
             title: `أداة «${NOTEBOOK_TOOLS.find((tool) => tool.kind === kind)?.label}»`,
@@ -1456,22 +1553,43 @@ export default function WorkspacePage() {
     setNotebookResult(null);
     try {
       const data = await requestNotebook(kind, scopeMaterials, {
-        ...(kind === "podcast" ? { customPrompt: customPrompt.trim(), dialect: podcastDialect } : {}),
+        ...(kind === "podcast" ? { customPrompt: customPrompt.trim(), dialect: podcastDialect, length: podcastLength } : {}),
       });
       if (kind === "podcast") {
+        const script = typeof data.script === "string" ? data.script : "";
+        const audio = Array.isArray(data.segments) ? data.segments as PodcastPlayerSegment[] : [];
+        const cost = data.cost as { ai: number; tts: number; total: number } | undefined;
         setNotebookResult({
           kind,
           title: "🎧 بودكاست صوتي",
-          text: typeof data.script === "string" ? data.script : "",
-          audio: Array.isArray(data.segments) ? data.segments as PodcastPlayerSegment[] : [],
-          cost: data.cost as { ai: number; tts: number; total: number } | undefined,
+          text: script,
+          audio,
+          cost,
+        });
+        appendStudioArtifact({
+          kind,
+          title: "🎧 بودكاست صوتي",
+          text: script,
+          audio,
+          cost,
+          sourceTitles: scopeMaterials.map((m) => m.title),
         });
       } else {
+        const title = def ? def.emoji + " " + def.label : "نتيجة";
+        const text = typeof data.text === "string" ? data.text : "";
         setNotebookResult({
           kind,
-          title: def ? def.emoji + " " + def.label : "نتيجة",
-          text: typeof data.text === "string" ? data.text : "",
+          title,
+          text,
         });
+        if (text.trim()) {
+          appendStudioArtifact({
+            kind,
+            title,
+            text,
+            sourceTitles: scopeMaterials.map((m) => m.title),
+          });
+        }
       }
       if (data.truncated) setNotice("الناتج مبني على جزء من المصادر بسبب سقف السياق.");
       void refreshUsage();
@@ -1496,7 +1614,7 @@ export default function WorkspacePage() {
   };
 
   /* 🖊️ الموديل بيكتب شرح منظم على سبورة الدفتر من مصادره */
-  const writeOnBoard = async (confirmed = false) => {
+  const writeOnBoard = async (confirmed = false, focusTopic?: string) => {
     if (boardWriting || estimatingTool) return;
     if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
     if (!confirmed) {
@@ -1509,7 +1627,7 @@ export default function WorkspacePage() {
             message: formatNotebookEstimate(estimate),
             onConfirm: () => {
               setConfirmRequest(null);
-              void writeOnBoard(true);
+              void writeOnBoard(true, focusTopic);
             },
           });
           return;
@@ -1524,7 +1642,7 @@ export default function WorkspacePage() {
     setBoardWriting(true);
     setBoardOpen(true);
     try {
-      const data = await requestNotebook("board", scopeMaterials);
+      const data = await requestNotebook("board", scopeMaterials, focusTopic ? { customPrompt: focusTopic } : {});
       const answer = typeof data.text === "string" ? data.text : "";
       if (!answer.trim()) throw new Error("ما قدرناش نكتب على السبورة.");
       setBoardText((prev) => (prev.trim() ? prev + "\n\n" : "") + answer);
@@ -1660,6 +1778,7 @@ export default function WorkspacePage() {
             onToggleSelect={toggleSourceSelection}
             onOpenFile={(s) => openFile(s.id.replace(/^file:/, ""))}
             onUploadClick={() => fileInputRef.current?.click()}
+            onAddOtherSource={() => setAddSourceOpen(true)}
             isUploading={isUploading}
             uploadStep={uploadStep}
             canUpload={session.status === "ready"}
@@ -1775,6 +1894,18 @@ export default function WorkspacePage() {
                   <option value="ar">عربي</option>
                 </select>
               </label>
+              <label className="flex items-center gap-1 text-[11px] text-ink-soft">
+                الطول
+                <select
+                  value={podcastLength}
+                  onChange={(event) => setPodcastLength(event.target.value as PodcastLength)}
+                  className="rounded-full border border-rule bg-paper px-2 py-1 text-[11px] text-ink outline-none"
+                  aria-label="طول البودكاست"
+                >
+                  <option value="short">قصير (~دقيقة)</option>
+                  <option value="medium">مفصّل (~٢–٣ دقائق)</option>
+                </select>
+              </label>
               <input
                 type="text"
                 value={customPrompt}
@@ -1804,29 +1935,22 @@ export default function WorkspacePage() {
             onCancel={() => setConfirmRequest(null)}
           />
 
-          {/* 🖊️ سبورة الدفتر */}
+          {/* 🖊️ سبورة الدفتر التفاعلية */}
           {boardOpen && visibleMaterials.length > 0 && (
-            <div className="sheet-card p-4 space-y-3" aria-label="سبورة الدفتر">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <p className="eyebrow eyebrow-flush m-0">🖊️ سبورة {subjectFilter || "الدفتر"}</p>
-                <div className="flex min-w-0 flex-wrap gap-2">
-                  <button type="button" onClick={() => void writeOnBoard()} disabled={boardWriting || estimatingTool} className="btn btn-quiet text-xs">
-                    {boardWriting || estimatingTool ? "بيكتب…" : "✨ اكتبها الموديل"}
-                  </button>
-                  <button type="button" onClick={() => setBoardText("")} className="btn btn-quiet text-xs">مسح</button>
-                  <button type="button" onClick={() => setBoardOpen(false)} className="btn btn-quiet text-xs" aria-label="إقفال السبورة">✕</button>
-                </div>
-              </div>
-              <textarea
-                value={boardText}
-                onChange={(e) => setBoardText(e.target.value)}
-                rows={8}
-                placeholder="اكتب ملاحظاتك هنا… أو دوس «اكتبها الموديل» وهيكتبلك شرح الدفتر على السبورة."
-                aria-label="محتوى سبورة الدفتر"
-                className="field text-sm w-full"
-              />
-              <p className="text-[10px] text-ink-soft m-0">السبورة بتتحفظ تلقائيًا على جهازك — كل دفتر ليها سبورة. تكلفة شرح الموديل: 1 كريدت.</p>
-            </div>
+            <NotebookBoardPanel
+              title={subjectFilter || "الدفتر"}
+              text={boardText}
+              onChangeText={setBoardText}
+              drawingKey={`notebook-board-draw:${storageUserId || "anon"}:${subjectFilter || "all"}`}
+              writing={boardWriting || estimatingTool}
+              onAiWrite={(topic) => void writeOnBoard(false, topic)}
+              onSaveAsNote={(content) => {
+                void importArtifactToNotes(`سبورة ${subjectFilter || "الدفتر"}`, [{ heading: "", body: content }])
+                  .then(() => setNotice("اتحفظت السبورة كملاحظة 📓 — تلاقيها في صفحة النوتات."))
+                  .catch(() => setNotice("تعذر حفظ السبورة كملاحظة."));
+              }}
+              onClose={() => setBoardOpen(false)}
+            />
           )}
 
           {openMaterial ? (
@@ -2086,6 +2210,23 @@ export default function WorkspacePage() {
           ) : (
             /* شات الدفتر — NotebookLM */
             <div className="sheet-card flex flex-col overflow-hidden" style={{ minHeight: "55vh" }}>
+              {messages.length > 0 ? (
+                <div className="flex items-center justify-between border-b border-rule bg-paper-3/40 px-3 py-1.5 text-[11px]">
+                  <span className="font-bold text-ink-soft">
+                    💬 سجل الدفتر محفوظ تلقائيًا · <span className="ltr-num">{messages.length.toLocaleString("ar-EG")}</span> رسالة
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMessages([]);
+                      if (storageUserId) clearNotebookChat(storageUserId, subjectFilter);
+                    }}
+                    className="font-bold text-ink-soft hover:text-redpen transition"
+                  >
+                    مسح المحادثة
+                  </button>
+                </div>
+              ) : null}
               <div className="flex-1 overflow-y-auto p-4 space-y-4" aria-live="polite">
                 {messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-10">
@@ -2127,19 +2268,26 @@ export default function WorkspacePage() {
                       <div
                         key={i}
                         className={
-                          "w-full min-w-0 max-w-full break-words rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap sm:w-auto sm:max-w-[85%] " +
+                          "w-full min-w-0 max-w-full break-words rounded-2xl px-3 py-2 text-sm leading-relaxed sm:w-auto sm:max-w-[85%] " +
                           (m.role === "user"
-                            ? "bg-ink text-paper-2 ms-auto"
+                            ? "bg-ink text-paper-2 ms-auto whitespace-pre-wrap"
                             : "bg-paper-3 text-ink border border-rule")
                         }
                       >
-                        {m.content}
-                        {m.role === "assistant" && (m.sources?.length || m.model) ? (
-                          <p className="mt-1.5 pt-1.5 border-t border-rule/60 text-[10px] text-ink-soft m-0">
-                            {m.sources?.length ? `من: ${m.sources.join("، ")}` : null}
-                            {m.model ? ` · ⚡ ${m.model}` : null}
-                          </p>
-                        ) : null}
+                        {m.role === "assistant" ? (
+                          <CitedAnswer
+                            content={m.content}
+                            citations={m.citations}
+                            usedCitationIndices={m.usedCitationIndices}
+                            fallbackSources={m.sources}
+                            model={m.model}
+                            retrievalMode={m.retrievalMode}
+                            totalChunksScanned={m.totalChunksScanned}
+                            onOpenSource={(sourceId) => openFile(sourceId)}
+                          />
+                        ) : (
+                          m.content
+                        )}
                       </div>
                     ))}
                     {asking ? <p className="text-xs text-ink-soft m-0">ماجيكلي بيكتب…</p> : null}
@@ -2178,6 +2326,8 @@ export default function WorkspacePage() {
                       title={notebookResult.title}
                       cost={notebookResult.cost}
                     />
+                  ) : notebookResult.kind === "mindmap" ? (
+                    <NotebookMindMapView title={notebookResult.title} markdown={notebookResult.text} />
                   ) : (
                     <div className="max-h-64 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap text-ink">
                       {notebookResult.text}
@@ -2199,6 +2349,19 @@ export default function WorkspacePage() {
                 </div>
               ) : null}
 
+              <StudioArtifactsList
+                artifacts={studioArtifacts}
+                savingId={savingArtifactId}
+                onSaveAsNote={(artifact) => {
+                  setSavingArtifactId(artifact.id);
+                  void importArtifactToNotes(artifact.title, [{ heading: "", body: artifact.text }])
+                    .then(() => setNotice("اتحفظ كملاحظة 📓 — تلاقيها في صفحة النوتات."))
+                    .catch(() => setNotice("تعذر الحفظ كملاحظة."))
+                    .finally(() => setSavingArtifactId(null));
+                }}
+                onDelete={(id) => setStudioArtifacts((prev) => prev.filter((item) => item.id !== id))}
+              />
+
               <form
                 onSubmit={(e) => { e.preventDefault(); void sendWorkspaceMessage(); }}
                 className="border-t border-rule p-3 flex flex-wrap items-center gap-2"
@@ -2219,6 +2382,24 @@ export default function WorkspacePage() {
         </div>
 
       </div>
+      {addSourceOpen ? (
+        <AddSourceDialog
+          subjectId={filterSubjectId}
+          onClose={() => setAddSourceOpen(false)}
+          onUploadFile={() => fileInputRef.current?.click()}
+          onImported={(material) => {
+            setMaterials((prev) => [material, ...prev]);
+            if (filterSubjectId) {
+              setMaterialSubjects((prev) => {
+                const next = new Map(prev);
+                next.set(material.id, filterSubjectId);
+                return next;
+              });
+            }
+            setNotice(`تمت إضافة المصدر «${material.title}» للدفتر.`);
+          }}
+        />
+      ) : null}
     </PageShell>
   );
 }

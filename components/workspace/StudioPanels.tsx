@@ -141,6 +141,7 @@ export function WorkspaceSourcesPanel({
   onToggleSelect,
   onOpenFile,
   onUploadClick,
+  onAddOtherSource,
   isUploading,
   uploadStep,
   canUpload,
@@ -153,6 +154,8 @@ export function WorkspaceSourcesPanel({
   onToggleSelect?: (id: string) => void;
   onOpenFile: (s: WorkspaceSource) => void;
   onUploadClick: () => void;
+  /** فتح نافذة إضافة رابط ويب / يوتيوب / نص مباشر */
+  onAddOtherSource?: () => void;
   isUploading: boolean;
   uploadStep: string;
   canUpload: boolean;
@@ -168,6 +171,16 @@ export function WorkspaceSourcesPanel({
         {isUploading ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Upload size={15} aria-hidden />}
         {isUploading ? uploadStep || "بيرفع…" : "ارفع مصدر"}
       </button>
+      {onAddOtherSource ? (
+        <button
+          type="button"
+          onClick={onAddOtherSource}
+          disabled={!canUpload}
+          className="flex w-full items-center justify-center gap-1.5 border-b border-rule bg-paper px-3 py-1.5 text-[11px] font-bold text-ink-soft transition hover:bg-paper-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + رابط ويب · يوتيوب · نص مباشر
+        </button>
+      ) : null}
 
       <div className="max-h-72 space-y-3 overflow-y-auto p-2 xl:max-h-[calc(100vh-8rem)]">
         {sources.length === 0 ? (

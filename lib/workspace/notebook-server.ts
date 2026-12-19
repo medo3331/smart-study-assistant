@@ -6,11 +6,13 @@ import { recordAiOperation } from "@/lib/ai/operations";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import {
   buildNotebookContext,
-  chunkNotebookSources,
   estimateNotebookOperation,
+  extractUsedCitationIndices,
   type NotebookAction,
+  type NotebookHistoryMessage,
   type NotebookSource,
 } from "./notebook-core";
+import { retrieveNotebookContext } from "./notebook-rag";
 
 export type NotebookLoadResult =
   | { ok: true; sources: NotebookSource[] }
@@ -75,7 +77,18 @@ function textInstruction(action: NotebookAction, question = "", customPrompt = "
     summary: "لخّص المصادر في نقاط عربية مرتبة: الفكرة الأساسية لكل مصدر، أهم النقاط، والروابط بينها. من غير حشو.",
     flashcards: "حوّل المصادر لكروت مراجعة: سؤال وإجابة قصيرة. 10 كروت على الأقل بصيغة السؤال؟ ثم الإجابة.",
     quiz: "اعمل امتحانًا قصيرًا من المصادر: 5 أسئلة اختيار من متعدد مع الإجابة الصحيحة وشرح بسيط.",
-    board: "اكتب شرحًا منظمًا للسبورة: عناوين فرعية قصيرة ونقاط واضحة بالعربية، مباشرة بدون مقدمات.",
+    study_guide:
+      "اعمل «دليل مذاكرة» شامل ومنظم من المصادر بالعربية: (1) أهم المفاهيم والتعريفات، (2) أسئلة مقالية قصيرة مع إجابات نموذجية، (3) ملخص سريع للمراجعة قبل الامتحان.",
+    faq:
+      "استخرج من المصادر قائمة «أسئلة شائعة (FAQ)» من 6 إلى 10 أسئلة يطرحها الطالب فعلًا مع إجابات واضحة ومباشرة من النص فقط.",
+    timeline:
+      "نظّم الأحداث أو الخطوات أو المراحل الموجودة في المصادر في «تسلسل زمني/منطقي» واضح باستخدام نقاط مرقّمة بالتسلسل الصحيح من غير معلومات خارجية.",
+    mindmap:
+      "حوّل المصادر إلى خريطة ذهنية بصيغة Markdown منظّمة جدًا عشان تترسم أوتوماتيك: " +
+      "اكتب من 4 إلى 8 أقسام فقط، كل قسم يبدأ بسطر `## <عنوان المحور القصير>`، وتحته 2 أو 3 نقاط تبدأ بـ `- **<مصطلح قصير>**` مع شرح موجز من سطر واحد. من غير مقدمات ولا خاتمة.",
+    board:
+      "اكتب شرحًا منظّمًا وجميلًا للسبورة التفاعلية بصيغة Markdown نظيفة: استخدم عناوين `##` للأقسام الرئيسية (من 3 إلى 6 أقسام)، " +
+      "ونقاط `- **مصطلح أساسي:** شرح بسيط وواضح`، ومثال قصير لو موجود بالمصادر. مباشرة بدون مقدمات، ومن المحتوى المرفق فقط.",
     prompt: "اقترح جملة تعليمات قصيرة لتخصيص بودكاست أو فيديو من المصادر. رد بالجملة المقترحة فقط.",
     extract: "استخرج الحقائق والمصطلحات والأرقام والخطوات المهمة بدقة من المصادر، من غير إضافة معلومات خارجية.",
     analyze: "حلّل المصادر: الأفكار الرئيسية، العلاقات، نقاط الغموض، والاستنتاجات المدعومة بالنص فقط.",
@@ -133,106 +146,101 @@ export async function runNotebookTextTool(input: {
   }
 }
 
-/** شات الدفتر: طلب واحد للمصادر الصغيرة، وشرائح عادلة للمصادر الكبيرة. */
+const NOTEBOOK_TUTOR_SYSTEM_PROMPT =
+  "أنت مُدرّس ماجيكلي الذكي جوه دفتر الطالب (نمط NotebookLM). مهمتك تقدم **شرح واضح، دقيق، وممتاز للطالب** " +
+  "بالاعتماد **حصريًا** على المقاطع المرقّمة المرفقة ([1]، [2]، ...) — من غير اختراع معلومات خارجية.\n" +
+  "قواعد الإجابة:\n" +
+  "1) ابدأ بـ **إجابة مباشرة وواضحة** على سؤال الطالب في سطرين.\n" +
+  "2) اشرح التفاصيل في **نقاط أو خطوات مرتبة** بلغة عربية سهلة وطبيعية تناسب الطالب.\n" +
+  "3) اربط كل معلومة أو تعريف أو رقم بمصدرها فورًا بالشكل [1] أو [2] مباشرةً بعد الجملة.\n" +
+  "4) لو في المقاطع مثال أو تطبيق وضّحه ببساطة، واختم بسطر **«الخلاصة:»** للتثبيت السريع.\n" +
+  "5) لو الإجابة غير موجودة أو جزئية في المقاطع المرفقة، قول ده بوضوح وحدّد إيه الموجود وإيه الناقص.\n" +
+  "6) لو الطالب بيسأل سؤال متابعة (زي «وضح أكتر» أو «مثال تاني»)، استخدم سياق المحادثة السابقة.";
+
+/** شات الدفتر الذكي — يسترجع أدق المقاطع من كامل المصادر عبر Hybrid RAG + Embeddings اختياري. */
 export async function runNotebookAsk(input: {
   req: Request;
   supabase: SupabaseClient;
   userId: string;
   question: string;
   sources: NotebookSource[];
+  history?: NotebookHistoryMessage[];
 }) {
-  const { req, supabase, userId, question, sources } = input;
+  const { req, supabase, userId, question, sources, history = [] } = input;
   const usage = resolveUsageRequestContext(req, userId);
   const estimate = estimateNotebookOperation("ask", sources);
   const guard = await guardAiAccessAndReserve(supabase, userId, "chat", { cost: estimate.aiCredits });
   if (!guard.ok) return { ok: false as const, response: guard.response };
   try {
-    let answer = "";
-    let chunks = 1;
-    let truncatedSources = 0;
-    let totalChars = 0;
-    let lastCompletion: Awaited<ReturnType<typeof aiRouter.completeChat>> | null = null;
+    const rag = await retrieveNotebookContext({
+      supabase,
+      userId,
+      question,
+      sources,
+      history,
+    });
 
-    if (estimate.sourceChars <= 12_000) {
-      const context = buildNotebookContext(sources, Math.max(1, estimate.sourceChars));
-      const completion = await aiRouter.completeChat("chat", {
-        messages: [
-          {
-            role: "system",
-            content: "أنت مساعد ماجيكلي جوه دفتر NotebookLM. أجب على سؤال الطالب من المصادر المرفقة فقط، من غير معلومات خارجية، واذكر اسم المصدر في الآخر.",
-          },
-          { role: "user", content: `سؤال الطالب: ${question}\n\n--- مصادر الدفتر ---\n${context.text}\n--- نهاية المصادر ---` },
-        ],
-        temperature: 0.3,
-        usage,
-      });
-      answer = completion.content;
-      lastCompletion = completion;
-      truncatedSources = context.truncated ? context.truncatedTitles.length : 0;
-      totalChars = estimate.sourceChars;
-    } else {
-      const chunked = chunkNotebookSources(sources);
-      chunks = chunked.chunks.length;
-      truncatedSources = chunked.truncatedSources;
-      totalChars = chunked.totalChars;
-      const answers: Array<{ title: string; index: number; answer: string }> = [];
-      for (const chunk of chunked.chunks) {
-        const completion = await aiRouter.completeChat("chat", {
-          messages: [
-            {
-              role: "system",
-              content: `أنت مساعد ماجيكلي جوه دفتر NotebookLM. أجب من الشريحة «${chunk.title}» فقط. لو الشريحة مش كافية قل ذلك بوضوح من غير تخمين.`,
-            },
-            { role: "user", content: `سؤال الطالب: ${question}\n\n--- شريحة ${chunk.index} من «${chunk.title}» ---\n${chunk.text}\n--- نهاية الشريحة ---` },
-          ],
-          temperature: 0.3,
-          usage,
-        });
-        lastCompletion = completion;
-        answers.push({ title: chunk.title, index: chunk.index, answer: completion.content.slice(0, 4_000) });
-      }
-      if (answers.length === 1) {
-        answer = answers[0].answer;
-      } else {
-        const combined = answers
-          .map((item) => `### ${item.title} (شريحة ${item.index})\n${item.answer.slice(0, 1_500)}`)
-          .join("\n\n")
-          .slice(0, 12_000);
-        const finalCompletion = await aiRouter.completeChat("chat", {
-          messages: [
-            {
-              role: "system",
-              content: "اجمع إجابات الشرائح في إجابة موحدة واضحة بالعربية، اشيل التكرار واذكر أسماء الملفات من غير معلومات خارجية.",
-            },
-            { role: "user", content: `سؤال الطالب: ${question}\n\n--- إجابات الشرائح ---\n${combined}` },
-          ],
-          temperature: 0.3,
-          usage,
-        });
-        lastCompletion = finalCompletion;
-        answer = finalCompletion.content;
-      }
+    if (!rag.contextText.trim()) {
+      await refundAiCreditIfNeeded(supabase, userId, guard.refId);
+      return {
+        ok: true as const,
+        answer: "ملقيتش محتوى نصي كافي في مصادر الدفتر عشان أجاوب على السؤال ده.",
+        citations: [],
+        usedCitationIndices: [],
+        retrievalMode: "overview" as const,
+        totalChunksScanned: rag.totalChunksScanned,
+        model: null,
+        provider: null,
+        chunks: 0,
+        truncatedSources: 0,
+        totalChars: estimate.sourceChars,
+        cost: 0,
+      };
     }
 
-    if (lastCompletion) {
-      await recordAiOperation(supabase, {
-        userId,
-        provider: lastCompletion.provider,
-        model: lastCompletion.model,
-        taskType: "chat",
-        status: "completed",
-        usage: lastCompletion.usage,
-        contentLength: answer.length,
-      });
-    }
+    const historyMessages = history.slice(-8).map((msg) => ({
+      role: msg.role,
+      content: msg.content,
+    }));
+
+    const completion = await aiRouter.completeChat("chat", {
+      messages: [
+        { role: "system", content: NOTEBOOK_TUTOR_SYSTEM_PROMPT },
+        ...historyMessages,
+        {
+          role: "user",
+          content: `سؤال الطالب: ${question}\n\n--- المقاطع المسترجعة من مصادر الدفتر ---\n${rag.contextText}\n--- نهاية المقاطع ---`,
+        },
+      ],
+      temperature: 0.25,
+      usage,
+    });
+
+    const answer = completion.content;
+    const usedCitationIndices = extractUsedCitationIndices(answer, rag.citations.length);
+
+    await recordAiOperation(supabase, {
+      userId,
+      provider: completion.provider,
+      model: completion.model,
+      taskType: "chat",
+      status: "completed",
+      usage: completion.usage,
+      contentLength: answer.length,
+    });
+
     return {
       ok: true as const,
       answer,
-      model: lastCompletion?.model ?? null,
-      provider: lastCompletion?.provider ?? null,
-      chunks,
-      truncatedSources,
-      totalChars,
+      citations: rag.citations,
+      usedCitationIndices,
+      retrievalMode: rag.retrievalMode,
+      totalChunksScanned: rag.totalChunksScanned,
+      model: completion.model ?? null,
+      provider: completion.provider ?? null,
+      chunks: rag.passages.length,
+      truncatedSources: rag.truncated ? 1 : 0,
+      totalChars: estimate.sourceChars,
       cost: estimate.aiCredits,
     };
   } catch (error) {

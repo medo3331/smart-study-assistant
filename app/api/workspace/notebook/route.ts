@@ -12,8 +12,10 @@ import { runNotebookPodcast } from "@/lib/workspace/podcast-server";
 import {
   NOTEBOOK_ACTIONS,
   estimateNotebookOperation,
+  normalizeNotebookHistory,
   type NotebookAction,
   type NotebookDialect,
+  type PodcastLength,
 } from "@/lib/workspace/notebook-core";
 
 export const maxDuration = 300;
@@ -55,10 +57,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: { code: loaded.code, message: loaded.message } }, { status: loaded.status });
     }
 
+    const podcastLength: PodcastLength = body?.length === "medium" ? "medium" : "short";
     if (body?.estimateOnly === true) {
       return NextResponse.json({
         ok: true,
-        estimate: estimateNotebookOperation(action, loaded.sources),
+        estimate: estimateNotebookOperation(action, loaded.sources, podcastLength),
         sourceCount: loaded.sources.length,
       });
     }
@@ -75,6 +78,7 @@ export async function POST(req: Request) {
         userId: user.id,
         sources: loaded.sources,
         dialect,
+        length: podcastLength,
         customPrompt,
         isAnonymous: Boolean(user.is_anonymous),
       });
@@ -84,7 +88,8 @@ export async function POST(req: Request) {
 
     if (action === "ask") {
       if (!question) return NextResponse.json({ error: { message: "مفيش سؤال.", code: "NO_QUESTION" } }, { status: 400 });
-      const result = await runNotebookAsk({ req, supabase, userId: user.id, question, sources: loaded.sources });
+      const history = normalizeNotebookHistory(body?.history);
+      const result = await runNotebookAsk({ req, supabase, userId: user.id, question, sources: loaded.sources, history });
       if (!result.ok) return result.response;
       return NextResponse.json(result);
     }
