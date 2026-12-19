@@ -35,6 +35,7 @@ import {
   getTracks,
   isPersona,
   readPendingChoice,
+  resolveSavedPrimarySubject,
 } from "@/lib/user-persona";
 import { landingHome, personaToRole, safeNext, type LearningPath } from "@/lib/auth-roles";
 import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
@@ -234,7 +235,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           if (p.custom_university) { setCustomUniversity(p.custom_university); }
           if (p.custom_faculty) { setCustomFaculty(p.custom_faculty); }
           if (p.custom_department) { setCustomDepartment(p.custom_department); }
-          if (Array.isArray(p.subjects) && p.subjects.length) { setSelectedSubjects(p.subjects as string[]); }
+          const savedSubjects = Array.isArray(p.subjects) ? (p.subjects as string[]) : [];
+          const savedPrimarySubject = resolveSavedPrimarySubject(p.subject, p.subjects);
+          if (savedPrimarySubject) setSubject(savedPrimarySubject);
+          if (savedSubjects.length) setSelectedSubjects(savedSubjects);
           /* الدمج مع الأونبوردينج: بيانات الهوية (persona/مرحلة/جامعة) متجمعان
              هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول.
              مش محتاجين onboarded_at: الطالب في نص الأونبوردنج (بياناته اتحفظت
@@ -243,8 +247,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
             !!p.persona && isPersona(p.persona) &&
             (p.persona !== "student" || !!(p.education_stage_id || p.university_id || p.custom_university));
           if (p.onboarded_at || identityKnown) {
-            setStep(p.subject ? "quiz" : "subject");
-          } else if (p.subject) { setSubject(p.subject); setStep("quiz"); } // sec 6: skip subject if already set
+            setStep(savedPrimarySubject ? "quiz" : "subject");
+          } else if (savedPrimarySubject) {
+            setStep("quiz");
+          }
         }
       } catch {}
     })();
@@ -326,9 +332,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   // Track-specific when a track is chosen; base curriculum otherwise. Never hardcoded.
   useEffect(() => {
     if (persona !== "student") { setSubjectsAuto([]); return; }
-    /* الجامعي بنموذج الأونبوردنج: نفس فلتر الجامعة+الكلية+القسم+المستوى+الترم.
-       لو سياق الترّم ناقص بنرجّع فاضي بدل مواد من ترم تاني. */
-    if (universityId && departmentId) {
+    /* الجامعي: نستخدم الجامعة + الكلية أو القسم، والمستوى/الترم اختياريان. */
+    if (universityId && (facultyId || departmentId)) {
       void (async () => {
         try {
           const names = await getUniversitySubjectNames(supabase, {
@@ -347,7 +352,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     if (!eduStageId) { setSubjectsAuto([]); return; }
     const code = stagesDB.find((s) => s.id === eduStageId)?.code;
     if (code === "UNIVERSITY") {
-      if (!(universityId && facultyId && departmentId && academicLevelId && semesterId)) { setSubjectsAuto([]); return; }
+      if (!(universityId && (facultyId || departmentId))) { setSubjectsAuto([]); return; }
       void (async () => {
         try {
           const names = await getUniversitySubjectNames(supabase, {
@@ -515,9 +520,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       const onboardedAtIso = new Date().toISOString();
       await saveProfile(currentUser.id, { onboarded_at: onboardedAtIso });
       /* مزامنة الـ metadata (advisory، نفس نمط onboarding) عشان الـ proxy يوجّه صح */
-      void supabase.auth
-        .updateUser({ data: { role: persona === "grad" ? "graduate" : persona, onboarded_at: onboardedAtIso } })
-        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      const { error: metadataError } = await supabase.auth.updateUser({
+        data: { role: persona === "grad" ? "graduate" : persona, onboarded_at: onboardedAtIso },
+      });
+      if (metadataError) console.error("metadata sync (non-blocking):", metadataError.message);
       clearPendingChoice();
       window.location.href = currentNext() || landingHome(personaToRole(persona) ?? "student", profileLearningPath);
     } catch (error) {
@@ -733,7 +739,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       const uniOk = !!(universityId || customUniversity.trim());
       const facOk = !!(facultyId || customFaculty.trim());
       const depOk = !!(departmentId || customDepartment.trim());
-      return !(uniOk && facOk && depOk && academicLevelId && semesterId);
+      return !(uniOk && (facOk || depOk));
     }
     if (!eduGradeId) return true;
     const gradeOrder = gradesDB.find((g) => g.id === eduGradeId)?.order_index ?? 0;
@@ -992,9 +998,12 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                       </div>
                       <div>
                         <p className="field-label">{locale === "ar" ? "القسم" : "Department"}</p>
-                        {facultyId && (
+                        {universityId && (
                         <div className="chip-row" role="list">
-                          {departmentsDB.filter((d) => d.faculty_id === facultyId).map((d) => (
+                          {departmentsDB.filter((d) => {
+                            const faculty = facultiesDB.find((f) => f.id === d.faculty_id);
+                            return faculty?.university_id === universityId && (!facultyId || d.faculty_id === facultyId);
+                          }).map((d) => (
                             <button
                               key={d.id}
                               type="button"
@@ -1019,43 +1028,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                           className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
                         />
                       </div>
-                      {(departmentId || customDepartment.trim()) && (
-                      <div>
-                        <p className="field-label">{locale === "ar" ? "المستوى الدراسي" : "Academic level"}</p>
-                        <div className="chip-row" role="list">
-                          {levelsDB.map((l) => (
-                            <button
-                              key={l.id}
-                              type="button"
-                              onClick={() => { setAcademicLevelId(l.id); setSemesterId(null); }}
-                              aria-pressed={academicLevelId === l.id}
-                              className={`chip transition ${academicLevelId === l.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {l.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      )}
-                      {academicLevelId && (
-                      <div>
-                        <p className="field-label">{locale === "ar" ? "الترم" : "Semester"}</p>
-                        <div className="chip-row" role="list">
-                          {semestersDB.map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => setSemesterId(m.id)}
-                              aria-pressed={semesterId === m.id}
-                              className={`chip transition ${semesterId === m.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {m.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      )}
-                      <p className="text-xs text-ink-soft">{locale === "ar" ? "بعد ما تخلّص الأسئلة دي، موادك بتظهر لك تلقائي حسب قسمك وترمك." : "Once done, your subjects appear automatically based on your department and semester."}</p>
+                      <p className="text-xs text-ink-soft">{locale === "ar" ? "بعد ما تكمّل، موادك بتظهر تلقائيًا حسب جامعتك وتخصصك." : "Once done, your subjects appear automatically based on your university and major."}</p>
                     </div>
                   )}
                   {eduStageId && eduGradeId && stagesDB.find((s) => s.id === eduStageId)?.code !== "UNIVERSITY" && tracksDB.length > 0 && (

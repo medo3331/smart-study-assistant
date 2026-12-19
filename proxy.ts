@@ -150,7 +150,20 @@ export async function proxy(request: NextRequest) {
 
   /* ---- ٣) حساب حقيقي: اقرا الاسترشاد من metadata ---- */
   const meta = user.user_metadata as { role?: unknown; onboarded_at?: unknown };
-  const onboardedHint = Boolean(meta?.onboarded_at);
+  let onboardedHint = Boolean(meta?.onboarded_at);
+
+  /* metadata ممكن يكون قديم أو اتكتب بدري في إصدار سابق. قبل أي redirect
+     متعلق بالأونبوردنج أو داشبورد الدور، نتحقق من profile نفسه حتى لا
+     يتكرّر /onboarding ↔ /dashboard/student إلى ما لا نهاية. */
+  const needsProfileVerification = pathname === "/onboarding" || /^\/dashboard\/(student|graduate|freelancer)(\/|$)/.test(pathname);
+  if (onboardedHint && needsProfileVerification) {
+    const { data: profile, error } = await supabase
+      .from("profiles")
+      .select("onboarded_at")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (!error) onboardedHint = Boolean(profile?.onboarded_at);
+  }
 
   if (pathname === "/onboarding" && onboardedHint) {
     // خلّص خلاص؟ على طول لدوره — الصفحة نفسها هتتحقق من الداتابيز كمان.

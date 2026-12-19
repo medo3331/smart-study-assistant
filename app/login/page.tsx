@@ -4,7 +4,7 @@ import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { authCallbackUrl, resolveNext as resolveNextPath, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { authCallbackUrl, resolveNext as resolveNextPath, resolveSignupNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
 import { clearCachedPages } from "@/lib/pwa-cache";
 import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
@@ -128,7 +128,7 @@ function LoginForm() {
         email,
         password,
         fullName,
-        next: resolveNext(),
+        next: resolveSignupNext(),
         errorText: { sendEmail: t.login_err_send_email, exists: t.login_err_exists, signup: t.login_err_signup },
       });
       if (outcome.kind === "error") {
@@ -137,8 +137,7 @@ function LoginForm() {
         // الحساب جاهز فورًا — نفس سلوك الدخول الناجح.
         saveLastAccount({ email });
         await clearCachedPages();
-        router.push(resolveNext());
-        router.refresh();
+        window.location.href = resolveSignupNext();
       } else {
         // محتاج تأكيد إيميل — شاشة الكود تظهر لكل الأنواع (signup/email_change).
         // كان الناقص هنا: ترقية الزائر كانت بترجع رسالة «كمّل» من غير شاشة
@@ -205,8 +204,7 @@ function LoginForm() {
       trackEvent("signup_completed");
       saveLastAccount({ email });
       await clearCachedPages();
-      router.push(resolveNext());
-      router.refresh();
+      window.location.href = resolveSignupNext();
     }
     setLoading(false);
   };
@@ -226,7 +224,7 @@ function LoginForm() {
         : await supabase.auth.resend({
             type: pendingVerify,
             email,
-            options: { emailRedirectTo: authCallbackUrl(resolveNext()) },
+            options: { emailRedirectTo: authCallbackUrl(resolveSignupNext()) },
           });
 
     setLoading(false);

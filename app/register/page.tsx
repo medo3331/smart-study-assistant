@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { authCallbackUrl, resolveNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { authCallbackUrl, resolveSignupNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
 import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
@@ -27,7 +27,7 @@ import { trackEvent } from "@/lib/growth/track";
 
 /** الصفحة دي fallback الـnext بتاعها /onboarding — المنطق المشترك في lib/auth/signup-flow. */
 function currentNext(): string {
-  return resolveNext("/onboarding");
+  return resolveSignupNext();
 }
 
 export default function RegisterPage() {

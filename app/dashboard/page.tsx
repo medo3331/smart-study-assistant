@@ -20,7 +20,6 @@ import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
 import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
-import { LEARNING_PATH_HOMES, parseLearningPath } from "@/lib/auth-roles";
 
 import type {
   ActivityLog,
@@ -177,8 +176,9 @@ export default function DashboardPage() {
     })();
   }, [supabase, eduContext?.stageId, eduContext?.gradeId, eduContext?.trackId, eduContext?.universityId, eduContext?.facultyId, eduContext?.departmentId]);
 
-  /* 📓📚👥 كل طالب بمساره بيعيش في صفحته — أي محاولة تفتح الداشبورد
-     الرئيسي بتحوّله لصفحة نظامه مع رسالة توضيح. */
+  /* 📓 طالب نظام النوت بوك بيعيش في مساحة العمل — أي محاولة تفتح
+     الداشبورد الرئيسي بتحوّله لمساحة العمل. نظام الدروس بيفضل الداشبورد
+     القديم متاح للطالب من زرار الداشبورد. */
   useEffect(() => {
     if (!supabase) return;
     void (async () => {
@@ -186,10 +186,8 @@ export default function DashboardPage() {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
         const { data: prof } = await supabase.from("profiles").select("learning_path").eq("id", user.id).maybeSingle();
-        const lp = parseLearningPath(prof?.learning_path);
-        if (lp) {
-          const home = LEARNING_PATH_HOMES[lp];
-          router.replace(`${home}${home.includes("?") ? "&" : "?"}system=${lp}`);
+        if (prof?.learning_path === "notebook") {
+          router.replace("/dashboard/workspace?system=notebook");
         }
       } catch { /* فشل الفحص ⇒ الداشبورد يفضل شغال عادي */ }
     })();
@@ -1587,7 +1585,7 @@ export default function DashboardPage() {
 
   return (
     <div
-      className="min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
+      className="min-h-screen w-full min-w-0 p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
       style={{
         backgroundColor: "var(--app-bg)",
         backgroundImage: "var(--app-bg-image)",
@@ -1602,10 +1600,10 @@ export default function DashboardPage() {
           والبانر ده الدعوة الوحيدة للتسجيل — بيتقفل لو مش محتاجه. */}
       {isGuestUser && !guestBannerDismissed && (
         <div
-          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
           role="status"
         >
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             🎁 أنت بتستكشف كزائر — جرّب كل حاجة براحتك.{" "}
             <span className="text-ink-soft">اعمل حساب عشان خطتك وتقدمك يتحفظوا.</span>
           </span>
@@ -1659,11 +1657,11 @@ export default function DashboardPage() {
       {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
       {isEmergencyMode && (
         <div
-          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
           role="status"
         >
           <span aria-hidden>🎯</span>
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             وضع التركيز شغّال — بنوريك المهم بس: خطتك، مهام اليوم، وموادك.{" "}
             <span className="text-ink-soft">الألعاب والإنجازات والإحصائيات متخفية لحد ما تقفله.</span>
           </span>
@@ -1683,7 +1681,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-        <div className="max-w-6xl mx-auto space-y-6">
+        <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6">
         <WelcomeCard
           initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
           name={displayName}
@@ -1702,7 +1700,7 @@ export default function DashboardPage() {
         </DashboardSection>
         </div>
 
-      <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
+      <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 sm:space-y-10">
           {/* أهم إجراء للطالب قبل أي قسم جانبي */}
           <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
             <NextBestAction
@@ -2226,7 +2224,7 @@ export default function DashboardPage() {
         }
       />
 
-          <div className="max-w-6xl mx-auto mt-6">
+          <div className="mx-auto w-full min-w-0 max-w-6xl mt-6">
             <DashboardSection id="education-subjects" title="مواد المنهج" hint="المواد المرتبطة بملفك التعليمي" defaultOpen={false}>
               {eduContext && eduContext.stageId && (
                 <div className="w-full">

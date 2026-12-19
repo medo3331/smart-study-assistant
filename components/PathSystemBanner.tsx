@@ -35,15 +35,11 @@ export function PathSystemBanner({ only }: { only?: LearningPath }) {
   const meta = PATH_META[path];
 
   return (
-    <div
-      className="flex items-center gap-2 rounded-xl border px-3 py-2 text-xs"
-      style={{ borderColor: "var(--line, rgba(255,255,255,.12))", background: "rgba(245,158,11,.06)" }}
-      role="status"
-    >
+    <div className="notice notice-ok min-w-0 flex-wrap text-xs" role="status">
       <span aria-hidden>{meta.emoji}</span>
-      <span className="flex-1 text-ink-soft">
+      <span className="min-w-0 flex-1 leading-relaxed text-ink-soft">
         إنت في <b className="text-ink">{meta.name}</b> — {meta.homeNote}. لو عايز نظام تاني أو باقي مميزات ماجيكلي،{" "}
-        <Link href="/onboarding?edit=1" className="underline hover:text-ink font-bold">
+        <Link href="/onboarding?edit=1" className="font-bold text-ink underline hover:text-ink">
           حوّل النظام 🔄
         </Link>
       </span>

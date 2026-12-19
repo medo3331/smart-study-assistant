@@ -20,6 +20,7 @@ import { PageShell, EmptyState, DataNotice } from "../components/PageShell";
 import { useAuthUser, formatArabicDate, formatFileSize } from "../components/use-page-data";
 import { setAiSeed, railAccountFromUser } from "../components/nav-config";
 import { FeatureGuide } from "@/components/FeatureGuide";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
 import { guides } from "@/lib/guides";
 import {
   fetchMaterials,
@@ -42,11 +43,12 @@ import type { StorageNotebook } from "@/lib/notes/types";
 import { WorkspaceCardSkeletons } from "@/components/workspace/WorkspaceCardSkeletons";
 import { MagiclyLoader } from "@/components/ui/MagiclyLoader";
 import { DocumentActionSheet } from "@/components/workspace/DocumentActionSheet";
+import { PodcastPlayer, type PodcastPlayerSegment } from "@/components/workspace/PodcastPlayer";
+import type { NotebookAction, NotebookCostEstimate, NotebookDialect } from "@/lib/workspace/notebook-core";
 import DocumentPageExplorer from "@/components/DocumentPageExplorer";
 import DocumentSelfQuiz from "@/components/DocumentSelfQuiz";
 import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager";
 import { CostConfirm } from "@/components/ui/CostConfirm";
-import { estimateNotebookAsk, estimateNotebookTool, formatCostWarning } from "@/lib/workspace-cost";
 import { selectedWorkspaceMaterials } from "@/lib/workspace/selection";
 import {
   FileKindIcon,
@@ -287,11 +289,6 @@ export default function WorkspacePage() {
   const [reloadKey, setReloadKey] = useState(0);
   const refreshMaterials = () => setReloadKey((k) => k + 1);
   const [notice, setNotice] = useState<string | null>(null);
-  /* 🎯 شريط المسار — تذكير خفيف بالمسار المختار في الأونبوردنج + رابط تغييره */
-  const [pathHint, setPathHint] = useState<string | null>(null);
-  const [pathKind, setPathKind] = useState<string | null>(null);
-  const [pathHintClosed, setPathHintClosed] = useState(false);
-
   // المادة المفتوحة. null = عارض القايمة.
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -355,98 +352,55 @@ export default function WorkspacePage() {
   // التلخيص بالمساعد
   const [isSummarizing, setIsSummarizing] = useState(false);
 
-  /* ---- 🎧 النغطية الصوتية الحوارية (المرحلة 6 — نمط NotebookLM) ---- */
-  type OverviewLine = { speaker: string; text: string };
-  const [overviewLines, setOverviewLines] = useState<OverviewLine[] | null>(null);
-  const [overviewIdx, setOverviewIdx] = useState<number | null>(null);
+  /* ---- 🎧 بودكاست صوتي من المسار الموحد ---- */
   const [overviewLoading, setOverviewLoading] = useState(false);
-  const overviewAudioRef = useRef<HTMLAudioElement | null>(null);
-  const overviewTokenRef = useRef(0);
+  const [overviewSegments, setOverviewSegments] = useState<PodcastPlayerSegment[] | null>(null);
+  const [overviewCost, setOverviewCost] = useState<{ ai: number; tts: number; total: number } | undefined>(undefined);
 
   const stopOverview = () => {
-    overviewTokenRef.current++;
-    overviewAudioRef.current?.pause();
-    overviewAudioRef.current = null;
-    setOverviewIdx(null);
+    setOverviewSegments(null);
+    setOverviewCost(undefined);
   };
 
-  const generateOverview = async () => {
-    if (!openMaterial || overviewLoading) return;
+  const generateOverview = async (confirmed = false) => {
+    if (!openMaterial || overviewLoading || estimatingTool) return;
+    if (!confirmed) {
+      setEstimatingTool(true);
+      try {
+        const estimate = await estimateNotebookAction("podcast", [openMaterial]);
+        setConfirmRequest({
+          title: "بودكاست صوتي من الملف",
+          message: formatNotebookEstimate(estimate),
+          onConfirm: () => {
+            setConfirmRequest(null);
+            void generateOverview(true);
+          },
+        });
+        return;
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "تعذّر تقييم تكلفة البودكاست.");
+        return;
+      } finally {
+        setEstimatingTool(false);
+      }
+    }
     setOverviewLoading(true);
     setNotice(null);
-    setOverviewLines(null);
-    setOverviewIdx(null);
+    setOverviewSegments(null);
+    setOverviewCost(undefined);
     try {
-      const res = await fetch("/api/workspace/audio-overview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ materialId: openMaterial.id }),
+      const data = await requestNotebook("podcast", [openMaterial], {
+        dialect: podcastDialect,
+        customPrompt: customPrompt.trim(),
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        setNotice(data?.error?.message || "تعذّر توليد النغطية الصوتية. حاول تاني.");
-        return;
-      }
-      setOverviewLines(data.lines as OverviewLine[]);
-    } catch {
-      setNotice("حصل خطأ في الشبكة. حاول تاني.");
+      setOverviewSegments(Array.isArray(data.segments) ? data.segments as PodcastPlayerSegment[] : []);
+      setOverviewCost(data.cost as { ai: number; tts: number; total: number } | undefined);
+      void refreshUsage();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "تعذّر توليد البودكاست. حاول تاني.");
     } finally {
       setOverviewLoading(false);
     }
-  };
-
-  const playOverviewFrom = async (lines: OverviewLine[], start: number) => {
-    const token = ++overviewTokenRef.current;
-    for (let i = start; i < lines.length; i++) {
-      if (overviewTokenRef.current !== token) return;
-      setOverviewIdx(i);
-      try {
-        const res = await fetch("/api/voice/speak", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: `${lines[i].speaker}: ${lines[i].text}` }),
-        });
-        if (!res.ok) throw new Error("tts");
-        let src: string | Blob;
-        const ct = res.headers.get("content-type") || "";
-        if (ct.includes("application/json")) {
-          const j = (await res.json()) as { segments?: string[] };
-          // Groq segments — نشغّلهم ورا بعض جوه نفس السطر.
-          for (const seg of j.segments ?? []) {
-            if (overviewTokenRef.current !== token) return;
-            const bytes = Uint8Array.from(atob(seg), (c) => c.charCodeAt(0));
-            const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
-            await new Promise<void>((resolve) => {
-              const a = new Audio(url);
-              overviewAudioRef.current = a;
-              a.onended = () => resolve();
-              a.onerror = () => resolve();
-              a.onpause = () => resolve();
-              void a.play().catch(() => resolve());
-            });
-            URL.revokeObjectURL(url);
-          }
-          continue;
-        } else {
-          src = await res.blob();
-        }
-        const url = typeof src === "string" ? src : URL.createObjectURL(src);
-        await new Promise<void>((resolve) => {
-          const a = new Audio(url);
-          overviewAudioRef.current = a;
-          a.onended = () => resolve();
-          a.onerror = () => resolve();
-          a.onpause = () => resolve();
-          void a.play().catch(() => resolve());
-        });
-        if (typeof src !== "string") URL.revokeObjectURL(url);
-      } catch {
-        if (overviewTokenRef.current !== token) return;
-        setNotice("خدمة الصوت مش متاحة دلوقتي — السكريبت قدامك نصيًا.");
-        return;
-      }
-    }
-    if (overviewTokenRef.current === token) setOverviewIdx(null);
   };
 
   const [fileAnalysis, setFileAnalysis] = useState("");
@@ -495,12 +449,21 @@ export default function WorkspacePage() {
   } | null>(null);
   /* 🛠️ أدوات المذاكرة على مستوى الدفتر — بتشتغل على كل مصادر الدفتر */
   const [toolLoading, setToolLoading] = useState(false);
-  const [notebookResult, setNotebookResult] = useState<{ kind: string; title: string; text: string } | null>(null);
+  const [estimatingTool, setEstimatingTool] = useState(false);
+  const [podcastDialect, setPodcastDialect] = useState<NotebookDialect>("eg");
+  const [notebookResult, setNotebookResult] = useState<{
+    kind: string;
+    title: string;
+    text: string;
+    audio?: PodcastPlayerSegment[];
+    cost?: { ai: number; tts: number; total: number };
+  } | null>(null);
   /* 🖊️ سبورة الدفتر — الطالب يكتب عليها والموديل يكتب عليها من مصادره.
         بتتحفظ محليًا لكل دفتر على حدة. */
   const [boardOpen, setBoardOpen] = useState(false);
   const [boardText, setBoardText] = useState("");
   const [boardWriting, setBoardWriting] = useState(false);
+  const skipBoardSaveRef = useRef(false);
   /* ✍️ تخصيص الأدوات — برومبت من الطالب أو اقتراح من الموديل قبل البودكاست/العرض */
   const [customPrompt, setCustomPrompt] = useState("");
   const [promptSuggesting, setPromptSuggesting] = useState(false);
@@ -520,6 +483,44 @@ export default function WorkspacePage() {
   /* تحميل شريط الاستخدام أول ما الصفحة تفتح */
   useEffect(() => { void refreshUsage(); }, []);
 
+  /* كل أدوات النوت بوك بتكلم endpoint واحد، والسيرفر هو اللي بيجيب المصادر. */
+  const requestNotebook = async (
+    action: NotebookAction,
+    materials: Material[],
+    extra: Record<string, unknown> = {},
+    estimateOnly = false,
+  ) => {
+    const res = await fetch("/api/workspace/notebook", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action,
+        sourceIds: materials.map((material) => material.id),
+        ...(estimateOnly ? { estimateOnly: true } : {}),
+        ...extra,
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      const apiError = data?.error;
+      const message = typeof apiError === "string"
+        ? apiError
+        : apiError?.message || data?.message || "تعذّر تنفيذ طلب النوت بوك.";
+      throw new Error(message);
+    }
+    return data;
+  };
+
+  const estimateNotebookAction = async (action: NotebookAction, materials: Material[]) => {
+    const data = await requestNotebook(action, materials, {}, true);
+    return data.estimate as NotebookCostEstimate;
+  };
+
+  const formatNotebookEstimate = (estimate: NotebookCostEstimate) => {
+    const audio = estimate.ttsCredits > 0 ? ` + صوت ${estimate.ttsCredits.toLocaleString("ar-EG")}` : "";
+    return `التكلفة المتوقعة: ${estimate.totalCredits.toLocaleString("ar-EG")} كريدت (AI ${estimate.aiCredits.toLocaleString("ar-EG")}${audio}). ${estimate.action === "podcast" ? "التكلفة الفعلية للصوت حسب طول السكريبت." : ""} ${estimate.truncated ? "بعض المصادر هتتقص بسبب سقف السياق؛ هظهرلك تنبيه بعد التنفيذ." : ""}`;
+  };
+
   /* 🔗 ربط الدرس بمركز المصادر: ?subject=<اسم المادة> — بيفتح من أداة
      «مصادري» في ستوديو الدرس، والقايمة بتتفلتر على مادة الدرس. */
   const [subjectFilter, setSubjectFilter] = useState<string>(() => {
@@ -529,9 +530,14 @@ export default function WorkspacePage() {
   /* 🖊️ سبورة كل دفتر ليها مساحتها المحفوظة */
   const boardKey = `notebook-board:${subjectFilter || "all"}`;
   useEffect(() => {
+    skipBoardSaveRef.current = true;
     try { setBoardText(window.localStorage.getItem(boardKey) ?? ""); } catch { /* التخزين مقفول */ }
   }, [boardKey]);
   useEffect(() => {
+    if (skipBoardSaveRef.current) {
+      skipBoardSaveRef.current = false;
+      return;
+    }
     try { window.localStorage.setItem(boardKey, boardText); } catch { /* التخزين مقفول */ }
   }, [boardKey, boardText]);
 
@@ -618,31 +624,6 @@ export default function WorkspacePage() {
   const account = session.status === "ready" ? railAccountFromUser(session.user) : null;
   const displayName = account?.displayName ?? "بطل";
   const totalFiles = materials.length;
-
-  /* 🎯 شريط المسار — نجيب المسار المختار مرة واحدة */
-  useEffect(() => {
-    if (!supabase || session.status !== "ready") return;
-    /* لو جاي من تحويل الداشبورد (?system=notebook) — الرسالة تظهر حتى لو اتاخدت قبلين */
-    const fromDashboard = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("system") === "notebook";
-    if (!fromDashboard && typeof window !== "undefined" && window.localStorage.getItem("hint:path-closed") === "1") {
-      setPathHintClosed(true);
-      return;
-    }
-    void (async () => {
-      try {
-        const { data } = await supabase
-          .from("profiles")
-          .select("learning_path")
-          .eq("id", session.user.id)
-          .maybeSingle();
-        const lp = (data as { learning_path?: string | null } | null)?.learning_path;
-        setPathKind(lp ?? null);
-        if (lp === "notebook") setPathHint("نظام النوت بوك — ارفع محاضراتك واشتغل عليها بالأدوات من هنا");
-        else if (lp === "lessons") setPathHint("الدروس والخطة — دروسك وخطة مذاكرتك في المركز التعليمي");
-        else if (lp === "social") setPathHint("التعلّم مع الأصدقاء — المجتمع وغرف المذاكرة");
-      } catch { /* بروفايل ناقص — الشريط مبيظهرش، مش مشكلة */ }
-    })();
-  }, [supabase, session]);
 
   /* ---- تحميل مساحة العمل كلها ---- */  useEffect(() => {
     if (session.status === "loading") return;
@@ -866,7 +847,6 @@ export default function WorkspacePage() {
     setNoteDraft(openMaterial?.note ?? "");
     setNoteState("idle");
     stopOverview();
-    setOverviewLines(null);
   }, [openId, openMaterial?.note]);
 
   /* ---- رفع ملف ---- */
@@ -954,6 +934,13 @@ export default function WorkspacePage() {
           setMaterials((prev) => [created, ...prev]);
           openFile(created.id);
           setActionSheetId(created.id);
+          if (filterSubjectId) {
+            void supabase.from("materials").update({ subject_id: filterSubjectId }).eq("id", created.id).then(() => {
+              setMaterialSubjects((prev) => new Map(prev).set(created.id, filterSubjectId));
+            });
+          } else {
+            void autoOrganize([created.id]);
+          }
           const unread = ((complete?.document?.unread_pages ?? []) as number[]) ?? [];
           const indexError = complete?.pageIndexing?.error as string | null | undefined;
           if (unread.length > 0) {
@@ -1089,51 +1076,24 @@ export default function WorkspacePage() {
     if (!openMaterial || isSummarizing) return;
     setIsSummarizing(true);
     setNotice(null);
-
     try {
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            "أنت معلم خبير. لخّص المادة المبعوتة في نقاط عربية واضحة ومرتّبة: الفكرة الأساسية الأول، بعدها أهم النقاط، وفي الآخر إيه اللي المفروض المتعلّم يعرفه بعد ما يقراها. من غير حشو ومن غير مقدمات.",
-          messages: [
-            {
-              role: "user",
-              content: `المادة: ${openMaterial.title}\n\n--- المحتوى ---\n${openMaterial.content.slice(0, 6000)}\n--- نهاية المحتوى ---`,
-            },
-          ],
-        }),
-      });
-
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          (data?.reasonAr as string | undefined) ||
-          (data?.message as string | undefined) ||
-          (data?.error?.message as string | undefined) ||
-          (res.status === 429
-            ? "وصلت للحد الأقصى للرسائل المسموح بها في خطتك الحالية. يرجى الانتظار أو ترقية خطتك."
-            : "ما قدرناش نلخّص المادة دي دلوقتي. حاول تاني.");
-        setNotice(msg);
-        return;
-      }
-
-      const summary: string = data?.choices?.[0]?.message?.content || "";
-      if (!summary.trim()) {
+      const data = await requestNotebook("summary", [openMaterial]);
+      const summary = typeof data.text === "string" ? data.text.trim() : "";
+      if (!summary) {
         setNotice("رجع ملخص فاضي. حاول تاني.");
         return;
       }
-
       const { error } = await updateMaterial(supabase, openMaterial.id, { summary });
       if (error) {
         setNotice(error.message);
         return;
       }
       setMaterials((prev) => prev.map((m) => (m.id === openMaterial.id ? { ...m, summary } : m)));
+      if (data.truncated) setNotice("تم التلخيص على جزء من الملف بسبب سقف السياق.");
+      void refreshUsage();
     } catch (err) {
       console.error("summarize failed:", err);
-      setNotice("حصل خطأ أثناء التلخيص. حاول تاني.");
+      setNotice(err instanceof Error ? err.message : "حصل خطأ أثناء التلخيص. حاول تاني.");
     } finally {
       setIsSummarizing(false);
     }
@@ -1144,18 +1104,11 @@ export default function WorkspacePage() {
     setIsGeminiAnalyzing(true);
     setNotice(null);
     try {
-      const res = await fetch("/api/ai/file-analysis", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          materialId: openMaterial.id,
-          action: fileAction,
-          question: fileQuestion,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error?.message || "تعذّر تحليل الملف.");
-      setFileAnalysis(data?.result || "");
+      const action = fileAction === "summarize" ? "summary" : fileAction;
+      const data = await requestNotebook(action, [openMaterial], { question: fileQuestion.trim() });
+      setFileAnalysis(typeof data.text === "string" ? data.text : "");
+      if (data.truncated) setNotice("التحليل مبني على جزء من الملف بسبب سقف السياق.");
+      void refreshUsage();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "تعذّر تحليل الملف.");
     } finally {
@@ -1224,7 +1177,7 @@ export default function WorkspacePage() {
   );
 
   const headerActions = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       {uploadButton}
       <Link href="/lecture-transcription" className="btn btn-quiet text-sm inline-flex items-center gap-1.5">
         <Mic size={15} aria-hidden />
@@ -1269,8 +1222,7 @@ export default function WorkspacePage() {
   const lecturesGrouped = lectureGroups.some((group) => group.key !== "");
 
   /* ✦ أدوات على المصادر المحددة (نمط NotebookLM):
-     التلخيص بيمر على /api/ai/generate بمحتوى مدمج من المصادر،
-     والسؤال بيبعت المحدد للشات الموحد بسياقه. */
+     التلخيص والسؤال بيستخدمان endpoint النوت بوك الموحد مع IDs المملوكة. */
   const selectedMaterials = selectedWorkspaceMaterials(materials, selectedSourceIds);
 
   const handleSummarizeSelection = async () => {
@@ -1279,41 +1231,13 @@ export default function WorkspacePage() {
     setSelectionResult("");
     setNotice(null);
     try {
-      const combined = selectedMaterials
-        .map((m) => `### ${m.title}\n${m.content.slice(0, 3000)}`)
-        .join("\n\n")
-        .slice(0, 12000);
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            "أنت معلم خبير. لخّص المصادر المبعوتة مع بعض في نقاط عربية واضحة ومرتّبة: الفكرة الأساسية، أهم النقاط من كل مصدر، والروابط بينهم، وفي الآخر إيه المفروض المتعلّم يعرفه. من غير حشو ومن غير مقدمات.",
-          messages: [
-            {
-              role: "user",
-              content: `عدد المصادر: ${selectedMaterials.length}\n\n--- المصادر ---\n${combined}\n--- نهاية المصادر ---`,
-            },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) {
-        const msg =
-          (data?.reasonAr as string | undefined) ||
-          (data?.message as string | undefined) ||
-          (data?.error?.message as string | undefined) ||
-          (res.status === 429
-            ? "وصلت للحد الأقصى للرسائل في خطتك الحالية. جرّب بعدين."
-            : "ما قدرناش نلخّص المحدد دلوقتي. حاول تاني.");
-        setNotice(msg);
-        return;
-      }
-      const summary: string = data?.choices?.[0]?.message?.content || "";
-      setSelectionResult(summary.trim() || "رجع ملخص فاضي. حاول تاني.");
+      const data = await requestNotebook("summary", selectedMaterials);
+      setSelectionResult(typeof data.text === "string" && data.text.trim() ? data.text : "رجع ملخص فاضي. حاول تاني.");
+      if (data.truncated) setNotice("تم التلخيص على جزء من المصادر بسبب سقف السياق.");
+      void refreshUsage();
     } catch (err) {
       console.error("summarize selection failed:", err);
-      setNotice("حصل خطأ أثناء التلخيص. حاول تاني.");
+      setNotice(err instanceof Error ? err.message : "حصل خطأ أثناء التلخيص. حاول تاني.");
     } finally {
       setIsSummarizingSelection(false);
     }
@@ -1337,13 +1261,7 @@ export default function WorkspacePage() {
 
   const handleAskSelection = () => {
     if (selectedMaterials.length === 0) return;
-    const combined = selectedMaterials
-      .map((m) => `### ${m.title}\n${m.content.slice(0, 1500)}`)
-      .join("\n\n");
-    const params = new URLSearchParams();
-    params.set("subject", `أسئلة على: ${selectedMaterials.map((m) => m.title).join("، ")}`.slice(0, 120));
-    params.set("content", combined.slice(0, 4000));
-    router.push(`/chat?${params.toString()}`);
+    void sendWorkspaceMessage("اشرح لي المصادر المحددة");
   };
 
   /* 🧠 قايمة المصادر الموحدة (نمط NotebookLM): ملفات + تسجيلات + نوتات +
@@ -1424,7 +1342,7 @@ export default function WorkspacePage() {
      وأسماء الملفات بتتكتب للموديل صراحة عشان ميقولش "مفيش ملف محدد". */
   const sendWorkspaceMessage = async (preset?: string, confirmed = false) => {
     const q = (preset ?? draft).trim();
-    if (!q || asking) return;
+    if (!q || asking || estimatingTool) return;
     const contextMaterials =
       selectedMaterials.length > 0
         ? selectedMaterials
@@ -1435,87 +1353,50 @@ export default function WorkspacePage() {
       setNotice("ارفع مصدر الأول من عمود المصادر، وبعدين اسأل عليه.");
       return;
     }
-    /* ⚠️ ملف كبير؟ تقييم التكلفة + تأكيد الطالب قبل أي طلب */
     if (!confirmed) {
-      const est = estimateNotebookAsk(contextMaterials);
-      if (est.needsConfirmation) {
-        setConfirmRequest({
-          title: "سؤال على مصادر الدفتر الكبيرة",
-          message: formatCostWarning(est),
-          onConfirm: () => {
-            setConfirmRequest(null);
-            void sendWorkspaceMessage(q, true);
-          },
-        });
+      setEstimatingTool(true);
+      try {
+        const estimate = await estimateNotebookAction("ask", contextMaterials);
+        if (estimate.truncated || estimate.sourceChars > 14_000) {
+          setConfirmRequest({
+            title: "سؤال على مصادر الدفتر الكبيرة",
+            message: formatNotebookEstimate(estimate),
+            onConfirm: () => {
+              setConfirmRequest(null);
+              void sendWorkspaceMessage(q, true);
+            },
+          });
+          return;
+        }
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "تعذّر تقييم التكلفة.");
         return;
+      } finally {
+        setEstimatingTool(false);
       }
     }
     setDraft("");
     setAsking(true);
     setMessages((prev) => [...prev, { role: "user", content: q }]);
     try {
-      const names = contextMaterials.map((m) => m.title);
-      const single = contextMaterials.length === 1;
-      const totalChars = contextMaterials.reduce((s, m) => s + m.content.length, 0);
-      /* 📄 الملفات الكبيرة (>14k حرف) بتروح لـ /api/ai/notebook-ask:
-            السيرفر بيقطّعها شرائح آمنة ويجبّها عبر نظام الـ fallback،
-            وكريدت واحد للعملية كلها. والصغيرة بتيجي على /api/ai/generate عادي. */
-      const useChunked = totalChars > 14000;
-      const res = await fetch(useChunked ? "/api/ai/notebook-ask" : "/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: useChunked
-          ? JSON.stringify({
-              question: q,
-              sources: contextMaterials.map((m) => ({ title: m.title, content: m.content })),
-            })
-          : JSON.stringify({
-              systemInstruction:
-                "أنت مساعد ماجيكلي جوه دفتر NotebookLM. " +
-                "الملفات المتاحة للسؤال عنها **بالاسم**: " + names.join("، ") + ". " +
-                (single
-                  ? "الملف المحدد حاليًا هو «" + names[0] + "» — أجب على سؤاله منه بالتحديد. "
-                  : "لو سؤال الطالب بيحدد ملف باسمه، أجب على الملف ده بالظبط. ") +
-                "أجب من المحتوى المرفق فقط — من غير معلومات خارجية، واذكر اسم المصدر في الآخر.",
-              messages: [
-                {
-                  role: "user",
-                  content:
-                    "سؤال الطالب: " + q + "\n\n--- مصادر الدفتر ---\n" +
-                    contextMaterials.map((m) => "### " + m.title + "\n" + m.content.slice(0, single ? 12000 : 4000)).join("\n\n") +
-                    "\n--- نهاية المصادر ---",
-                },
-              ],
-            }),
-      });
-      const data = await res.json().catch(() => null);
-      const answer = (useChunked
-        ? data?.answer
-        : data?.choices?.[0]?.message?.content || "") as string;
-      if (!res.ok || !answer || !answer.trim()) {
-        const status = data?.error?.providerStatus as number | undefined;
-        throw new Error(
-          (data?.error?.message as string | undefined) ||
-            (status
-              ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب، جرّب بعد شوية."
-              : res.status === 429
-                ? "وصلت للحد الأقصى في خطتك الحالية — جرّب بعدين."
-                : "ما قدرناش نجاوبك دلوقتي."),
-        );
-      }
-      const chunksNote =
-        useChunked && typeof data?.chunks === "number" && data.chunks > 1
-          ? "\n\n— تم التجاوب على " + data.chunks + " شرائح من ملفاتك عبر الموديلات البديلة —"
-          : "";
+      const data = await requestNotebook("ask", contextMaterials, { question: q });
+      const answer = typeof data.answer === "string" ? data.answer : "";
+      if (!answer.trim()) throw new Error("رجع رد فاضي. حاول تاني.");
+      const chunksNote = typeof data.chunks === "number" && data.chunks > 1
+        ? `\n\n— تم التجاوب على ${data.chunks} شرائح عبر الموديلات البديلة —`
+        : "";
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
           content: answer + chunksNote,
-          model: typeof data?.model === "string" ? data.model : undefined,
-          sources: names.slice(0, 3),
+          model: typeof data.model === "string" ? data.model : undefined,
+          sources: contextMaterials.map((material) => material.title).slice(0, 3),
         },
       ]);
+      if (typeof data.truncatedSources === "number" && data.truncatedSources > 0) {
+        setNotice("بعض أجزاء المصادر الكبيرة اتقصّت بسبب سقف الشرائح.");
+      }
       void refreshUsage();
     } catch (err) {
       setMessages((prev) => [
@@ -1542,73 +1423,57 @@ export default function WorkspacePage() {
     { kind: "summary", emoji: "📄", label: "لخّص الدفتر" },
     { kind: "flashcards", emoji: "🃏", label: "كروت مراجعة" },
     { kind: "quiz", emoji: "🧪", label: "امتحان سريع" },
-    { kind: "podcast", emoji: "🎧", label: "سكريبت بودكاست" },
+    { kind: "podcast", emoji: "🎧", label: "بودكاست صوتي" },
   ] as const;
 
   const runNotebookTool = async (kind: (typeof NOTEBOOK_TOOLS)[number]["kind"], confirmed = false) => {
-    if (toolLoading) return;
+    if (toolLoading || estimatingTool) return;
     if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان الأدوات تشتغل."); return; }
-    /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل التشغيل على مصادر كبيرة */
     if (!confirmed) {
-      const est = estimateNotebookTool(scopeMaterials, kind === "podcast" ? { ttsScriptChars: 1500 } : undefined);
-      if (est.needsConfirmation) {
-        setConfirmRequest({
-          title: `أداة «${NOTEBOOK_TOOLS.find((t) => t.kind === kind)?.label}» على مصادر كبيرة`,
-          message:
-            `مصادر الدفتر كبيرة (${est.totalChars.toLocaleString("ar-EG")} حرف) ⇒ الأداة هتبعت ~${est.approxPromptTokens.toLocaleString("ar-EG")} توكن برومبت، ` +
-            `التكلفة ≈ ${est.credits} كريدت${est.ttsCredits ? ` (منها ${est.ttsCredits} كريدت لصوت البودكاست)` : ""}.`,
-          onConfirm: () => {
-            setConfirmRequest(null);
-            void runNotebookTool(kind, true);
-          },
-        });
+      setEstimatingTool(true);
+      try {
+        const estimate = await estimateNotebookAction(kind, scopeMaterials);
+        if (kind === "podcast" || estimate.truncated) {
+          setConfirmRequest({
+            title: `أداة «${NOTEBOOK_TOOLS.find((tool) => tool.kind === kind)?.label}»`,
+            message: formatNotebookEstimate(estimate),
+            onConfirm: () => {
+              setConfirmRequest(null);
+              void runNotebookTool(kind, true);
+            },
+          });
+          return;
+        }
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "تعذّر تقييم التكلفة.");
         return;
+      } finally {
+        setEstimatingTool(false);
       }
     }
-    const def = NOTEBOOK_TOOLS.find((t) => t.kind === kind);
+    const def = NOTEBOOK_TOOLS.find((tool) => tool.kind === kind);
     setToolLoading(true);
     setNotebookResult(null);
     try {
-      const perFile = 4000;
-      const totalCap = 16000;
-      let used = 0;
-      const sections = scopeMaterials.map((m) => {
-        const take = Math.min(m.content.length, perFile, Math.max(0, totalCap - used));
-        used += take;
-        return "### " + m.title + "\n" + m.content.slice(0, take);
+      const data = await requestNotebook(kind, scopeMaterials, {
+        ...(kind === "podcast" ? { customPrompt: customPrompt.trim(), dialect: podcastDialect } : {}),
       });
-      const INSTRUCTIONS: Record<string, string> = {
-        summary: "لخّص مصادر الدفتر دي في نقاط عربية مرتبة: الفكرة الأساسية لكل مصدر، أهم النقاط، والروابط بينها. من غير حشو.",
-        flashcards: "حوّل مصادر الدفتر دي لكروت مراجعة: سؤال على اليمين وإجابة قصيرة على الشمال. 10 كروت على الأقل، بصيغة: السؤال؟\nالإجابة.",
-        quiz: "اعمل امتحان سريع من مصادر الدفتر: 5 أسئلة اختيار من متعدد (أ/ب/ج/د)، وكل سؤال تحته الإجابة الصحيحة مع explaining بسيط.",
-        podcast: "اكتب سكريبت بودكاست قصير (حوار بين مذيع ود. سارة) بيلخّص مصادر الدفتر ويشرح أهم النقاط بأمثلة — 15 سطر تقريبًا.",
-      };
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            INSTRUCTIONS[kind] +
-            /* ✍️ تخصيص الطالب/الموديل — بيتطبق على البودكاست والعرض قبل التوليد */
-            (kind === "podcast" && customPrompt.trim()
-              ? " تعليمات التخصيص المطلوبة: " + customPrompt.trim()
-              : "") +
-            " أجب من المحتوى المرفق فقط.",
-          messages: [
-            { role: "user", content: "--- مصادر الدفتر ---\n" + sections.join("\n\n") + "\n--- نهاية المصادر ---" },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      const answer = (data?.choices?.[0]?.message?.content || "") as string;
-      if (!res.ok || !answer.trim()) {
-        const status = data?.error?.providerStatus as number | undefined;
-        throw new Error(
-          (data?.error?.message as string | undefined) ||
-            (status ? "المزود ردّ بـ " + status + " — كوتة أو حجم طلب، جرّب بعد شوية." : "ما قدرناش نجهّز الأداة دلوقتي."),
-        );
+      if (kind === "podcast") {
+        setNotebookResult({
+          kind,
+          title: "🎧 بودكاست صوتي",
+          text: typeof data.script === "string" ? data.script : "",
+          audio: Array.isArray(data.segments) ? data.segments as PodcastPlayerSegment[] : [],
+          cost: data.cost as { ai: number; tts: number; total: number } | undefined,
+        });
+      } else {
+        setNotebookResult({
+          kind,
+          title: def ? def.emoji + " " + def.label : "نتيجة",
+          text: typeof data.text === "string" ? data.text : "",
+        });
       }
-      setNotebookResult({ kind, title: def ? def.emoji + " " + def.label : "نتيجة", text: answer });
+      if (data.truncated) setNotice("الناتج مبني على جزء من المصادر بسبب سقف السياق.");
       void refreshUsage();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
@@ -1632,50 +1497,38 @@ export default function WorkspacePage() {
 
   /* 🖊️ الموديل بيكتب شرح منظم على سبورة الدفتر من مصادره */
   const writeOnBoard = async (confirmed = false) => {
-    if (boardWriting) return;
+    if (boardWriting || estimatingTool) return;
     if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان السبورة تشتغل."); return; }
-    /* ⚠️ تقييم التكلفة وتأكيد الطالب قبل الكتابة على مصادر كبيرة */
     if (!confirmed) {
-      const est = estimateNotebookTool(scopeMaterials);
-      if (est.needsConfirmation) {
-        setConfirmRequest({
-          title: "كتابة السبورة من مصادر كبيرة",
-          message:
-            `مصادر الدفتر كبيرة (${est.totalChars.toLocaleString("ar-EG")} حرف) ⇒ الكتابة هتبعت ~${est.approxPromptTokens.toLocaleString("ar-EG")} توكن برومبت، ` +
-            `التكلفة ≈ ${est.credits} كريدت.`,
-          onConfirm: () => {
-            setConfirmRequest(null);
-            void writeOnBoard(true);
-          },
-        });
+      setEstimatingTool(true);
+      try {
+        const estimate = await estimateNotebookAction("board", scopeMaterials);
+        if (estimate.truncated) {
+          setConfirmRequest({
+            title: "كتابة السبورة من مصادر كبيرة",
+            message: formatNotebookEstimate(estimate),
+            onConfirm: () => {
+              setConfirmRequest(null);
+              void writeOnBoard(true);
+            },
+          });
+          return;
+        }
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "تعذّر تقييم التكلفة.");
         return;
+      } finally {
+        setEstimatingTool(false);
       }
     }
     setBoardWriting(true);
+    setBoardOpen(true);
     try {
-      const sections = scopeMaterials
-        .map((m) => "### " + m.title + "\n" + m.content.slice(0, 4000))
-        .join("\n\n")
-        .slice(0, 16000);
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            "اكتب شرح منظم على سبورة الدفتر من مصادره: عناوين فرعية قصيرة ونقاط واضحة بالعربية. " +
-            "اكتب مباشرة المحتوى اللي هيتحط على السبورة — من غير مقدمات أو «فيما يلي».",
-          messages: [
-            { role: "user", content: "--- مصادر الدفتر ---\n" + sections + "\n--- نهاية المصادر ---" },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      const answer = (data?.choices?.[0]?.message?.content || "") as string;
-      if (!res.ok || !answer.trim()) {
-        throw new Error((data?.error?.message as string | undefined) || "ما قدرناش نكتب على السبورة.");
-      }
+      const data = await requestNotebook("board", scopeMaterials);
+      const answer = typeof data.text === "string" ? data.text : "";
+      if (!answer.trim()) throw new Error("ما قدرناش نكتب على السبورة.");
       setBoardText((prev) => (prev.trim() ? prev + "\n\n" : "") + answer);
-      setBoardOpen(true);
+      if (data.truncated) setNotice("السبورة اتكتبت من جزء من المصادر بسبب سقف السياق.");
       void refreshUsage();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
@@ -1690,27 +1543,10 @@ export default function WorkspacePage() {
     if (scopeMaterials.length === 0) { setNotice("ارفع مصادر للدفتر الأول عشان نقترح تخصيص."); return; }
     setPromptSuggesting(true);
     try {
-      const sections = scopeMaterials
-        .map((m) => "### " + m.title + "\n" + m.content.slice(0, 2000))
-        .join("\n\n")
-        .slice(0, 10000);
-      const res = await fetch("/api/ai/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          systemInstruction:
-            "بناءً على مصادر الدفتر دي، اقترح **جملة تعليمات قصيرة** لتخصيص بودكاست/فيديو منها " +
-            "(مثال: «ركز على الأساسيات للي بيبدأ من الصفر» أو «اشرح بأمثلة عملية من الحياة»). " +
-            "رد بالجملة المقترحة بس — من غير شرح.",
-          messages: [
-            { role: "user", content: "--- مصادر الدفتر ---\n" + sections + "\n--- نهاية المصادر ---" },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      const answer = (data?.choices?.[0]?.message?.content || "") as string;
-      if (!res.ok || !answer.trim()) throw new Error("ما قدرنا نقترح دلوقتي.");
-      setCustomPrompt(answer.trim());
+      const data = await requestNotebook("prompt", scopeMaterials);
+      const answer = typeof data.text === "string" ? data.text.trim() : "";
+      if (!answer) throw new Error("ما قدرنا نقترح دلوقتي.");
+      setCustomPrompt(answer);
       void refreshUsage();
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "حصل خطأ — حاول تاني.");
@@ -1726,6 +1562,7 @@ export default function WorkspacePage() {
         title="مركز القيادة"
         lede="بنحمّل ملفاتك ومحاضراتك ومحادثاتك…"
         action={headerActions}
+        wide
       >
         {/* الدليل بيظهر في حالة التحميل كمان — عشان يظهر فورًا أول ما
             المستخدم يفتح الصفحة، مش بعد ما البيانات تخلص. */}
@@ -1744,56 +1581,20 @@ export default function WorkspacePage() {
       action={headerActions}
       feedbackPage="workspace"
       feedbackLabel="مساحة العمل"
+      wide
     >
       <FeatureGuide {...guides.workspace} storageKey="guide:workspace" />
 
       {notice && <DataNotice message={notice} />}
 
-      {pathHint && !pathHintClosed && (
-        <div
-          className="flex items-center gap-2 rounded-xl border px-3 py-2 text-xs"
-          style={{ borderColor: "var(--line, rgba(255,255,255,.12))", background: "rgba(245,158,11,.06)" }}
-          role="status"
-        >
-          <span aria-hidden>🎯</span>
-          <span className="flex-1 text-ink-soft">
-            {pathKind === "notebook" ? (
-              <>
-                إنت في <b className="text-ink">نظام النوت بوك 📓</b> — دي صفحتك الرئيسية. لو عايز **الدروس والمواد وباقي مميزات ماجيكلي**،{" "}
-                <Link href="/onboarding?edit=1" className="underline hover:text-ink font-bold">
-                  حوّل لنظام الدروس 📚
-                </Link>
-              </>
-            ) : (
-              <>
-                مسارك: {pathHint} —{" "}
-                <Link href="/dashboard/settings" className="underline hover:text-ink">
-                  غيّره من الإعدادات
-                </Link>
-              </>
-            )}
-          </span>
-          <button
-            type="button"
-            aria-label="إخفاء شريط المسار"
-            className="text-ink-soft hover:text-ink"
-            style={{ background: "none", border: 0, cursor: "pointer", font: "inherit", padding: "0 4px" }}
-            onClick={() => {
-              setPathHintClosed(true);
-              try { window.localStorage.setItem("hint:path-closed", "1"); } catch {}
-            }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      <PathSystemBanner />
 
       {/* 🧠 هيكل «مركز المصادر» — ٣ أعمدة بنمط NotebookLM:
           المصادر يمين، المحتوى في الوسط، أدوات الاستوديو شمال.
           على الموبايل الأعمدة بتترص فوق بعض. */}
-      <div className="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+      <div className="grid w-full min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         {/* 📚 عمود المصادر (يمين) */}
-        <aside className="lg:sticky lg:top-4" aria-label="مصادري">
+        <aside className="w-full min-w-0 xl:sticky xl:top-4 xl:w-auto" aria-label="مصادري">
           {/* 📓 دفاتري — شريط الدفاتر فوق المصادر (نمط NotebookLM) */}
           <div className="sheet-card mb-2 p-2" aria-label="دفاتري">
             <p className="mb-1.5 px-1 text-[10px] font-black text-ink-soft">📓 دفاتري</p>
@@ -1866,7 +1667,7 @@ export default function WorkspacePage() {
         </aside>
 
         {/* الوسط — دفتر NotebookLM: شات على مصادر الدفتر */}
-        <div className="min-w-0 space-y-4">
+        <div className="w-full min-w-0 space-y-4">
           {/* هيدر الدفتر */}
           <div className="sheet-card p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
@@ -1941,10 +1742,10 @@ export default function WorkspacePage() {
                   key={t.kind}
                   type="button"
                   onClick={() => void runNotebookTool(t.kind)}
-                  disabled={toolLoading}
+                  disabled={toolLoading || estimatingTool}
                   className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3 disabled:opacity-50"
                 >
-                  {toolLoading ? "…" : `${t.emoji} ${t.label}`}
+                  {toolLoading || estimatingTool ? "…" : `${t.emoji} ${t.label}`}
                 </button>
               ))}
               <button
@@ -1962,19 +1763,31 @@ export default function WorkspacePage() {
           {!openMaterial && visibleMaterials.length > 0 && (
             <div className="flex flex-wrap items-center gap-2" aria-label="تخصيص الأدوات">
               <span className="text-xs font-bold text-ink-soft">✍️ قبل البودكاست/العرض:</span>
+              <label className="flex items-center gap-1 text-[11px] text-ink-soft">
+                اللهجة
+                <select
+                  value={podcastDialect}
+                  onChange={(event) => setPodcastDialect(event.target.value as NotebookDialect)}
+                  className="rounded-full border border-rule bg-paper px-2 py-1 text-[11px] text-ink outline-none"
+                  aria-label="لهجة البودكاست"
+                >
+                  <option value="eg">مصري</option>
+                  <option value="ar">عربي</option>
+                </select>
+              </label>
               <input
                 type="text"
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
                 placeholder="اكتب تخصيصك… أو خلّي الموديل يقترحه"
                 aria-label="تعليمات تخصيص الأدوات"
-                className="min-w-[180px] flex-1 rounded-full border border-rule bg-paper px-3 py-1 text-xs text-ink outline-none focus:border-rule-strong"
+                className="min-w-0 w-full flex-1 rounded-full border border-rule bg-paper px-3 py-1 text-xs text-ink outline-none focus:border-rule-strong sm:w-auto sm:min-w-[180px]"
               />
               <button
                 type="button"
                 onClick={() => void suggestCustomPrompt()}
                 disabled={promptSuggesting}
-                className="rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3 disabled:opacity-50"
+                className="w-full rounded-full border border-rule bg-paper px-3 py-1 text-xs font-bold text-ink transition hover:bg-paper-3 disabled:opacity-50 sm:w-auto"
               >
                 {promptSuggesting ? "…" : "✨ اقترح من الموديل"}
               </button>
@@ -1986,18 +1799,19 @@ export default function WorkspacePage() {
             open={confirmRequest !== null}
             title={confirmRequest?.title ?? ""}
             message={confirmRequest?.message ?? ""}
+            busy={estimatingTool || toolLoading}
             onConfirm={() => confirmRequest?.onConfirm()}
             onCancel={() => setConfirmRequest(null)}
           />
 
           {/* 🖊️ سبورة الدفتر */}
-          {boardOpen && !openMaterial && (
+          {boardOpen && visibleMaterials.length > 0 && (
             <div className="sheet-card p-4 space-y-3" aria-label="سبورة الدفتر">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <p className="eyebrow eyebrow-flush m-0">🖊️ سبورة {subjectFilter || "الدفتر"}</p>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => void writeOnBoard()} disabled={boardWriting} className="btn btn-quiet text-xs">
-                    {boardWriting ? "بيكتب…" : "✨ اكتبها الموديل"}
+                <div className="flex min-w-0 flex-wrap gap-2">
+                  <button type="button" onClick={() => void writeOnBoard()} disabled={boardWriting || estimatingTool} className="btn btn-quiet text-xs">
+                    {boardWriting || estimatingTool ? "بيكتب…" : "✨ اكتبها الموديل"}
                   </button>
                   <button type="button" onClick={() => setBoardText("")} className="btn btn-quiet text-xs">مسح</button>
                   <button type="button" onClick={() => setBoardOpen(false)} className="btn btn-quiet text-xs" aria-label="إقفال السبورة">✕</button>
@@ -2011,7 +1825,7 @@ export default function WorkspacePage() {
                 aria-label="محتوى سبورة الدفتر"
                 className="field text-sm w-full"
               />
-              <p className="text-[10px] text-ink-soft m-0">السبورة بتتحفظ تلقائيًا على جهازك — كل دفتر ليها سبورة.</p>
+              <p className="text-[10px] text-ink-soft m-0">السبورة بتتحفظ تلقائيًا على جهازك — كل دفتر ليها سبورة. تكلفة شرح الموديل: 1 كريدت.</p>
             </div>
           )}
 
@@ -2044,7 +1858,7 @@ export default function WorkspacePage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
                     <button onClick={() => handleAskAssistant(openMaterial)} className="btn btn-quiet text-sm">
                       اسأل المساعد
                     </button>
@@ -2139,45 +1953,23 @@ export default function WorkspacePage() {
                   </div>
                 )}
 
-                {/* 🎧 النغطية الصوتية الحوارية — بودكاست قصير من مذاكرك (المرحلة 6) */}
+                {/* 🎧 بودكاست صوتي حقيقي من نفس مسار أدوات الدفتر */}
                 <div className="pt-2 border-t border-ink/10 space-y-2">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <p className="eyebrow eyebrow-flush">النغطية الصوتية 🎧</p>
-                    {overviewLines ? (
-                      <button onClick={stopOverview} className="btn btn-quiet text-xs">
-                        إيقاف
-                      </button>
+                    <p className="eyebrow eyebrow-flush">البودكاست الصوتي 🎧</p>
+                    {overviewSegments ? (
+                      <button onClick={stopOverview} className="btn btn-quiet text-xs">إيقاف</button>
                     ) : (
-                      <button onClick={generateOverview} disabled={overviewLoading} className="btn btn-quiet text-xs">
-                        {overviewLoading ? "بيكتب السكريبت…" : "اسمعها كأنها بودكاست"}
+                      <button onClick={() => void generateOverview()} disabled={overviewLoading || estimatingTool} className="btn btn-quiet text-xs">
+                        {overviewLoading || estimatingTool ? "بيجهّز…" : "اسمعه كبودكاست"}
                       </button>
                     )}
                   </div>
-
-                  {overviewLines && (
-                    <div className="rounded-xl border border-rule bg-paper-3/40 p-3 space-y-2 max-h-72 overflow-y-auto">
-                      {overviewLines.map((line, i) => (
-                        <div
-                          key={i}
-                          className={`text-xs leading-relaxed rounded-lg px-2.5 py-1.5 transition ${
-                            overviewIdx === i
-                              ? "bg-[var(--panel-tint)] font-semibold text-ink"
-                              : "text-ink-soft"
-                          }`}
-                        >
-                          <span className="font-bold">{line.speaker}:</span> {line.text}
-                        </div>
-                      ))}
-                      {overviewIdx === null && (
-                        <button onClick={() => void playOverviewFrom(overviewLines, 0)} className="btn btn-marker text-xs mt-1">
-                          ▶️ شغّل من الأول
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {!overviewLines && (
+                  {overviewSegments ? (
+                    <PodcastPlayer segments={overviewSegments} title={openMaterial.title} cost={overviewCost} />
+                  ) : (
                     <p className="text-[11px] text-ink-soft leading-relaxed">
-                      حوار قصير بين مذيع ود. سارة بيلخصو ملفك وبيشرحوه بأمثلة — اسمعه وأنت ماشي. (كريدت واحد)
+                      حوار صوتي بين مذيع ود. سارة باللهجة اللي اخترتها — التكلفة هتظهر قبل التشغيل.
                     </p>
                   )}
                 </div>
@@ -2185,7 +1977,7 @@ export default function WorkspacePage() {
 
               <div className="sheet-card p-5 space-y-3">
                 <div>
-                  <p className="eyebrow eyebrow-flush">Gemini analysis</p>
+                  <p className="eyebrow eyebrow-flush">تحليل الملف</p>
                   <p className="text-xs text-ink-soft mt-1">
                     تحليل النص المستخرج من الملف. في الصور، النتيجة مبنية على OCR الحالي وليست رؤية للصورة الأصلية.
                   </p>
@@ -2219,7 +2011,7 @@ export default function WorkspacePage() {
                   disabled={isGeminiAnalyzing || (fileAction === "question" && fileQuestion.trim().length < 3)}
                   className="btn btn-quiet text-sm transition-colors disabled:opacity-40"
                 >
-                  {isGeminiAnalyzing ? "بيحلّل…" : "حلّل بـ Gemini"}
+                  {isGeminiAnalyzing ? "بيحلّل…" : "حلّل بالمساعد"}
                 </button>
                 {fileAnalysis && (
                   <p className="whitespace-pre-wrap text-sm leading-7 border-t border-rule pt-3">{fileAnalysis}</p>
@@ -2335,7 +2127,7 @@ export default function WorkspacePage() {
                       <div
                         key={i}
                         className={
-                          "max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap " +
+                          "w-full min-w-0 max-w-full break-words rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap sm:w-auto sm:max-w-[85%] " +
                           (m.role === "user"
                             ? "bg-ink text-paper-2 ms-auto"
                             : "bg-paper-3 text-ink border border-rule")
@@ -2380,14 +2172,22 @@ export default function WorkspacePage() {
               {notebookResult ? (
                 <div className="border-t border-rule p-3 space-y-2">
                   <p className="eyebrow eyebrow-flush m-0">{notebookResult.title}</p>
-                  <div className="max-h-64 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap text-ink">
-                    {notebookResult.text}
-                  </div>
+                  {notebookResult.audio && notebookResult.audio.length > 0 ? (
+                    <PodcastPlayer
+                      segments={notebookResult.audio}
+                      title={notebookResult.title}
+                      cost={notebookResult.cost}
+                    />
+                  ) : (
+                    <div className="max-h-64 overflow-y-auto text-xs leading-relaxed whitespace-pre-wrap text-ink">
+                      {notebookResult.text}
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="button"
                       onClick={() => void saveNotebookResultAsNote()}
-                      disabled={toolLoading}
+                      disabled={toolLoading || estimatingTool}
                       className="btn btn-quiet text-xs"
                     >
                       احفظه كملاحظة 📓
@@ -2401,16 +2201,16 @@ export default function WorkspacePage() {
 
               <form
                 onSubmit={(e) => { e.preventDefault(); void sendWorkspaceMessage(); }}
-                className="border-t border-rule p-3 flex items-center gap-2"
+                className="border-t border-rule p-3 flex flex-wrap items-center gap-2"
               >
                 <input
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder={visibleMaterials.length ? "اسأل عن مصادرك…" : "ارفع مصدر الأول…"}
                   aria-label="سؤالك عن المصادر"
-                  className="min-w-0 flex-1 rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-rule-strong"
+                  className="min-w-0 w-full flex-1 rounded-xl border border-rule bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-rule-strong sm:w-auto"
                 />
-                <button type="submit" disabled={asking || !draft.trim()} className="btn btn-marker text-sm shrink-0">
+                <button type="submit" disabled={asking || estimatingTool || !draft.trim()} className="btn btn-marker w-full text-sm shrink-0 sm:w-auto">
                   {asking ? "…" : "أرسل"}
                 </button>
               </form>

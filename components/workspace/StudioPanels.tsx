@@ -158,7 +158,7 @@ export function WorkspaceSourcesPanel({
   canUpload: boolean;
 }) {
   return (
-    <div className="sheet-card overflow-hidden">
+    <div className="sheet-card w-full min-w-0 overflow-hidden">
       <button
         type="button"
         onClick={onUploadClick}
@@ -169,7 +169,7 @@ export function WorkspaceSourcesPanel({
         {isUploading ? uploadStep || "بيرفع…" : "ارفع مصدر"}
       </button>
 
-      <div className="max-h-72 space-y-3 overflow-y-auto p-2 lg:max-h-[calc(100vh-8rem)]">
+      <div className="max-h-72 space-y-3 overflow-y-auto p-2 xl:max-h-[calc(100vh-8rem)]">
         {sources.length === 0 ? (
           <p className="px-2 py-4 text-center text-xs text-ink-soft">
             مفيش مصادر لسه — ارفع ملف أو ابدأ محادثة وهتلاقي كل حاجة هنا.

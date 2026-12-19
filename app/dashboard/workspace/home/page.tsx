@@ -6,6 +6,7 @@ import { PageShell, EmptyState, LoadingSheets, DataNotice } from "../../componen
 import { useAuthUser } from "../../components/use-page-data";
 import { fetchSubjects, createSubject, type WorkspaceSubject, type AcademicStage } from "@/lib/academic-workspace";
 import { fetchMaterials } from "@/lib/pages-data";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
 
 export default function WorkspaceHomePage() {
   const router = useRouter();
@@ -62,11 +63,12 @@ export default function WorkspaceHomePage() {
   const stageLabel: Record<AcademicStage, string> = { basic: "ابتدائي", secondary: "متوسط/ثانوي", university: "جامعي", postgraduate: "دراسات عليا" };
 
   return (
-    <PageShell eyebrow="مساحة العمل" title="مساحة العمل الأكاديمية" lede="موادك، محاضراتك، وملفاتك في مكان واحد">
+    <PageShell eyebrow="مساحة العمل" title="مساحة العمل الأكاديمية" lede="موادك، محاضراتك، وملفاتك في مكان واحد" wide>
+      <PathSystemBanner />
       {notice && <DataNotice message={notice} />}
       {loading ? <LoadingSheets /> : (
         <>
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h2 className="text-lg font-bold">موادك</h2>
             <button className="btn btn-marker text-sm" onClick={() => setShowCreate(true)}>+ مادة جديدة</button>
           </div>
@@ -104,7 +106,7 @@ export default function WorkspaceHomePage() {
             ) : null}
             <input className="field w-full" placeholder="السنة/الصف (اختياري)" value={grade} onChange={(e) => setGrade(e.target.value)} />
             <input className="field w-full" placeholder="التخصص (اختياري)" value={spec} onChange={(e) => setSpec(e.target.value)} />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button type="submit" disabled={creating} className="btn btn-marker text-sm">{creating ? "..." : "إنشاء"}</button>
               <button type="button" className="btn text-sm" onClick={() => setShowCreate(false)}>إلغاء</button>
             </div>

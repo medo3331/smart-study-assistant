@@ -19,6 +19,7 @@ import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
+import { synthesizeGroqSpeech } from "@/lib/voice/synthesize";
 import {
   ensureFileBucket,
   deleteObject,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/files/storage";
 import { readWhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /* ───────────── Groq Orpheus — نفس قيود voice/speak (190 حرف/طلب) ───────────── */
 
@@ -303,52 +304,26 @@ export async function POST(req: Request) {
   }
 }
 
-/** Groq Orpheus — مجاني؛ بيرمي على الفشل (الكاتش بره يسترجع الحجز لو لسه موجود). */
+/** Groq fallback مشترك — نفس حماية Arabic model configuration في التTS الموحد. */
 async function groqNarration(
   text: string,
   metering: { userId: string; idempotencyKey: string }
 ): Promise<Buffer> {
-  const key = process.env.GROQ_API_KEY;
-  if (!key) {
-    throw new Error("GROQ_TTS_NOT_CONFIGURED");
-  }
-  const isArabic = (text.match(ARABIC_RE)?.length ?? 0) > text.length / 3;
-  const model = isArabic ? "canopylabs/orpheus-arabic-saudi" : "canopylabs/orpheus-v1-english";
-  const voice = isArabic ? "fahad" : "hannah";
-  const chunks = chunkForOrpheus(text);
-  if (chunks.length === 0) throw new Error("GROQ_TTS_EMPTY");
-
   try {
-    const charsSent = chunks.reduce((sum, c) => sum + c.length, 0);
-    const results = await Promise.all(
-      chunks.map(async (input) => {
-        const res = await fetch(GROQ_TTS_URL, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, voice, input, response_format: "wav" }),
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (!res.ok) {
-          const detail = await res.text().catch(() => "");
-          throw new Error(`groq-tts ${res.status}: ${detail.slice(0, 200)}`);
-        }
-        return Buffer.from(await res.arrayBuffer()).toString("base64");
-      })
-    );
-    const merged = mergeWavSegments(results);
+    const result = await synthesizeGroqSpeech(text);
     void recordShadowUsage({
       ctx: { userId: metering.userId, operationId: null, idempotencyKey: metering.idempotencyKey },
       feature: "tts",
       unit: "chars",
-      units: charsSent,
+      units: text.length,
       attemptNo: 1,
       provider: "groq",
-      model,
+      model: null,
       status: "completed",
       extraMetadata: { fallback: true, feature_source: "whiteboard" },
     });
-    return Buffer.from(merged, "base64");
-  } catch (e) {
+    return Buffer.from(result.bytes);
+  } catch (error) {
     void recordShadowUsage({
       ctx: { userId: metering.userId, operationId: null, idempotencyKey: metering.idempotencyKey },
       feature: "tts",
@@ -360,6 +335,6 @@ async function groqNarration(
       status: "error",
       extraMetadata: { fallback: true, feature_source: "whiteboard" },
     });
-    throw e;
+    throw error;
   }
 }
