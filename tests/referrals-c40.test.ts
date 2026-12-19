@@ -56,3 +56,17 @@ describe("C40 — مكافأة الإحالات قابلة للتعديل من �
     expect(lib).toContain("FROM coin_source_rules");
   });
 });
+
+describe("C40 fix — مشاركة الشاشة في المكالمة", () => {
+  it("الـstreams في ستيت + effects تربطها بالـvideo بعد الـrender", () => {
+    const src = readFileSync("components/community/RoomVoiceCall.tsx", "utf8");
+    expect(src).toContain("remoteShareStream");
+    expect(src).toContain("localShareStream");
+    expect(src).toContain("el.srcObject = localShareStream");
+    expect(src).toContain("el.srcObject = remoteShareStream");
+    expect(src).toContain("remoteShareFromRef");
+    // ممنوع الربط المباشر وقت وصول الـtrack (كان سبب العطل)
+    expect(src).not.toContain("remoteVideoRef.current.srcObject");
+    expect(src).not.toContain("localVideoRef.current.srcObject");
+  });
+});

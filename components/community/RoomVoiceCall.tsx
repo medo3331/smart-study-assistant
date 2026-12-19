@@ -47,6 +47,9 @@ export default function RoomVoiceCall({
   const [sharing, setSharing] = useState(false);
   const [callers, setCallers] = useState<string[]>([]);
   const [screenFrom, setScreenFrom] = useState<string | null>(null);
+  // الـstreams محفوظة في ستيت — عنصر الـ<video> بيظهر بعد setState فمينفعش نربطه وقت وصول الـtrack
+  const [remoteShareStream, setRemoteShareStream] = useState<MediaStream | null>(null);
+  const [localShareStream, setLocalShareStream] = useState<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const channelRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(null);
@@ -59,11 +62,29 @@ export default function RoomVoiceCall({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const shareTrackRef = useRef<MediaStreamTrack | null>(null);
+  const remoteShareFromRef = useRef<string | null>(null);
   const membersRef = useRef(members);
 
   useEffect(() => {
     membersRef.current = members;
   }, [members]);
+
+  // C40 fix — ربط الـstreams بعناصر الـ<video> بعد ما الـ<video> يrender فعلًا
+  useEffect(() => {
+    const el = localVideoRef.current;
+    if (el && localShareStream) {
+      el.srcObject = localShareStream;
+      void el.play().catch(() => undefined);
+    }
+  }, [localShareStream, sharing]);
+
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    if (el && remoteShareStream) {
+      el.srcObject = remoteShareStream;
+      void el.play().catch(() => undefined);
+    }
+  }, [remoteShareStream, screenFrom]);
 
   // ── مؤشر الكلام: مستوى الصوت من الـanalyser ────────────────────────
   const [speakers, setSpeakersState] = useState<SpeakerMap>({});
@@ -153,12 +174,16 @@ export default function RoomVoiceCall({
       pc.ontrack = (e) => {
         if (e.track.kind === "video") {
           // شاشة متشاركة من النظير
+          remoteShareFromRef.current = peer;
           setScreenFrom(peer);
-          if (remoteVideoRef.current) {
-            remoteVideoRef.current.srcObject = e.streams[0];
-            void remoteVideoRef.current.play().catch(() => undefined);
-          }
-          e.track.onended = () => setScreenFrom((cur) => (cur === peer ? null : cur));
+          setRemoteShareStream(e.streams[0]);
+          e.track.onended = () => {
+            if (remoteShareFromRef.current === peer) {
+              remoteShareFromRef.current = null;
+              setRemoteShareStream(null);
+              setScreenFrom((cur) => (cur === peer ? null : cur));
+            }
+          };
           e.track.onmute = () => setScreenFrom((cur) => (cur === peer ? null : cur));
           return;
         }
@@ -299,7 +324,11 @@ export default function RoomVoiceCall({
         }
         detachAnalyser(peer);
         pendingIceRef.current.delete(peer);
-        setScreenFrom((cur) => (cur === peer ? null : cur));
+        if (remoteShareFromRef.current === peer) {
+          remoteShareFromRef.current = null;
+          setRemoteShareStream(null);
+          setScreenFrom((cur) => (cur === peer ? null : cur));
+        }
       }
     }
   }, [myId, ensurePc, detachAnalyser]);
@@ -366,6 +395,7 @@ export default function RoomVoiceCall({
       track.stop();
       shareTrackRef.current = null;
     }
+    setLocalShareStream(null);
     setSharing(false);
     setScreenFrom((cur) => (cur === myId ? null : cur));
   }, [myId]);
@@ -381,12 +411,9 @@ export default function RoomVoiceCall({
       for (const { pc } of peersRef.current.values()) {
         pc.addTrack(track, display);
       }
+      setLocalShareStream(display);
       setSharing(true);
       setScreenFrom(myId);
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = display;
-        void localVideoRef.current.play().catch(() => undefined);
-      }
     } catch {
       setError("مشاركة الشاشة اتلغت أو المتصفح مسموحهاش.");
     }
@@ -409,6 +436,8 @@ export default function RoomVoiceCall({
     setMuted(false);
     setSharing(false);
     setScreenFrom(null);
+    setRemoteShareStream(null);
+    setLocalShareStream(null);
     onSpeakingChange?.({});
   }, [detachAnalyser, onSpeakingChange]);
 
