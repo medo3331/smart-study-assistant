@@ -199,10 +199,11 @@ export default function DashboardPage() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: prof } = await supabase.from("profiles").select("persona,university_id,faculty_id,department_id,academic_level_id,semester_id,education_stage_id,education_grade_id,education_track_id,subject").eq("id",user.id).maybeSingle();
+        const { data: prof, error: educationProfileError } = await supabase.from("profiles").select("*").eq("id",user.id).maybeSingle();
+        if (educationProfileError) throw educationProfileError;
         const ctx = getEducationContext(prof || {});
         setEduContext(ctx);
-        if (ctx.stageId) {
+        if (ctx.stageId || (ctx.universityId && (ctx.facultyId || ctx.departmentId))) {
           setEduLoading(true); setEduError(null);
           const list = await getAvailableSubjects(supabase, ctx);
           setEduSubjects(list);
@@ -481,14 +482,18 @@ export default function DashboardPage() {
       try {
         const {
           data: { user },
+          error: authError,
         } = await supabase.auth.getUser();
+        if (authError) throw authError;
 
         let currentUser = user;
 
         if (!currentUser) {
           const {
             data: { session },
+            error: sessionError,
           } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
 
           if (session?.user) {
             currentUser = session.user;
@@ -505,16 +510,19 @@ export default function DashboardPage() {
         setAuthUser(currentUser);
         setIsGuestUser(!!currentUser.is_anonymous);
 
-        const { data: profileData } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        const { data: profileData, error: profileError } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        if (profileError) throw profileError;
 
         let profile = profileData;
 
         if (!profile) {
-          const { data: newProfile } = await supabase
+          const { data: newProfile, error: newProfileError } = await supabase
             .from("profiles")
             .insert({ id: currentUser.id, xp: 0, streak: 1, theme: "amber" })
             .select()
             .maybeSingle();
+          if (newProfileError) throw newProfileError;
+          if (!newProfile) throw new Error("Profile could not be initialized");
           profile = newProfile;
           // ًںھ™ Phase 4.0 — مكافأة التسجيل +20 (مرة/عمر عبر trigger + fallback idempotent).
           // الـ trigger trg_signup_bonus يمنحها server-side عند insert، وهذا fallback يغطي
@@ -559,12 +567,13 @@ export default function DashboardPage() {
         let existingConfig: Record<string, any> | null = null;
 
         if (savedConfigId) {
-          const { data: chosen } = await supabase
+          const { data: chosen, error: chosenError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .eq("id", savedConfigId)
             .maybeSingle();
+          if (chosenError) throw chosenError;
 
           // لو مش موجود مابنصفّرش العمود هنا: الـ FK (on delete set null)
           // بيعمل ده لوحده وقت الحذف. الحالة الوحيدة اللي نوصل لها هنا هي
@@ -575,12 +584,13 @@ export default function DashboardPage() {
         if (!existingConfig) {
           // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
           //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
-          const { data: newestBatch } = await supabase
+          const { data: newestBatch, error: newestBatchError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
             .limit(20);
+          if (newestBatchError) throw newestBatchError;
 
           existingConfig =
             (newestBatch ?? []).find(
@@ -600,11 +610,12 @@ export default function DashboardPage() {
           };
           activeConfigId = existingConfig.id;
 
-          const { data: existingDays } = await supabase
+          const { data: existingDays, error: existingDaysError } = await supabase
             .from("study_days")
             .select("*")
             .eq("config_id", existingConfig.id)
             .order("day_number", { ascending: true });
+          if (existingDaysError) throw existingDaysError;
 
           if (existingDays && existingDays.length > 0) {
             setDays(

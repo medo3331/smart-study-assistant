@@ -32,3 +32,16 @@ export function filterUniversities<T extends UniversitySearchItem>(
     return normalized.split(' ').every((part) => haystack.includes(part));
   });
 }
+
+/**
+ * يعيد اختيار الجامعة فقط لو ID موجود فعلًا في الاستجابة الحالية.
+ * بيمنع pendingUniversityId القديم من فتح قائمة كليات فاضية.
+ */
+export function resolveUniversitySelection<T extends { id: string }>(
+  universities: readonly T[],
+  candidate: string | null | undefined,
+): string | null {
+  return candidate && universities.some((university) => university.id === candidate)
+    ? candidate
+    : null;
+}

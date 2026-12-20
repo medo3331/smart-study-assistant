@@ -162,7 +162,14 @@ export async function proxy(request: NextRequest) {
       .select("onboarded_at")
       .eq("id", user.id)
       .maybeSingle();
-    if (!error) onboardedHint = Boolean(profile?.onboarded_at);
+    if (!error) {
+      onboardedHint = Boolean(profile?.onboarded_at);
+    } else {
+      // لا نستخدم metadata غير المتحقق منه لعمل redirect وقت فشل قراءة البروفايل.
+      // ده يمنع حلقة /onboarding ↔ /dashboard/<role> ويخلي الصفحة تعرض حالتها الحقيقية.
+      console.error("proxy profile verification failed:", error);
+      onboardedHint = false;
+    }
   }
 
   if (pathname === "/onboarding" && onboardedHint) {

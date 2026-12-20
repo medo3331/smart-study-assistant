@@ -46,8 +46,21 @@ export function getEducationContext(profile: Profile | null): Partial<EducationC
   };
 }
 export async function getAvailableSubjects(supabase: SupabaseClient, ctx: Partial<EducationContext>): Promise<Array<{ id: string; name: string; code?: string; type?: string; curriculum_id?: string; source_url?: string }>> {
-  // School context (existing Phase 1.5)
   if (!supabase) return [];
+  // University context comes first for legacy profiles that still have
+  // education_stage_id=UNIVERSITY alongside university_id. The new onboarding
+  // flow leaves the school stage null, while older accounts may not.
+  if (ctx.universityId && (ctx.facultyId || ctx.departmentId)) {
+    try {
+      return (await getUniversitySubjectRows(supabase, ctx)).map((row) => ({
+        ...row,
+        code: row.code ?? undefined,
+        type: row.type ?? undefined,
+        source_url: row.source_url ?? undefined,
+      }));
+    } catch { return []; }
+  }
+  // School context (existing Phase 1.5)
   if (ctx.stageId) {
     try {
       // Secondary tracks: if trackId present, fetch general + specific; else only general
@@ -94,17 +107,6 @@ export async function getAvailableSubjects(supabase: SupabaseClient, ctx: Partia
       if (curriculaIds.length === 0) return [];
       const { data: s } = await supabase.from("subjects").select("id, name, curriculum_id").in("curriculum_id", curriculaIds);
       return s || [];
-    } catch { return []; }
-  }
-  // University context — نستخدم نفس fallback المواد عند نقص المستوى/الترم.
-  if (ctx.universityId && (ctx.facultyId || ctx.departmentId)) {
-    try {
-      return (await getUniversitySubjectRows(supabase, ctx)).map((row) => ({
-        ...row,
-        code: row.code ?? undefined,
-        type: row.type ?? undefined,
-        source_url: row.source_url ?? undefined,
-      }));
     } catch { return []; }
   }
   return [];

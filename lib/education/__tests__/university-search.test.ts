@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterUniversities, normalizeUniversitySearch } from '../university-search';
+import { filterUniversities, normalizeUniversitySearch, resolveUniversitySelection } from '../university-search';
 
 const universities = [
   { id: '1', name: 'جامعة الإسكندرية', code: 'ALEX' },
@@ -24,5 +24,16 @@ describe('filterUniversities', () => {
 
   it('normalizes diacritics and tatweel', () => {
     expect(normalizeUniversitySearch('جامعةُ الـإسكندرية')).toBe('جامعه الاسكندريه');
+  });
+});
+
+describe('resolveUniversitySelection', () => {
+  it('keeps a saved university that exists in the loaded taxonomy', () => {
+    expect(resolveUniversitySelection(universities, '2')).toBe('2');
+  });
+
+  it('clears a stale pending ID instead of showing an empty faculty list', () => {
+    expect(resolveUniversitySelection(universities, 'deleted-university')).toBeNull();
+    expect(resolveUniversitySelection(universities, null)).toBeNull();
   });
 });

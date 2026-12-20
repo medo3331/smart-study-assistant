@@ -9,6 +9,7 @@ import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import AssessmentFlow from "@/components/assessment/AssessmentFlow";
 import UniversitySelect from "@/components/UniversitySelect";
+import { resolveUniversitySelection } from "@/lib/education/university-search";
 import {
   landingHome,
   parseLearningPath,
@@ -70,9 +71,15 @@ export default function OnboardingPage() {
 
   const [loadingTax, setLoadingTax] = useState(false);
   const [uniLoading, setUniLoading] = useState(false);
+  const [taxError, setTaxError] = useState<string | null>(null);
+  const [uniError, setUniError] = useState<string | null>(null);
+  const [taxRetry, setTaxRetry] = useState(0);
+  const [uniRetry, setUniRetry] = useState(0);
 
   /* University student sub-type (from PersonaPicker) */
-  const [studentType, setStudentType] = useState<"school" | "university" | null>("school");
+  /* ابدأ بدون افتراض: pendingStudentType بيحدد المدرسة/الجامعة بعد mount.
+     القيمة school الافتراضية كانت ممكن تلغي اختيار الجامعة المحفوظ. */
+  const [studentType, setStudentType] = useState<"school" | "university" | null>(null);
   const [universityId, setUniversityId] = useState<string | null>(null);
   const [facultyId, setFacultyId] = useState<string | null>(null);
   const [departmentId, setDepartmentId] = useState<string | null>(null);
@@ -129,29 +136,64 @@ export default function OnboardingPage() {
 
   /* ---- Load university taxonomy (once, when university student) ---- */
   useEffect(() => {
-    if (studentType !== 'university' || uniData.universities.length > 0) return;
+    if (studentType !== 'university' || (uniData.universities.length > 0 && !uniError)) return;
+    let cancelled = false;
     void (async () => {
       setUniLoading(true);
+      setUniError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const [{ data: univ }, { data: fac }, { data: dept }] = await Promise.all([
+        const [univResult, facResult, deptResult, lvlResult, semResult] = await Promise.all([
           supabase.from('universities').select('id, name, code').order('name'),
           supabase.from('university_faculties').select('id, name, code, university_id').order('name'),
           supabase.from('university_departments').select('id, name, code, faculty_id').order('name'),
+          supabase.from('university_levels').select('id, name, code, order_index').order('order_index'),
+          supabase.from('university_semesters').select('id, name, code').order('name'),
         ]);
-        const uData = { universities: univ || [], faculties: fac || [], departments: dept || [], levels: [], semesters: [] };
-        setUniData(uData);
+        /* Supabase returns query errors in `error`; they do not throw by default.
+           لازم نقرأهم عشان خطأ RLS أو عمود ناقص ما يبانش كـ«قائمة فاضية». */
+        const coreFailed = [univResult, facResult, deptResult].find((result) => result.error);
+        if (coreFailed?.error) throw coreFailed.error;
+        if (cancelled) return;
+        const universities = (univResult.data ?? []) as UniTaxonomyRow[];
+        const faculties = (facResult.data ?? []) as UniTaxonomyRow[];
+        const optionalFailed = [lvlResult, semResult].find((result) => result.error);
+        setUniData({
+          universities,
+          faculties,
+          departments: (deptResult.data ?? []) as UniTaxonomyRow[],
+          levels: lvlResult.error ? [] : ((lvlResult.data ?? []) as UniTaxonomyRow[]),
+          semesters: semResult.error ? [] : ((semResult.data ?? []) as UniTaxonomyRow[]),
+        });
+        if (optionalFailed) {
+          console.warn('onboarding optional university level/semester load failed:', optionalFailed.error);
+          setUniError(locale === 'ar'
+            ? 'الجامعات والكلية اتحمّلوا، لكن المستوى أو الترم مش متاح حاليًا.'
+            : 'Universities and faculties loaded, but level or semester is unavailable.');
+        }
         // Never silently choose the first university. A returning student can resume
-        // their saved choice; a new student must explicitly pick one from the list.
+        // their saved choice; stale pending IDs are discarded instead of producing
+        // an empty faculty list.
         const preUni = typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null;
-        setUniversityId((prev) => prev ?? preUni);
-      } catch { /* silent */ } finally {
-        setUniLoading(false);
+        setUniversityId((prev) => {
+          const candidate = prev ?? preUni;
+          return resolveUniversitySelection(universities, candidate);
+        });
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding university taxonomy load failed:', cause);
+          setUniError(locale === 'ar'
+            ? 'مش قادرين نحمّل بيانات الجامعة والكلية دلوقتي. حاول تاني.'
+            : 'We could not load university and faculty data. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setUniLoading(false);
       }
     })();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studentType]);
+  }, [studentType, uniRetry]);
 
   /* ---- Auth guard + existing profile read ---- */
   useEffect(() => {
@@ -182,11 +224,19 @@ export default function OnboardingPage() {
         return;
       }
       if (!cancelled && user) {
-        const { data: profile } = await supabase
+        const { data: profile, error: profileError } = await supabase
           .from("profiles")
-          .select("persona, onboarded_at, learning_path, education_stage_id, education_grade_id, education_track_id, university_id, faculty_id, department_id, academic_level_id, semester_id, subject, subjects, custom_university, custom_faculty, custom_department")
+          .select("*")
           .eq("id", user.id)
           .maybeSingle();
+
+        /* لا نفرض حساب مكتمل يعود لأسئلة التسجيل إذا كانت قراءة البروفايل فشلت.
+           الداشبورد العام هو fallback آمن ويمنع حلقة onboarding ↔ dashboard. */
+        if (profileError || (!profile && user.user_metadata?.onboarded_at)) {
+          console.error("onboarding profile read failed:", profileError ?? "profile not found");
+          if (!cancelled) router.replace("/dashboard");
+          return;
+        }
 
         /* Deep link ?step=assess — إعادة تحديد المستوى من الداشبورد: نفس الصفحة الموحدة، الكويز على طول */
         const deepAssess = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "assess";
@@ -328,20 +378,32 @@ export default function OnboardingPage() {
   /* ---- Load stages (once) ---- */
   useEffect(() => {
     if (stages.length > 0) return;
+    let cancelled = false;
     void (async () => {
       setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_stages")
           .select("id, name, code, order_index")
           .order("order_index", { ascending: true });
-        if (data) setStages(data as StageRow[]);
-      } catch { /* silent — UI shows empty, retry via back/edit allowed */ }
-      setLoadingTax(false);
+        if (loadError) throw loadError;
+        if (!cancelled) setStages((data ?? []) as StageRow[]);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education stages load failed:', cause);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل المراحل الدراسية. حاول تاني.'
+            : 'We could not load education stages. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setLoadingTax(false);
+      }
     })();
-  }, [stages.length]);
+    return () => { cancelled = true; };
+  }, [stages.length, taxRetry, locale]);
 
   /* ---- Load grades when stage selected ---- */
   // ضبط أثناء الرندر عند تغيّر المرحلة (نمط React الموصى به بدل setState داخل الـeffect)
@@ -354,25 +416,33 @@ export default function OnboardingPage() {
   useEffect(() => {
     if (!stageId) return;
     let cancelled = false;
-    setLoadingTax(true);
     void (async () => {
+      setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_grades")
           .select("id, stage_id, name, code, order_index")
           .eq("stage_id", stageId)
           .order("order_index", { ascending: true });
-        if (!cancelled && data) setGrades(data as GradeRow[]);
-      } catch {
-        if (!cancelled) setGrades([]);
+        if (loadError) throw loadError;
+        if (!cancelled) setGrades((data ?? []) as GradeRow[]);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education grades load failed:', cause);
+          setGrades([]);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل الصفوف الدراسية. حاول تاني.'
+            : 'We could not load grades. Please try again.');
+        }
       } finally {
         if (!cancelled) setLoadingTax(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [stageId]);
+  }, [stageId, taxRetry, locale]);
 
   /* ---- Load tracks for Secondary and Baccalaureate (grades 2/3 only) ---- */
   useEffect(() => {
@@ -383,27 +453,35 @@ export default function OnboardingPage() {
       return;
     }
     let cancelled = false;
-    setLoadingTax(true);
     void (async () => {
+      setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_tracks")
           .select("id, stage_id, grade_id, name, code")
           .eq("stage_id", stageId)
           .order("name", { ascending: true });
+        if (loadError) throw loadError;
         if (!cancelled) {
-          setTracks(tracksForGrade((data || []) as TrackRow[], selectedStageCode, gradeId, selectedGradeOrder));
+          setTracks(tracksForGrade((data ?? []) as TrackRow[], selectedStageCode, gradeId, selectedGradeOrder));
         }
-      } catch {
-        if (!cancelled) setTracks([]);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education tracks load failed:', cause);
+          setTracks([]);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل الشعب الدراسية. حاول تاني.'
+            : 'We could not load tracks. Please try again.');
+        }
       } finally {
         if (!cancelled) setLoadingTax(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [step, stageId, gradeId, needsTrack, selectedStageCode, selectedGradeOrder, selectedGrade]);
+  }, [step, stageId, gradeId, needsTrack, selectedStageCode, selectedGradeOrder, selectedGrade, taxRetry, locale]);
 
   /* ---- Load subjects when step === "subjects" (same sources AssessmentFlow uses) ---- */
   useEffect(() => {
@@ -747,11 +825,10 @@ export default function OnboardingPage() {
 
   /* ---- حمولة الحفظ المشتركة (الإنهاء + الحفظ التلقائي) ---- */
   function buildAcademicPayload() {
-    /* studentType بيتحدد جوّه الأونبوردنج نفسه (أو من PersonaPicker عن طريق التخزين) — الحالة أولاً */
-    /* في وضع تغيير النظام بنعتمد على profiles فقط؛ pending... القديمة
-       ممكن تكون لجامعة/كلية تانية وتغذي المواد العشوائية. */
-    const studentTypeFromStorage = !editMode && typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
-    const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
+    /* الحالة هي مصدر الحقيقة بعد قراءة pendingStudentType على mount.
+       قراءة التخزين تاني هنا كانت ممكن ترجّع اختيار قديم بعد ما الطالب
+       يغيّر النظام أو يمسح الجامعة، فتبقى المواد من سياق تاني. */
+    const studentTypeParam = studentType;
     /* University fields come from the current form state. Pending localStorage values
        are copied into state on mount; using them again here would resurrect an old
        selection after the student changes or clears the university. */
@@ -935,6 +1012,15 @@ export default function OnboardingPage() {
   const selectedFacultyName = uniData.faculties.find((faculty) => faculty.id === facultyId)?.name || customFaculty.trim();
   const selectedDepartmentName = uniData.departments.find((department) => department.id === departmentId)?.name || customDepartment.trim();
   const universitySummary = [selectedFacultyName, selectedDepartmentName].filter(Boolean).join(" / ");
+  const selectedUniversityFaculties = universityId
+    ? uniData.faculties.filter((faculty) => faculty.university_id === universityId)
+    : [];
+  const selectedUniversityDepartments = universityId
+    ? uniData.departments.filter((department) => {
+        const faculty = uniData.faculties.find((item) => item.id === department.faculty_id);
+        return faculty?.university_id === universityId && (!facultyId || department.faculty_id === facultyId);
+      })
+    : [];
   /* الثانوية والبكالوريا: الصف الأول عام، والصف الثاني والثالث بيحتاجوا شعبة/مسار. */
   const showTrackStep = isStudent && !!stageId && !!gradeId && step === "track";
   const showTrack = needsTrack;
@@ -1002,6 +1088,32 @@ export default function OnboardingPage() {
           {error && (
             <div className="notice notice-error" role="alert">
               {error}
+            </div>
+          )}
+          {taxError && (step === 'stage' || step === 'grade' || step === 'track') && (
+            <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>{taxError}</span>
+              <button
+                type="button"
+                className="small muted"
+                style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                onClick={() => setTaxRetry((value) => value + 1)}
+              >
+                {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+              </button>
+            </div>
+          )}
+          {uniError && step === 'stage' && studentType === 'university' && (
+            <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>{uniError}</span>
+              <button
+                type="button"
+                className="small muted"
+                style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                onClick={() => setUniRetry((value) => value + 1)}
+              >
+                {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+              </button>
             </div>
           )}
 
@@ -1197,7 +1309,7 @@ export default function OnboardingPage() {
           {/* اختيار نوع الطالب ظاهر في نفس الخطوة عشان المدرسة والجامعة متبقاش شاشة واحدة فقط */}
           {step === "stage" && isStudent && (
             <div className="row" style={{ gap: "8px", flexWrap: "wrap" }} role="group" aria-label={locale === "ar" ? "نوع الطالب" : "Student type"}>
-              <button type="button" className="chip" aria-pressed={studentType !== "university"} onClick={() => selectStudentType("school")}>
+              <button type="button" className="chip" aria-pressed={studentType === "school"} onClick={() => selectStudentType("school")}>
                 🏫 {locale === "ar" ? "طالب مدرسة" : "School student"}
               </button>
               <button type="button" className="chip" aria-pressed={studentType === "university"} onClick={() => selectStudentType("university")}>
@@ -1313,9 +1425,16 @@ export default function OnboardingPage() {
                 {/* Faculty — قايمة + إدخال حر (شغال حتى مع جامعة مكتوبة حرًا) */}
                 <div>
                   <b className="small">{locale === "ar" ? "الكلية" : "Faculty"}</b>
+                  {universityId && !uniLoading && uniData.universities.length > 0 && selectedUniversityFaculties.length === 0 && (
+                    <p className="small muted" role="status">
+                      {locale === 'ar'
+                        ? 'مفيش كليات مسجلة للجامعة دي حالياً — اكتب كليتك في الخانة تحت.'
+                        : 'No faculties are listed for this university yet — type yours below.'}
+                    </p>
+                  )}
                   {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.faculties.filter((f) => f.university_id === universityId).map((f) => (
+                      {selectedUniversityFaculties.map((f) => (
                         <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id && !customFaculty.trim()} onClick={() => {
                           if (facultyId !== f.id) { setDepartmentId(null); setCustomDepartment(""); }
                           setFacultyId(f.id); setCustomFaculty("");
@@ -1339,12 +1458,16 @@ export default function OnboardingPage() {
                 {/* Department / التخصص — قايمة + إدخال حر */}
                 <div>
                   <b className="small">{locale === "ar" ? "القسم / التخصص" : "Department / Major"}</b>
+                  {universityId && !uniLoading && uniData.universities.length > 0 && selectedUniversityDepartments.length === 0 && (
+                    <p className="small muted" role="status">
+                      {locale === 'ar'
+                        ? 'مفيش أقسام مسجلة للاختيار ده حالياً — اكتب تخصصك في الخانة تحت.'
+                        : 'No departments are listed for this selection yet — type yours below.'}
+                    </p>
+                  )}
                   {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.departments.filter((d) => {
-                        const faculty = uniData.faculties.find((f) => f.id === d.faculty_id);
-                        return faculty?.university_id === universityId && (!facultyId || d.faculty_id === facultyId);
-                      }).map((d) => (
+                      {selectedUniversityDepartments.map((d) => (
                         <button key={d.id} type="button" className="chip" aria-pressed={departmentId === d.id && !customDepartment.trim()} onClick={() => { setDepartmentId(d.id); setCustomDepartment(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--paper)", color: departmentId === d.id && !customDepartment.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{d.name}</button>
                       ))}
                     </div>

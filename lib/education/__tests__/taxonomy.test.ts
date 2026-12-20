@@ -4,6 +4,7 @@ import {
   educationStageLabel,
   educationTrackLabel,
   isSchoolStageCode,
+  isUniversityEducationContext,
   trackRequiredForGrade,
   tracksForGrade,
 } from "@/lib/education/taxonomy";
@@ -42,5 +43,24 @@ describe("education taxonomy onboarding rules", () => {
     expect(tracksForGrade(tracks, "BACCALAUREATE", "bacc-2", 2).map((track) => track.id)).toEqual(["med-2"]);
     expect(tracksForGrade(tracks, "BACCALAUREATE", "bacc-3", 3).map((track) => track.id)).toEqual(["med-3"]);
     expect(educationTrackLabel(tracks[0], "ar")).toBe("طب وعلوم حياة");
+  });
+});
+
+describe("isUniversityEducationContext", () => {
+  it("يدعم الأونبوردينج الجديد اللي بيحفظ university_id بدون مرحلة مدرسية", () => {
+    expect(isUniversityEducationContext({ stageId: null, universityId: "uni-1" })).toBe(true);
+    expect(isUniversityEducationContext({ stageId: null, customUniversity: "جامعتي" })).toBe(true);
+  });
+
+  it("يدعم الحسابات القديمة اللي بتستخدم مرحلة UNIVERSITY", () => {
+    expect(isUniversityEducationContext({ stageId: "stage-uni", stageCode: "UNIVERSITY" })).toBe(true);
+  });
+
+  it("لا يخلط المرحلة المدرسية الصريحة ببيانات جامعة قديمة", () => {
+    expect(isUniversityEducationContext({
+      stageId: "stage-school",
+      stageCode: "SECONDARY",
+      universityId: "old-uni",
+    })).toBe(false);
   });
 });

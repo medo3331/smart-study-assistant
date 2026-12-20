@@ -37,17 +37,29 @@ export default async function DashboardRolePage({
 
   if (!user || user.is_anonymous) redirect("/welcome");
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("persona, onboarded_at")
     .eq("id", user.id)
     .maybeSingle();
 
-  const actualRole = personaToRole(profile?.persona);
-
   const nextParam = typeof sp.next === "string" ? safeNext(sp.next, "") : "";
 
-  if (!profile?.onboarded_at) redirect(nextParam ? `/onboarding?next=${encodeURIComponent(nextParam)}` : "/onboarding");
+  // A failed read is not proof that onboarding is incomplete. Fall back to the
+  // general dashboard instead of creating a /dashboard/<role> ↔ /onboarding loop.
+  if (profileError) {
+    console.error("dashboard role profile read failed:", profileError);
+    redirect(nextParam ? `/dashboard?next=${encodeURIComponent(nextParam)}` : "/dashboard");
+  }
+
+  const actualRole = personaToRole(profile?.persona);
+
+  if (!profile?.onboarded_at) {
+    // metadata قد يكون مكتملًا حتى لو قراءة الصف رجعت فاضية مؤقتًا؛ لا نرجّعه
+    // للأونبوردينج ونعمل حلقة مع الصفحة العامة.
+    if (user.user_metadata?.onboarded_at) redirect("/dashboard");
+    redirect(nextParam ? `/onboarding?next=${encodeURIComponent(nextParam)}` : "/onboarding");
+  }
 
   /* الداشبورد الفعلي (/dashboard) بيتعامل مع كل الأدوار بناءً على profiles.persona.
      roleHome() بيرجّع /dashboard/<role> — نفس الراوت ده — فتحويل ليه كان بيعمل

@@ -60,6 +60,25 @@ export function isSchoolStageCode(code: string | null | undefined): code is Scho
   return !!code && (SCHOOL_STAGE_CODES as readonly string[]).includes(code);
 }
 
+/**
+ * يحدد سياق الجامعة بدون إجبار الحساب الجديد على كتابة education_stage_id.
+ * المرحلة المدرسة الصريحة لها الأولوية على أي university_id قديم متبقي.
+ */
+export function isUniversityEducationContext({
+  stageCode,
+  stageId,
+  universityId,
+  customUniversity,
+}: {
+  stageCode?: string | null;
+  stageId?: string | null;
+  universityId?: string | null;
+  customUniversity?: string | null;
+}): boolean {
+  if (stageCode === "UNIVERSITY") return true;
+  return !stageId && Boolean(universityId || customUniversity?.trim());
+}
+
 export function isTrackStageCode(code: string | null | undefined): boolean {
   return code === "SECONDARY" || code === "BACCALAUREATE";
 }
