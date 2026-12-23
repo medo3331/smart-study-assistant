@@ -89,7 +89,7 @@ import {
 } from "@/lib/ai/rate-limit";
 import { findModel } from "@/lib/ai/models";
 import { isModelRuntimeEnabled, refreshModelStateCache } from "@/lib/ai/model-state";
-import { routeCandidates } from "@/lib/ai/routing";
+import { routeCandidates, withTierChatPreference } from "@/lib/ai/routing";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { settleUnifiedAiUsage, type UsageAttempt } from "@/lib/ai/unified-ai-billing";
@@ -605,6 +605,8 @@ export async function POST(req: Request) {
 
     let modelToUse: string = CURRENT_AI_MODEL;
     let resolvedVia: "explicit" | "auto" | "default" = "default";
+    // 🆙 باقة المستخدم بتتحل مرة واحدة وتُتشارك بين توجيه الدردشة وسقوف الرؤية.
+    let resolvedTier: import("@/lib/ai/service-registry").ServiceTier | null = null;
 
     if (requestedModel) {
       // ---- Explicit model request (§4) ----
@@ -661,7 +663,22 @@ export async function POST(req: Request) {
       resolvedVia = "explicit";
     } else if (requestedTask) {
       // ---- Automatic routing (§5): task → candidates → health → access → first allowed ----
-      const candidates = routeCandidates(requestedTask);
+      // 🆙 Pro/Ultra في الدردشة: Gemini أول (أفضل جودة مقاسة 4.43/5).
+      //    Free/Basic: القائمة الافتراضية (120b → 20b) — كوتة Gemini
+      //    ومحدودية rate limit محجوزة للمشتركين. fail-open ⇒ free.
+      let tierForRouting: import("@/lib/ai/service-registry").ServiceTier = "free";
+      if (requestedTask === "chat" && userId && supabase && !isAnonymous) {
+        try {
+          const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+          resolvedTier = await resolveServiceTier(supabase, userId);
+          tierForRouting = resolvedTier;
+        } catch { /* free default */ }
+      }
+      const candidates = withTierChatPreference(
+        requestedTask,
+        routeCandidates(requestedTask),
+        tierForRouting,
+      );
       if (candidates.length === 0) {
         return NextResponse.json(
           { ok: false, error: `لا يوجد موديل متاح للمهمة: ${requestedTask}`, code: "TASK_UNAVAILABLE", task: requestedTask },
@@ -1001,7 +1018,9 @@ export async function POST(req: Request) {
     if (fileInput && userId && supabase && !isAnonymous) {
       try {
         const { resolveServiceTier } = await import("@/lib/ai/service-registry");
-        const tier = await resolveServiceTier(supabase, userId);
+        // reuse the tier already resolved for chat routing when available.
+        const tier = resolvedTier ?? await resolveServiceTier(supabase, userId);
+        resolvedTier = tier;
         if (tier === "ultra") {
           input.visionPrimaryMaxPages = 32;
           input.visionMaxPages = 12;
