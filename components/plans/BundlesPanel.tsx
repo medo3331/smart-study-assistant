@@ -37,6 +37,7 @@ export function BundlesPanel({ isAuthenticated }: { isAuthenticated: boolean }) 
   const [bundles, setBundles] = useState<Bundle[] | null>(null);
   const [requests, setRequests] = useState<PurchaseRequestClientRow[]>([]);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [createdReference, setCreatedReference] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -72,7 +73,14 @@ export function BundlesPanel({ isAuthenticated }: { isAuthenticated: boolean }) 
       setMessage({ ok: false, text: result.error });
       return;
     }
-    setMessage({ ok: true, text: "اتعمل الطلب — كمّل الدفع وبعدين أكّده بالرقم المرجعي." });
+    const reference = result.data.orderReference ?? null;
+    setCreatedReference(reference);
+    setMessage({
+      ok: true,
+      text: reference
+        ? `اتعمل الطلب — مرجعه ${reference}. اكتبه في ملاحظة التحويل وبعدين أكّد الدفع.`
+        : "اتعمل الطلب — كمّل الدفع وبعدين أكّده بالرقم المرجعي.",
+    });
     setConfirmingId(result.data.requestId);
     await refreshRequests();
   }
@@ -143,6 +151,11 @@ export function BundlesPanel({ isAuthenticated }: { isAuthenticated: boolean }) 
       {confirmingId && (
         <div className="mt-4 rounded-[var(--r-md,12px)] border border-emerald-500/30 bg-[var(--surface-1)] p-4 space-y-2">
           <h3 className="font-extrabold text-[14px] text-[var(--text)]">تأكيد الدفع</h3>
+          {createdReference && (
+            <p className="text-[12px] text-[var(--text-muted)]">
+              مرجع الطلب: <b className="font-mono text-[var(--text)]" dir="ltr">{createdReference}</b> — اكتبه في ملاحظة التحويل.
+            </p>
+          )}
           <p className="text-[11px] text-[var(--text-muted)]">
             حوّلت المبلغ؟ سجّل وسيلة الدفع ورقم العملية، والحزمة بتتفعّل بعد مراجعة الإدارة.
           </p>
@@ -162,6 +175,9 @@ export function BundlesPanel({ isAuthenticated }: { isAuthenticated: boolean }) 
         <div className="mt-4 space-y-2">
           {requests.map((r) => (
             <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-[var(--r-sm,8px)] border border-[var(--border-strong)] bg-[var(--surface-1)] px-3 py-2 text-[12px]">
+              {r.order_reference && (
+                <span className="font-mono text-[11px] text-[var(--text-muted)]" dir="ltr">{r.order_reference}</span>
+              )}
               <span className="font-bold text-[var(--text)] ltr-num tnum">{r.amount != null ? `${Number(r.amount).toFixed(0)} ${r.currency}` : ""}</span>
               <span className={`rounded-full border px-2 py-0.5 ${
                 r.status === "approved" ? "text-emerald-600 border-emerald-500/30"

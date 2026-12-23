@@ -4,6 +4,8 @@
 
 export type PurchaseRequestClientRow = {
   id: string;
+  /** مرجع الطلب البشري (MG-XXXX) — بيتكتب في ملاحظة التحويل. null لو migration 188 لسه ما اتطبقتش. */
+  order_reference?: string | null;
   kind: "credits" | "plan" | "coins" | "bundle";
   pack_id: string | null;
   credits: number | null;
@@ -41,13 +43,13 @@ export async function createPurchaseRequest(
     | { kind: "plan"; planKey: string; period?: "weekly" | "monthly"; durationDays?: number; viaSupport?: boolean; couponCode?: string }
     | { kind: "coins"; packId: string; couponCode?: string }
     | { kind: "bundle"; bundleId: string; couponCode?: string }
-): Promise<PurchaseApiResult<{ requestId: string; ticketId?: string | null; status: string }>> {
+): Promise<PurchaseApiResult<{ requestId: string; ticketId?: string | null; orderReference?: string | null; status: string }>> {
   const res = await fetch("/api/store/purchase-requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   });
-  return callApi<{ requestId: string; ticketId?: string | null; status: string }>(res);
+  return callApi<{ requestId: string; ticketId?: string | null; orderReference?: string | null; status: string }>(res);
 }
 
 /** تأكيد الدفع بمنهق + مرجع. */
