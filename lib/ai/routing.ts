@@ -29,6 +29,7 @@ import { getRuntimePriority, isModelRuntimeEnabled } from "./model-state";
 import type { AiUsageContext } from "./usage-context";
 import { recordAiUsage, type UsageStatus } from "./usage-accounting";
 import { scheduleUsageRecording } from "./usage-scheduler";
+import { magicEditionForPlan } from "./magic-editions";
 
 /**
  * 🗺️ يحوّل نتيجة محاولة المزوّد لحالة `ai_usage_events`.
@@ -939,25 +940,26 @@ export async function completeChatWithProviderFallback(
 
 
 /**
- * 🆙 تفضيل الموديل حسب باقة المستخدم (server-side فقط — 2026-12-23).
+ * 🆙 تفضيل الموديل حسب باقة المستخدم (server-side فقط).
  *
- * · **Pro/Ultra في الدردشة:** Gemini (`gemini-3.1-flash-lite`) أولاً —
- *   أفضل جودة مقاسة في eval suite (4.43/5 مقابل 3.71 للـ120b).
- * · **Free/Basic:** القائمة الافتراضية كما هي (120b → 20b) — كوتة
- *   Gemini ومحدودية الـ rate limit محجوزة للمشتركين.
- *
- * ⚠️ المرشح بيتاخد مبنيًا من `routeCandidates("explain")` (Gemini أساسي
- *    فيها) عشان ينزل بنفس فحص التهيئة/الصحة/القدرات — مش بيتبني يدويًا.
- *    لو Gemini غير متاح أو غير صحي، الـ helper بيرجع القائمة كما هي.
+ * · بياخد أعلى إصدار **نشط** من السجل الموحّد `magic-editions.ts`.
+ *   حاليًا: Free/Basic ⇒ V1، وPro/Ultra ⇒ V2 (Gemini).
+ *   V3 planned مش بيدخل في Routing لحد ما eval يفعّله.
+ * · المرشح بيتاخد مبنيًا من `routeCandidates("explain")` عشان ينزل بنفس
+ *   فحص التهيئة/الصحة/القدرات — مش بيتبني يدويًا.
+ * · لو الإصدار غير متاح أو غير صحي، الـ helper بيرجع القائمة كما هي.
  */
 export function withTierChatPreference(
   task: AiTaskType,
   candidates: RouteCandidate[],
   tier: "free" | "basic" | "pro" | "ultra",
 ): RouteCandidate[] {
-  if (task !== "chat" || (tier !== "pro" && tier !== "ultra")) return candidates;
-  const gemini = routeCandidates("explain").find((c) => c.model === "gemini-3.1-flash-lite");
-  if (!gemini) return candidates;
-  const rest = candidates.filter((c) => c.model !== "gemini-3.1-flash-lite");
-  return [gemini, ...rest];
+  if (task !== "chat") return candidates;
+  const edition = magicEditionForPlan(tier);
+  // V1 هو الافتراضي الأصلي — مفيش حقن.
+  if (!edition || edition.id === "v1") return candidates;
+  const preferred = routeCandidates("explain").find((c) => c.model === edition.modelId);
+  if (!preferred) return candidates;
+  const rest = candidates.filter((c) => c.model !== edition.modelId);
+  return [preferred, ...rest];
 }
