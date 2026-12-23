@@ -19,6 +19,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import {
   createSupportTicketForRequest,
+  insertPurchaseRequestWithReference,
   notifyAdmins,
   type PurchaseRequestRow,
 } from "@/lib/store/purchase-requests";
@@ -174,9 +175,7 @@ export async function POST(req: Request) {
       coupon = { code: couponCodeRaw.trim().toUpperCase(), discountAmount: d.discountAmount };
     }
     const amount = Math.max(Number(row.price) - (coupon?.discountAmount ?? 0), 0);
-    const { data: created, error: insertError } = await supabase
-      .from("purchase_requests")
-      .insert({
+    const created = await insertPurchaseRequestWithReference(supabase, {
         user_id: user.id,
         kind: "credits",
         pack_id: row.id,
@@ -186,10 +185,8 @@ export async function POST(req: Request) {
         coupon_code: coupon?.code ?? null,
         discount_amount: coupon?.discountAmount ?? 0,
         status: "awaiting_payment",
-      })
-      .select("id")
-      .single();
-    if (insertError || !created) {
+      });
+    if (!created.ok) {
       return NextResponse.json({ ok: false, error: "تعذر إنشاء الطلب. حاول مرة أخرى.", code: "INSERT_FAILED" }, { status: 500 });
     }
     void notifyAdmins({
@@ -197,7 +194,7 @@ export async function POST(req: Request) {
       message: `حزمة «${row.title_ar}» (${row.credits} كريدت — ${row.price} ${row.currency}) في انتظار الدفع. راجع /admin/purchase-requests`,
       type: "warning",
     });
-    return NextResponse.json({ ok: true, requestId: created.id, status: "awaiting_payment" }, { status: 201 });
+    return NextResponse.json({ ok: true, requestId: created.id, orderReference: created.orderReference, status: "awaiting_payment" }, { status: 201 });
   }
 
   // ── الباقات: السعر من القاعدة فقط ──
@@ -241,9 +238,7 @@ export async function POST(req: Request) {
       coupon = { code: couponCodeRaw.trim().toUpperCase(), discountAmount: d.discountAmount };
     }
     const amount = Math.max(baseAmount - (coupon?.discountAmount ?? 0), 0);
-    const { data: created, error: insertError } = await supabase
-      .from("purchase_requests")
-      .insert({
+    const created = await insertPurchaseRequestWithReference(supabase, {
         user_id: user.id,
         kind: "plan",
         plan_key: row.plan_key,
@@ -253,10 +248,8 @@ export async function POST(req: Request) {
         coupon_code: coupon?.code ?? null,
         discount_amount: coupon?.discountAmount ?? 0,
         status: "awaiting_payment",
-      })
-      .select("id")
-      .single();
-    if (insertError || !created) {
+      });
+    if (!created.ok) {
       return NextResponse.json({ ok: false, error: "تعذر إنشاء الطلب. حاول مرة أخرى.", code: "INSERT_FAILED" }, { status: 500 });
     }
 
@@ -278,7 +271,7 @@ export async function POST(req: Request) {
       message: `باقة ${row.display_name_ar || row.name || row.plan_key} لمدة ${durationDays} يوم${viaSupport ? " — عبر رسايل الدعم" : ""} — في انتظار تأكيد الدفع. راجع /admin/subscription-requests`,
       type: "warning",
     });
-    return NextResponse.json({ ok: true, requestId: created.id, ticketId, status: "awaiting_payment" }, { status: 201 });
+    return NextResponse.json({ ok: true, requestId: created.id, ticketId, orderReference: created.orderReference, status: "awaiting_payment" }, { status: 201 });
   }
 
   // ── الحزم المجمعة (اشتراك + كريدت هدية): السعر من bundles فقط ──
@@ -314,9 +307,7 @@ export async function POST(req: Request) {
       coupon = { code: couponCodeRaw.trim().toUpperCase(), discountAmount: d.discountAmount };
     }
     const amount = Math.max(Number(b.price) - (coupon?.discountAmount ?? 0), 0);
-    const { data: created, error: insertError } = await supabase
-      .from("purchase_requests")
-      .insert({
+    const created = await insertPurchaseRequestWithReference(supabase, {
         user_id: user.id,
         kind: "bundle",
         bundle_id: b.id,
@@ -329,10 +320,8 @@ export async function POST(req: Request) {
         coupon_code: coupon?.code ?? null,
         discount_amount: coupon?.discountAmount ?? 0,
         status: "awaiting_payment",
-      })
-      .select("id")
-      .single();
-    if (insertError || !created) {
+      });
+    if (!created.ok) {
       return NextResponse.json({ ok: false, error: "تعذر إنشاء الطلب. حاول مرة أخرى.", code: "INSERT_FAILED" }, { status: 500 });
     }
 
@@ -341,7 +330,7 @@ export async function POST(req: Request) {
       message: `حزمة «${b.title_ar}» (${b.plan_key} ${b.period === "monthly" ? "شهري" : "أسبوعي"} + ${b.bonus_credits} كريدت هدية) — في انتظار تأكيد الدفع. راجع /admin/purchase-requests`,
       type: "warning",
     });
-    return NextResponse.json({ ok: true, requestId: created.id, status: "awaiting_payment" }, { status: 201 });
+    return NextResponse.json({ ok: true, requestId: created.id, orderReference: created.orderReference, status: "awaiting_payment" }, { status: 201 });
   }
 
   // ── باقات الكوينز: السعر والكوينز من القاعدة فقط (D-M-09) ──
@@ -368,9 +357,7 @@ export async function POST(req: Request) {
       const d = applyDiscount(Number(row.price), v.percentage);
       coupon = { code: couponCodeRaw.trim().toUpperCase(), discountAmount: d.discountAmount };
     }
-    const { data: created, error: insertError } = await supabase
-      .from("purchase_requests")
-      .insert({
+    const created = await insertPurchaseRequestWithReference(supabase, {
         user_id: user.id,
         kind: "coins",
         coin_pack_id: row.id,
@@ -380,10 +367,8 @@ export async function POST(req: Request) {
         coupon_code: coupon?.code ?? null,
         discount_amount: coupon?.discountAmount ?? 0,
         status: "awaiting_payment",
-      })
-      .select("id")
-      .single();
-    if (insertError || !created) {
+      });
+    if (!created.ok) {
       return NextResponse.json({ ok: false, error: "تعذر إنشاء الطلب. حاول مرة أخرى.", code: "INSERT_FAILED" }, { status: 500 });
     }
     void notifyAdmins({
@@ -391,7 +376,7 @@ export async function POST(req: Request) {
       message: `باقة «${row.title_ar}» (${row.coins} كوين — ${row.price} ${row.currency}) في انتظار الدفع. راجع /admin/purchase-requests`,
       type: "warning",
     });
-    return NextResponse.json({ ok: true, requestId: created.id, status: "awaiting_payment" }, { status: 201 });
+    return NextResponse.json({ ok: true, requestId: created.id, orderReference: created.orderReference, status: "awaiting_payment" }, { status: 201 });
   }
 
   return NextResponse.json({ ok: false, error: "نوع الطلب غير معروف.", code: "KIND_INVALID" }, { status: 400 });

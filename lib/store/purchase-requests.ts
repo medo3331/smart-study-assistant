@@ -5,11 +5,16 @@
  * — إذًا الإشعار الإداري يُدرَج لكل حساب أدمن/م OWNER على حدة (لن يراه المستخدمون).
  */
 
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 import { createServiceClient } from "@/lib/supabase/admin";
+import { generateOrderReference, ORDER_REFERENCE_MAX_ATTEMPTS } from "@/lib/store/order-reference-server";
 
 export type PurchaseRequestRow = {
   id: string;
   user_id: string;
+  /** مرجع الطلب البشري (MG-XXXX) — بيتكتب في ملاحظة التحويل ويُطابَق يدويًا. */
+  order_reference: string | null;
   kind: "credits" | "plan" | "coins" | "bundle";
   pack_id: string | null;
   credits: number | null;
@@ -142,4 +147,68 @@ export async function appendTicketAdminReply(
   } catch (error) {
     console.warn("[purchase-requests] ticket reply failed (non-blocking):", error);
   }
+}
+
+/* ==========================================================================
+   مرجع الطلب (MG-XXXX) — إنشاء الطلب مع المرجع
+   ==========================================================================
+   المرجع بيتولّد في التطبيق (lib/store/order-reference.ts) عشان الرد يرجّعه
+   فورًا للمستخدم، والـtrigger في db/188 بيملأ الفراغ لو جاي NULL.
+
+   ⚠️ توافق: لو migration 188 لسه ما اتطبقتش على القاعدة، عمود
+   `order_reference` مش موجود والإدخال بيرجع 42703. ساعتها بنعيد الإدخال
+   من غير العمود — الطلب يتم عادي والمرجع بيبقى null، والواجهة بتقول
+   «المرجع هيتولد بعد تفعيل النظام» بدل ما تفشل عملية الشراء كلها. */
+
+type DbError = { code?: string | null; message?: string | null } | null | undefined;
+
+/** 42703 = undefined_column. Supabase بيرجّع أحيانًا رسالة schema cache بدل الكود. */
+export function isMissingOrderReferenceColumn(error: DbError): boolean {
+  if (!error) return false;
+  if (error.code === "42703") return true;
+  const message = (error.message ?? "").toLowerCase();
+  return message.includes("order_reference") && (message.includes("column") || message.includes("schema cache"));
+}
+
+/** 23505 = unique_violation — هنا تحديدًا على فهرس المرجع. */
+export function isOrderReferenceCollision(error: DbError): boolean {
+  if (!error || error.code !== "23505") return false;
+  return (error.message ?? "").toLowerCase().includes("order_reference");
+}
+
+export type InsertPurchaseRequestResult =
+  | { ok: true; id: string; orderReference: string | null }
+  | { ok: false; reason: "insert_failed" };
+
+/**
+ * إدخال طلب شراء بمرجع بشري.
+ * - تصادم المرجع (نادر: 28^4 احتمال) ⇒ محاولة جديدة.
+ * - العمود مش موجود ⇒ إدخال من غير مرجع (تدهور آمن).
+ */
+export async function insertPurchaseRequestWithReference(
+  client: SupabaseClient,
+  payload: Record<string, unknown>,
+): Promise<InsertPurchaseRequestResult> {
+  for (let attempt = 0; attempt < ORDER_REFERENCE_MAX_ATTEMPTS; attempt += 1) {
+    const orderReference = generateOrderReference();
+    const { data, error } = await client
+      .from("purchase_requests")
+      .insert({ ...payload, order_reference: orderReference })
+      .select("id, order_reference")
+      .single();
+
+    if (!error && data) {
+      const row = data as { id: string; order_reference?: string | null };
+      return { ok: true, id: row.id, orderReference: row.order_reference ?? orderReference };
+    }
+
+    if (isMissingOrderReferenceColumn(error)) {
+      const fallback = await client.from("purchase_requests").insert(payload).select("id").single();
+      if (fallback.error || !fallback.data) return { ok: false, reason: "insert_failed" };
+      return { ok: true, id: (fallback.data as { id: string }).id, orderReference: null };
+    }
+
+    if (!isOrderReferenceCollision(error)) return { ok: false, reason: "insert_failed" };
+  }
+  return { ok: false, reason: "insert_failed" };
 }
