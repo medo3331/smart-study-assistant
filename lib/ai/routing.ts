@@ -179,20 +179,23 @@ const TASK_CAPABILITIES: Readonly<Record<AiTaskType, AiCapability[]>> = {
  */
 export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]>> = {
   /**
-   * 🔥 **الدردشة** — موديل **سريع** أولاً.
+   * 🔥 **الدردشة** — موديل **سريع + قوي في العربية** أولاً.
    *
-   * ⚠️ **ليه تغيير**: `gpt-oss-120b` موديل **استدلال** ⇒ بطيء، وبيحرق
-   *    توكنز تفكير مع كل رسالة، وبيضرب سقف الـrate limit على الشات.
-   *    `gpt-oss-20b` أسرع بكتير وبيجيب نفس الجودة للمحادثة العادية،
-   *    والقوي (`120b`) فضل **بديل** لو وحد برد بشكل سيء.
+   * ⚠️ **قياس حي 2026-12-23** (scripts/evals/live-model-check.mjs — 5 أسئلة):
+   *   · gpt-oss-20b: عربي مختلط لغات والكتابة فصحى مش مصرية ⇒ اتنزل للآخر.
+   *   · nemotron-3.5-lightning-30b-a3b: **موديل تفكير** — بيصرف كل التوكنز
+   *     على `reasoning_content` ويطلع `content: null` ⇒ EMPTY_RESPONSE
+   *     وحتمي fallback (وقت وكوتة ضايعين). ⛔ اتشال من سلسلة الدردشة.
+   *   · gpt-oss-120b: ~600ms وعربي طبيعي جيد ⇒ **الأول** (القياس نفى إنه بطيء).
+   *   · gemini-3.1-flash-lite كان الأفضل لهجةً (~900ms) لكنه **ممنوع في chat
+   *     بقرار سياسة الكوتة (2026-12-18)** — الكوتة للمهمات التقيلة.
    */
   chat: [
-    "openai/gpt-oss-20b",             // Groq — سريع (من غير استدلال)
-    "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "nvidia/nemotron-3-ultra-550b-a55b", // احتياطي أقوى عند NVIDIA قبل الرجوع لـ Groq
-    "openai/gpt-oss-120b",            // Groq كمان احتياطي (استدلال)
-    // ⛔ مفيش Gemini هنا — سياسة كوتة Gemini (2026-12-18): الشات رخيص عالي
-    //    الحجم وكوته اليومية بتستنزف عليه. الكوتة محجوزة للمهمات التقيلة.
+    "openai/gpt-oss-120b",            // Groq — سريع + عربي جيد (قياس حي)
+    "openai/gpt-oss-20b",             // Groq — بديل سريع ورخيص
+    // ⛔ nemotron-3.5-lightning-30b-a3b و nemotron-3-ultra-550b-a55b اتشالوا:
+    //    موديلات تفكير ⇒ content فاضي على الدردشة السريعة.
+    // ⛔ Gemini ممنوع هنا بقرار كوتة 2026-12-18 (انظر gemini-fallback-policy).
   ],
   /**
    * 🔥 **توليد الامتحانات** — سريع + JSON موثوق (و**مش** استدلال).

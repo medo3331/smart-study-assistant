@@ -50,12 +50,15 @@ describe("خريطة توجيه الموديلات حسب المهمة", () => {
     expect(first.capabilities).toContain("reasoning");
   });
 
-  it("الدردشة: السريع هو الأساسي والقوي بديل", () => {
+  it("الدردشة: 120b هو الأساسي (قياس حي 2026-12-23) و20b بديل", () => {
     const list = TASK_MODEL_PREFERENCE.chat!;
-    const first = getModel(list[0]);
-    expect(first.capabilities).not.toContain("reasoning");
-    // ⚠️ لازم يفضل فيه موديل استدلال كبديل (جودة أعلى لوesteronevel).
-    expect(list.some((id) => getModel(id).capabilities.includes("reasoning"))).toBe(true);
+    expect(list[0]).toBe("openai/gpt-oss-120b");
+    // ⚠️ موديلات التفكير الـ NVIDIA (nemotron) ممنوعة من chat — content فاضي.
+    for (const id of list) {
+      expect(id).not.toContain("nemotron");
+    }
+    // ⚠️ Gemini ممنوع في chat بقرار كوتة 2026-12-18.
+    expect(list.some((id) => id.startsWith("gemini"))).toBe(false);
   });
 
   it("كل معرّفات التفضيلات مسجّلة في MODEL_REGISTRY", () => {
@@ -113,10 +116,11 @@ describe("عقد الترتيب المجاني — مفيش موديل معطّ�
     }
   });
 
-  it("nemotron-3-ultra (المتحقّق 2026-11-06) احتياطي في chat/quiz/flashcards/agent/study_plan", () => {
-    for (const task of ["chat", "quiz", "flashcards", "agent", "study_plan"] as const) {
+  it("nemotron-3-ultra (المتحقّق 2026-11-06) احتياطي في quiz/flashcards/agent/study_plan — مش في chat (قياس 2026-12-23)", () => {
+    for (const task of ["quiz", "flashcards", "agent", "study_plan"] as const) {
       expect(TASK_MODEL_PREFERENCE[task], task).toContain("nvidia/nemotron-3-ultra-550b-a55b");
     }
+    expect(TASK_MODEL_PREFERENCE.chat ?? []).not.toContain("nvidia/nemotron-3-ultra-550b-a55b");
   });
 
   it("nemotron-3-super (المؤكد اختفاؤه من الحساب) مش مرشّح ولا مفعّل", () => {
@@ -132,10 +136,10 @@ describe("عقد الترتيب المجاني — مفيش موديل معطّ�
     expect(TASK_MODEL_PREFERENCE.rag_embeddings).toBeUndefined();
   });
 
-  it("الشرح والخطط بتبدأ بالموديل القوي (استدلال) — الشات بالسريع", () => {
+  it("الشرح والخطط بتبدأ بالموديل القوي (استدلال) — الشات بـ120b السريع حسب القياس الحي", () => {
     expect(getModel(TASK_MODEL_PREFERENCE.explain![0]).capabilities).toContain("reasoning");
     expect(getModel(TASK_MODEL_PREFERENCE.study_plan![0]).capabilities).toContain("reasoning");
-    expect(getModel(TASK_MODEL_PREFERENCE.chat![0]).capabilities).not.toContain("reasoning");
+    expect(TASK_MODEL_PREFERENCE.chat![0]).toBe("openai/gpt-oss-120b");
   });
 });
 

@@ -424,7 +424,9 @@ describe("🔥 تخصيص الموديل لكل ميزة (Task-Specific Models)"
     // B4-ROUTER (2026-12-18): الشرح على Gemini أولاً — سياق 1M.
     // ⚡ 2026-12-18: gemini-3.1-flash-lite (1.1s قياس حي) بدل 3.6-flash (57s — موقوف).
     expect(routing).toMatch(/explain:\s*\[\s*"gemini-3\.1-flash-lite"/);
-    expect(routing).toMatch(/chat:\s*\[\s*"openai\/gpt-oss-20b"/);
+    // ⚡ 2026-12-23: الشات على gpt-oss-120b أولاً (قياس حي: ~600ms وعربي جيد)،
+    //    و20b بديل — nemotron اتشال (موديل تفكير ⇒ content فاضي).
+    expect(routing).toMatch(/chat:\s*\[\s*"openai\/gpt-oss-120b"/);
   });
 
   it("المهمة الجديدة مسجّلة في سجل المهام والـrunner", () => {
