@@ -1,7 +1,7 @@
 /**
  * 🧪 run-eval — تشغيل_eval النوعي لماجيك.
  *
- * · بيستخدم الـ system prompt الحقيقي من lib/magic/persona-prompt.ts
+ * · بيستخدم prompt حقيقي مع كشف المجال المشروط من teaching-domains.ts
  * · الموديلات: gpt-oss-120b, gpt-oss-20b (Groq) + gemini-3.1-flash-lite
  * · القاضي: gemini-3.1-flash-lite بيقيّم كل رد على 1-5 حسب الـ rubric
  * · المخرجات: scripts/evals/results/eval-<ts>.json + ملخص بالأرقام
@@ -11,7 +11,8 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildMagicSystemPrompt } from "../../lib/magic/persona-prompt";
+import { assemblePromptV2 } from "../../lib/ai/prompt-architecture";
+import { resolveDomainDirective } from "../../lib/ai/teaching-domains";
 import { EVAL_CASES, EVAL_MODELS, type EvalCase } from "./cases";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -24,7 +25,17 @@ const GROQ_KEY = env("GROQ_API_KEY");
 const GEMINI_KEY = env("GEMINI_API_KEY");
 if (!GROQ_KEY || !GEMINI_KEY) { console.error("missing keys"); process.exit(1); }
 
-const SYSTEM = buildMagicSystemPrompt({});
+/** eval بيستخدم نفس كشف المجال المستخدم في السيرفر، عشان المعايير المشروطة تتقيّم فعلًا. */
+function systemForCase(tc: EvalCase): string {
+  const latestMessage = tc.turns[tc.turns.length - 1] ?? "";
+  return assemblePromptV2(
+    {
+      persona: {},
+      domainDirective: resolveDomainDirective({ message: latestMessage }),
+    },
+    { fallback: "teaching" },
+  );
+}
 
 type GenResult = { ok: boolean; text: string; latencyMs: number; error?: string };
 
@@ -45,7 +56,7 @@ async function callWithRetry(fn: () => Promise<Response>, retries = 2): Promise<
   throw lastErr instanceof Error ? lastErr : new Error("request failed");
 }
 
-async function generate(modelId: string, provider: "groq" | "gemini", turns: string[]): Promise<GenResult> {
+async function generate(modelId: string, provider: "groq" | "gemini", turns: string[], system: string): Promise<GenResult> {
   const started = Date.now();
   try {
     let text = "";
@@ -55,7 +66,7 @@ async function generate(modelId: string, provider: "groq" | "gemini", turns: str
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_KEY}` },
         body: JSON.stringify({
           model: modelId,
-          messages: [{ role: "system", content: SYSTEM }, ...turns.map((t) => ({ role: "user", content: t }))],
+          messages: [{ role: "system", content: system }, ...turns.map((t) => ({ role: "user", content: t }))],
           max_tokens: 600,
           temperature: 0.7,
         }),
@@ -69,7 +80,7 @@ async function generate(modelId: string, provider: "groq" | "gemini", turns: str
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM }] },
+          systemInstruction: { parts: [{ text: system }] },
           contents: turns.map((t) => ({ role: "user", parts: [{ text: t }] })),
           generationConfig: { maxOutputTokens: 600, temperature: 0.7 },
         }),
@@ -121,10 +132,11 @@ async function judge(tc: EvalCase, response: string): Promise<{ score: number; r
 async function main() {
   const limit = Number(process.env.EVAL_LIMIT || 0);
   const cases = limit > 0 ? EVAL_CASES.slice(0, limit) : EVAL_CASES;
-  console.log(`Evaluating ${cases.length} cases × ${EVAL_MODELS.length} models with REAL persona prompt (${SYSTEM.length} chars)`);
+  console.log(`Evaluating ${cases.length} cases × ${EVAL_MODELS.length} models with domain-aware prompt`);
   const results: unknown[] = [];
   for (const tc of cases) {
-    const gens = await Promise.all(EVAL_MODELS.map((m) => generate(m.id, m.provider, tc.turns)));
+    const system = systemForCase(tc);
+    const gens = await Promise.all(EVAL_MODELS.map((m) => generate(m.id, m.provider, tc.turns, system)));
     const judged = await Promise.all(gens.map((g, i) =>
       g.ok ? judge(tc, g.text) : Promise.resolve({ score: 0, reason: `gen failed: ${g.error}` })
     ));

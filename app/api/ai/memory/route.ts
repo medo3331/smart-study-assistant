@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-guard";
+import { isSensitiveMemoryValue } from "@/lib/magic/memory";
 
 /**
  * 🔒 أنواع الذاكرة المسموحة (نفس قيد CHECK في db/ai-learning.sql).
@@ -73,7 +74,7 @@ export async function PATCH(req: Request) {
   const oldValue = typeof body?.oldValue === "string" ? body.oldValue.trim() : "";
   const newValue =
     typeof body?.newValue === "string" ? normalizeMemoryValue(body.newValue) : "";
-  if (!MEMORY_KINDS.has(kind) || !oldValue || !newValue) {
+  if (!MEMORY_KINDS.has(kind) || !oldValue || !newValue || isSensitiveMemoryValue(newValue)) {
     return NextResponse.json(
       { error: { message: "kind, oldValue, newValue مطلوبة وصالحة." } },
       { status: 400 }

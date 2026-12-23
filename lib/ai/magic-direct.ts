@@ -9,6 +9,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getDetailedAIContext } from "@/lib/education/context";
 import { getChatUsageStatus } from "@/lib/ai/chat-usage";
+import { isSensitiveMemoryValue } from "@/lib/magic/memory";
 
 export type MagicDirectKind = "balance" | "subjects" | "memory";
 
@@ -111,7 +112,10 @@ export async function handleMagicDirectQuery(input: {
       getDetailedAIContext(userId),
     ]);
     const rows = ((memories ?? []) as Array<{ kind: string; value: string }>).filter(
-      (row) => typeof row.value === "string" && row.value.trim().length > 0,
+      (row) =>
+      typeof row.value === "string" &&
+      row.value.trim().length > 0 &&
+      !isSensitiveMemoryValue(row.value),
     );
     return {
       ok: true,

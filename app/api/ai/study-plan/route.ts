@@ -18,6 +18,7 @@ import { checkRateLimit, clampText, requireUser } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
+import { isSensitiveMemoryValue } from "@/lib/magic/memory";
 
 const PLAN_TYPES = ["weekly", "exam_review", "mastery"] as const;
 type PlanType = (typeof PLAN_TYPES)[number];
@@ -62,7 +63,9 @@ async function mentorContext(supabase: import("@supabase/supabase-js").SupabaseC
       schedule: "جدوله اللي قاله",
       preferred_style: "أسلوبه المفضل في الشرح",
     };
-    const lines = data.map((m) => `- ${kindAr[m.kind] ?? m.kind}: ${String(m.value).slice(0, 200)}`);
+    const lines = data
+      .filter((m) => !isSensitiveMemoryValue(m.value))
+      .map((m) => `- ${kindAr[m.kind] ?? m.kind}: ${String(m.value).slice(0, 200)}`);
     return [
       "سياق ماجيك المرشد (من ذاكرته الدائمة مع الطالب — وازن الخطة عليه واربط المهام بيها لما يناسب):",
       ...lines,

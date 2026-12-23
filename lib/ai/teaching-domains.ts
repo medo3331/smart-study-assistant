@@ -75,7 +75,7 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
   {
     id: "programming",
     signals: ["كود", "برمج", "برمجة", "خوارزم", "خوارزميات", "هياكل بيانات", "بنية بيانات", "recursion", "debug", "compile", "compiler", "بايثون", "python", "javascript", "java", "typescript", "c++", "c#", "php", "sql", "react", "node.js", "html", "css", "loop", "حلقة تكرار", "exception", "syntax", "api", "framework", "git", "كلاس", "oop", "object oriented", "مترجم", "script", "stack", "queue", "linked list", "structured"],
-    directive: "💻 تدريس البرمجة: اشرح بالكود أولًا — مثال قصير قابل للتشغيل قبل النظرية. تتبّع التنفيذ سطرًا بسطر على مدخل حقيقي، وعلّم الطالب الـ debugging كمنهج (اقرأ رسالة الخطأ، حدد السطر، افترض السبب، اختبر الفرض). المصطلحات بالإنجليزي كما هي. اختم بمهمة صغيرة يطبّقها بنفسه.",
+    directive: "💻 تدريس البرمجة: اشرح بالكود أولًا — مثال قصير قابل للتشغيل قبل النظرية. تتبّع التنفيذ سطرًا بسطر على مدخل حقيقي، وعلّم الطالب الـ debugging كمنهج. المصطلحات والكود بالإنجليزي كما هي مع شرح عربي فوري. اختم بمهمة صغيرة يطبّقها بنفسه.",
     // Phase 7 (V1): تتبع التنفيذ خطوة بخطوة ⇒ flowchart؛ التسلسل الزمني للاستدعاءات ⇒ sequence.
     visual: {
       defaultType: "flowchart",
@@ -85,7 +85,7 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
   },
   {
     id: "math",
-    signals: ["رياضيات", "معادلة", "معادلات", "تكامل", "مشتقة", "متفاضل", "جبر", "هندسة تحليلية", "مصفوفة", "مصفوفات", "احتمال", "احتمالات", "إحصاء", "احصاء", "نهايات", "متتالية", "مثلثات", "trigonometry", "calculus", "algebra", "matrix", "derivative", "integral", "theorem", "نظرية", "إثبات", "برهان", "قانون", "المعادلة"],
+    signals: ["رياضيات", "معادلة", "معادلات", "تكامل", "مشتقة", "متفاضل", "جبر", "هندسة تحليلية", "مصفوفة", "مصفوفات", "احتمال", "احتمالات", "إحصاء", "احصاء", "نهايات", "متتالية", "مثلثات", "trigonometry", "calculus", "algebra", "matrix", "derivative", "integral", "theorem", "نظرية", "إثبات", "برهان", "قانون", "القوانين الرياضية", "المعادلة"],
     directive: "🧮 تدريس الرياضيات: قانون ← اشتقاق ← خطوات مرقمة ← تحقق بالتعويض. لا تقفز خطوة: وضّح سبب كل خطوة ولماذا يجيزها. استخدم الصياغة الرمزية نظيفة ومتسقة، واختم بمسألة شبيهة يحلها الطالب بنفسه للتأكد من الفهم.",
     // Phase 7 (V1): خطوات الحل مرقمة ⇒ flowchart؛ الرسوم الكمية (xychart) ⇒ graph.
     visual: {
@@ -96,8 +96,8 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
   },
   {
     id: "medicine",
-    signals: ["طب", "طبية", "تشريح", "فسيولوجي", "باثولوجي", "أمراض", "مرضي", "أعراض", "تشخيص", "فرماكولوجي", "دوائي", "علاج", "مريض", "سريري", "anatomy", "physiology", "pathology", "pharmacology", "clinical", "symptom", "diagnosis", "مناعي", "مناعة", "علم المناعة", "لقاح", "vaccine", "immun", "histology", "بكتيريا", "فيروس"],
-    directive: "🩺 تدريس الطب: الآلية قبل الحفظ — اربط التشريح بالوظيفة بالعرض السريري. اشرح التسلسل (سبب المرض ← لماذا هذه الأعراض ← لماذا هذا العلاج)، واستخدم حالة سريرية قصيرة للتثبيت، ورسمًا توضيحيًا عند الحاجة. المصطلحات اللاتينية بالإنجليزي مع شرح عربي فوري.",
+    signals: ["طب", "طبية", "تشريح", "فسيولوجي", "باثولوجي", "أمراض", "مرضي", "أعراض", "تشخيص", "فرماكولوجي", "دوائي", "علاج", "مريض", "سريري", "anatomy", "physiology", "pathology", "pharmacology", "clinical", "symptom", "diagnosis", "مناعي", "مناعة", "علم المناعة", "لقاح", "vaccine", "immun", "histology", "بكتيريا", "فيروس", "myocardial", "infarction", "heart attack"],
+    directive: "🩺 تدريس الطب: الآلية قبل الحفظ — سبب ← أعراض ← علاج. اكتب المصطلح الإنجليزي ثم معناه العربي فورًا، مع حالة سريرية قصيرة كمثال وخطوة تحقق. الشرح تعليمي وليس تشخيصًا؛ استند للمصدر وقول لو النص غير واضح.",
     // Phase 7 (V1): آلية المرض تسلسل سببي ⇒ flowchart؛ المحتوى الطبي ⇒ الشعار الإلزامي (قاعدة الدقة).
     visual: {
       defaultType: "flowchart",
@@ -106,9 +106,14 @@ export const DOMAIN_TEACHING_PROFILES: DomainTeachingProfile[] = [
     },
   },
   {
+    id: "law",
+    signals: ["قانون", "قانونية", "قانون مدني", "قانون جنائي", "قانون العمل", "المواد القانونية", "المحكمة", "القاضي", "العقد", "التشريع", "اللائحة", "الدستور", "مبدأ قانوني", "law", "legal", "article", "civil law", "criminal law", "constitution", "court", "contract", "legislation"],
+    directive: "⚖️ تدريس القانون: القاعدة ← المادة أو القانون ← الاختصاص والزمن ← الاستثناءات. اعتمد على المصدر الرسمي أو محتوى الطالب واذكر المصدر. الشرح تعليمي وليس استشارة قانونية؛ لو النص أو تحديثه غير واضح قول ذلك من غير تخمين.",
+  },
+  {
     id: "networking",
     signals: ["شبكات", "network", "روتر", "راوتر", "router", "سويتش", "switch", "tcp", "udp", "ip address", "subnet", "subnetting", "dns", "dhcp", "osi", "packet tracer", "cisco", "lan", "wan", "vlan", "routing", "switching", "topology", "بروتوكول", "nat", "ipv4", "ipv6", "port forwarding"],
-    directive: "🌐 تدريس الشبكات: اشرح بسيناريو رحلة الحزمة (packet journey) — من أين إلى أين تمر ومن يعالجها عند كل قفزة. اعرض الأوامر الفعلية (ping / ipconfig / show)، واستخدم مخطط topology بـ mermaid عند الملاءمة، واربط كل بروتوكول بطبقته في الـ OSI.",
+    directive: "🌐 تدريس الشبكات: اشرح بسيناريو رحلة الحزمة (packet journey) — من أين إلى أين تمر ومن يعالجها عند كل قفزة. اعرض الأوامر الفعلية (ping / ipconfig / show)، واربط كل بروتوكول بطبقته في الـ OSI. المصطلحات مثل Routing وTCP تفضل بالإنجليزي مع شرح عربي فوري ومثال.",
     // Phase 7 (V1): رحلة الحزمة/topology ⇒ flowchart؛ التفاعل بين الأجهزة (بروتوكولات) ⇒ sequence.
     visual: {
       defaultType: "flowchart",
@@ -317,6 +322,17 @@ export interface DomainResolution {
   matchedSignals: string[];
 }
 
+/**
+ * أسماء مواد صريحة ليها معنى مختلف عن الإشارة العامة.
+ * «قانون» وحده قد يكون رياضيات أو قانونًا، فأسم المادة الصريحة تحسم بدل التخمين.
+ */
+const EXACT_SUBJECT_DOMAIN_ALIASES: Record<string, string> = {
+  "القانون": "law",
+  "قانون": "law",
+  "law": "law",
+  "legal": "law",
+};
+
 /** كشف المجال — نقي، صفر تكلفة، يعمل على كل رسالة. */
 export function detectDomain(signals: DomainSignals): DomainResolution {
   const subjects = (signals.explicitSubjects ?? []).filter((s) => typeof s === "string" && s.trim());
@@ -336,6 +352,13 @@ export function detectDomain(signals: DomainSignals): DomainResolution {
   }
   if (!explicitDomain) {
     for (const subject of subjects) {
+      const aliasDomain = EXACT_SUBJECT_DOMAIN_ALIASES[subject.trim().toLowerCase()];
+      if (aliasDomain) {
+        explicitDomain = aliasDomain;
+        explicitSource = "explicit_subject";
+        explicitSignals = [subject.trim()];
+        break;
+      }
       const m = bestProfileFromText(subject, 1);
       if (m) {
         explicitDomain = m.profileId;
