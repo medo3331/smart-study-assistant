@@ -4,6 +4,7 @@ import Link from "next/link";
 import { getPlanSettings } from "@/lib/plans/settings";
 import { createClient } from "@/lib/supabase/server";
 import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
+import { MagicEditionsList } from "@/components/plans/MagicEditionsList";
 import { BundlesPanel } from "@/components/plans/BundlesPanel";
 import PlansPaymentInfo from "@/components/plans/PaymentInfo";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
@@ -166,6 +167,7 @@ export default async function PlansPageServer() {
                 <p className="text-[var(--text-muted)] text-sm mb-6">
                   {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "حدود أعلى وكريدت أكبر — للمذاكرة اليومية والتحضير للاختبارات." : "أقصى أداء وحدود أعلى للاستخدام المكثف."}
                 </p>
+                <MagicEditionsList planKey={p.plan_key} />
                 <ul className="space-y-3 mb-8 flex-1">
                   {planFeatures(p, planCredits(p.plan_key, "weekly"), planCredits(p.plan_key, "monthly")).map((f) => (
                     <li key={f} className="flex items-center gap-3 text-sm">
