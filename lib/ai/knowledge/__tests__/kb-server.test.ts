@@ -52,6 +52,7 @@ function approvedRow(over: Partial<Record<string, unknown>> = {}) {
     domain: "biology",
     content: "البناء الضوئي عملية تحويل ضوء الشكل إلى طاقة كيميائية.",
     status: "approved",
+    visibility: "public",
     version: 2,
     language: "ar",
     published_at: "2026-01-01T00:00:00.000Z",
@@ -74,6 +75,7 @@ describe("retrieveApprovedKnowledgeBlock — البوابة والاستعلام
     // approved داخل الاستعلام نفسه + فلترة المجال + ترتيب بالأحدث + حد 5
     expect(state.table).toBe("knowledge_items");
     expect(state.where.status).toBe("approved");
+    expect(state.where.visibility).toBe("public");
     expect(state.where.domain).toBe("biology");
     expect(state.order).toEqual({ column: "published_at", ascending: false });
     expect(state.limit).toBe(MAX_KB_ITEMS_PER_BLOCK);

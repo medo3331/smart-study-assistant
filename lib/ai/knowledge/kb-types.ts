@@ -70,6 +70,10 @@ export type KnowledgeLanguage = "ar" | "en" | "mixed";
 
 export const KNOWLEDGE_LANGUAGES: readonly KnowledgeLanguage[] = ["ar", "en", "mixed"];
 
+/** Public means retrievable by the shared learning engine; private is draft/personal. */
+export const KNOWLEDGE_VISIBILITIES = ["public", "private"] as const;
+export type KnowledgeVisibility = (typeof KNOWLEDGE_VISIBILITIES)[number];
+
 /* -------------------------------------------------------------------------- */
 /* الصفوف (شكل السجل كما يقرؤه السيرفر — بلا بيانات إدارية للعملاء)            */
 /* -------------------------------------------------------------------------- */
@@ -92,6 +96,7 @@ export interface KnowledgeItemRow {
   domain: string | null;
   content: string;
   status: KnowledgeItemStatus | string;
+  visibility?: KnowledgeVisibility | string | null;
   version: number;
   language: KnowledgeLanguage | string | null;
   primarySource?: KnowledgeSourceRow | null;

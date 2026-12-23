@@ -1740,7 +1740,7 @@ export async function POST(req: Request) {
         //    التجميع) — approved فقط داخل الاستعلام، وnull/خطأ ⇒ لا كتلة
         //    (best-effort — فلسفة null ⇒ لا شيء، الدالة لا تُلقي).
         if (adaptive.domain) {
-          const kbBlock = await retrieveApprovedKnowledgeBlock({ domain: adaptive.domain });
+          const kbBlock = await retrieveApprovedKnowledgeBlock({ domain: adaptive.domain, query: prompt });
           if (kbBlock) dataBlocks.push(kbBlock);
         }
         // 🏗️ Phase 3.2 — توجيه التقسيم يحقن في Zone 1 عبر التجميع (المحرك بيتحقق
@@ -1770,7 +1770,7 @@ export async function POST(req: Request) {
       // 📚 Phase 5 — الزائر: نفس كتلة المعرفة المعتمدة — فقط مع مجال محسوم من
       //    رسالته؛ لا مجال ⇒ لا استدعاء إطلاقًا. best-effort (null ⇒ لا كتلة).
       const guestKbBlock = guestDomainRes.domain
-        ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain })
+        ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain, query: prompt })
         : null;
       // 🎓📈 Phase 10 (S5) — الزائر بلا masteryBand عمدًا: مصدر النطاق نقاط
       //    ضعف الطالب من user_weaknesses (بيانات سيرفر للمسجّل حصرًا) —

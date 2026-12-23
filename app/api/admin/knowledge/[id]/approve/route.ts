@@ -8,11 +8,12 @@
 // الكتابة عبر service role حصرًا (RLS بلا أي سياسة كتابة للعملاء)، والاعتماد
 // يفرض صف تحقق في knowledge_verifications قبل تغيير الحالة.
 
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { requireUser } from "@/lib/api-guard";
 import { resolveActor } from "@/lib/policy";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { approveKnowledgeItem, isValidKnowledgeId } from "@/lib/ai/knowledge/kb-admin-actions";
+import { ensureKnowledgeItemEmbedding } from "@/lib/ai/knowledge/kb-embeddings";
 
 export async function POST(
   req: Request,
@@ -45,5 +46,26 @@ export async function POST(
     const status = result.reason === "not_found" ? 404 : result.reason === "invalid_transition" ? 409 : 500;
     return NextResponse.json({ error: { message: result.message } }, { status });
   }
+  // Approval is successful independently of vector generation. The callback
+  // runs after the response and is fully guarded so a provider/DB failure can
+  // never turn a valid approval into a failed request.
+  const knowledgeId = result.id;
+  try {
+    after(async () => {
+      try {
+        const embedding = await ensureKnowledgeItemEmbedding(service, knowledgeId);
+        if (!embedding.ok && embedding.reason !== "embeddings_disabled") {
+          console.warn("[knowledge-approve] background embedding failed:", embedding.message);
+        }
+      } catch (error) {
+        console.warn("[knowledge-approve] unexpected background embedding error:", error);
+      }
+    });
+  } catch (error) {
+    // Some non-Next runtimes/tests do not provide a request scope for after().
+    // Approval must still succeed; keyword retrieval remains available.
+    console.warn("[knowledge-approve] could not schedule background embedding:", error);
+  }
+
   return NextResponse.json({ success: true, id: result.id, status: result.status });
 }

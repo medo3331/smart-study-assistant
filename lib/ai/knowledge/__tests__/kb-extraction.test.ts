@@ -6,6 +6,7 @@ import {
   toDraftKnowledgeItem,
   parseKnowledgeCandidates,
   assertDraftStatus,
+  sanitizeKnowledgeSourceInput,
   KB_EXTRACTION_SYSTEM,
 } from "../kb-extraction";
 import { MAX_KB_CANDIDATES_PER_EXTRACTION } from "../kb-types";
@@ -21,6 +22,7 @@ describe("toDraftKnowledgeItem — مسودة دائمًا", () => {
     const draft = toDraftKnowledgeItem(CANDIDATE, { createdBy: "user-1" });
     expect(draft).not.toBeNull();
     expect(draft!.status).toBe("draft");
+    expect(draft!.visibility).toBe("private");
     expect(draft!.version).toBe(1);
   });
 

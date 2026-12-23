@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { isAuthorizedCronRequest } from "@/lib/cron/daily-maintenance";
 
 /**
  * Cron job: downgrade expired premium entitlements to free.
  * Trigger via Vercel Cron or manual GET with Authorization: Bearer $CRON_SECRET.
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  const auth = req.headers.get("authorization");
-  if (secret && auth !== `Bearer ${secret}`) {
+  if (!isAuthorizedCronRequest(req.headers.get("authorization"), process.env.CRON_SECRET)) {
     return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 

@@ -20,6 +20,7 @@ import {
   KB_TOPIC_KEY_MAX_CHARS,
   MAX_KB_CANDIDATES_PER_EXTRACTION,
   KNOWLEDGE_ITEM_STATUSES,
+  KNOWLEDGE_REF_TYPES,
   type KnowledgeItemStatus,
   type KnowledgeLanguage,
   type KnowledgeRefType,
@@ -75,6 +76,7 @@ export interface KnowledgeDraftRow {
   domain: string | null;
   content: string;
   status: "draft";
+  visibility: "private";
   version: 1;
   language: KnowledgeLanguage | null;
   source: KnowledgeSourceInput | null;
@@ -126,6 +128,89 @@ function sanitizeSourceKind(value: unknown): KnowledgeSourceKind | null {
     : null;
 }
 
+function isEmptyInput(value: unknown): boolean {
+  return value === null || value === undefined || value === "";
+}
+
+function sanitizeOptionalText(value: unknown, max: number): string | null {
+  if (isEmptyInput(value)) return null;
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text ? text.slice(0, max) : null;
+}
+
+/** ref_id is an abstract identifier, never a message/transcript fragment. */
+function sanitizeAbstractRefId(value: unknown): string | null {
+  if (isEmptyInput(value)) return null;
+  if (typeof value !== "string") return null;
+  const refId = value.trim();
+  // Keep identifiers and URL-like references usable without allowing whitespace,
+  // control characters, HTML, or transcript text. Unicode letters/numbers are
+  // valid for Arabic and other non-English source identifiers.
+  const safeRefId = /^[\p{L}\p{N}][\p{L}\p{N}_.:/@#%+?=&~!-]*$/u;
+  if (refId.length > 200 || !safeRefId.test(refId)) return null;
+  return refId;
+}
+
+function sanitizeRefType(value: unknown): KnowledgeRefType | null {
+  if (isEmptyInput(value)) return null;
+  return typeof value === "string" && KNOWLEDGE_REF_TYPES.includes(value as KnowledgeRefType)
+    ? (value as KnowledgeRefType)
+    : null;
+}
+
+function sanitizeSourceUrl(value: unknown): string | null {
+  if (isEmptyInput(value)) return null;
+  if (typeof value !== "string") return null;
+  const url = value.trim();
+  if (!url || url.length > 2000) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * يقرأ مصدرًا غير موثوق ويحتفظ فقط بحقول المرجع المجردة.
+ * أي حقل غير معروف يُهمل؛ ولا يُقبل نص محادثة أو محتوى طالب كمصدر.
+ */
+export function sanitizeKnowledgeSourceInput(value: unknown): KnowledgeSourceInput | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const kind = sanitizeSourceKind(rec.kind);
+  if (!kind) return null;
+
+  const refType = sanitizeRefType(rec.refType);
+  const refId = sanitizeAbstractRefId(rec.refId);
+  const url = sanitizeSourceUrl(rec.url);
+  const title = sanitizeOptionalText(rec.title, 200);
+  // If a field was supplied but is invalid, reject the whole source instead of
+  // silently turning it into a different/less trustworthy reference.
+  if (!isEmptyInput(rec.refType) && !refType) return null;
+  if (!isEmptyInput(rec.refId) && !refId) return null;
+  if (!isEmptyInput(rec.url) && !url) return null;
+  if (!isEmptyInput(rec.title) && typeof rec.title !== "string") return null;
+
+  return { kind, refType, refId, url, title };
+}
+
+/** Maps the optional source fields on a candidate to the source-table shape. */
+export function knowledgeSourceFromCandidate(
+  candidate: KnowledgeCandidateInput,
+): unknown {
+  const fields = ["sourceKind", "sourceLabel", "sourceUrl", "refType", "refId"] as const;
+  if (!fields.some((key) => candidate[key] !== undefined)) return undefined;
+  return {
+    kind: candidate.sourceKind,
+    title: candidate.sourceLabel,
+    url: candidate.sourceUrl,
+    refType: candidate.refType,
+    refId: candidate.refId,
+  };
+}
+
 /* -------------------------------------------------------------------------- */
 /* من مرشح إلى مسودة                                                           */
 /* -------------------------------------------------------------------------- */
@@ -137,7 +222,7 @@ function sanitizeSourceKind(value: unknown): KnowledgeSourceKind | null {
  */
 export function toDraftKnowledgeItem(
   candidate: KnowledgeCandidateInput,
-  ctx: { createdBy?: string | null; source?: KnowledgeSourceInput | null } = {},
+  ctx: { createdBy?: string | null; source?: unknown } = {},
 ): KnowledgeDraftRow | null {
   if (!candidate || typeof candidate !== "object") return null;
 
@@ -151,7 +236,8 @@ export function toDraftKnowledgeItem(
   // حرس صريح: مسودة دائمًا — حتى لو مرّت حالة غريبة في الكائن.
   assertDraftStatus("draft");
 
-  const source = ctx.source && sanitizeSourceKind(ctx.source.kind) ? ctx.source : null;
+  const sourceInput = ctx.source !== undefined ? ctx.source : knowledgeSourceFromCandidate(candidate);
+  const source = sanitizeKnowledgeSourceInput(sourceInput);
 
   return {
     topicKey,
@@ -159,6 +245,7 @@ export function toDraftKnowledgeItem(
     domain: clampText(candidate.domain, 60),
     content,
     status: "draft",
+    visibility: "private",
     version: 1,
     language: sanitizeLanguage(candidate.language),
     source,
@@ -174,8 +261,14 @@ export function toDraftKnowledgeItem(
  * يتحقق من مخرجات الاستخراج (غير موثوقة) ويرجّع مرشحين صالحين فقط.
  * صارم: عنصر غريب/فاضي يُتخطى، تكرار الموضوع يُحذف، والحد
  * MAX_KB_CANDIDATES_PER_EXTRACTION يمنع انفجار المسودات.
+ *
+ * onInvalid يتيح لطبقة الحفظ إبلاغ العميل بكل عنصر malformed بدلاً من
+ * إخفائه داخل parser. التكرار intentional ليس خطأ؛ dedupe هنا طبيعي.
  */
-export function parseKnowledgeCandidates(raw: unknown): KnowledgeCandidateInput[] {
+export function parseKnowledgeCandidates(
+  raw: unknown,
+  onInvalid?: (index: number) => void,
+): KnowledgeCandidateInput[] {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
 
   const list = (raw as Record<string, unknown>).items;
@@ -184,18 +277,38 @@ export function parseKnowledgeCandidates(raw: unknown): KnowledgeCandidateInput[
   const seen = new Set<string>();
   const out: KnowledgeCandidateInput[] = [];
 
-  for (const item of list) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+  for (const [index, item] of list.entries()) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      onInvalid?.(index);
+      continue;
+    }
     const rec = item as Record<string, unknown>;
     const topic = clampText(rec.topic, KB_TOPIC_KEY_MAX_CHARS);
     const content = clampText(rec.content, KB_CONTENT_MAX_CHARS);
-    if (!topic || !content) continue;
+    if (!topic || !content) {
+      onInvalid?.(index);
+      continue;
+    }
 
     const key = normalizeTopicKey(topic);
-    if (!key || seen.has(key)) continue;
+    if (!key) {
+      onInvalid?.(index);
+      continue;
+    }
+    if (seen.has(key)) continue;
     seen.add(key);
 
-    out.push({ topic, content, language: sanitizeLanguage(rec.language) ?? undefined });
+    const candidate: KnowledgeCandidateInput = {
+      topic,
+      content,
+      language: sanitizeLanguage(rec.language) ?? undefined,
+    };
+    // preserved for the server-side draft validator; status/visibility/createdBy
+    // are deliberately never copied from untrusted input.
+    for (const key of ["subject", "domain", "sourceKind", "sourceLabel", "sourceUrl", "refType", "refId"] as const) {
+      if (rec[key] !== undefined) candidate[key] = rec[key];
+    }
+    out.push(candidate);
     if (out.length >= MAX_KB_CANDIDATES_PER_EXTRACTION) break;
   }
   return out;

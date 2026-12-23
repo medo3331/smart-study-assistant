@@ -928,7 +928,11 @@ export async function completeChatWithProviderFallback(
             status: mapAttemptStatus(error),
             units: 1,
             latencyMs: Date.now() - startedAt,
-            metadata: { path: "fallback", source: ctx.source, httpStatus: status },
+            metadata: {
+              path: "fallback",
+              source: ctx.source,
+              httpStatus: error instanceof AiProviderError ? error.status : null,
+            },
           })
         );
       }
