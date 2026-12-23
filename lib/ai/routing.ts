@@ -195,7 +195,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-20b",             // Groq — بديل سريع ورخيص
     // ⛔ nemotron-3.5-lightning-30b-a3b و nemotron-3-ultra-550b-a55b اتشالوا:
     //    موديلات تفكير ⇒ content فاضي على الدردشة السريعة.
-    // ⛔ Gemini ممنوع هنا بقرار كوتة 2026-12-18 (انظر gemini-fallback-policy).
+    // ⛔ Gemini مش في القائمة الثابتة (كوتة 2026-12-18) — لكن المحصلين
+    //    Pro/Ultra بياخدوه أول عبر withTierChatPreference في الـ route.
   ],
   /**
    * 🔥 **توليد الامتحانات** — سريع + JSON موثوق (و**مش** استدلال).
@@ -936,3 +937,27 @@ export async function completeChatWithProviderFallback(
   throw new AiProviderError("All AI providers failed", 503, "groq" as AiProviderName);
 }
 
+
+/**
+ * 🆙 تفضيل الموديل حسب باقة المستخدم (server-side فقط — 2026-12-23).
+ *
+ * · **Pro/Ultra في الدردشة:** Gemini (`gemini-3.1-flash-lite`) أولاً —
+ *   أفضل جودة مقاسة في eval suite (4.43/5 مقابل 3.71 للـ120b).
+ * · **Free/Basic:** القائمة الافتراضية كما هي (120b → 20b) — كوتة
+ *   Gemini ومحدودية الـ rate limit محجوزة للمشتركين.
+ *
+ * ⚠️ المرشح بيتاخد مبنيًا من `routeCandidates("explain")` (Gemini أساسي
+ *    فيها) عشان ينزل بنفس فحص التهيئة/الصحة/القدرات — مش بيتبني يدويًا.
+ *    لو Gemini غير متاح أو غير صحي، الـ helper بيرجع القائمة كما هي.
+ */
+export function withTierChatPreference(
+  task: AiTaskType,
+  candidates: RouteCandidate[],
+  tier: "free" | "basic" | "pro" | "ultra",
+): RouteCandidate[] {
+  if (task !== "chat" || (tier !== "pro" && tier !== "ultra")) return candidates;
+  const gemini = routeCandidates("explain").find((c) => c.model === "gemini-3.1-flash-lite");
+  if (!gemini) return candidates;
+  const rest = candidates.filter((c) => c.model !== "gemini-3.1-flash-lite");
+  return [gemini, ...rest];
+}
