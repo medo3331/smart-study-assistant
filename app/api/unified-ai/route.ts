@@ -90,6 +90,9 @@ import {
 import { findModel } from "@/lib/ai/models";
 import { isModelRuntimeEnabled, refreshModelStateCache } from "@/lib/ai/model-state";
 import { routeCandidates, withTierChatPreference } from "@/lib/ai/routing";
+import { magicEditionForPlan } from "@/lib/ai/magic-editions";
+import { handleMagicDirectQuery } from "@/lib/ai/magic-direct";
+import { magicQuizArtifactReply } from "@/lib/ai/magic-quiz";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { settleUnifiedAiUsage, type UsageAttempt } from "@/lib/ai/unified-ai-billing";
@@ -581,6 +584,13 @@ export async function POST(req: Request) {
           { status: 502 },
         );
       }
+    }
+
+    // ---- ⚡ Magic Direct Answers: الرصيد/المواد/الذاكرة ----
+    // أسئلة البيانات بتتجاوب مباشرة من الداتابيز، من غير LLM ومن غير حجز كريدت.
+    if (userId && supabase && !isAnonymous && !imageInput && !fileInput && !fileRef) {
+      const direct = await handleMagicDirectQuery({ prompt, supabase, userId });
+      if (direct) return NextResponse.json(direct, { status: 200 });
     }
 
     // ---- Phase H: Model resolution + Access Policy (BEFORE reserve) ----
@@ -1110,6 +1120,9 @@ export async function POST(req: Request) {
     // 🏗️ Phase 2 (مراجعة نهائية) — توجيهات التحكم الديناميكية بتتحسب مبكرًا
     //    وتدخل Zone 1 (منطقة التعليمات) عبر التجميع الموحد، بدل اللصق بعد
     //    Zone البيانات. نفس النصوص والشروط — بس في المكان الصحيح.
+    // طلبات الامتحان بتتولد كأداة تفاعلية؛ نعطل البث المؤقت ليها عشان
+    // أسئلة أو إجابات الموديل الخام متظهرش قبل ما نعرف نتيجة الأداة.
+    let examRequestActive = containsExamSignal(prompt);
     const lateDirectives: string[] = [];
     if (typeof rawPage === "string" && rawPage.trim()) {
       lateDirectives.push(`--- مكان الطالب في الموقع الآن ---\n${rawPage.trim().slice(0, 200)} — وجّه الطالب داخل المنصة بناءً على مكانه، ولو طلبه محتاج صفحة تانية قوله عليها مباشرة وباختصار.`);
@@ -1647,6 +1660,7 @@ export async function POST(req: Request) {
           examTurns.push({ role: "user", content: prompt });
           const examRequest = detectExamRequestFromHistory(examTurns);
           if (examRequest?.active) {
+            examRequestActive = true;
             lateDirectives.push(`--- طلب امتحان صريح ---\n${EXAM_ACTION_DIRECTIVE}`);
           }
         }
@@ -2288,6 +2302,10 @@ export async function POST(req: Request) {
       } catch (e) {
         console.warn("[unified-ai] agent actions failed (non-blocking):", e);
       }
+      // 🔒 لو الأداة أنتجت quiz، نص الرد مايكونش فيه أسئلة/إجابات—الاختبار
+      //    التفاعلي هو العرض الوحيد، والإجابات تظهر بعد اختيار الطالب.
+      const quizReply = magicQuizArtifactReply(artifacts);
+      if (quizReply) answer = quizReply;
       return { answer, artifacts };
     };
 
@@ -2498,10 +2516,27 @@ export async function POST(req: Request) {
       }
     };
 
+    // 🧠 Magic Edition — التوجيه السلوكي بيتم server-side فقط.
+    // بياخد أعلى إصدار نشط من السجل الموحّد، وV3 planned مش بيظهر هنا.
+    let editionTier = resolvedTier;
+    if (!editionTier && userId && supabase && !isAnonymous) {
+      try {
+        const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+        editionTier = await resolveServiceTier(supabase, userId);
+        resolvedTier = editionTier;
+      } catch { /* free default */ }
+    }
+    const activeEdition = magicEditionForPlan(editionTier ?? "free");
+    if (activeEdition) {
+      input.edition = activeEdition.id;
+      input.system = `${input.system || ""}\n\n${activeEdition.directive}`;
+    }
+    input.system = `${input.system || ""}\n\n🎯 قواعد التجاوب: استخدم بيانات الطالب المتاحة في السياق (المواد، الرصيد، الذاكرة، الملفات) قبل ما تسأل. لو محتاج معلومة ناقصة اسأل سؤال واحد محدد فقط—متسألش سلسلة أسئلة. للخطط اعرض ملخص قصير في الشات والتفصيل في الملف. للامتحان متظهرش الإجابات في نص الرد—اخفها لحد التسليم.`;
+
     // ⚡ البث الحقيقي — NDJSON (chat نصي فقط، بدون مرفقات، بدون تكملة أجزاء).
     // الفحوصات المسبقة (rate limits/credits) عدّت كلها فوق — لو فشلت كانت رجعت
     // JSON عادي. من هنا الرسالة واحدة: delta...delta → reset → done.
-    if (wantsStream && continuationPart === 0 && !imageInput && !fileInput && (requestedTask ?? "chat") === "chat") {
+    if (wantsStream && !examRequestActive && continuationPart === 0 && !imageInput && !fileInput && (requestedTask ?? "chat") === "chat") {
       const encoder = new TextEncoder();
       const ndjson = new ReadableStream<Uint8Array>({
         async start(controller) {

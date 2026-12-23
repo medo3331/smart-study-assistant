@@ -29,6 +29,8 @@ export interface MagicEdition {
   modelId: string;
   provider: "groq" | "gemini" | "nvidia";
   summary: string;
+  /** توجيه سلوكي server-side يميّز الإصدار عن غيره في الـ system prompt. */
+  directive: string;
   /** تفاصيل ما يقدمه الموديل للطالب — نصوص قصيرة وواضحة. */
   details: readonly string[];
   /** ترتيب الموديلات داخل الإصدار — للتوثيق والاختبار. */
@@ -54,6 +56,8 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     modelId: "openai/gpt-oss-120b",
     provider: "groq",
     summary: "النسخة الأساسية السريعة والمستقرة للمحادثة والمذاكرة اليومية.",
+    directive:
+      "أنت MAGIC V1.1 GPT NORMAL — ردود سريعة وواضحة باللهجة المصرية الطبيعية. ركّز على الإجابة المفيدة والخطوة التالية، من غير تعقيد أو حشو.",
     details: [
       "GPT-OSS 120B عبر Groq — سرعة رد عالية.",
       "شرح وحل مسائل وكود بلغة قريبة من الطالب.",
@@ -74,6 +78,8 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     modelId: "gemini-3.1-flash-lite",
     provider: "gemini",
     summary: "أعلى جودة مقاسة للعربية واللهجة المصرية في الشرح والذاكرة.",
+    directive:
+      "أنت MAGIC V2.2 GEMINI HIGH — جودة عربية أعلى من V1: شرح أعمق، استعمال أفضل لسياق المحادثة والذاكرة، مع الحفاظ على المصرية الطبيعية والردود المختصرة المفيدة.",
     details: [
       "Gemini 3.1 Flash Lite — أفضل نتيجة في eval داخلي: 4.43/5.",
       "أقوى في الشرح والذاكرة والمعلومات الحديثة من V1.",
@@ -94,6 +100,8 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     modelId: "nvidia/nemotron-3-ultra-550b-a55b",
     provider: "nvidia",
     summary: "الإصدار الثقيل للشرح العميق والاستدلال — قيد التقييم حاليًا.",
+    directive:
+      "أنت MAGIC V3.3 SUPER — استخدم التفكير العميق خطوة بخطوة للشرح المعقد والمسائل الصعبة، ورتّب المنطق قبل الإجابة. للاستخدام في المهام اللي محتاجة عمق فقط.",
     details: [
       "Nemotron 3 Ultra 550B — موديل ضخم للتفكير العميق.",
       "مخصص للمهام المعقدة أكثر من الدردشة اليومية.",

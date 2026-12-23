@@ -30,6 +30,7 @@ import {
 } from "docx";
 import * as XLSX from "xlsx";
 import { ensurePdfFont as registerPdfFont } from "@/lib/lectures/pdf-font";
+import { cleanMarkdownInline, parseMarkdownBlocks, type MarkdownBlock } from "@/lib/ai/markdown-blocks";
 
 export type FileType = "pdf" | "docx" | "xlsx" | "pptx";
 export type FileContent =
@@ -155,14 +156,19 @@ function buildPdfStyles(fontFamily: string) {
     bullet: { fontSize: 12, lineHeight: 1.8, color: "#334155", marginRight: 10, textAlign: "right" },
     table: { width: "100%", borderStyle: "solid", borderWidth: 1, borderColor: "#E2E8F0", marginBottom: 12 },
     tableRow: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: "#E2E8F0" },
+    tableRowRtl: { flexDirection: "row-reverse" },
     tableCell: { flex: 1, padding: 8, fontSize: 11, textAlign: "right" },
     header: { backgroundColor: "#F1F5F9", fontWeight: "bold" },
     footer: { position: "absolute", bottom: 30, left: 40, right: 40, fontSize: 9, color: "#94A3B8", textAlign: "center" },
   });
 }
 
-function PdfFooter() {
-  return <Text style={pdfStylesStatic.footer}>تم التوليد بواسطة ماجيكلي — magiclly.com</Text>;
+function PdfFooter({ fontFamily }: { fontFamily?: string }) {
+  return (
+    <Text style={[pdfStylesStatic.footer, fontFamily ? { fontFamily } : undefined]}>
+      تم التوليد بواسطة ماجيكلي — magiclly.com
+    </Text>
+  );
 }
 
 // أنماط ثابتة للفوتر (تتبني بخط افتراضي آمن)
@@ -177,6 +183,49 @@ type PdfProps = {
   subject?: string;
   styles: ReturnType<typeof buildPdfStyles>;
 };
+
+/** عرض أقسام Markdown داخل PDF كعناوين وقوائم وجداول منسقة. */
+function MarkdownBlocks({ blocks, styles }: { blocks: MarkdownBlock[]; styles: ReturnType<typeof buildPdfStyles> }) {
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.type === "table") {
+          return (
+            <View key={index} style={styles.table}>
+              <View style={[styles.tableRow, styles.header, styles.tableRowRtl]}>
+                {block.headers.map((cell, cellIndex) => (
+                  <Text key={cellIndex} style={styles.tableCell}>{cell}</Text>
+                ))}
+              </View>
+              {block.rows.map((row, rowIndex) => (
+                <View key={rowIndex} style={[styles.tableRow, styles.tableRowRtl]}>
+                  {block.headers.map((_, cellIndex) => (
+                    <Text key={cellIndex} style={styles.tableCell}>{row[cellIndex] ?? ""}</Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          );
+        }
+        if (block.type === "heading") {
+          return (
+            <Text key={index} style={[styles.text, { fontWeight: "bold", marginTop: 8 }]}>
+              {block.text}
+            </Text>
+          );
+        }
+        if (block.type === "bullet") {
+          return (
+            <Text key={index} style={styles.bullet}>
+              {block.number ? `${block.number}. ` : "• "}{block.text}
+            </Text>
+          );
+        }
+        return <Text key={index} style={styles.text}>{block.text}</Text>;
+      })}
+    </>
+  );
+}
 
 function SummaryPDF({ data, title, studentName, subject, styles }: PdfProps) {
   const keyPoints = asStringArray(data.key_points);
@@ -200,26 +249,26 @@ function SummaryPDF({ data, title, studentName, subject, styles }: PdfProps) {
           <View style={styles.section}>
             <Text style={styles.heading}>النقاط الرئيسية</Text>
             {keyPoints.map((point, i) => (
-              <Text key={i} style={styles.bullet}>• {point}</Text>
+              <Text key={i} style={styles.bullet}>• {cleanMarkdownInline(point)}</Text>
             ))}
           </View>
         )}
 
         {concepts.map((concept, i) => (
           <View key={i} style={styles.section}>
-            <Text style={styles.heading}>{String(concept.term ?? "")}</Text>
-            <Text style={styles.text}>{String(concept.definition ?? "")}</Text>
+            <Text style={styles.heading}>{cleanMarkdownInline(concept.term ?? "")}</Text>
+            <MarkdownBlocks blocks={parseMarkdownBlocks(concept.definition ?? "")} styles={styles} />
           </View>
         ))}
 
         {sections.map((section, i) => (
           <View key={i} style={styles.section}>
-            <Text style={styles.heading}>{String(section.heading ?? section.title ?? "")}</Text>
-            <Text style={styles.text}>{String(section.body ?? section.content ?? "")}</Text>
+            <Text style={styles.heading}>{cleanMarkdownInline(section.heading ?? section.title ?? "")}</Text>
+            <MarkdownBlocks blocks={parseMarkdownBlocks(section.body ?? section.content ?? "")} styles={styles} />
           </View>
         ))}
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -265,7 +314,7 @@ function QuizPDF({ data, title, styles }: PdfProps) {
           </View>
         </View>
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -277,29 +326,29 @@ function StudyPlanPDF({ data, title, styles }: PdfProps) {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title}>{cleanMarkdownInline(title)}</Text>
 
         {schedule.map((day, i) => {
           const tasks = asRecordArray(day.tasks);
           return (
             <View key={i} style={styles.section}>
-              <Text style={styles.heading}>{String(day.day ?? `اليوم ${i + 1}`)}</Text>
+              <Text style={styles.heading}>{cleanMarkdownInline(day.day ?? `اليوم ${i + 1}`)}</Text>
               <View style={styles.table}>
-                <View style={[styles.tableRow, styles.header]}>
+                <View style={[styles.tableRow, styles.header, styles.tableRowRtl]}>
                   <Text style={styles.tableCell}>المادة</Text>
                   <Text style={styles.tableCell}>الموضوع</Text>
                   <Text style={[styles.tableCell, { flex: 0.4 }]}>المدة</Text>
                   <Text style={[styles.tableCell, { flex: 0.4 }]}>الأولوية</Text>
                 </View>
                 {tasks.map((task, j) => (
-                  <View key={j} style={styles.tableRow}>
-                    <Text style={styles.tableCell}>{String(task.subject ?? "")}</Text>
-                    <Text style={styles.tableCell}>{String(task.topic ?? "")}</Text>
+                  <View key={j} style={[styles.tableRow, styles.tableRowRtl]}>
+                    <Text style={styles.tableCell}>{cleanMarkdownInline(task.subject ?? "")}</Text>
+                    <Text style={styles.tableCell}>{cleanMarkdownInline(task.topic ?? "")}</Text>
                     <Text style={[styles.tableCell, { flex: 0.4 }]}>
-                      {String(task.duration_minutes ?? "")} د
+                      {cleanMarkdownInline(task.duration_minutes ?? "")} د
                     </Text>
                     <Text style={[styles.tableCell, { flex: 0.4 }]}>
-                      {String(task.priority ?? "")}
+                      {cleanMarkdownInline(task.priority ?? "")}
                     </Text>
                   </View>
                 ))}
@@ -308,7 +357,7 @@ function StudyPlanPDF({ data, title, styles }: PdfProps) {
           );
         })}
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -327,7 +376,7 @@ function FlashcardsPDF({ data, title, styles }: PdfProps) {
             <Text style={styles.text}>{String(card.back ?? card.answer ?? "")}</Text>
           </View>
         ))}
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
