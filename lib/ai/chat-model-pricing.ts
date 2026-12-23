@@ -19,6 +19,8 @@ const CHAT_MODEL_CREDIT_COSTS: Readonly<Record<string, 2 | 4>> = {
   "openai/gpt-oss-120b": 2,
   "nvidia/nemotron-3-super-120b-a12b": 2,
   "deepseek-ai/deepseek-v4-flash-0731": 2,
+  "gemini-3.1-flash-lite": 2,
+  "gemini-3-flash-preview": 2,
   "gemini-3.6-flash": 2,
   // flagship — 4 كريدت
   "nvidia/nemotron-3-ultra-550b-a55b": 4,

@@ -220,6 +220,10 @@ export default function DocumentSelfQuiz({
               <span className="ltr-num">
                 {graded.score} / {graded.total}
               </span>
+              <span className="text-xs font-bold text-ink-soft ltr-num">
+                {" "}
+                ({Math.round((graded.score / Math.max(1, graded.total)) * 100)}%)
+              </span>
             </p>
             <button
               onClick={() => {
@@ -232,6 +236,21 @@ export default function DocumentSelfQuiz({
               امتحان جديد
             </button>
           </div>
+          {/* 🎯 تحليل الأداء — رسالة حسب النسبة مش مجرد رقم */}
+          {(() => {
+            const pct = Math.round((graded.score / Math.max(1, graded.total)) * 100);
+            const [emoji, verdict] =
+              pct >= 85
+                ? ["🏆", "أداء ممتاز — المصدر ده تحت السيطرة. كمّل للمادة اللي بعدها."]
+                : pct >= 60
+                  ? ["💪", "كويس — بس في نقاط محتاجة تثبيت. راجع الصفحات المطلوبة وكرر."]
+                  : ["🔍", "محتاج مراجعة — افتح صفحات المراجعة، وافهم الغلطة قبل ما تعيد."];
+            return (
+              <p className="text-xs text-ink-soft leading-relaxed">
+                {emoji} {verdict}
+              </p>
+            );
+          })()}
 
           {graded.reviewPages.length > 0 && (
             <div className="rounded-[var(--r-sm)] border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40">

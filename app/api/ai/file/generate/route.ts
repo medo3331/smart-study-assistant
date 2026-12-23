@@ -171,7 +171,7 @@ export async function POST(req: Request) {
         temperature: 0.4,
       });
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,

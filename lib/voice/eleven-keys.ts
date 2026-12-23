@@ -1,8 +1,9 @@
 /**
  * مفاتيح ElevenLabs المتعددة — توزيع الحمل حتى ما ينخلصش رصيد مفتاح واحد.
  *
- * الأسماء المدعومة (بالترتيب): ELEVEN_LABS1 … ELEVEN_LABS9،
- * وبعدين ELEVENLABS_API_KEY (الاسم القديم) كاحتياطي لو موجود.
+ * الأسماء المدعومة (بالترتيب): ELEVEN_LABS1 … ELEVEN_LABS9 للسبورة وTTS،
+ * وELEVENLABS_API_KEY مخصص للتحويل الصوتي؛ بيستخدم هنا كاحتياطي
+ * فقط لو مفيش أي مفتاح مرقّم للسبورة.
  *
  * التدوير Round-Robin: كل نداء بيبدأ من المفتاح اللي بعده — فالحمل
  * بيتوزّع بالتساوي على كل المفاتيح. ولو مفتاح فشل (401/402/429 —
@@ -11,7 +12,7 @@
 
 const ELEVEN_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech";
 /** حالات المفتاح اللي من غير فايدة منها — ندوّر لللي بعده. */
-const KEY_EXHAUSTED = new Set([401, 402, 429]);
+const KEY_EXHAUSTED = new Set([400, 401, 402, 429]);
 
 /** كل المفاتيح المتاحة — بدون تكرار. */
 export function elevenKeys(): string[] {
@@ -20,9 +21,12 @@ export function elevenKeys(): string[] {
     const key = process.env[`ELEVEN_LABS${i}`]?.trim();
     if (key) keys.push(key);
   }
+  // مفتاح التحويل الصوتي مش لازم يدخل على تدوير TTS لو فيه مفاتيح
+  // مرقّمة مخصصة للسبورة. لو مفيش مرقّمة، نفضل الاحتياطي القديم
+  // عشان الحسابات اللي لسه بتستخدمه تكمل شغال.
+  if (keys.length > 0) return [...new Set(keys)];
   const legacy = process.env.ELEVENLABS_API_KEY?.trim();
-  if (legacy) keys.push(legacy);
-  return [...new Set(keys)];
+  return legacy ? [legacy] : [];
 }
 
 /** مؤشر التدوير — على مستوى الموديول فبيكمل بين الطلبات. */
@@ -41,7 +45,26 @@ export function elevenKeyAttempts(): string[] {
 
 export type ElevenTTSResult =
   | { ok: true; res: Response; keyIndex: number }
-  | { ok: false; status: number; keyIndex: number };
+  | { ok: false; status: number; keyIndex: number; error?: string };
+
+/** رسالة مزوّد مقروءة للـ logs فقط — بدون أي مفتاح أو بيانات حساسة. */
+async function responseError(res: Response): Promise<string> {
+  const raw = await res.text().catch(() => "");
+  try {
+    const data = JSON.parse(raw) as { detail?: unknown; error?: unknown };
+    const detail = data.detail ?? data.error;
+    if (typeof detail === "string") return detail.slice(0, 300);
+    if (detail && typeof detail === "object") {
+      const item = detail as { code?: unknown; message?: unknown };
+      const code = typeof item.code === "string" ? item.code : "";
+      const message = typeof item.message === "string" ? item.message : "";
+      return `${code}${code && message ? ": " : ""}${message}`.trim().slice(0, 300) || raw.slice(0, 300);
+    }
+  } catch {
+    // الرد مش JSON — نرجّع النص المختصر.
+  }
+  return raw.replace(/sk_[A-Za-z0-9_-]{8,}/g, "[REDACTED]").slice(0, 300);
+}
 
 /**
  * نداء TTS على ElevenLabs بتدوير المفاتيح.
@@ -55,6 +78,7 @@ export async function postElevenTTS(
   const attempts = elevenKeyAttempts();
   let lastStatus = 0;
   let lastIndex = -1;
+  let lastError = "";
 
   for (let i = 0; i < attempts.length; i++) {
     const call = () =>
@@ -73,6 +97,7 @@ export async function postElevenTTS(
     if (res.ok) return { ok: true, res, keyIndex: i };
     lastStatus = res.status;
     lastIndex = i;
+    lastError = await responseError(res);
 
     // 401 = المفتاح مرفوض نهائيًا — ما نضيعش عليه نداء في الطلبات الجاية.
     if (res.status === 401) deadKeys.add(attempts[i]);
@@ -82,12 +107,13 @@ export async function postElevenTTS(
       const retry = await call();
       if (retry.ok) return { ok: true, res: retry, keyIndex: i };
       lastStatus = retry.status;
+      lastError = await responseError(retry);
     }
 
     if (!KEY_EXHAUSTED.has(lastStatus)) break;
     console.warn(
-      `[tts] elevenlabs key#${i + 1}/${attempts.length} فشل (${lastStatus}) — تدوير للمفتاح التالي`
+      `[tts] elevenlabs key#${i + 1}/${attempts.length} فشل (${lastStatus})${lastError ? ` — ${lastError}` : ""} — تدوير للمفتاح التالي`
     );
   }
-  return { ok: false, status: lastStatus, keyIndex: lastIndex };
+  return { ok: false, status: lastStatus, keyIndex: lastIndex, error: lastError };
 }

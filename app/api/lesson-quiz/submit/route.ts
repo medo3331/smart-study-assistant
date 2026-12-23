@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { logGrowthEvent } from "@/lib/growth/server";
 
 /**
  * POST /api/lesson-quiz/submit — تصحيح سيرفري لكويز الدرس (D-M-04)
@@ -136,6 +137,9 @@ export async function POST(req: Request) {
         console.warn("lesson_quiz_passed award failed (متجاهَل):", e);
       }
     }
+
+    // 📊 تتبع النمو — اختبار اتسلّم (مهما كانت النتيجة): إشارة تفاعل قوية.
+    void logGrowthEvent("quiz_completed", { userId: user.id, props: { score, total, passed } });
 
     return NextResponse.json({ score, total, passed, awarded, balance });
   } catch (error) {

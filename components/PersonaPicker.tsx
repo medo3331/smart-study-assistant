@@ -23,6 +23,7 @@
 import { useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { useLanguage } from '@/lib/i18n/LanguageProvider';
+import UniversitySelect from '@/components/UniversitySelect';
 import {
   FIELDS,
   PERSONAS,
@@ -63,7 +64,10 @@ export function PersonaPicker() {
   // المستوى سؤال للطالب بس. الخريج والفري لانسر بيتخطّوه تماماً.
   const needsLevel = persona === 'student';
   const needsStudentType = persona === 'student';
-  const choice = { persona: persona ?? undefined, studentLevel, studentType, field: field ?? undefined, subject };
+  // University students already chose the university track; the old generic
+  // student-level question is not shown for them, so use the canonical `uni` value.
+  const effectiveStudentLevel: StudentLevel | null = studentType === 'university' ? 'uni' : studentLevel;
+  const choice = { persona: persona ?? undefined, studentLevel: effectiveStudentLevel, studentType, field: field ?? undefined, subject };
   const ready = isChoiceComplete(choice);
   const studentTypeReady = needsStudentType ? !!studentType : true;
 
@@ -78,19 +82,13 @@ export function PersonaPicker() {
       try {
         const { createClient } = await import('@/lib/supabase/client');
         const supabase = createClient();
-        const [{ data: univ }, { data: fac }, { data: dept }, { data: lvl }, { data: sem }] = await Promise.all([
-          supabase.from('universities').select('id,name,code').order('name'),
-          supabase.from('university_faculties').select('id,name,code,university_id').order('name'),
-          supabase.from('university_departments').select('id,name,code,faculty_id').order('name'),
-          supabase.from('university_levels').select('id,name,code,order_index').order('order_index'),
-          supabase.from('university_semesters').select('id,name,code').order('name'),
-        ]);
+        const { data: univ } = await supabase.from('universities').select('id,name,code').order('name');
         setUniData({
           universities: (univ || []) as UniTaxonomyRow[],
-          faculties: (fac || []) as UniTaxonomyRow[],
-          departments: (dept || []) as UniTaxonomyRow[],
-          levels: (lvl || []) as UniTaxonomyRow[],
-          semesters: (sem || []) as UniTaxonomyRow[],
+          faculties: [],
+          departments: [],
+          levels: [],
+          semesters: [],
         });
       } catch { /* silent — university selection will show empty; not blocking */ }
       setUniLoading(false);
@@ -98,11 +96,9 @@ export function PersonaPicker() {
   }, [studentType, uniData.universities.length]);
 
   const [selectedUni, setSelectedUni] = useState<string | null>(null);
-  const [selectedFaculty, setSelectedFaculty] = useState<string | null>(null);
-  const [selectedDept, setSelectedDept] = useState<string | null>(null);
-  const [selectedLevel, setSelectedLevel] = useState<string | null>(null);
-  const [selectedSemester, setSelectedSemester] = useState<string | null>(null);
-  const universityReady = (studentType === 'university') ? !!(selectedUni && selectedFaculty && selectedDept && selectedLevel && selectedSemester) : true;
+  // The university is chosen here; faculty/department/level/semester are completed in onboarding.
+  // This also lets students choose universities whose detailed taxonomy has not been added yet.
+  const universityReady = (studentType === 'university') ? !!selectedUni : true;
 
   // الاقتراحات المعروضة دلوقتي — بتتغير مع أي تغيير في المجال أو الشخصية
   const tracks = field && persona ? getTracks(field, persona) : [];
@@ -135,16 +131,17 @@ export function PersonaPicker() {
 
   function handleSubmit() {
     if (!persona || !field || !ready || !studentTypeReady || !universityReady) return;
-    savePendingChoice({ persona, studentLevel, field, subject: subject.trim() });
+    savePendingChoice({ persona, studentLevel: effectiveStudentLevel, field, subject: subject.trim() });
     // Save student type separately (not in PendingChoice contract) for onboarding
     if (typeof window !== 'undefined') {
       window.localStorage.setItem('pendingStudentType', studentType || '');
       if (studentType === 'university') {
         window.localStorage.setItem('pendingUniversityId', selectedUni || '');
-        window.localStorage.setItem('pendingFacultyId', selectedFaculty || '');
-        window.localStorage.setItem('pendingDepartmentId', selectedDept || '');
-        window.localStorage.setItem('pendingAcademicLevelId', selectedLevel || '');
-        window.localStorage.setItem('pendingSemesterId', selectedSemester || '');
+        // Detailed university fields are completed after registration in onboarding.
+        window.localStorage.setItem('pendingFacultyId', '');
+        window.localStorage.setItem('pendingDepartmentId', '');
+        window.localStorage.setItem('pendingAcademicLevelId', '');
+        window.localStorage.setItem('pendingSemesterId', '');
       }
     }
     router.push('/login?next=/onboarding');
@@ -234,54 +231,14 @@ export function PersonaPicker() {
             {uniLoading ? <p className="mono muted">{t.login_loading}</p> : (
               <>
                 <div className="stack" style={{ gap: "8px" }}>
-                  <div>
-                    <span className="small muted">{t.picker_university}: </span>
-                    <div className="chip-row" role="group" aria-label={t.picker_university}>
-                      {uniData.universities.map((u) => (
-                        <button key={u.id} type="button" className="chip" aria-pressed={selectedUni === u.id} onClick={() => { setSelectedUni(u.id); setSelectedFaculty(null); setSelectedDept(null); setSelectedLevel(null); setSelectedSemester(null); }}>{u.name}</button>
-                      ))}
-                    </div>
-                  </div>
-                  {selectedUni && (
-                    <div>
-                      <span className="small muted">{t.picker_faculty}: </span>
-                      <div className="chip-row" role="group" aria-label={t.picker_faculty}>
-                        {uniData.faculties.filter((f) => f.university_id === selectedUni).map((f) => (
-                          <button key={f.id} type="button" className="chip" aria-pressed={selectedFaculty === f.id} onClick={() => { setSelectedFaculty(f.id); setSelectedDept(null); setSelectedLevel(null); setSelectedSemester(null); }}>{f.name}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {selectedFaculty && (
-                    <div>
-                      <span className="small muted">{t.picker_department}: </span>
-                      <div className="chip-row" role="group" aria-label={t.picker_department}>
-                        {uniData.departments.filter((d) => d.faculty_id === selectedFaculty).map((d) => (
-                          <button key={d.id} type="button" className="chip" aria-pressed={selectedDept === d.id} onClick={() => { setSelectedDept(d.id); setSelectedLevel(null); setSelectedSemester(null); }}>{d.name}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {selectedDept && (
-                    <div>
-                      <span className="small muted">{t.picker_level}: </span>
-                      <div className="chip-row" role="group" aria-label={t.picker_level}>
-                        {uniData.levels.map((l) => (
-                          <button key={l.id} type="button" className="chip" aria-pressed={selectedLevel === l.id} onClick={() => { setSelectedLevel(l.id); setSelectedSemester(null); }}>{l.name}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {selectedLevel && (
-                    <div>
-                      <span className="small muted">{t.picker_semester}: </span>
-                      <div className="chip-row" role="group" aria-label={t.picker_semester}>
-                        {uniData.semesters.map((s) => (
-                          <button key={s.id} type="button" className="chip" aria-pressed={selectedSemester === s.id} onClick={() => setSelectedSemester(s.id)}>{s.name}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                  <UniversitySelect
+                    id="picker-university"
+                    label={t.picker_university}
+                    options={uniData.universities}
+                    value={selectedUni}
+                    loading={uniLoading}
+                    onChange={setSelectedUni}
+                  />
                 </div>
               </>
             )}

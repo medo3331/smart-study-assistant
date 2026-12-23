@@ -22,6 +22,7 @@ export default function HubPage() {
         title="المركز التعليمي الموحد"
         lede="صفحات دراستك التعليمية في مكان واحد — استخدم الفلتر عشان تصنّفها حسب الخدمة."
         crumbRoot="المركز التعليمي الموحد"
+        path="lessons"
         withFilter
       />
     </HubEmbedContext.Provider>

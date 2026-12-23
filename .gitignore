@@ -105,3 +105,6 @@ tts_ar.mp3
 
 # Supabase CLI metadata (login state, latest version)
 supabase/.temp/
+
+# Eval live results (generated artifacts)
+scripts/evals/results/

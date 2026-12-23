@@ -75,7 +75,7 @@ export async function POST(req: Request) {
             messages: messages.map((m) => ({ role: m.role as "system" | "user", content: m.content })),
             temperature: 0.3,
           });
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: completion.provider,
             model: completion.model,

@@ -15,6 +15,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { X, SendHorizontal, MessageCircle, Mic, Settings2, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
 import type { AgentArtifact } from "@/lib/agent/actions";
@@ -526,7 +527,7 @@ export function FloatingAssistant() {
       welcomeAudioRef.current = null;
     }
   };
-  const playTts = async (text: string) => {
+  const playTtsInner = async (text: string) => {
     try {
       const res = await fetch("/api/voice/speak", {
         method: "POST",
@@ -560,6 +561,9 @@ export function FloatingAssistant() {
       speakBrowser(text);
     }
   };
+  /* 🔊 تأكيد التكلفة قبل أي صوت طويل */
+  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
+  const playTts = (text: string) => requestTts(text, playTtsInner);
   const speakWelcome = async () => {
     if (welcomedRef.current || typeof window === "undefined") return;
     welcomedRef.current = true;
@@ -697,6 +701,7 @@ export function FloatingAssistant() {
       className={pos ? "fixed z-40" : "fixed start-4 bottom-4 z-40 sm:start-6"}
       style={pos ? { left: pos.x, top: pos.y } : undefined}
     >
+      {ttsConfirmElement}
       {open && (
         <section
           className="sheet-card card-lift mb-3 flex w-[min(92vw,340px)] flex-col overflow-hidden rounded-2xl border border-rule bg-paper shadow-xl"

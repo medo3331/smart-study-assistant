@@ -18,6 +18,7 @@ import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
 import { FeatureGuide } from "@/components/FeatureGuide";
 import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
 import { getSupportPhone, buildWhatsAppReport, buildWhatsAppUrl } from "@/lib/unified-ai/whatsapp-report";
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
@@ -1200,6 +1201,7 @@ export function UnifiedChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- الإرسال مرة واحدة لكل nonce فقط.
   }, [externalPrompt?.nonce]);
 
+  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
   return (
     /* ⚠️ الارتفاع = الشاشة **ناقص** الشريط العلوي (`--nav-h`).
        السبب: الشريط `sticky` — يعني **بياخد مكان من الـ flow** (مش
@@ -1215,6 +1217,7 @@ export function UnifiedChat({
        `app/globals.css`. الصفحتان اللي فيها الشات (`/chat` و
        `/lesson/[dayId]`) الاتنين عندهم الشريط فوقهم. */
     <div className={compact ? "flex h-full min-h-0" : "flex h-[calc(100dvh_-_var(--nav-h))] max-h-[calc(100dvh_-_var(--nav-h))]"}>
+      {ttsConfirmElement}
       {/* ⚠️ الـ aside على الموبايل `fixed` — لازم يبدأ **تحت** الشريط
           العلوي (`--nav-h`) وإلا غطّاه. وعلى الديسكتوب `md:static` فيصير
           جوّه الـ flex عادي. */}
@@ -1498,7 +1501,7 @@ export function UnifiedChat({
                     <button type="button" onClick={() => generateSlides(i, msg.content)} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
                       {slidesPanel?.index === i && slidesPanel.loading ? "⏳ جاري التوليد…" : slidesPanel?.index === i ? "✕ إخفاء الشرائح" : "📊 شرائح"}
                     </button>
-                    <button type="button" onClick={() => speakAnswer(i, msg.content)} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
+                    <button type="button" onClick={() => requestTts(msg.content, (t) => speakAnswer(i, t))} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
                       {speakingIdx === i ? "⏹ إيقاف" : "🔊 استمع"}
                     </button>
                   </div>

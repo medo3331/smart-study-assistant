@@ -19,6 +19,7 @@ import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
+import { synthesizeGroqSpeech } from "@/lib/voice/synthesize";
 import {
   ensureFileBucket,
   deleteObject,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/files/storage";
 import { readWhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /* ───────────── Groq Orpheus — نفس قيود voice/speak (190 حرف/طلب) ───────────── */
 
@@ -37,6 +38,8 @@ const GROQ_TTS_MAX_CHUNKS = 20; // فصل كامل أطول من دردشة — 
 const ARABIC_RE = /[\u0600-\u06FF]/g;
 /** سقف نص الفصل — نفس سقف voice/speak. */
 const MAX_NARRATION_CHARS = 2400;
+/** صوت Adam الافتراضي — متاح على الخطة المجانية واتجرب بنجاح. */
+const DEFAULT_WHITEBOARD_VOICE_ID = "pNInz6obpgDQGcFmaJgB";
 
 /** تقسيم على حدود الجُمل — نفس منطق voice/speak. */
 function chunkForOrpheus(text: string): string[] {
@@ -178,13 +181,20 @@ export async function POST(req: Request) {
            Egyptian من مكتبة الأصوات — السكريبت نفسه بيجي مصري من
            tutor-persona.ts (المصري المنطوق + المصطلح بالإنجليزية) وده
            أنجح عامل في الطبيعية. */
-        const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || "pNInz6obpgDQGcFmaJgB";
+        const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || DEFAULT_WHITEBOARD_VOICE_ID;
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
-        const result = await postElevenTTS(voiceId, {
+        const ttsBody = {
           text: narration,
           model_id: modelId,
           voice_settings: { stability: 0.45, similarity_boost: 0.8, speed: 1.1 },
-        });
+        };
+        let result = await postElevenTTS(voiceId, ttsBody);
+        // صوت المكتبة أو صوت غير متاح للمفتاح بيرجّع 400/402/404.
+        // نجرب الصوت الافتراضي الحر قبل ما نضطر لفallback Groq.
+        if (!result.ok && voiceId !== DEFAULT_WHITEBOARD_VOICE_ID && [400, 402, 404].includes(result.status)) {
+          console.warn("lesson-whiteboard-audio: retrying with default voice", result.status, result.error ?? "");
+          result = await postElevenTTS(DEFAULT_WHITEBOARD_VOICE_ID, ttsBody);
+        }
         if (result.ok) {
           audioBuffer = Buffer.from(await result.res.arrayBuffer());
           format = "mp3";
@@ -200,7 +210,7 @@ export async function POST(req: Request) {
             status: "completed",
           });
         } else {
-          console.warn("lesson-whiteboard-audio: elevenlabs error", result.status, "— fallback لـGroq");
+          console.warn("lesson-whiteboard-audio: elevenlabs error", result.status, result.error ? `(${result.error})` : "", "— fallback لـGroq");
           void recordShadowUsage({
             ctx: { userId: user.id, operationId: null, idempotencyKey: meterBase },
             feature: "tts",
@@ -294,52 +304,26 @@ export async function POST(req: Request) {
   }
 }
 
-/** Groq Orpheus — مجاني؛ بيرمي على الفشل (الكاتش بره يسترجع الحجز لو لسه موجود). */
+/** Groq fallback مشترك — نفس حماية Arabic model configuration في التTS الموحد. */
 async function groqNarration(
   text: string,
   metering: { userId: string; idempotencyKey: string }
 ): Promise<Buffer> {
-  const key = process.env.GROQ_API_KEY;
-  if (!key) {
-    throw new Error("GROQ_TTS_NOT_CONFIGURED");
-  }
-  const isArabic = (text.match(ARABIC_RE)?.length ?? 0) > text.length / 3;
-  const model = isArabic ? "canopylabs/orpheus-arabic-saudi" : "canopylabs/orpheus-v1-english";
-  const voice = isArabic ? "fahad" : "hannah";
-  const chunks = chunkForOrpheus(text);
-  if (chunks.length === 0) throw new Error("GROQ_TTS_EMPTY");
-
   try {
-    const charsSent = chunks.reduce((sum, c) => sum + c.length, 0);
-    const results = await Promise.all(
-      chunks.map(async (input) => {
-        const res = await fetch(GROQ_TTS_URL, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, voice, input, response_format: "wav" }),
-          signal: AbortSignal.timeout(20_000),
-        });
-        if (!res.ok) {
-          const detail = await res.text().catch(() => "");
-          throw new Error(`groq-tts ${res.status}: ${detail.slice(0, 200)}`);
-        }
-        return Buffer.from(await res.arrayBuffer()).toString("base64");
-      })
-    );
-    const merged = mergeWavSegments(results);
+    const result = await synthesizeGroqSpeech(text);
     void recordShadowUsage({
       ctx: { userId: metering.userId, operationId: null, idempotencyKey: metering.idempotencyKey },
       feature: "tts",
       unit: "chars",
-      units: charsSent,
+      units: text.length,
       attemptNo: 1,
       provider: "groq",
-      model,
+      model: null,
       status: "completed",
       extraMetadata: { fallback: true, feature_source: "whiteboard" },
     });
-    return Buffer.from(merged, "base64");
-  } catch (e) {
+    return Buffer.from(result.bytes);
+  } catch (error) {
     void recordShadowUsage({
       ctx: { userId: metering.userId, operationId: null, idempotencyKey: metering.idempotencyKey },
       feature: "tts",
@@ -351,6 +335,6 @@ async function groqNarration(
       status: "error",
       extraMetadata: { fallback: true, feature_source: "whiteboard" },
     });
-    throw e;
+    throw error;
   }
 }

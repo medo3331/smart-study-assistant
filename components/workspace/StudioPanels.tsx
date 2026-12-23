@@ -141,6 +141,7 @@ export function WorkspaceSourcesPanel({
   onToggleSelect,
   onOpenFile,
   onUploadClick,
+  onAddOtherSource,
   isUploading,
   uploadStep,
   canUpload,
@@ -153,12 +154,14 @@ export function WorkspaceSourcesPanel({
   onToggleSelect?: (id: string) => void;
   onOpenFile: (s: WorkspaceSource) => void;
   onUploadClick: () => void;
+  /** فتح نافذة إضافة رابط ويب / يوتيوب / نص مباشر */
+  onAddOtherSource?: () => void;
   isUploading: boolean;
   uploadStep: string;
   canUpload: boolean;
 }) {
   return (
-    <div className="sheet-card overflow-hidden">
+    <div className="sheet-card w-full min-w-0 overflow-hidden">
       <button
         type="button"
         onClick={onUploadClick}
@@ -168,8 +171,18 @@ export function WorkspaceSourcesPanel({
         {isUploading ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Upload size={15} aria-hidden />}
         {isUploading ? uploadStep || "بيرفع…" : "ارفع مصدر"}
       </button>
+      {onAddOtherSource ? (
+        <button
+          type="button"
+          onClick={onAddOtherSource}
+          disabled={!canUpload}
+          className="flex w-full items-center justify-center gap-1.5 border-b border-rule bg-paper px-3 py-1.5 text-[11px] font-bold text-ink-soft transition hover:bg-paper-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          + رابط ويب · يوتيوب · نص مباشر
+        </button>
+      ) : null}
 
-      <div className="max-h-72 space-y-3 overflow-y-auto p-2 lg:max-h-[calc(100vh-8rem)]">
+      <div className="max-h-72 space-y-3 overflow-y-auto p-2 xl:max-h-[calc(100vh-8rem)]">
         {sources.length === 0 ? (
           <p className="px-2 py-4 text-center text-xs text-ink-soft">
             مفيش مصادر لسه — ارفع ملف أو ابدأ محادثة وهتلاقي كل حاجة هنا.
@@ -233,6 +246,8 @@ export function WorkspaceToolsPanel({
   onAskSelection,
   isSummarizingSelection = false,
   selectionResult = "",
+  onSaveAsNote,
+  isSavingNote = false,
 }: {
   hasOpenFile: boolean;
   onAskAssistant: () => void;
@@ -243,6 +258,9 @@ export function WorkspaceToolsPanel({
   isSummarizingSelection?: boolean;
   /** ناتج آخر عملية على المحدد — بيتعرض جوه اللوحة */
   selectionResult?: string;
+  /** 📓 حفظ الناتج كملاحظة في مفكرة الطالب (نمط NotebookLM) */
+  onSaveAsNote?: () => void;
+  isSavingNote?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -324,6 +342,17 @@ export function WorkspaceToolsPanel({
                   تنزيل .md
                 </button>
               </div>
+              {onSaveAsNote ? (
+                <button
+                  type="button"
+                  onClick={onSaveAsNote}
+                  disabled={isSavingNote}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rule-strong bg-paper px-2 py-1 text-[11px] font-bold text-ink transition hover:bg-paper-3 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSavingNote ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <NotebookPen size={12} aria-hidden />}
+                  {isSavingNote ? "بيحفظ…" : "احفظه كملاحظة 📓"}
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>

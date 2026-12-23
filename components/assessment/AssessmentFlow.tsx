@@ -35,8 +35,12 @@ import {
   getTracks,
   isPersona,
   readPendingChoice,
+  resolveSavedPrimarySubject,
 } from "@/lib/user-persona";
-import { personaToRole, roleHome, safeNext } from "@/lib/auth-roles";
+import { landingHome, personaToRole, safeNext, type LearningPath } from "@/lib/auth-roles";
+import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
+import { isUniversityEducationContext } from "@/lib/education/taxonomy";
+import UniversitySelect from "@/components/UniversitySelect";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import {
   CURRICULUM_MAX_FOCUS_TOPIC_CHARS,
@@ -147,6 +151,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<CategoryType>("دراسة أكاديمية");
   const [persona, setPersona] = useState<Persona>(DEFAULT_PERSONA);
+  /* 🎯 مسار التعلّم المختار في الأونبوردنج — بيحدد صفحة الهبوط بعد الكويز */
+  const [profileLearningPath, setProfileLearningPath] = useState<LearningPath | null>(null);
   const [studentLevel, setStudentLevel] = useState<StudentLevel | null>(null);
   const [field, setField] = useState<FieldId | null>(DEFAULT_FIELD); // B4.0.2g-f: مفيش ديفولت صامت — null لحد ما الطالب يختار فعلاً.
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -171,11 +177,17 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [eduGradeId, setEduGradeId] = useState<string | null>(null);
   const [eduTrackId, setEduTrackId] = useState<string | null>(null);
   const [stagesDB, setStagesDB] = useState<{ id: string; name: string; code: string }[]>([]);
+  const [stagesError, setStagesError] = useState<string | null>(null);
+  const [schoolTaxonomyRetry, setSchoolTaxonomyRetry] = useState(0);
+  const [gradesError, setGradesError] = useState<string | null>(null);
   const [gradesDB, setGradesDB] = useState<{ id: string; stage_id: string; name: string; code: string; order_index: number }[]>([]);
   const [tracksDB, setTracksDB] = useState<{ id: string; stage_id: string; grade_id: string | null; name: string; code: string }[]>([]);
   const [tracksLoading, setTracksLoading] = useState(false);
   // University branch — sequential DB-driven wizard: university, faculty, department, level, semester
-  const [universitiesDB, setUniversitiesDB] = useState<{ id: string; name: string }[]>([]);
+  const [universitiesDB, setUniversitiesDB] = useState<{ id: string; name: string; code?: string | null }[]>([]);
+  const [universitiesLoading, setUniversitiesLoading] = useState(false);
+  const [universitiesError, setUniversitiesError] = useState<string | null>(null);
+  const [universitiesRetry, setUniversitiesRetry] = useState(0);
   const [facultiesDB, setFacultiesDB] = useState<{ id: string; name: string; university_id: string }[]>([]);
   const [departmentsDB, setDepartmentsDB] = useState<{ id: string; name: string; faculty_id: string }[]>([]);
   const [levelsDB, setLevelsDB] = useState<{ id: string; name: string; order_index: number }[]>([]);
@@ -202,6 +214,18 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   // EPIC 1 — Multi-profile integration (max 3/account; 1 Active profile)
   useProfileState(defaultProfileForUser(persona));
 
+  /* الأونبوردينج الجديد بيحفظ university_id ويترك education_stage_id فاضي.
+     لذلك سياق الجامعة لا يعتمد على مرحلة المدرسة القديمة فقط. */
+  const selectedEducationStageCode = stagesDB.find((stage) => stage.id === eduStageId)?.code ?? null;
+  const universityStageId = stagesDB.find((stage) => stage.code === "UNIVERSITY")?.id ?? null;
+  const isUniversityContext = persona === "student" && isUniversityEducationContext({
+    stageCode: selectedEducationStageCode,
+    stageId: eduStageId,
+    universityId,
+    customUniversity,
+  });
+  const effectiveEduStageId = eduStageId ?? (isUniversityContext ? universityStageId : null);
+
   // الاختيار الجاهز من اللاندينج. localStorage مش موجود في السيرفر، فالقراءة
   // في effect — وبكده أول رندر بيطابق الـ SSR ومفيش hydration mismatch.
   // ⚠️ مش بنمسح الاختيار هنا: لو المستخدم عمل ريفريش قبل ما الخطة تتحفظ،
@@ -213,9 +237,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: p } = await supabase.from("profiles").select("persona, onboarded_at, student_level, education_stage_id, education_grade_id, education_track_id, subject, subjects, university_id, faculty_id, department_id, academic_level_id, semester_id, custom_university").eq("id", user.id).maybeSingle();
+        const { data: p } = await supabase.from("profiles").select("*").eq("id", user.id).maybeSingle();
         if (p) {
           if (p.persona && isPersona(p.persona)) setPersona(p.persona);
+          if (p.learning_path) setProfileLearningPath(p.learning_path);
           if (p.student_level) setStudentLevel(p.student_level as StudentLevel);
           if (p.education_stage_id) { setEduStageId(p.education_stage_id); }
           if (p.education_grade_id) { setEduGradeId(p.education_grade_id); }
@@ -225,7 +250,13 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           if (p.department_id) { setDepartmentId(p.department_id); }
           if (p.academic_level_id) { setAcademicLevelId(p.academic_level_id); }
           if (p.semester_id) { setSemesterId(p.semester_id); }
-          if (Array.isArray(p.subjects) && p.subjects.length) { setSelectedSubjects(p.subjects as string[]); }
+          if (p.custom_university) { setCustomUniversity(p.custom_university); }
+          if (p.custom_faculty) { setCustomFaculty(p.custom_faculty); }
+          if (p.custom_department) { setCustomDepartment(p.custom_department); }
+          const savedSubjects = Array.isArray(p.subjects) ? (p.subjects as string[]) : [];
+          const savedPrimarySubject = resolveSavedPrimarySubject(p.subject, p.subjects);
+          if (savedPrimarySubject) setSubject(savedPrimarySubject);
+          if (savedSubjects.length) setSelectedSubjects(savedSubjects);
           /* الدمج مع الأونبوردينج: بيانات الهوية (persona/مرحلة/جامعة) متجمعان
              هناك خلاص — طّي خطوة identity المكررة وابدأ من المادة/الكويز على طول.
              مش محتاجين onboarded_at: الطالب في نص الأونبوردنج (بياناته اتحفظت
@@ -234,8 +265,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
             !!p.persona && isPersona(p.persona) &&
             (p.persona !== "student" || !!(p.education_stage_id || p.university_id || p.custom_university));
           if (p.onboarded_at || identityKnown) {
-            setStep(p.subject ? "quiz" : "subject");
-          } else if (p.subject) { setSubject(p.subject); setStep("quiz"); } // sec 6: skip subject if already set
+            setStep(savedPrimarySubject ? "quiz" : "subject");
+          } else if (savedPrimarySubject) {
+            setStep("quiz");
+          }
         }
       } catch {}
     })();
@@ -243,18 +276,45 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
 
   // Load education taxonomy for students (DB-driven, IDs canonical; labels localized at render)
   useEffect(() => {
-    if (stagesDB.length > 0) return;
+    if (stagesDB.length > 0 && !stagesError) return;
+    let cancelled = false;
     void (async () => {
-      try { const { data } = await supabase.from("education_stages").select("id, name, code, order_index").order("order_index", { ascending: true }); if (data) setStagesDB(data as typeof stagesDB); } catch {}
+      setStagesError(null);
+      try {
+        const { data, error } = await supabase.from("education_stages").select("id, name, code, order_index").order("order_index", { ascending: true });
+        if (error) throw error;
+        if (!cancelled) setStagesDB((data ?? []) as typeof stagesDB);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error("assessment education stages load failed:", cause);
+          setStagesError(locale === "ar" ? "مش قادرين نحمّل المراحل الدراسية. حاول تاني." : "We could not load education stages. Please try again.");
+        }
+      }
     })();
-  }, [stagesDB.length, supabase]);
+    return () => { cancelled = true; };
+    // stagesError is read for retry without being a dependency, avoiding a request loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stagesDB.length, schoolTaxonomyRetry, supabase, locale]);
 
   useEffect(() => {
     if (!eduStageId || persona !== "student") { setGradesDB([]); setEduGradeId(null); return; }
+    let cancelled = false;
     void (async () => {
-      try { const { data } = await supabase.from("education_grades").select("id, stage_id, name, code, order_index").eq("stage_id", eduStageId).order("order_index", { ascending: true }); if (data) setGradesDB(data as typeof gradesDB); } catch {}
+      setGradesError(null);
+      try {
+        const { data, error } = await supabase.from("education_grades").select("id, stage_id, name, code, order_index").eq("stage_id", eduStageId).order("order_index", { ascending: true });
+        if (error) throw error;
+        if (!cancelled) setGradesDB((data ?? []) as typeof gradesDB);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error("assessment education grades load failed:", cause);
+          setGradesDB([]);
+          setGradesError(locale === "ar" ? "مش قادرين نحمّل الصفوف الدراسية. حاول تاني." : "We could not load grades. Please try again.");
+        }
+      }
     })();
-  }, [eduStageId, persona, supabase]);
+    return () => { cancelled = true; };
+  }, [eduStageId, persona, schoolTaxonomyRetry, supabase, locale]);
 
   // Conditional tracks: Secondary شعبة + Baccalaureate مسار — grade 2/3 only.
   // Secondary rows are stage-level (grade_id null); Bac prefers grade-linked rows.
@@ -288,40 +348,63 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     })();
   }, [eduStageId, eduGradeId, gradesDB, persona, stagesDB, supabase]);
 
-  // University taxonomy — sequential wizard data (loaded when the UNIVERSITY stage is chosen)
+  // University taxonomy — load for both the old stage flow and the new university_id flow
   useEffect(() => {
-    const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
-    if (stageCode !== "UNIVERSITY" || universitiesDB.length > 0) return;
+    if (!isUniversityContext || (universitiesDB.length > 0 && !universitiesError)) return;
+    let cancelled = false;
     void (async () => {
+      setUniversitiesLoading(true);
+      setUniversitiesError(null);
       try {
-        const [univ, fac, dept, lvl, sem] = await Promise.all([
+        const [univResult, facResult, deptResult, lvlResult, semResult] = await Promise.all([
           supabase.from("universities").select("id, name, code").order("name"),
           supabase.from("university_faculties").select("id, name, code, university_id").order("name"),
           supabase.from("university_departments").select("id, name, code, faculty_id").order("name"),
           supabase.from("university_levels").select("id, name, code, order_index").order("order_index"),
           supabase.from("university_semesters").select("id, name, code").order("name"),
         ]);
-        setUniversitiesDB((univ.data ?? []) as typeof universitiesDB);
-        setFacultiesDB((fac.data ?? []) as typeof facultiesDB);
-        setDepartmentsDB((dept.data ?? []) as typeof departmentsDB);
-        setLevelsDB((lvl.data ?? []) as typeof levelsDB);
-        setSemestersDB((sem.data ?? []) as typeof semestersDB);
-      } catch {}
+        const coreFailed = [univResult, facResult, deptResult].find((result) => result.error);
+        if (coreFailed?.error) throw coreFailed.error;
+        if (cancelled) return;
+        setUniversitiesDB((univResult.data ?? []) as typeof universitiesDB);
+        setFacultiesDB((facResult.data ?? []) as typeof facultiesDB);
+        setDepartmentsDB((deptResult.data ?? []) as typeof departmentsDB);
+        setLevelsDB(lvlResult.error ? [] : ((lvlResult.data ?? []) as typeof levelsDB));
+        setSemestersDB(semResult.error ? [] : ((semResult.data ?? []) as typeof semestersDB));
+        const optionalFailed = [lvlResult, semResult].find((result) => result.error);
+        if (optionalFailed) console.warn("assessment optional university taxonomy load failed:", optionalFailed.error);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error("assessment university taxonomy load failed:", cause);
+          setUniversitiesError(locale === "ar"
+            ? "مش قادرين نحمّل الجامعات والكلية. حاول تاني."
+            : "We could not load universities and faculties. Please try again.");
+        }
+      } finally {
+        if (!cancelled) setUniversitiesLoading(false);
+      }
     })();
-  }, [eduStageId, stagesDB, universitiesDB.length, supabase]);
+    return () => { cancelled = true; };
+    // universitiesError is intentionally read for retry, not a dependency:
+    // setting it must not retrigger the request in a loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUniversityContext, universitiesDB.length, universitiesRetry, supabase, locale]);
 
   // Auto subjects — live from curricula→subjects (single source of truth, admin-editable via SQL).
   // Track-specific when a track is chosen; base curriculum otherwise. Never hardcoded.
   useEffect(() => {
     if (persona !== "student") { setSubjectsAuto([]); return; }
-    /* الجامعي بنموذج الأونبوردنج: university_id + department_id — حتى لو
-       education_stage_id فاضي (ده كان بيخلي قايمة مواد الجامعي فاضية دايمًا).
-       الاستعلام بالجامعة والقسم بس: المواد المزروعة عامة لكل الفرق والترمات. */
-    if (universityId && departmentId) {
+    /* الجامعي: نستخدم الجامعة + الكلية أو القسم، والمستوى/الترم اختياريان. */
+    if (universityId && (facultyId || departmentId)) {
       void (async () => {
         try {
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
-          const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
+          const names = await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          });
           setSubjectsAuto(names);
           setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
         } catch { setSubjectsAuto([]); }
@@ -331,11 +414,16 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     if (!eduStageId) { setSubjectsAuto([]); return; }
     const code = stagesDB.find((s) => s.id === eduStageId)?.code;
     if (code === "UNIVERSITY") {
-      if (!(universityId && facultyId && departmentId && academicLevelId && semesterId)) { setSubjectsAuto([]); return; }
+      if (!(universityId && (facultyId || departmentId))) { setSubjectsAuto([]); return; }
       void (async () => {
         try {
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId).eq("academic_level_id", academicLevelId).eq("semester_id", semesterId);
-          const names = ((subs ?? []) as { name: string }[]).map((s) => s.name);
+          const names = await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          });
           setSubjectsAuto(names);
           setSelectedSubjects((prev) => (prev.length > 0 ? prev : names));
         } catch { setSubjectsAuto([]); }
@@ -494,11 +582,12 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       const onboardedAtIso = new Date().toISOString();
       await saveProfile(currentUser.id, { onboarded_at: onboardedAtIso });
       /* مزامنة الـ metadata (advisory، نفس نمط onboarding) عشان الـ proxy يوجّه صح */
-      void supabase.auth
-        .updateUser({ data: { role: persona === "grad" ? "graduate" : persona, onboarded_at: onboardedAtIso } })
-        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      const { error: metadataError } = await supabase.auth.updateUser({
+        data: { role: persona === "grad" ? "graduate" : persona, onboarded_at: onboardedAtIso },
+      });
+      if (metadataError) console.error("metadata sync (non-blocking):", metadataError.message);
       clearPendingChoice();
-      window.location.href = currentNext() || roleHome(personaToRole(persona) ?? "student");
+      window.location.href = currentNext() || landingHome(personaToRole(persona) ?? "student", profileLearningPath);
     } catch (error) {
       console.error("Failed to save profile:", error);
       const saveMsg = error instanceof Error ? error.message : "";
@@ -524,9 +613,8 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     // upsert مش insert: اليوزر الموجود بالفعل لازم ياخد الاختيار الجديد كمان.
     /* الكشف الجامعي بنموذج الأونبوردنج: university_id وأخواتها موجودة.
        نموذج stage=UNIVERSITY القديم معروف كمان للتوافق مع الحسابات القديمة. */
-    const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
     /* الإدخال الحر جزء من نموذج الجامعة: جامعة مكتوبة يدويًا = جامعي برضه */
-    const isUni = persona === "student" && (!!universityId || !!customUniversity.trim() || stageCode === "UNIVERSITY");
+    const isUni = isUniversityContext;
     const identityFields: Record<string, unknown> = identityDirtyRef.current
       ? {
           education_stage_id: persona === "student" ? (eduStageId ?? null) : null,
@@ -705,26 +793,26 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
 
   const isNextDisabled = React.useMemo(() => {
     if (persona !== "student") return needsStudentLevel && !studentLevel;
-    if (!eduStageId) return true;
-    const stageCode = stagesDB.find((s) => s.id === eduStageId)?.code;
-    if (stageCode === "UNIVERSITY") {
+    if (isUniversityContext) {
       /* الإدخال الحر بديل كامل عن الـchip: جامعة أو كلية أو قسم مكتوب يدويًا بيكفي */
       const uniOk = !!(universityId || customUniversity.trim());
       const facOk = !!(facultyId || customFaculty.trim());
       const depOk = !!(departmentId || customDepartment.trim());
-      return !(uniOk && facOk && depOk && academicLevelId && semesterId);
+      return !(uniOk && (facOk || depOk));
     }
+    if (!eduStageId) return true;
     if (!eduGradeId) return true;
     const gradeOrder = gradesDB.find((g) => g.id === eduGradeId)?.order_index ?? 0;
-    const trackRequired = (stageCode === "SECONDARY" || stageCode === "BACCALAUREATE") && gradeOrder >= 2;
+    const trackRequired = (selectedEducationStageCode === "SECONDARY" || selectedEducationStageCode === "BACCALAUREATE") && gradeOrder >= 2;
     if (trackRequired && tracksLoading) return true;
     if (tracksDB.length > 0 && !eduTrackId) return true;
     return false;
   }, [
     persona, needsStudentLevel, studentLevel,
+    isUniversityContext, selectedEducationStageCode,
     eduStageId, eduGradeId, eduTrackId,
-    stagesDB, gradesDB, tracksDB, tracksLoading,
-    universityId, facultyId, departmentId, academicLevelId, semesterId,
+    gradesDB, tracksDB, tracksLoading,
+    universityId, facultyId, departmentId,
     customUniversity, customFaculty, customDepartment
   ]);
 
@@ -753,7 +841,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               type="button"
               className="mono text-xs text-ink-soft hover:text-ink"
               style={{ background: "none", border: 0, padding: 0, font: "inherit", cursor: "pointer", textDecoration: "underline" }}
-              onClick={() => { router.push(currentNext() || "/dashboard"); router.refresh(); }}
+              onClick={() => { router.push(currentNext() || landingHome(personaToRole(persona) ?? "student", profileLearningPath)); router.refresh(); }}
             >
               {locale === "ar" ? "تخطّي — ادخل الداشبورد" : "Skip — go to dashboard"}
             </button>
@@ -846,11 +934,24 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               {/* Education Stage + Grade — student only; DB-driven */}
                             {persona === "student" && (
                 <div className="space-y-4" dir="rtl">
+                  {(stagesError || gradesError) && (
+                    <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span>{stagesError || gradesError}</span>
+                      <button
+                        type="button"
+                        className="small muted"
+                        style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                        onClick={() => setSchoolTaxonomyRetry((value) => value + 1)}
+                      >
+                        {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+                      </button>
+                    </div>
+                  )}
                   <div>
                     <label htmlFor="edu-stage-select" className="field-label">المرحلة التعليمية</label>
                     <select
                       id="edu-stage-select"
-                      value={eduStageId || ""}
+                      value={effectiveEduStageId || ""}
                       onChange={(e) => {
                         const v = e.target.value;
                         setEduStageId(v || null);
@@ -869,16 +970,16 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                           : (s.code === "PRIMARY" ? "Primary" : s.code === "PREPARATORY" ? "Preparatory" : s.code === "SECONDARY" ? "Secondary" : s.code === "BACCALAUREATE" ? "Baccalaureate" : s.code === "UNIVERSITY" ? "University" : s.name);
                         return <option key={s.id} value={s.id}>{label}</option>;
                       })}
-                      {stagesDB.length === 0 && <option disabled>جارٍ التحميل…</option>}
+                      {stagesDB.length === 0 && <option disabled>{stagesError ? 'تعذر تحميل المراحل' : 'جارٍ التحميل…'}</option>}
                     </select>
                   </div>
-                  {stagesDB.find((s) => s.id === eduStageId)?.code !== "UNIVERSITY" && (
+                  {!isUniversityContext && (
                   <div>
                     <label htmlFor="edu-grade-select" className="field-label">الصف</label>
                     <select
                       id="edu-grade-select"
                       value={eduGradeId || ""}
-                      disabled={!eduStageId || stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY"}
+                      disabled={!effectiveEduStageId || isUniversityContext}
                       onChange={(e) => {
                         const v = e.target.value;
                         setEduGradeId(v || null);
@@ -887,12 +988,12 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                       }}
                       className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition disabled:opacity-50 disabled:cursor-not-allowed"
                       aria-required="true"
-                      aria-disabled={!eduStageId || stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY"}
+                      aria-disabled={!effectiveEduStageId || isUniversityContext}
                     >
                       <option value="">
-                        {!eduStageId ? "اختر المرحلة أولاً" : stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY" ? "لا يوجد صف ثابت للجامعة" : "اختر الصف…"}
+                        {!effectiveEduStageId ? "اختر المرحلة أولاً" : isUniversityContext ? "لا يوجد صف ثابت للجامعة" : "اختر الصف…"}
                       </option>
-                      {eduStageId && stagesDB.find((s) => s.id === eduStageId)?.code !== "UNIVERSITY" && gradesDB.map((g) => {
+                      {effectiveEduStageId && !isUniversityContext && gradesDB.map((g) => {
                         const label = locale === "ar"
                           ? (g.code === "P1" ? "الصف الأول" : g.code === "P2" ? "الصف الثاني" : g.code === "P3" ? "الصف الثالث" : g.code === "P4" ? "الصف الرابع" : g.code === "P5" ? "الصف الخامس" : g.code === "P6" ? "الصف السادس" : g.code === "PREP1" ? "الصف الأول الإعدادي" : g.code === "PREP2" ? "الصف الثاني الإعدادي" : g.code === "PREP3" ? "الصف الثالث الإعدادي" : g.code === "SEC_GEN_1" ? "الصف الأول الثانوي" : g.code === "SEC_GEN_2" ? "الصف الثاني الثانوي" : g.code === "SEC_GEN_3" ? "الصف الثالث الثانوي" : g.code === "BACC_1" ? "الصف الأول" : g.code === "BACC_2" ? "الصف الثاني" : g.code === "BACC_3" ? "الصف الثالث" : g.name)
                           : (g.code === "P1" ? "Grade 1" : g.code === "P2" ? "Grade 2" : g.code === "P3" ? "Grade 3" : g.code === "P4" ? "Grade 4" : g.code === "P5" ? "Grade 5" : g.code === "P6" ? "Grade 6" : g.code === "PREP1" ? "Preparatory Grade 1" : g.code === "PREP2" ? "Preparatory Grade 2" : g.code === "PREP3" ? "Preparatory Grade 3" : g.code === "SEC_GEN_1" ? "Secondary Grade 1" : g.code === "SEC_GEN_2" ? "Secondary Grade 2" : g.code === "SEC_GEN_3" ? "Secondary Grade 3" : g.code === "BACC_1" ? "Grade 1" : g.code === "BACC_2" ? "Grade 2" : g.code === "BACC_3" ? "Grade 3" : g.name);
@@ -901,24 +1002,34 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                     </select>
                   </div>
                   )}
-                  {eduStageId && stagesDB.find((s) => s.id === eduStageId)?.code === "UNIVERSITY" && (
+                  {isUniversityContext && (
                     <div className="space-y-4">
-                      <div>
-                        <p className="field-label">{locale === "ar" ? "جامعتك؟" : "Your university?"}</p>
-                        <div className="chip-row" role="list">
-                          {universitiesDB.map((u) => (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() => { resetUniversity(); setUniversityId(u.id); }}
-                              aria-pressed={universityId === u.id}
-                              className={`chip transition ${universityId === u.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {u.name}
-                            </button>
-                          ))}
-                          {universitiesDB.length === 0 && <span className="text-xs text-ink-soft">{locale === "ar" ? "جارِي التحميل…" : "Loading…"}</span>}
+                      {universitiesError && (
+                        <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span>{universitiesError}</span>
+                          <button
+                            type="button"
+                            className="small muted"
+                            style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                            onClick={() => setUniversitiesRetry((value) => value + 1)}
+                          >
+                            {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+                          </button>
                         </div>
+                      )}
+                      <div>
+                        <UniversitySelect
+                          id="assessment-university"
+                          label={locale === "ar" ? "جامعتك؟" : "Your university?"}
+                          options={universitiesDB}
+                          value={universityId}
+                          loading={universitiesLoading}
+                          onChange={(id) => {
+                            if (id === universityId) return;
+                            resetUniversity();
+                            setUniversityId(id);
+                          }}
+                        />
                         {/* الإدخال الحر ظاهر دايمًا — الكتابة بتلغي اختيار الـchip */}
                         <label className="field-label" htmlFor="af-uni-custom" style={{ marginTop: "10px" }}>
                           {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
@@ -926,7 +1037,18 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                         <input
                           id="af-uni-custom"
                           value={customUniversity}
-                          onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) { setUniversityId(null); setFacultyId(null); setDepartmentId(null); setAcademicLevelId(null); setSemesterId(null); } }}
+                          onChange={(e) => {
+                            setCustomUniversity(e.target.value);
+                            if (e.target.value.trim()) {
+                              setUniversityId(null);
+                              setFacultyId(null);
+                              setCustomFaculty("");
+                              setDepartmentId(null);
+                              setCustomDepartment("");
+                              setAcademicLevelId(null);
+                              setSemesterId(null);
+                            }
+                          }}
                           placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
                           maxLength={120}
                           className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
@@ -963,9 +1085,12 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                       </div>
                       <div>
                         <p className="field-label">{locale === "ar" ? "القسم" : "Department"}</p>
-                        {facultyId && (
+                        {universityId && (
                         <div className="chip-row" role="list">
-                          {departmentsDB.filter((d) => d.faculty_id === facultyId).map((d) => (
+                          {departmentsDB.filter((d) => {
+                            const faculty = facultiesDB.find((f) => f.id === d.faculty_id);
+                            return faculty?.university_id === universityId && (!facultyId || d.faculty_id === facultyId);
+                          }).map((d) => (
                             <button
                               key={d.id}
                               type="button"
@@ -990,46 +1115,10 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                           className="field text-sm w-full h-[48px] min-h-[44px] rounded-[var(--r-sm)] border border-rule-strong bg-paper text-ink px-3 py-2 focus:outline-none focus:border-ink focus:ring-1 focus:ring-ink transition"
                         />
                       </div>
-                      {(departmentId || customDepartment.trim()) && (
-                      <div>
-                        <p className="field-label">{locale === "ar" ? "المستوى الدراسي" : "Academic level"}</p>
-                        <div className="chip-row" role="list">
-                          {levelsDB.map((l) => (
-                            <button
-                              key={l.id}
-                              type="button"
-                              onClick={() => { setAcademicLevelId(l.id); setSemesterId(null); }}
-                              aria-pressed={academicLevelId === l.id}
-                              className={`chip transition ${academicLevelId === l.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {l.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      )}
-                      {academicLevelId && (
-                      <div>
-                        <p className="field-label">{locale === "ar" ? "الترم" : "Semester"}</p>
-                        <div className="chip-row" role="list">
-                          {semestersDB.map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => setSemesterId(m.id)}
-                              aria-pressed={semesterId === m.id}
-                              className={`chip transition ${semesterId === m.id ? "!bg-ink !text-paper-2 !border-ink" : ""}`}
-                            >
-                              {m.name}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      )}
-                      <p className="text-xs text-ink-soft">{locale === "ar" ? "بعد ما تخلّص الأسئلة دي، موادك بتظهر لك تلقائي حسب قسمك وترمك." : "Once done, your subjects appear automatically based on your department and semester."}</p>
+                      <p className="text-xs text-ink-soft">{locale === "ar" ? "بعد ما تكمّل، موادك بتظهر تلقائيًا حسب جامعتك وتخصصك." : "Once done, your subjects appear automatically based on your university and major."}</p>
                     </div>
                   )}
-                  {eduStageId && eduGradeId && stagesDB.find((s) => s.id === eduStageId)?.code !== "UNIVERSITY" && tracksDB.length > 0 && (
+                  {eduStageId && eduGradeId && !isUniversityContext && tracksDB.length > 0 && (
                     <div>
                       <label htmlFor="edu-track-select" className="field-label">{locale === "ar" ? (stagesDB.find((s) => s.id === eduStageId)?.code === "SECONDARY" ? "الشعبة" : "المسار") : (stagesDB.find((s) => s.id === eduStageId)?.code === "SECONDARY" ? "Track" : "Path")}</label>
                       <select
@@ -1655,7 +1744,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
               )}
 
               <button
-                onClick={() => router.push("/dashboard")}
+                onClick={() => router.push(landingHome(personaToRole(persona) ?? "student", profileLearningPath))}
                 className="btn btn-marker btn-block text-sm"
               >
                 يلا نبدأ

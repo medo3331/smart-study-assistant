@@ -25,6 +25,8 @@ export default async function AdminAnalyticsPage() {
   let users: UserRow[] = [];
   let daily: { day: string; count: number }[] = [];
   let plans: { name: string; value: number }[] = [];
+  type GrowthFunnelRow = { event: string; d1: string; d7: string; d30: string; total: string; users: string };
+  let funnel: GrowthFunnelRow[] = [];
   if (pgReady) {
     try {
       const [a, r, i, e, t, h] = await Promise.all([
@@ -74,6 +76,20 @@ export default async function AdminAnalyticsPage() {
       `);
       plans = p.map((r) => ({ name: r.plan_key, value: parseInt(r.users, 10) }));
     } catch {}
+    try {
+      // 📊 قمع النمو — أحداث first-party من growth_events (لاندنج → تسجيل → استخدام → مشاركة).
+      funnel = await pgQuery<GrowthFunnelRow>(`
+        SELECT event,
+               count(*) FILTER (WHERE created_at >= now() - interval '1 day')::text AS d1,
+               count(*) FILTER (WHERE created_at >= now() - interval '7 days')::text AS d7,
+               count(*) FILTER (WHERE created_at >= now() - interval '30 days')::text AS d30,
+               count(*)::text AS total,
+               count(DISTINCT user_id)::text AS users
+        FROM public.growth_events
+        GROUP BY event
+        ORDER BY count(*) DESC
+      `);
+    } catch {}
   }
 
   return (
@@ -105,6 +121,37 @@ export default async function AdminAnalyticsPage() {
         </div>
       </AdminCard>
       <AnalyticsCharts daily={daily} plans={plans} />
+      <AdminCard title="قمع النمو — growth_events (لاندنج → تسجيل → استخدام → مشاركة)" tone="default">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-right">
+                <th className="p-2">الحدث</th>
+                <th className="p-2">24 ساعة</th>
+                <th className="p-2">7 أيام</th>
+                <th className="p-2">30 يوم</th>
+                <th className="p-2">الإجمالي</th>
+                <th className="p-2">مستخدمون مميزون</th>
+              </tr>
+            </thead>
+            <tbody>
+              {funnel.length === 0 && (
+                <tr><td className="p-2 text-slate-400" colSpan={6}>مفيش أحداث متسجّلة بعد — أو جدول growth_events غير موجود.</td></tr>
+              )}
+              {funnel.map((f) => (
+                <tr key={f.event} className="border-t border-slate-800">
+                  <td className="p-2 font-mono">{f.event}</td>
+                  <td className="p-2">{f.d1}</td>
+                  <td className="p-2">{f.d7}</td>
+                  <td className="p-2">{f.d30}</td>
+                  <td className="p-2">{f.total}</td>
+                  <td className="p-2">{f.users}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </AdminCard>
       <AdminCard title="مستخدمون وحركتهم (آخر 200)" tone="default">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">

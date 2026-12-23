@@ -180,13 +180,15 @@ export async function POST(request: NextRequest) {
     // ١) الحقيقة من Supabase: الحجم الحقيقي + وجود الملف.
     const realSize = await verifyUploadedObject(path, Number(body.size) || 0);
 
-    /* ١.٥) 💳 محاسبة مركزية — حجز Credits قبل النداء المدفوع (ElevenLabs).
-     * التكلفة حسب مدة التسجيل المقدرة من الحجم الحقيقي (sttCreditCost،
-     * سقف 50). الزائر بلا جلسة لا يُحاسب Ledger (لا يملك حسابًا) — حدّه
-     * التذكرة + IP + الميزانية اليومية العالمية. فشل التفريغ ⇒ استرجاع.
-     */
+    /* ١.٥) 💳 محاسبة مركزية — حجز Credits قبل النداء المدفوع.
+     * ⚠️ مع Groq كأساسي (القرار الجديد): التفريغ بيبقى مجاني، فبنسيب
+     *    الحجز المسبق **لوGroQ مت configured** عشان حد الرصيد ما يمنعش
+     *    طالب من تفريغ مجاني. الحجز بيتم بعد النجاح بس لو طلع على
+     *    ElevenLabs المدفوع (أسفل). لوGroQ مش موجود ⇒ ElevenLabs أساسي
+     *    والحجز المسبق عادي. */
+    const groqPrimary = Boolean(process.env.GROQ_API_KEY);
     let guardRefId: string | null = null;
-    if (claimant.userId) {
+    if (claimant.userId && !groqPrimary) {
       const userSupabase = await createClient();
       const guard = await guardAiAccessAndReserve(userSupabase, claimant.userId, "eleven_multilingual_v2", {
         isAnonymous: false,
@@ -220,6 +222,25 @@ export async function POST(request: NextRequest) {
       }
       await releaseTicket(createServiceClient(), { claimId }).catch(() => {});
       throw error;
+    }
+
+    /* 💳 لو التفريغ نجح على **Groq Whisper المجاني** ⇒ مفيش حجز أصلًا
+     * (Groq primary)، أو نرجّعه لو اتحجز قبلين (حالة قديمة).
+     * ولو طلع على **ElevenLabs المدفوع** وGroq كان أساسي ⇒ بنحاول نحاسب
+     * بعده(best-effort: لو الرصيد مش كافي بنسيب التفريغ مجاني بدل ما
+     * نحرمه من خدمة خلصها). */
+    if (claimant.userId) {
+      const userSupabase = await createClient();
+      if (transcript.provider === "groq" && guardRefId) {
+        await refundAiCreditIfNeeded(userSupabase, claimant.userId, guardRefId).catch(() => {});
+        guardRefId = null;
+      } else if (transcript.provider === "elevenlabs" && groqPrimary && !guardRefId) {
+        await guardAiAccessAndReserve(userSupabase, claimant.userId, "eleven_multilingual_v2", {
+          isAnonymous: false,
+          cost: sttCreditCost(realSize),
+          refId: `stt:${claimant.userId}:${claimId}`,
+        }).catch(() => {});
+      }
     }
 
     /* ٤) التذكرة اتعملت — **قبل** الحفظ وبنجاح التفريغ نفسه.

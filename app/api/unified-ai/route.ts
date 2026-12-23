@@ -486,6 +486,13 @@ export async function POST(req: Request) {
       previousTail = typeof pt === "string" ? pt : "";
       const st = formData.get("stream");
       wantsStream = st === "1" || st === "true";
+      // 📎 «اسأل الملف ده» (المرحلة 3) — الواجهة بتبعت المصدر المثبّت في الـ
+      //    FormData (شات مساحة العمل)، وكان بيتقرأ من JSON بس ⇒ الباياس
+      //    ماكانش بيوصّل خالص. نفس أسماء الحقول في المسارين.
+      const fl = formData.get("lectureId");
+      if (typeof fl === "string" && fl) lectureId = fl;
+      const fm = formData.get("materialId");
+      if (typeof fm === "string" && fm) materialId = fm;
     } else {
       const body = await req.json().catch(() => null);
       if (!body || typeof body !== "object") {

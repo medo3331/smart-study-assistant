@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { getEducationContext, type EducationContext } from "@/lib/education/context";
+import { getUniversitySubjectRows } from "@/lib/education/university-subjects";
 
 /** صف من university_subjects — الحقول المعروضة في الكروت والقائمة. */
 interface UniSubjectRow {
@@ -36,17 +37,12 @@ export default function UniversityHubPage() {
         const { data: prof } = await supabase.from("profiles").select("persona, university_id, faculty_id, department_id, academic_level_id, semester_id, education_stage_id, education_grade_id, education_track_id, subject").eq("id", auth.user.id).maybeSingle();
         const ctx = getEducationContext(prof || {});
         if (!cancelled) setContext(ctx);
-        // If university student with full context — load subjects from verified DB
-        if (ctx.universityId && ctx.departmentId && ctx.academicLevelId && ctx.semesterId) {
+        // University subjects use faculty/major fallback when level/semester are absent.
+        if (ctx.universityId && (ctx.facultyId || ctx.departmentId)) {
           setSubjectsLoading(true);
           try {
-            const { data: s } = await supabase.from("university_subjects")
-              .select("id, name, name_en, code, type")
-              .eq("university_id", ctx.universityId)
-              .eq("department_id", ctx.departmentId)
-              .eq("academic_level_id", ctx.academicLevelId)
-              .eq("semester_id", ctx.semesterId);
-            if (!cancelled) setSubjects(s || []);
+            const rows = await getUniversitySubjectRows(supabase, ctx);
+            if (!cancelled) setSubjects(rows);
           } catch { if (!cancelled) setSubjectsError(locale === "ar" ? "تعذر تحميل المواد." : "Failed to load subjects."); }
           if (!cancelled) setSubjectsLoading(false);
         } else {
@@ -60,7 +56,7 @@ export default function UniversityHubPage() {
     return () => { cancelled = true; };
   }, [locale]);
 
-  const isUniversity = context.universityId && context.facultyId && context.departmentId;
+  const isUniversity = context.universityId && (context.facultyId || context.departmentId);
   const hasLevelSem = !!context.academicLevelId && !!context.semesterId;
   const isSchool = !!context.stageId && !!context.gradeId;
   const t = (ar: string, en: string) => locale === "ar" ? ar : en;
@@ -79,7 +75,7 @@ export default function UniversityHubPage() {
             <span className="mark mark-tilt">{t("المنهج الجامعي", "University Curriculum")}</span>
           </h1>
           <p className="text-ink-soft text-sm mt-2">
-            {isUniversity ? (t("من جامعة القاهرة — كلية الهندسة — قسم الحاسبات", "Cairo University — Faculty of Engineering — Computer Engineering") + (hasLevelSem ? (" • " + (context.academicLevelId ? (context.academicLevelId === "L2" ? "Level 2" : context.academicLevelId === "L1" ? "Level 1" : "Level " + context.academicLevelId) : "") + (context.semesterId === "S1" ? " • Semester 1" : context.semesterId === "S2" ? " • Semester 2" : "")) : "")) : t("أكمل إعداد ملفك التعليمي الجامعي.", "Complete your university education profile.")}
+            {isUniversity ? (t("من جامعتك — كليتك أو تخصصك", "From your university — your faculty or major") + (hasLevelSem ? (" • " + (context.academicLevelId ? (context.academicLevelId === "L2" ? "Level 2" : context.academicLevelId === "L1" ? "Level 1" : "Level " + context.academicLevelId) : "") + (context.semesterId === "S1" ? " • Semester 1" : context.semesterId === "S2" ? " • Semester 2" : "")) : "")) : t("أكمل إعداد ملفك التعليمي الجامعي.", "Complete your university education profile.")}
           </p>
         </header>
 
@@ -99,7 +95,7 @@ export default function UniversityHubPage() {
               ) : subjectsError ? (
                 <div className="text-sm text-red-600">{subjectsError}</div>
               ) : subjects.length === 0 ? (
-                <div className="text-sm text-ink-soft">{t("لم تتم إضافة مواد لهذا المستوى بعد.", "No subjects added for this level yet.")}</div>
+                <div className="text-sm text-ink-soft">{t("لم تتم إضافة مواد لجامعتك أو تخصصك بعد.", "No subjects added for your university or major yet.")}</div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {subjects.map((s) => (
@@ -147,7 +143,7 @@ export default function UniversityHubPage() {
               {subjectsLoading ? (
                 <div className="mono muted text-xs">{t("جارٍ التحميل…", "Loading…")}</div>
               ) : subjects.length === 0 ? (
-                <div className="text-xs text-ink-soft">{t("لا توجد مواد لهذا المستوى بعد.", "No subjects for this level yet.")}</div>
+                <div className="text-xs text-ink-soft">{t("لا توجد مواد لجامعتك أو تخصصك بعد.", "No subjects for your university or major yet.")}</div>
               ) : (
                 <div className="space-y-2">
                   {subjects.map((s) => (
@@ -179,7 +175,7 @@ export default function UniversityHubPage() {
               <div className="p-3 rounded-lg border border-rule bg-paper-2"><div className="text-xs mono text-ink-soft">{locale === "ar" ? "المواد" : "Subjects"}</div><div className="font-semibold">{subjects.length > 0 ? (subjects.length + (locale === "ar" ? " مادة" : " subjects")) : (locale === "ar" ? "—" : "—")}</div></div>
               <div className="p-3 rounded-lg border border-rule bg-paper-2"><div className="text-xs mono text-ink-soft">{locale === "ar" ? "المعدل التراكمي" : "GPA"}</div><div className="font-semibold">{subjects.length > 0 ? (locale === "ar" ? "سيُحسب من الدرجات" : "Calculated from records") : (locale === "ar" ? "—" : "—")}</div></div>
             </div>
-            <p className="text-xs text-ink-soft mono">{locale === "ar" ? "تظهر المواد المرتبطة بالكلية والقسم والمستوى والترم من قاعدة البيانات." : "Subjects loaded from verified curriculum mapping (DB only)."}</p>
+            <p className="text-xs text-ink-soft mono">{locale === "ar" ? "تظهر المواد المرتبطة بجامعتك وكليتك أو تخصصك من قاعدة البيانات." : "Subjects loaded from your university, faculty, or major in the database."}</p>
           </div>
         )}
 

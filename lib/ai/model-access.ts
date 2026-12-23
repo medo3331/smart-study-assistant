@@ -47,7 +47,8 @@ const FREE_MODELS = new Set<string>([
   "black-forest-labs/flux.2-pro",
   "bytedance-seed/seedream-4.5",
   // Gemini — تخصصي مجاني
-  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-3.1-flash-image",
   // ملاحظة: nemotron-3-ultra لم يعد free حراً — أصبح gated (انظر أدناه)
 ]);

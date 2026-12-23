@@ -73,7 +73,7 @@ export async function POST(req: Request) {
       .maybeSingle();
     if (saveError) console.warn("agents: history could not be saved", saveError.message);
     else generationId = saved?.id;
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
     return NextResponse.json({
       result: completion.content,

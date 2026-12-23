@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { PageShell, LoadingSheets, DataNotice } from "@/app/dashboard/components/PageShell";
 import { useAuthUser } from "@/app/dashboard/components/use-page-data";
 import { fetchSubject, type WorkspaceSubject } from "@/lib/academic-workspace";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
 
 export default function SubjectDetailPage() {
   const params = useParams<{ id: string }>();
@@ -28,7 +29,8 @@ export default function SubjectDetailPage() {
   }, [session, supabase, router, params]);
 
   return (
-    <PageShell eyebrow="مادة" title={subject?.name ?? "مادة"} lede="محاضرات، ملفات، وموارد المادة">
+    <PageShell eyebrow="مادة" title={subject?.name ?? "مادة"} lede="محاضرات، ملفات، وموارد المادة" wide>
+      <PathSystemBanner />
       {notice && <DataNotice message={notice} />}
       {loading ? <LoadingSheets /> : subject ? (
         <div className="space-y-4">

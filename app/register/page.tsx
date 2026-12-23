@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { authCallbackUrl, resolveNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { authCallbackUrl, resolveSignupNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
 import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
@@ -13,6 +13,7 @@ import { ProviderRow } from "@/components/AuthProviders";
 import { isValidReferralCode, readStoredReferralCode, clearStoredReferralCode } from "@/lib/referral/client";
 import { clearCachedPages } from "@/lib/pwa-cache";
 import { saveLastAccount } from "@/lib/auth/last-account";
+import { trackEvent } from "@/lib/growth/track";
 
 /**
  * 📝 Create Account — المحطة التانية في التدفّق:
@@ -26,7 +27,7 @@ import { saveLastAccount } from "@/lib/auth/last-account";
 
 /** الصفحة دي fallback الـnext بتاعها /onboarding — المنطق المشترك في lib/auth/signup-flow. */
 function currentNext(): string {
-  return resolveNext("/onboarding");
+  return resolveSignupNext();
 }
 
 export default function RegisterPage() {
@@ -134,6 +135,8 @@ export default function RegisterPage() {
       // اللي بعده. بنستخدم تحميل كامل (full reload) هنا عشان نضمن إن الكوكي اتكتبت
       // فعلًا قبل ما أي صفحة تحاول تقرا الجلسة.
       saveLastAccount({ email, name: fullName });
+      // 📊 تتبع النمو — تسجيل حساب مكتمل (جلسة جاهزة على طول).
+      trackEvent('signup_completed');
       // تأكيد الإيميل متجاوز → الجلسة جاهزة: نسجّل إحالة الصديق قبل الانتقال.
       await attributeReferral();
       window.location.href = currentNext();

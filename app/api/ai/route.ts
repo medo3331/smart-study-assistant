@@ -241,7 +241,7 @@ export async function POST(req: Request) {
                 mediaTask,
                 { prompt, imageInput, ...(typeof mediaBody.aspectRatio === "string" ? { aspectRatio: mediaBody.aspectRatio.slice(0, 20) } : {}) }
               );
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: outcome.result.provider,
           model: outcome.result.model,
@@ -259,7 +259,7 @@ export async function POST(req: Request) {
         // فشل المزود بعد حجز ناجح ⇒ استرجاع الكريدت (نفس نمط image-gen).
         await refundAiCreditIfNeeded(supabase, user.id, mediaGuard.refId);
         const publicError = toAiPublicError(error);
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: "groq",
           model: "media-unavailable",
@@ -445,7 +445,7 @@ export async function POST(req: Request) {
           outputTokens: result.usage?.completionTokens ?? 0,
         });
       }
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: result.provider,
         model: result.model,
@@ -495,7 +495,7 @@ export async function POST(req: Request) {
         await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: taskCost ?? getCreditCost("chat") });
       }
       const publicError = toAiPublicError(error);
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: "groq",
         model: "unknown",

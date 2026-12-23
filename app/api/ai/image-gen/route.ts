@@ -71,7 +71,7 @@ export async function POST(req: Request) {
         },
       });
       const provider = imageProviderFor(image.model);
-      void recordAiOperation(supabase, { userId: user.id, provider, model: image.model, taskType: "image_generation", status: "completed" });
+      await recordAiOperation(supabase, { userId: user.id, provider, model: image.model, taskType: "image_generation", status: "completed" });
       return NextResponse.json({
         image: image.url,
         provider,
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
       });
     } catch (error) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      void recordAiOperation(supabase, { userId: user.id, provider: "openrouter", model: "flux.2-pro", taskType: "image_generation", status: "failed" });
+      await recordAiOperation(supabase, { userId: user.id, provider: "openrouter", model: "flux.2-pro", taskType: "image_generation", status: "failed" });
       const status = (error as { status?: number })?.status;
       const message =
         status === 429 ? "توليد الصور مشغول حاليًا. حاول تاني بعد شوية."

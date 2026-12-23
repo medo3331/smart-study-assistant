@@ -31,6 +31,11 @@ export function resolveNext(fallback: string): string {
   return safeNext(new URLSearchParams(window.location.search).get("next"), fallback);
 }
 
+/** تسجيل حساب جديد يمر دائمًا بالأونبوردنج إلا لو next صريح تحديدًا. */
+export function resolveSignupNext(): string {
+  return resolveNext("/onboarding");
+}
+
 /**
  * رابط واحد لكل رسائل Supabase (تأكيد التسجيل، email_change، استرجاع الباسورد).
  * لازم يطابق Redirect URLs في لوحة Supabase؛ متغير الإنتاج يمنع رابط localhost

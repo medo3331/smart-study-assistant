@@ -4,6 +4,7 @@ import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { aiRouter } from "@/lib/ai/router";
+import { AiRouteError } from "@/lib/ai/routing";
 import { AiProviderError, type AiChatMessage } from "@/lib/ai/types";
 import { alertOwnerOfError, type OwnerErrorAlertInput } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
@@ -1502,7 +1503,7 @@ export async function POST(req: Request) {
           );
         }
 
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: completion.provider,
           model: completion.model,
@@ -1654,7 +1655,7 @@ export async function POST(req: Request) {
           if (!(error instanceof AiProviderError)) throw error;
           return providerErrorResponse(error, alertCtx);
         }
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: result.completion.provider,
           model: result.completion.model,
@@ -1741,7 +1742,7 @@ export async function POST(req: Request) {
         return providerErrorResponse(error, alertCtx);
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: result.completion.provider,
         model: result.completion.model,
@@ -1858,7 +1859,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2093,7 +2094,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2210,7 +2211,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2270,7 +2271,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2345,7 +2346,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2440,7 +2441,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2537,7 +2538,7 @@ export async function POST(req: Request) {
           );
         }
 
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: completion.provider,
           model: completion.model,
@@ -2626,7 +2627,7 @@ export async function POST(req: Request) {
         );
       }
 
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: completion.provider,
         model: completion.model,
@@ -2849,7 +2850,7 @@ export async function POST(req: Request) {
           }
           const finalCited = parsed.cited;
 
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: completion.provider,
             model: completion.model,
@@ -2981,7 +2982,7 @@ export async function POST(req: Request) {
           }
           const overlayCited = parsed.cited;
 
-          void recordAiOperation(supabase, {
+          await recordAiOperation(supabase, {
             userId: user.id,
             provider: completion.provider,
             model: completion.model,
@@ -3114,7 +3115,7 @@ export async function POST(req: Request) {
       );
     }
 
-    void recordAiOperation(supabase, {
+    await recordAiOperation(supabase, {
       userId: user.id,
       provider: completion.provider,
       model: completion.model,
@@ -3181,6 +3182,28 @@ export async function POST(req: Request) {
         : {}),
     });
   } catch (error) {
+    // 🛟 كل مرشحي الـ AI فشلوا (429/5xx على كل المزوّدين) ⇒ 429 برسالة واضحة
+    //    بدل 500 غامضة — الكريدت بيرجع تلقائيًا من الـ guard، والطالب يعيد المحاولة.
+    if (error instanceof AiRouteError) {
+      console.error("lesson-content: كل مرشحي الـ AI فشلوا:", error.reasons);
+      alertOwnerOfError({
+        route: "/api/lesson-content",
+        code: "PROVIDERS_BUSY",
+        httpStatus: 429,
+        message: `${error.message} — الأسباب: ${JSON.stringify(error.reasons).slice(0, 600)}`,
+        ...alertCtx,
+        severity: "warning",
+      });
+      return NextResponse.json(
+        {
+          error: {
+            message: "خدمة الذكاء الاصطناعي مشغولة دلوقتي على كل المفاتيح — حاول تاني بعد دقيقة. ماتحسبش أي كريدت.",
+            code: "PROVIDERS_BUSY",
+          },
+        },
+        { status: 429 }
+      );
+    }
     console.error("lesson-content route error:", error);
     alertOwnerOfError({
       route: "/api/lesson-content",

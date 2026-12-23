@@ -270,9 +270,16 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
 
   /* ---------------- Gemini (ثانوي متخصص — تحليل ووسائط) ---------------- */
   {
-    id: "gemini-3.6-flash",
+    /**
+     * ⚡ **موديل Gemini النصي الأساسي (2026-12-18)** — قياس حي على مفتاح الإنتاج:
+     *    `gemini-3.1-flash-lite` = **1.1s** للرد على طلب بسيط، مقابل
+     *    `gemini-3.6-flash` = **57 ثانية** حتى بتفكير مقفول (thinkingBudget:0
+     *    مش بيتطبق عليها) — ده اللي كان بيخلي كل نداء Gemini في الإنتاج
+     *    يعلّق لحد مهلة الراوت ⇒ «All AI candidates failed» (إيرور 09:02).
+     */
+    id: "gemini-3.1-flash-lite",
     provider: "gemini",
-    displayName: "Gemini 3.6 Flash",
+    displayName: "Gemini 3.1 Flash Lite",
     capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
     contextWindow: 1_048_576,
     priority: 1,
@@ -282,11 +289,11 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: true,
   },
   {
-    // طبقة التوسيع بعد 3.6 — كوتة أكبر (تقارير: ~500 طلب/يوم مجانًا مقابل ~20)
-    // بجودة أقل بدرجة، فبتستلم لما 3.6 يوصل حده اليومي أو يضرب 429.
-    id: "gemini-3.5-flash",
+    // الثاني السريع — قياس حي: 1.14s (زي 3.1-flash-lite). موديل preview
+    // فالكوتة قد تكون أقل — بيتسما بعد الأساسي.
+    id: "gemini-3-flash-preview",
     provider: "gemini",
-    displayName: "Gemini 3.5 Flash",
+    displayName: "Gemini 3 Flash (Preview)",
     capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
     contextWindow: 1_048_576,
     priority: 2,
@@ -294,6 +301,25 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     fallbackPriority: 2,
     freeEndpoint: true,
     enabled: true,
+  },
+  {
+    /**
+     * ⛔ **موقوف (2026-12-18 — قياس حي على مفتاح الإنتاج)**: الرد بياخد
+     *    **57 ثانية** حتى لجملة واحدة، وبتفكير مقفول كمان — و
+     *    `gemini-3.5-flash` و `3.7` و `3.8` و `flash-latest` كلهم
+     *    بيتايموتوا >45-60s. أي نداء عليهم = تعليق الراوت كله.
+     *    البدائل السريعة المتحقَّق منها فوق (3.1-flash-lite و3-flash-preview).
+     */
+    id: "gemini-3.6-flash",
+    provider: "gemini",
+    displayName: "Gemini 3.6 Flash (⛔ بطيء — موقوف)",
+    capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
+    contextWindow: 1_048_576,
+    priority: 9,
+    tier: "unknown",
+    fallbackPriority: 9,
+    freeEndpoint: true,
+    enabled: false,
   },
   {
     // الموديل الوحيد اللي بيدعم Image Generation فعليًا في الحساب الحالي —
