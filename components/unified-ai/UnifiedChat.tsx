@@ -30,6 +30,7 @@ import { extractPlanDraft, stripPlanFence } from "@/lib/agent/plan-draft";
 import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
 import { PlanApproveCard } from "./PlanApproveCard";
+import { progressStepsForPrompt } from "@/lib/ai/progress";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
 const STYLE_CHIPS = [
   { id: "simpler", label: "🪄 أبسط" },
@@ -278,32 +279,9 @@ export function UnifiedChat({
   // 🌐 بحث في الإنترنت — زر صريح زي ChatGPT: الطالب يتحكم بدل تخمين الكلام.
   const [webSearchOn, setWebSearchOn] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
-  // 🎬 مدرسة بمراحل — بدل «جارٍ التفكير» الثابتة: الرسالة بتتغير كل شوية،
-  //    ولو فيه مرفق بتبدأ بقراءة الملف عشان الطالب يحس إن ماجيك شغال فعلًا.
+  // 💬 رسايل التقدم بتتبني من نية الطلب في `progressStepsForPrompt`—
+  //    مش تيمرات مكررة. بتتسجل عند الإرسال وبتتحدث مع استلام الرد.
   const [stageNote, setStageNote] = useState<string | null>(null);
-  useEffect(() => {
-    if (!loading) { setStageNote(null); return; }
-    const withFile = [
-      "بقرا الملف الأول 📎…",
-      "لسه بقرا في الملف…",
-      "خلصت القراءة، بفكر في ردك 🤔…",
-      "بجهز أحسن إجابة…",
-    ];
-    const textOnly = [
-      "بفكر في ردك 🤔…",
-      "بجمع اللي فاكره عنك وبملفاتك…",
-      "بكتب الإجابة على مهلي ✍️…",
-    ];
-    const seq = attachment ? withFile : textOnly;
-    let i = 0;
-    setStageNote(seq[0]);
-    const t = window.setInterval(() => {
-      i = Math.min(i + 1, seq.length - 1);
-      setStageNote(seq[i]);
-    }, 4500);
-    return () => window.clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, attachment?.file.name]);
   const [rateLimitInfo, setRateLimitInfo] = useState<{
     error: string;
     message?: string;
@@ -875,6 +853,9 @@ export function UnifiedChat({
       }
     }
 
+    const progressSteps = progressStepsForPrompt(text, Boolean(effAttachment));
+    setStageNote(progressSteps[0] ?? null);
+
     const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: effAttachment?.file.name };
     setMessages((m) => [...m, userMsg]);
     setInput("");
@@ -960,6 +941,7 @@ export function UnifiedChat({
 
       // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
       const applySuccess = async (data: SuccessPayload) => {
+        setStageNote(null);
         // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
         if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
           // مصدر جديد من السيرفر ⇒ فهرس المقاطع القديم يتصفّر (المصدر ممكن يكون محاضرة تانية).
@@ -1018,6 +1000,7 @@ export function UnifiedChat({
         method: "POST",
         body: formData,  // Use FormData instead of JSON
       });
+      setStageNote(progressSteps[1] ?? progressSteps[0] ?? null);
 
       // ⚡ NDJSON streaming — السيرفر رجّع بث بدل JSON (delta/reset/done).
       const resContentType = res.headers.get("content-type") || "";
@@ -1062,6 +1045,7 @@ export function UnifiedChat({
 
       const data = await res.json().catch(() => ({}));
       setLoading(false);
+      setStageNote(null);
 
       if (!res.ok || !data?.ok) {
         const code =
@@ -1171,6 +1155,7 @@ export function UnifiedChat({
       await applySuccess(data);
     } catch {
       setLoading(false);
+      setStageNote(null);
       const supportPhone = getSupportPhone();
       const waMessage = buildWhatsAppReport({
         errorCode: "NETWORK_ERROR",

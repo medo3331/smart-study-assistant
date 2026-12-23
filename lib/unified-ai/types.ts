@@ -27,6 +27,8 @@ export interface UnifiedAIInput {
   // Phase H: explicit task/model — server validates; client cannot bypass policy
   task?: string;  // optional AiTaskType for routing; if omitted defaults to "chat"
   model?: string; // optional model id; if provided server checks entitlement BEFORE reserve
+  /** Magic edition — server-side only، بيتحدد من باقة المستخدم في الـ route. */
+  edition?: "v1" | "v2" | "v3";
   // Unified brain: server-built system prompt (persona + student context + study facts).
   // Built server-side only — client must never send it.
   system?: string;
@@ -122,6 +124,7 @@ export interface UnifiedAIResult {
     imageProcessed?: boolean;
     visionUsed?: boolean;
     visionFallback?: boolean;
+    edition?: "v1" | "v2" | "v3";
   };
   reasoning?: string;             // why router chose this agent (for debug / coach context)
   /**

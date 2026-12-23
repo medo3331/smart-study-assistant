@@ -985,6 +985,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         languageDetected: lang === "ar" ? "ar" : lang === "en" ? "en" : "mixed",
         imageProcessed: hasImage,
         visionFallback,
+        edition: input.edition,
       },
       reasoning: decision.reason,
     };

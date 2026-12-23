@@ -45,8 +45,9 @@ describe("Streaming حقيقي — NDJSON", () => {
     expect(route).toContain('{ type: "delta", text: visible }');
     expect(route).toContain('send({ type: "reset" })');
     expect(route).toContain('type: "done"');
-    // البرانش شرطه: stream فقط للـ chat النصي بدون مرفقات وبدون تكملة
-    expect(route).toContain("wantsStream && continuationPart === 0 && !imageInput && !fileInput");
+    // البرانش شرطه: stream فقط للـ chat النصي بدون مرفقات/تكملة/امتحان.
+    // الامتحان بيرجع JSON بعد تنفيذ الأداة عشان الإجابات الخام متتبثش.
+    expect(route).toContain("wantsStream && !examRequestActive && continuationPart === 0 && !imageInput && !fileInput");
   });
 
   it("العميل يطلب stream ويستهلك الأحداث ويطلب stream في continuation؟ لا — continuation JSON", () => {
