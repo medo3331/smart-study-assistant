@@ -23,6 +23,22 @@ export const DURABLE_MEMORY_KINDS = ["goal", "schedule", "strength", "weak_topic
 
 export type DurableMemoryKind = (typeof DURABLE_MEMORY_KINDS)[number];
 
+/**
+ * بيانات طبية أو قانونية أو شخصية حساسة مش مسموح تتحفظ كذاكرة دائمة.
+ * الفحص محافظ على عبارات عالية الثقة عشان مادة قانونية أو طبية للدراسة
+ * تتحفظ كمادة/تفضيل دراسي، مش كحالة شخصية.
+ */
+const SENSITIVE_MEMORY_PATTERNS: readonly RegExp[] = [
+  /تشخيص|أعراض|الدواء|الأدوية|الادوية|دواء|أدوية|ادوية|الجرعة|حالة مرضية|قضيتي|قضية|محكمة|المتهم|المدان|رقم قومي|رقم الحساب|كلمة المرور|بطاقة ائتمان/i,
+  /\bdiagnosis\b|\bsymptoms?\b|\bprescription\b|\bdosage\b|\bmedication\b|\bcourt case\b|\blegal case\b|\bpassword\b|\bnational id\b/i,
+];
+
+export function isSensitiveMemoryValue(value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  return SENSITIVE_MEMORY_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 export interface MemoryCandidate {
   kind: string;
   value: string;
@@ -105,8 +121,9 @@ export function rankMemories<T extends RankableMemory>(memories: T[], prompt: st
 
 export const MEMORY_EXTRACTION_SYSTEM = [
   "أنت جزء من ذاكرة Magic Agent — مهمتك الوحيدة استخراج حقائق دائمة عن الطالب من المحادثة.",
-  "الحقائق الدائمة فقط: أهداف، مواعيد امتحانات، نقاط ضعف/قوة، عادات مذاكرة، تفضيلات شرح، معلومات عن الطالب نفسه (سنة دراسية، تخصص).",
+  "الحقائق الدائمة فقط: أهداف دراسية، مواعيد امتحانات، نقاط ضعف/قوة، عادات مذاكرة، تفضيلات شرح ومستوى، وسنة دراسية أو تخصص.",
   "استبعد تمامًا: أسئلة عابرة، محتوى دراسي عام (شرح/تعريفات)، تخمينات، وسياق الجلسة (المادة/الدرس الحاليين — بيحفظهم نظام آخر).",
+  "ممنوع حفظ بيانات طبية أو قانونية أو شخصية حساسة: تشخيصات، أعراض، أدوية وجرعات، قضايا، أرقام شخصية، أو أي معلومة حساسة عن حالة الطالب.",
   "أجب بـ JSON فقط — مصفوفة من 0 إلى 3 عناصر بالشكل:",
   '[{"kind":"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact","value":"الحققيقة بالعربية (حتى 200 حرف)"}]',
   "لو مافيش أي حقيقة دائمة جديدة — أجب [].",
@@ -148,6 +165,7 @@ export function parseMemoryExtraction(answer: string): MemoryCandidate[] {
     const value = String((item as Record<string, unknown>).value ?? "").trim();
     if (!(DURABLE_MEMORY_KINDS as readonly string[]).includes(kind)) continue;
     if (value.length < 2 || value.length > 200) continue;
+    if (isSensitiveMemoryValue(value)) continue;
     const key = `${kind}:${value}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -177,7 +195,7 @@ export async function storeDurableMemories(
 ): Promise<void> {
   if (candidates.length === 0) return;
   const rows = candidates
-    .filter((c) => !(SESSION_KINDS.includes(c.kind)))
+    .filter((c) => !SESSION_KINDS.includes(c.kind) && !isSensitiveMemoryValue(c.value))
     .map((c) => ({ user_id: userId, kind: c.kind, value: c.value, updated_at: new Date().toISOString() }));
   if (rows.length === 0) return;
 
@@ -251,7 +269,9 @@ export function buildMemoryDirective(
   memories: Array<{ kind: string; value: string }>,
   firstName: string | null
 ): string | null {
-  const real = (memories || []).filter((m) => m && m.value && !looksLikeFilename(m.value));
+  const real = (memories || []).filter(
+    (m) => m && m.value && !looksLikeFilename(m.value) && !isSensitiveMemoryValue(m.value),
+  );
   if (real.length === 0) return null;
 
   const hasSchedule = real.some((m) => m.kind === "schedule" || m.kind === "goal");
