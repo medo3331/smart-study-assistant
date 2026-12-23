@@ -12,7 +12,8 @@ import Link from "next/link";
 import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Globe, Mic, SlidersHorizontal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ExplanationView } from "@/components/unified-ai/ExplanationView";
+import { ChatHeader, type ChatStudyMode } from "@/components/unified-ai/ChatHeader";
+import { MessageContent } from "@/components/unified-ai/MessageContent";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
 import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
 import { FeatureGuide } from "@/components/FeatureGuide";
@@ -204,7 +205,7 @@ export function UnifiedChat({
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [studyMode, setStudyMode] = useState<"explain" | "quiz" | "summarize" | "review">("explain");
+  const [studyMode, setStudyMode] = useState<ChatStudyMode>("explain");
   const [conversationId, setConversationId] = useState<string | null>(null);
   // 🧭 Phase 1 — المصدر النشط: إشارة client-side فقط (sourceId من ردود السيرفر
   //    الموثوقة) بتتبعت مع كل رسالة كـ hint — التصريح والملكية بيتحققوا server-side.
@@ -1283,76 +1284,35 @@ export function UnifiedChat({
           {!loadingConversations && conversations.length === 0 && <p className="text-xs text-ink-soft leading-relaxed">ابدأ أول محادثة — هتتخزن هنا تلقائياً وتقدر ترجع لها في أي وقت.</p>}
         </div>
       </aside>
-      {/* ⚠️ عمود المحتوى: صفّان في CSS grid —
-          (1) `minmax(0,1fr)` = منطقة الرسائل (اللي بتسكرول)
-          (2) `auto`            = شريط الكتابة (مثبّت، بيتحسب على مقاسه)
+      {/* ⚠️ عمود المحتوى: ثلاثة صفوف في CSS grid —
+          (1) `auto`            = header الشات الثابت
+          (2) `minmax(0,1fr)` = منطقة الرسائل (اللي بتسكرول)
+          (3) `auto`            = شريط الكتابة (مثبّت، بيتحسب على مقاسه)
 
           الـ `minmax(0,…)` ضرورية: من غيرها الـ row بيكبر على محتوى
           الرسائل والـ composer بينزل تحت الـ fold.
 
           الـ composer **مش** جوه الـ scroller: لو كان جواها كان لازم
           تعمل scroll لحد ما توصله، فكان بيختفي تحت الـ fold. */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto]">
+        <ChatHeader
+          mode={studyMode}
+          onModeChange={setStudyMode}
+          onNewChat={newChat}
+          onOpenDashboard={() => router.push("/dashboard")}
+          onToggleSidebar={compact ? undefined : () => setSidebarOpen((v) => !v)}
+          sidebarOpen={sidebarOpen}
+          usage={chatUsage?.rolling ?? null}
+          credits={creditBalance ?? chatUsage?.creditsBalance ?? null}
+        />
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
-        <button onClick={() => setSidebarOpen((v) => !v)} className="m-2 px-2 py-1 border rounded" aria-label="إظهار/إخفاء المحادثات">☰</button>
         <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">
       {/* 📌 دليل الاستخدام — أول حاجة في العمود، قبل المحادثة نفسها.
           هنا بالذات محتاجه: أربع أوضاع (`Explain` / `Quiz` / `Summarize` /
           `Review`) مكتوبة بالإنجليزي ومن غير شرح، فالمستخدم الجديد
           مش هيعرف يختار. */}
       <FeatureGuide {...guides.chat} storageKey="guide:chat" />
-
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <button onClick={() => router.push("/dashboard")} className="text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--accent)] transition flex items-center gap-1" aria-label="العودة إلى لوحة التحكم">
-          ← لوحة التحكم
-        </button>
-        <button onClick={newChat} className="text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--accent)] transition" aria-label="بدء محادثة جديدة">
-          + محادثة جديدة
-        </button>
-      </div>
-
-      {/*                (                                    ) */}
-      <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="أوضاع الدراسة">
-        {([
-           { id: "explain", label: "شرح" },
-           { id: "quiz", label: "اختبار سريع" },
-           { id: "summarize", label: "تلخيص" },
-           { id: "review", label: "مراجعة" },
-        ] as const).map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => setStudyMode(m.id)}
-            aria-pressed={studyMode === m.id}
-            className={`text-xs font-bold px-3 py-1.5 rounded-full border transition ${
-              studyMode === m.id
-                ? "bg-[var(--accent)] text-[var(--on-marker)] border-transparent"
-                : "border-rule bg-paper text-ink-soft hover:bg-paper-3"
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-        {chatUsage && (
-          <span
-            className="text-xs font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft"
-            aria-label={isAr ? `متبقي ${chatUsage.rolling.remaining} من ${chatUsage.rolling.limit} رسالة في نافذة ${chatUsage.rolling.windowHours} ساعات` : `${chatUsage.rolling.remaining} of ${chatUsage.rolling.limit} messages left in the ${chatUsage.rolling.windowHours}-hour window`}
-            title={isAr ? `الرسائل المتبقية في نافذة ${chatUsage.rolling.windowHours} ساعات — عدّاد مشترك من السيرفر` : `Messages left in the ${chatUsage.rolling.windowHours}-hour rolling window — server-backed shared counter`}
-          >
-            {isAr ? `💬 متاح: ${chatUsage.rolling.remaining}/${chatUsage.rolling.limit}` : `💬 Left: ${chatUsage.rolling.remaining}/${chatUsage.rolling.limit}`}
-          </span>
-        )}
-        {creditBalance !== null && (
-          <Link
-            href="/store"
-            className="text-xs font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:bg-paper-3 transition"
-            aria-label={isAr ? `رصيدك الحالي ${creditBalance} كريدت — اذهب إلى المتجر` : `Current balance ${creditBalance} credits — go to store`}
-          >
-            {isAr ? `رصيدك: ${creditBalance} كريدت` : `Balance: ${creditBalance} credits`}
-          </Link>
-        )}
-      </div>
 
       {/* Chat messages */}
       <div className="space-y-3 mb-4 min-h-[240px]">
@@ -1363,12 +1323,12 @@ export function UnifiedChat({
         const displayContent = planDraft ? stripPlanFence(agentCleaned) : agentCleaned;
         return (
           <div key={i} className={`flex ${msg.role === "user" ? "justify-start" : "justify-end"}`}>
-            <div className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "bg-paper-3 border border-rule text-ink" : "bg-[var(--card-primary)] border border-[var(--rule)] text-ink shadow-sm"}`}>
+            <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "max-w-[85%] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]" : "max-w-[96%] border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text)] shadow-sm"}`}>
               {msg.role === "user" ? (
-                <div className="prose prose-sm max-w-none text-sm leading-relaxed text-ink"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>
+                <div className="prose prose-sm max-w-none text-sm leading-relaxed text-[var(--text)]"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>
               ) : (
                 <>
-                  <ExplanationView content={displayContent} />
+                  <MessageContent content={displayContent}>
                   {/* 📄 شيبس «شريحة N» — مراجع المساعد قابلة للضغط: بتفتح الشريحة في المستكشف. */}
                   {onOpenSlide && (() => {
                     const slideNums = collectSlideNumbers(displayContent).slice(0, 6);
@@ -1398,6 +1358,7 @@ export function UnifiedChat({
                     />
                   )}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                  </MessageContent>
                 </>
               )}
               {msg.attachmentName && (

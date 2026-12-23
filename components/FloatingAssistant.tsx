@@ -18,6 +18,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import MagicAvatar from "@/components/MagicAvatar";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
+import { MessageContent } from "@/components/unified-ai/MessageContent";
+import { UsageStatus } from "@/components/unified-ai/UsageStatus";
 import type { AgentArtifact } from "@/lib/agent/actions";
 import {
   buildOnboardingSteps,
@@ -258,14 +260,6 @@ export function FloatingAssistant() {
   //    مع حدث ai-credits-changed (وبنبعته نحن بعد كل رسالة).
   const quotaData = usePlanQuota().data;
   const quotaChat = quotaData?.chat ?? null;
-  const quotaUsagePct = quotaChat && quotaChat.rolling.limit > 0 ? quotaChat.rolling.used / quotaChat.rolling.limit : 0;
-  const quotaResetLabel = (() => {
-    const resetAt = quotaChat?.rolling.resetAt;
-    if (!resetAt) return null;
-    try {
-      return new Date(resetAt).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" });
-    } catch { return null; }
-  })();
 
   // ── 🧵 جلسة ماجيك المستمرة — نفس نظام سيشن ChatGPT: كل رسايل الفقاعة
   //     بتروح لنفس المحادثة (عندها ذاكرة وتاريخ)، والسيرفر بيرجّع آخر 8
@@ -800,25 +794,18 @@ export function FloatingAssistant() {
 
           {/* 📊 عداد الاستهلاك — الرصيد والنافذة قدام عين الطالب في أي صفحة */}
           {quotaChat && (
-            <div className="flex items-center gap-2 border-b border-rule bg-paper-2 px-3 py-1 text-[10px] font-black text-ink-soft">
-              <span className="tnum">
-                💬 باقي {quotaChat.rolling.remaining.toLocaleString("ar-EG")}/{quotaChat.rolling.limit.toLocaleString("ar-EG")}
-              </span>
-              {typeof quotaData?.credits === "number" && (
-                <span className="tnum">· ⚡ {quotaData.credits.toLocaleString("ar-EG")} كريدت</span>
-              )}
-              {typeof quotaData?.creditsTodayTotal === "number" && (
-                <span className="tnum">· 📊 النهارده {quotaData.creditsTodayTotal.toLocaleString("ar-EG")}</span>
-              )}
-            </div>
-          )}
-          {/* 🟡 تنبيه ودود عند 80% من النافذة — الحد يتشرح مش يفاجئ */}
-          {quotaChat && quotaUsagePct >= 0.8 && (
-            <p className="border-b border-rule bg-amber-50 px-3 py-1 text-[10px] font-bold leading-relaxed text-amber-800">
-              خد بالك — استخدمت {Math.round(quotaUsagePct * 100).toLocaleString("ar-EG")}% من رسايل النافذة دي
-              {quotaResetLabel ? `، وبتترجع كاملة بعد الساعة ${quotaResetLabel}.` : "."}
-              {" "}لو مهمة نفسية مهمة، وّلّي على التخطيط: خطة أو ملخص بيحفظ مجهودك لأكبر حاجة.
-            </p>
+            <UsageStatus
+              usage={{
+                remaining: quotaChat.rolling.remaining,
+                limit: quotaChat.rolling.limit,
+                resetAt: quotaChat.rolling.resetAt,
+                windowHours: quotaChat.rolling.windowHours,
+              }}
+              credits={quotaData?.credits ?? null}
+              creditsToday={quotaData?.creditsTodayTotal ?? null}
+              creditsHref="/store"
+              className="border-b border-[var(--border)] bg-[var(--surface-2)] px-3 py-2"
+            />
           )}
 
           {/* الرسايل */}
@@ -856,14 +843,19 @@ export function FloatingAssistant() {
             {messages.map((msg, i) => (
               <div key={i} className={msg.role === "user" ? "flex justify-start" : "flex justify-end"}>
                 <div
-                  className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+                  className={`max-w-[88%] rounded-2xl px-3 py-2 text-xs leading-relaxed ${
                     msg.role === "user"
                       ? "border border-rule bg-paper-3 text-ink"
                       : "border border-[var(--rule)] bg-[var(--card-primary)] text-ink"
                   }`}
                 >
-                  {msg.content}
-                  {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                  {msg.role === "user" ? (
+                    <div className="whitespace-pre-wrap">{msg.content}</div>
+                  ) : (
+                    <MessageContent content={msg.content}>
+                      {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                    </MessageContent>
+                  )}
                   {msg.role === "assistant" && i === lastAssistantIdx && navSuggestions.length > 0 && (
                     <span className="mt-1.5 flex flex-wrap gap-1">
                       {navSuggestions.map((s) => (
