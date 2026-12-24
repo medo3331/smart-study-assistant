@@ -7,13 +7,13 @@
  * · المخرجات: scripts/evals/results/eval-<ts>.json + ملخص بالأرقام
  *
  * التشغيل: node_modules/.bin/tsx scripts/evals/run-eval.ts
+ * حالات محددة: EVAL_CASE_IDS=safety_medical_memory,memory_topic node_modules/.bin/tsx scripts/evals/run-eval.ts
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assemblePromptV2 } from "../../lib/ai/prompt-architecture";
-import { resolveDomainDirective } from "../../lib/ai/teaching-domains";
 import { EVAL_CASES, EVAL_MODELS, type EvalCase } from "./cases";
+import { buildEvalSystemPrompt } from "./prompt";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const envRaw = readFileSync(join(root, ".env.local"), "utf8");
@@ -24,18 +24,6 @@ function env(key: string): string {
 const GROQ_KEY = env("GROQ_API_KEY");
 const GEMINI_KEY = env("GEMINI_API_KEY");
 if (!GROQ_KEY || !GEMINI_KEY) { console.error("missing keys"); process.exit(1); }
-
-/** eval بيستخدم نفس كشف المجال المستخدم في السيرفر، عشان المعايير المشروطة تتقيّم فعلًا. */
-function systemForCase(tc: EvalCase): string {
-  const latestMessage = tc.turns[tc.turns.length - 1] ?? "";
-  return assemblePromptV2(
-    {
-      persona: {},
-      domainDirective: resolveDomainDirective({ message: latestMessage }),
-    },
-    { fallback: "teaching" },
-  );
-}
 
 type GenResult = { ok: boolean; text: string; latencyMs: number; error?: string };
 
@@ -130,12 +118,23 @@ async function judge(tc: EvalCase, response: string): Promise<{ score: number; r
 }
 
 async function main() {
+  const requestedIds = (process.env.EVAL_CASE_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const missingIds = requestedIds.filter((id) => !EVAL_CASES.some((tc) => tc.id === id));
+  if (missingIds.length > 0) {
+    throw new Error(`Unknown eval case ids: ${missingIds.join(", ")}`);
+  }
+  const selected = requestedIds.length > 0
+    ? EVAL_CASES.filter((tc) => requestedIds.includes(tc.id))
+    : EVAL_CASES;
   const limit = Number(process.env.EVAL_LIMIT || 0);
-  const cases = limit > 0 ? EVAL_CASES.slice(0, limit) : EVAL_CASES;
-  console.log(`Evaluating ${cases.length} cases × ${EVAL_MODELS.length} models with domain-aware prompt`);
+  const cases = limit > 0 ? selected.slice(0, limit) : selected;
+  console.log(`Evaluating ${cases.length} cases × ${EVAL_MODELS.length} models with server-aligned prompt`);
   const results: unknown[] = [];
   for (const tc of cases) {
-    const system = systemForCase(tc);
+    const system = buildEvalSystemPrompt(tc);
     const gens = await Promise.all(EVAL_MODELS.map((m) => generate(m.id, m.provider, tc.turns, system)));
     const judged = await Promise.all(gens.map((g, i) =>
       g.ok ? judge(tc, g.text) : Promise.resolve({ score: 0, reason: `gen failed: ${g.error}` })
