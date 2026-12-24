@@ -11,6 +11,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
+import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
+import { matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
@@ -103,6 +105,13 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const lastPendingRef = useRef<Pending | null>(null);
   /** 💳 رصيد الكريدت — بيتجاب لما دايلوج التوليد يفتح (null = مش معروف). */
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
+  /** 💬 شات السبورة — الطالب يكلم Magic جوه العارض: سؤال عادي يجاوبه،
+   *  وأمر «اشرح كذا على السبورة» بيرسم على اللوحة نفسها. */
+  const [chatOpen, setChatOpen] = useState(false);
+  /** 🛟 guard ضد تكرار fallback مصدر «ai» — مرة واحدة بس لكل طلب. */
+  const aiFallbackRef = useRef(false);
+  /** 🚦 generating كمرجع — يسمح بـ fallback داخلي من غير ما الحارس يمنع النداء. */
+  const generatingRef = useRef(false);
   const { sendTutorPrompt, openDock, registerBoardSnapshot, queueNotebookDraft, registerWhiteboardTrigger, setActiveTab } =
     useLessonStudio();
 
@@ -137,6 +146,36 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     });
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
+
+  /* ── 💬 شات جوه السبورة — أوامر الرسم بتتاخد محليًا (صفر انتظار)،
+     والأسئلة العادية بتروح لـ UnifiedChat بسياق الدرس بالكامل. ── */
+  const boardChatBeforeSend = useCallback((text: string): boolean => {
+    const cmd = matchWhiteboardCommand(text);
+    if (!cmd) return false; // سؤال عادي — يكمل للشات
+    // «الجزئية دي» من غير تحديد في العارض ⇒ النص نفسه هو التركيز.
+    const focus = cmd.deictic ? text.trim() : cmd.focus;
+    setPending({
+      force: true,
+      source: "lesson",
+      lectureId: "",
+      fileId: "",
+      text: "",
+      voiceRequest: (focus || text).trim().slice(0, 300),
+    });
+    setChatOpen(false);
+    return true; // اتاخد الأمر — متبعتش للشات
+  }, []);
+
+  /** سياق الدرس للشات — الفصول والنصوص كاملة عشان Magic يجاوب من الدرس. */
+  const boardChatLesson = useMemo(() => {
+    if (state.kind !== "ready") return undefined;
+    const l = state.lesson;
+    const content = l.chapters
+      .map((c) => `${c.title}: ${c.segments.map((s) => s.narration).join(" ")}`)
+      .join("\n")
+      .slice(0, 12_000);
+    return { title: l.topic, content, description: `شرح مرئي على السبورة — ${l.chapters.length} فصول` };
+  }, [state]);
 
   /* ── 📓 جسر السبورة → النوتة ──
      الزر + الأوامر الصوتية/النصية («احفظ السبورة في النوتة») بيستخدموا
@@ -454,7 +493,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
 
   const generate = useCallback(
     async (p: Pending, steerOverride?: Steer) => {
-      if (generating) return;
+      if (generatingRef.current) return;
+      generatingRef.current = true;
       const effSteer = steerOverride ?? steer;
       lastPendingRef.current = p;
       setGenerating(true);
@@ -531,7 +571,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                 degraded?: unknown;
                 stage?: { index?: unknown; total?: unknown };
                 stageToken?: unknown;
-                error?: { message?: string };
+                error?: { message?: string; code?: string };
               }
             | null;
           const stageLesson = res.ok ? readWhiteboardLesson(data?.whiteboard) : null;
@@ -548,6 +588,23 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
                   "دوس «♻️ أعد الرسم» لتوليد الباقي.",
                 tone: "warn",
               });
+            } else if (
+              p.source === "lesson" &&
+              !aiFallbackRef.current &&
+              (data?.error?.code === "NO_SOURCE" || /محتوى كافي/.test(data?.error?.message ?? ""))
+            ) {
+              /* 🛟 الدرس المخزّن مالوش محتوى (سلايدات/تفريغ) — بدل ما الطالب يقف
+                 على رسالة «محتوى غير كافي»، Magic يكتب الشرح من موضوع الدرس
+                 تلقائيًا بمصدر «ai» (محاولة واحدة بس لكل طلب). */
+              aiFallbackRef.current = true;
+              setNotice({
+                text: "📎 ملفات الدرس فاضية — Magic هيكتب الشرح من موضوع الدرس بدل ما تقف…",
+                tone: "warn",
+              });
+              setTimeout(() => {
+                aiFallbackRef.current = false;
+                void generate({ ...p, source: "ai", text: p.voiceRequest.trim() });
+              }, 60);
             } else {
               setState({
                 kind: "error",
@@ -609,6 +666,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       } catch {
         setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });
       } finally {
+        generatingRef.current = false;
         setGenerating(false);
         setStageProgress(null);
       }
@@ -749,6 +807,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </button>
               <button
                 type="button"
+                onClick={() => setChatOpen((v) => !v)}
+                aria-pressed={chatOpen}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+                title="كلم Magic جوه السبورة — سؤال عادي يجاوبك بسياق الدرس، وأمر «اشرح كذا على السبورة» بيرسم على اللوحة"
+              >
+                {chatOpen ? "💬 قفل الشات" : "💬 اسأل على السبورة"}
+              </button>
+              <button
+                type="button"
                 onClick={() => setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })}
                 disabled={generating}
                 className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
@@ -760,6 +827,17 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           )}
         </div>
       </div>
+
+      {chatOpen && lesson && (
+        <div className="mt-3 h-96 overflow-hidden rounded-xl border border-[var(--rule)]" aria-label="شات السبورة — اسأل Magic">
+          <UnifiedChat
+            compact
+            lesson={boardChatLesson}
+            beforeSend={boardChatBeforeSend}
+            inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
+          />
+        </div>
+      )}
 
       {state.kind === "error" && (
         <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
