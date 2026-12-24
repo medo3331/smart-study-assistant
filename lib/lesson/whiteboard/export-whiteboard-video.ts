@@ -18,6 +18,7 @@
 import { WHITEBOARD_H, WHITEBOARD_W, type WhiteboardLesson } from "./types";
 import { buildWhiteboardTimeline, whiteboardStateAt, drawBounds, type WhiteboardTimeline } from "./timeline";
 import { PRINT_SCHEME, labelPosition, roughPathsFor } from "./rough-paths";
+import { approximateTextWidth, ruledLinesFor } from "./ruled";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -159,6 +160,18 @@ function drawFrame(
   ctx.fillRect(0, 0, WHITEBOARD_W * SCALE, WHITEBOARD_H * SCALE);
   ctx.setTransform(SCALE, 0, 0, SCALE, (WHITEBOARD_W / 2 - cam.x) * SCALE, (WHITEBOARD_H / 2 - cam.y) * SCALE);
 
+  /* 📒 سطور الدفتر — نفس إيقاع العارض. */
+  ctx.strokeStyle = PRINT_SCHEME.ink;
+  ctx.globalAlpha = 0.07;
+  ctx.lineWidth = 1;
+  for (const l of ruledLinesFor(lesson.chapters.length * WHITEBOARD_W)) {
+    ctx.beginPath();
+    ctx.moveTo(l.x1, l.y1);
+    ctx.lineTo(l.x2, l.y2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
   const sorted = [...state.visible].sort(
     (a, b) => (a.draw.kind === "image" ? 0 : 1) - (b.draw.kind === "image" ? 0 : 1)
   );
@@ -199,6 +212,12 @@ function drawFrame(
     const pos = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
     if (text && pos) {
       const size = draw.kind === "text" ? draw.size ?? 30 : 22;
+      /* ✍️ خلفية بلون البورد وراء النص — مقروء فوق الأشكال. */
+      const tw = approximateTextWidth(text, size);
+      ctx.fillStyle = PRINT_SCHEME.background;
+      ctx.globalAlpha = 0.88;
+      ctx.fillRect(pos.x - tw / 2 - 6, pos.y - size * 0.85, tw + 12, size * 1.7);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = PRINT_SCHEME.ink;
       ctx.font = `600 ${size}px system-ui, sans-serif`;
       ctx.textAlign = "center";

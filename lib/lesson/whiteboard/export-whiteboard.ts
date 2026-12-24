@@ -20,6 +20,7 @@ import {
   labelPosition,
   roughPathsFor,
 } from "./rough-paths";
+import { approximateTextWidth, ruledLinesFor } from "./ruled";
 
 const CANVAS_SCALE = 2; // 2000×1200 — حدة كافية للطباعة
 
@@ -39,6 +40,13 @@ export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: numb
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WHITEBOARD_W} ${WHITEBOARD_H}" width="${WHITEBOARD_W}" height="${WHITEBOARD_H}">`,
     `<rect width="${WHITEBOARD_W}" height="${WHITEBOARD_H}" fill="${PRINT_SCHEME.background}"/>`,
   ];
+
+  /* 📒 سطور الدفتر — نفس إيقاع العارض في التصدير. */
+  for (const l of ruledLinesFor(WHITEBOARD_W)) {
+    parts.push(
+      `<line x1="${l.x1}" y1="${l.y1}" x2="${l.x2}" y2="${l.y2}" stroke="${PRINT_SCHEME.ink}" stroke-width="1" opacity="0.07"/>`
+    );
+  }
 
   state.visible.forEach((td, i) => {
     const draw = td.draw;
@@ -62,6 +70,11 @@ export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: numb
       const pos = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPos;
       if (pos) {
         const size = draw.kind === "text" ? (draw.size ?? 24) : 22;
+        /* ✍️ خلفية بلون البورد وراء النص — مقروء فوق الأشكال المتظللّة. */
+        const tw = approximateTextWidth(text, size);
+        parts.push(
+          `<rect x="${pos.x - tw / 2 - 6}" y="${pos.y - size * 0.85}" width="${tw + 12}" height="${size * 1.7}" rx="8" fill="${PRINT_SCHEME.background}" opacity="0.88"/>`
+        );
         parts.push(
           `<text x="${pos.x}" y="${pos.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" font-weight="600" fill="${PRINT_SCHEME.ink}" direction="rtl">${escapeText(text)}</text>`
         );

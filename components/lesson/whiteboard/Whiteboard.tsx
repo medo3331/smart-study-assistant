@@ -46,6 +46,7 @@ import {
 import { CSS_SCHEME, labelPosition, roughPathsFor } from "@/lib/lesson/whiteboard/rough-paths";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
+import { approximateTextWidth, ruledLinesFor, writingUnits } from "@/lib/lesson/whiteboard/ruled";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -1184,6 +1185,21 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
           <g
             transform={`translate(${WHITEBOARD_W / 2} ${WHITEBOARD_H / 2}) scale(${zoom}) translate(${-camera.x} ${-camera.y})`}
           >
+            {/* 📒 سطور الدفتر — خطوط أفقية خفيفة بتتحرك مع الكاميرا،
+                والكلام بيبان مكتوب على سطور زي النوتة. */}
+            {!examActive &&
+              ruledLinesFor(effectiveLesson.chapters.length * WHITEBOARD_W).map((l, i) => (
+                <line
+                  key={`rl-${i}`}
+                  x1={l.x1}
+                  y1={l.y1}
+                  x2={l.x2}
+                  y2={l.y2}
+                  stroke={INK}
+                  strokeWidth={1}
+                  opacity={0.07}
+                />
+              ))}
             {/* 🖼️ الصور طبقة خلفية — بتترندر الأول عشان الرسم اليدوي يفضل فوقها واضح.
                 🎯 وضع الامتحان: الشرح كله مخفي — الطالب بيحل على لوحة نظيفة. */}
             {!examActive &&
@@ -1760,6 +1776,59 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
 
 /* ───────────────────── عنصر واحد ───────────────────── */
 
+/**
+ * ✍️ نص بيكتب وحدة وحدة على سطر الدفتر — مع **خلفية بلون البورد** عشان
+ * الكلام يفضل مقروء فوق الأشكال المتظللّة (مش بيختفي جوه الـ hachure).
+ */
+function WritingText({
+  text,
+  x,
+  y,
+  fontSize,
+  reveal,
+}: {
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+  reveal: number;
+}) {
+  const units = writingUnits(text);
+  const n = Math.max(1, units.length);
+  const width = approximateTextWidth(text, fontSize);
+  const backdrop = Math.min(1, reveal * 4);
+  return (
+    <>
+      <rect
+        x={x - width / 2 - 6}
+        y={y - fontSize * 0.85}
+        width={width + 12}
+        height={fontSize * 1.7}
+        rx={8}
+        fill={CSS_SCHEME.background}
+        opacity={0.88 * backdrop}
+      />
+      <text
+        x={x}
+        y={y}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={fontSize}
+        fontWeight={700}
+        fill={INK}
+        style={{ direction: "rtl" }}
+      >
+        {units.map((u, i) => (
+          <tspan key={i} opacity={Math.min(1, Math.max(0, reveal * n - i))}>
+            {u.text}
+            {u.space ? " " : ""}
+          </tspan>
+        ))}
+      </text>
+    </>
+  );
+}
+
 function WhiteboardElement({
   timed,
   t,
@@ -1790,14 +1859,9 @@ function WhiteboardElement({
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
 
-  /* ✍️ الكلام بيتكتب بالقلم — clip rect بييكشف النص تدريجيًا من اليمين
-     (اتجاه العربي) بدل ظهوره فجأة. محسوب من t نفسه فالـ Seek بيستنسخه. */
+  /* ✍️ الكلام بيكتب وحدة وحدة (كلمة/حرف) على سطر الدفتر — WritingText. */
   const fontSize = draw.kind === "text" ? draw.size ?? 30 : 27;
-  const revealText = draw.kind === "text" ? draw.text : draw.label ?? "";
-  const textWidth = Math.min(WHITEBOARD_W - 20, revealText.length * fontSize * 0.62 + 16);
   const center = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
-  const clipId = `wb-pen-${index}`;
-  const clipX = center ? center.x + textWidth / 2 - textWidth * reveal : 0;
 
   const dashProps =
     reveal < 1
@@ -1877,48 +1941,10 @@ function WhiteboardElement({
           <path key={`f${i}`} d={path.d} fill="none" stroke={path.fill} strokeWidth={1} opacity={reveal < 1 ? 0 : 1} />
         ))}
       {draw.kind !== "text" && draw.label && center && (
-        <>
-          <defs>
-            <clipPath id={clipId}>
-              <rect x={clipX} y={center.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
-            </clipPath>
-          </defs>
-          <text
-            x={center.x}
-            y={center.y}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={fontSize}
-            fontWeight={700}
-            fill={INK}
-            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
-            style={{ direction: "rtl" }}
-          >
-            {draw.label}
-          </text>
-        </>
+        <WritingText text={draw.label} x={center.x} y={center.y} fontSize={fontSize} reveal={reveal} />
       )}
       {draw.kind === "text" && (
-        <>
-          <defs>
-            <clipPath id={clipId}>
-              <rect x={clipX} y={draw.y - fontSize} width={textWidth * reveal + 2} height={fontSize * 2.2} />
-            </clipPath>
-          </defs>
-          <text
-            x={draw.x}
-            y={draw.y}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fontSize={fontSize}
-            fontWeight={700}
-            fill={INK}
-            clipPath={reveal < 1 ? `url(#${clipId})` : undefined}
-            style={{ direction: "rtl" }}
-          >
-            {draw.text}
-          </text>
-        </>
+        <WritingText text={draw.text} x={draw.x} y={draw.y} fontSize={fontSize} reveal={reveal} />
       )}
     </g>
   );
