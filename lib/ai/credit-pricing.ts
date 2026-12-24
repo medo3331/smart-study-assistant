@@ -116,6 +116,22 @@ export const CREDIT_COSTS = {
    * كريدت واحد لكل طلب تحليل — استخراج النص نفسه هو الاستهلاك.
    */
   "ocr-analyze": 1,
+  /**
+   * Phase 5 — Language Academy: تصحيح كتابة الطالب بالإنجليزية عبر الراوتر
+   * الموحّد (/api/language-academy/writing). نداء chat واحد بنص الطالب
+   * (غير موثوق، داخل untrustedEnvelope). الفشل ⇒ استرجاع تلقائي
+   * (refundAiCreditIfNeeded). التمارين الحتمية (قواعد/قراءة/استماع/تحدث)
+   * والمفردات (Leitner) **مجانة** — لا كريدت عليها.
+   */
+  "language-writing-correction": 1,
+  /**
+   * Phase 2 — استخراج الذاكرة الدائمة بعد رد الشات (learning memory extraction).
+   * نداء LLM إضافي في الخلفية عبر `after()` لاستخراج حقائق دائمة عن الطالب
+   * من رسالة المستخدم ورد المساعد. الحجز مستقل عن حجز الشات الأساسي:
+   * لو الرصيد لا يكفي ⇒ يتخطى الاستخراج بصمت بدون تأخير رد الطالب،
+   * ولو الاستخراج فشل ⇒ استرجاع الحجز (refundAiCreditIfNeeded).
+   */
+  "learning-memory": 1,
 } as const;
 
 export type CreditAction = keyof typeof CREDIT_COSTS;

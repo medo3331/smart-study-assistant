@@ -192,19 +192,32 @@ export async function storeDurableMemories(
   supabase: import("@supabase/supabase-js").SupabaseClient,
   userId: string,
   candidates: MemoryCandidate[]
-): Promise<void> {
-  if (candidates.length === 0) return;
-  const rows = candidates
-    .filter((c) => !SESSION_KINDS.includes(c.kind) && !isSensitiveMemoryValue(c.value))
-    .map((c) => ({ user_id: userId, kind: c.kind, value: c.value, updated_at: new Date().toISOString() }));
-  if (rows.length === 0) return;
+): Promise<MemoryCandidate[]> {
+  if (candidates.length === 0 || !userId) return [];
+  const validCandidates: MemoryCandidate[] = [];
+  for (const candidate of candidates) {
+    if (!(DURABLE_MEMORY_KINDS as readonly string[]).includes(candidate.kind)) continue;
+    if (SESSION_KINDS.includes(candidate.kind)) continue;
+    if (typeof candidate.value !== "string") continue;
+    const value = candidate.value.replace(/\s+/g, " ").trim().slice(0, 300);
+    if (value.length < 2 || isSensitiveMemoryValue(value) || looksLikeFilename(value)) continue;
+    validCandidates.push({ kind: candidate.kind, value });
+  }
+  if (validCandidates.length === 0) return [];
+
+  const rows = validCandidates.map((candidate) => ({
+    user_id: userId,
+    kind: candidate.kind,
+    value: candidate.value,
+    updated_at: new Date().toISOString(),
+  }));
 
   const { error } = await supabase
     .from("ai_memories")
     .upsert(rows, { onConflict: "user_id,kind,value" });
   if (error) {
     console.warn("[magic-memory] upsert failed:", error.message);
-    return;
+    return [];
   }
 
   // تنفيذ السقف — نحسب الزيادة ونشيل الأقدم.
@@ -214,7 +227,7 @@ export async function storeDurableMemories(
       .select("*", { count: "exact", head: true })
       .eq("user_id", userId)
       .in("kind", DURABLE_MEMORY_KINDS as unknown as string[]);
-    if (countError || !count || count <= DURABLE_MEMORY_CAP) return;
+    if (countError || !count || count <= DURABLE_MEMORY_CAP) return validCandidates;
 
     const excess = count - DURABLE_MEMORY_CAP;
     const { data: oldest, error: oldestError } = await supabase
@@ -224,7 +237,7 @@ export async function storeDurableMemories(
       .in("kind", DURABLE_MEMORY_KINDS as unknown as string[])
       .order("updated_at", { ascending: true })
       .limit(excess);
-    if (oldestError || !oldest || oldest.length === 0) return;
+    if (oldestError || !oldest || oldest.length === 0) return validCandidates;
 
     for (const row of oldest) {
       await supabase
@@ -237,6 +250,7 @@ export async function storeDurableMemories(
   } catch (e) {
     console.warn("[magic-memory] cap enforcement failed:", e);
   }
+  return validCandidates;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -275,6 +289,7 @@ export function buildMemoryDirective(
   if (real.length === 0) return null;
 
   const hasSchedule = real.some((m) => m.kind === "schedule" || m.kind === "goal");
+  const hasCurrentContext = real.some((m) => m.kind === "recent_subject" || m.kind === "recent_lesson");
   const nameLine = firstName ? ` الطالب اسمه ${firstName} — ناديه بالاسم أحيانًا بشكل طبيعي (مش في كل رد).` : "";
 
   return [
@@ -283,6 +298,9 @@ export function buildMemoryDirective(
     "- مايسألش الطالب عن حاجة عارفها أصلًا (هدفه، موعده، تفضيله، نقطة ضعفه) — افترضها وابنِ عليها، ولو اتغيرت هيقولك.",
     hasSchedule
       ? "- عندك موعد/خطة متسجلة له: لما يبتسم الموضوع بشكل مرتبط، اربط ردك بيها واحسب عليه (باقي كام يوم مثلًا) من غير ما يعيد الشرح."
+      : "",
+    hasCurrentContext
+      ? "- المادة والدرس الحاليان محفوظان في ملف تعلمه؛ استخدمهما كسياق طبيعي، ولو طلب الطالب موضوعًا مختلفًا اتبع طلبه الحالي."
       : "",
     "- لو رجع بعد فترة ورحّب، رحّب بذكر آخر موضوع بينكم في سطر واحد خفيف، وبعدها كمّل عادي.",
     "- الذكريات بتاعة الطالب بس — ماستخدمهاش في ردود لمستخدم تاني، وماتعملش منها تنبؤات عشوائية مش مضمونة.",

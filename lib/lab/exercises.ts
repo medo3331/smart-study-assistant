@@ -34,10 +34,13 @@ export interface LabExerciseRow {
   title: string;
   brief: string | null;
   starter_code: string | null;
-  /** JSONB سيرفر-فقط — لا يغادر السيرفر أبدًا. */
-  test_cases: LabTestCaseRow[] | null;
-  /** JSONB متدرجة سيرفر-فقط — تلميح لكل مستوى. */
-  hints: string[] | null;
+  /** JSONB سيرفر-فقط — غائب في صفوف الأعمدة الآمنة (getLabExerciseSafe). */
+  test_cases?: LabTestCaseRow[] | null;
+  /** JSONB متدرجة سيرفر-فقط — غائب في صفوف الأعمدة الآمنة. */
+  hints?: string[] | null;
+  /** عدّادات آمنة للعميل (أعمدة مستقلة عن JSONB — قابلة للقراءة بصلاحية عمودية). */
+  tests_count?: number | null;
+  hints_count?: number | null;
   source: string | null;
   version: number | null;
 }
@@ -90,6 +93,8 @@ export function clampDifficulty(value: unknown): number | null {
 /**
  * قصّ عميل آمن — يستقبل صفًا كاملًا (من استعلام سيرفر) ويرجّع حقول العرض فقط.
  * اختبار عدم التسريب يعتمد على هذه الدالة: لا test_cases، لا hints نصًا.
+ * العدّادات تُقرأ من الأعمدة الآمنة tests_count/hints_count أولًا، وبالFallback
+ * من أطوال الـ JSONB للصفوف الكاملة (مسارات السيرفر فقط).
  */
 export function buildClientExercise(row: LabExerciseRow): ClientSafeLabExercise {
   return {
@@ -101,8 +106,18 @@ export function buildClientExercise(row: LabExerciseRow): ClientSafeLabExercise 
     title: row.title,
     brief: row.brief,
     starterCode: row.starter_code,
-    testsCount: Array.isArray(row.test_cases) ? row.test_cases.length : 0,
-    hintsCount: Array.isArray(row.hints) ? row.hints.length : 0,
+    testsCount:
+      typeof row.tests_count === "number"
+        ? row.tests_count
+        : Array.isArray(row.test_cases)
+          ? row.test_cases.length
+          : 0,
+    hintsCount:
+      typeof row.hints_count === "number"
+        ? row.hints_count
+        : Array.isArray(row.hints)
+          ? row.hints.length
+          : 0,
     source: row.source,
     version: row.version,
   };
@@ -112,8 +127,14 @@ export function buildClientExercise(row: LabExerciseRow): ClientSafeLabExercise 
 /* الاستعلامات                                                                 */
 /* -------------------------------------------------------------------------- */
 
-const CLIENT_COLUMNS =
-  "id, domain_id, topic_name, difficulty, language, title, brief, starter_code, hints, source, version";
+/**
+ * الأعمدة الآمنة للعميل — **لا test_cases ولا hints إطلاقًا** (Phase 4 M1):
+ * جدول lab_exercises لا يمنح authenticated SELECT على مستوى الجدول، بل منحًا
+ * عموديًا على هذه الأعمدة فقط (مigration 20261225000000_phase4_lab_academy).
+ * العدّادات tests_count/hints_count بديل آمن عن أطوال JSONB.
+ */
+export const LAB_SAFE_CLIENT_COLUMNS =
+  "id, domain_id, topic_name, difficulty, language, title, brief, starter_code, tests_count, hints_count, source, version, created_at";
 
 export interface LabExerciseFilters {
   domain?: string | null;
@@ -134,7 +155,7 @@ export async function listLabExercises(
 ): Promise<ClientSafeLabExercise[]> {
   let query = supabase
     .from("lab_exercises")
-    .select(CLIENT_COLUMNS)
+    .select(LAB_SAFE_CLIENT_COLUMNS)
     .order("difficulty", { ascending: true })
     .limit(LAB_LIMITS.maxListSize);
 
@@ -152,7 +173,28 @@ export async function listLabExercises(
   }));
 }
 
-/** جلب تمرين واحد بكل حقوله السيرفرية (test_cases/hints) — لمسارات التشغيل/التلميح فقط. */
+/**
+ * جلب تمرين واحد بالأعمدة الآمنة فقط — للعميل (user client) مع صلاحيات عمودية.
+ * لا يقرأ test_cases/hints أبدًا.
+ */
+export async function getLabExerciseSafe(
+  supabase: SupabaseClient,
+  exerciseId: string,
+): Promise<LabExerciseRow | null> {
+  const { data, error } = await supabase
+    .from("lab_exercises")
+    .select(LAB_SAFE_CLIENT_COLUMNS)
+    .eq("id", exerciseId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as LabExerciseRow;
+}
+
+/**
+ * جلب تمرين واحد بكل حقوله السيرفرية (test_cases/hints) — **service role فقط**.
+ * ⚠️ Phase 4 M1: بعد المنح العمودي، عميل المستخدم لا يملك صلاحية قراءة هذين
+ * العمودين — مسارات التشغيل/التلميح يجب أن تمرّر createServiceClient() فقط.
+ */
 export async function getLabExerciseForRun(
   supabase: SupabaseClient,
   exerciseId: string,
@@ -182,11 +224,11 @@ export function getHintAtLevel(row: LabExerciseRow, level: number): string | nul
 /**
  * Phase 10 — فتح تمرين مختبر عبر منفذ `lab.open` في agentContext (unified-ai
  * route). قراءة حصرًا عبر عميل الطالب نفسه (RLS) — نفس نمط /api/lab/exercises
- * الذي يقرأ التمارين بعميل المسجّل. بلا تنفيذ ولا كتابة: التحرير والتشغيل
- * يبقيان عبر /api/lab/run (mock) — لا شيء هنا ينفّذ كودًا.
+ * الذي يقرأ التمارين بعميل المسجّل (أعمدة آمنة فقط). بلا تنفيذ ولا كتابة: التحرير والتشغيل
+ * يبقيان عبر /api/lab/run (مزود خارجي mock/piston) — لا شيء هنا ينفّذ كودًا.
  *
  * المنطق محافظ:
- *   1) exerciseId صريح (UUID) ⇒ جلب مباشر بـ getLabExerciseForRun.
+ *   1) exerciseId صريح (UUID) ⇒ جلب مباشر بـ getLabExerciseSafe (أعمدة آمنة فقط).
  *   2) لا صف ⇒ بحث بالموضوع/اللغة عبر listLabExercises (أول تمرين مطابق).
  *   3) لا شيء مطابق ⇒ artifact بخطأ لطيف (لا يكسر رد المساعد أبدًا).
  *
@@ -203,9 +245,9 @@ export async function openLabExercise(
     topic: input.topic,
     language: input.language,
   };
-  // 1) معرّف صريح (UUID) — جلب مباشر.
+  // 1) معرّف صريح (UUID) — جلب مباشر بالأعمدة الآمنة فقط.
   if (input.exerciseId && isValidExerciseId(input.exerciseId)) {
-    const row = await getLabExerciseForRun(supabase, input.exerciseId);
+    const row = await getLabExerciseSafe(supabase, input.exerciseId);
     if (row) {
       return {
         ...base,

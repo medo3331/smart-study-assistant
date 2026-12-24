@@ -47,8 +47,9 @@ export async function POST(req: Request) {
     return errorJson("مستوى التلميح غير صالح.", "INVALID_HINT_LEVEL", 400);
   }
 
-  // التمرين كاملًا — hints سيرفر-فقط، ونُخرج مستوى واحدًا فقط.
-  const exercise = await getLabExerciseForRun(supabase, exerciseId);
+  // التمرين كاملًا — hints/test_cases سيرفر-فقط، و**service role حصرًا** بعد
+  // المنح العمودي (Phase 4 M1): عميل المستخدم لا يقرأ هذه الأعمدة.
+  const exercise = await getLabExerciseForRun(createServiceClient(), exerciseId);
   if (!exercise) return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
 
   const hintsTotal = Array.isArray(exercise.hints) ? exercise.hints.length : 0;

@@ -52,13 +52,22 @@ CREATE POLICY "lab_exercises_read_authenticated" ON lab_exercises
   TO authenticated
   USING (true);
 
--- 🔒 M2 (مراجعة ما قبل Staging): REVOKE صريح — الصلاحيات الافتراضية في Supabase
+-- 🔒 M2 + Phase 4 hardening: REVOKE صريح — الصلاحيات الافتراضية في Supabase
 -- تمنح authenticated كل شيء شامل TRUNCATE الذي لا تقيّمه سياسات RLS
--- (نفس درس phase4-write-lockdown). الكتابة service_role فقط (grant ضمني
--- عبر service_role الافتراضي + تجاوز RLS)، والمسجّل يقرأ فقط.
+-- (نفس درس phase4-write-lockdown). الكتابة service_role فقط.
+--
+-- ⚠️ Phase 4 (M1): الـ GRANT على مستوى الجدول كان يكشف العمودين JSONB
+--    test_cases/hints. استُبدل بمنح **عمودي** على الأعمدة الآمنة فقط —
+--    test_cases/hints يبقيان service-role-only. النسخة الـ Canonical
+--   Authority: supabase/migrations/20261225000000_phase4_lab_academy.sql
+--    (هذا الملف المؤرشف مُحدث للاتساق، ولا يُعدُّ بديلاً عنها).
+REVOKE ALL ON lab_exercises FROM public;
 REVOKE ALL ON lab_exercises FROM anon;
 REVOKE ALL ON lab_exercises FROM authenticated;
-GRANT SELECT ON lab_exercises TO authenticated;
+GRANT SELECT (id, domain_id, topic_name, difficulty, language, title, brief,
+              starter_code, source, version, created_at)
+  ON lab_exercises TO authenticated;
+GRANT ALL ON lab_exercises TO service_role;
 
 -- لا سياسات INSERT/UPDATE/DELETE ⇒ الرفض الافتراضي؛ الكتابة عبر service role فقط.
 
@@ -100,9 +109,12 @@ CREATE POLICY "lab_attempts_select_owner" ON lab_attempts
 DROP POLICY IF EXISTS "lab_attempts_insert_owner" ON lab_attempts;
 DROP POLICY IF EXISTS "lab_attempts_update_owner" ON lab_attempts;
 
--- 🔒 M2 (مراجعة ما قبل Staging): نفس حزام الأمان — REVOKE صريح شامل TRUNCATE
+-- 🔒 M2 + Phase 4: نفس حزام الأمان — REVOKE صريح شامل TRUNCATE وPUBLIC
 -- (الصلاحيات الافتراضية تمنحه للـ authenticated ولا تقيّده RLS)، والمسجّل
--- يقرأ محاولاته فقط عبر سياسة الملكية أعلاه.
+-- يقرأ محاولاته فقط عبر سياسة الملكية أعلاه (لا أعمدة سرية في lab_attempts —
+-- كود الطالب بياناته هو). الكتابة service_role صريحة.
+REVOKE ALL ON lab_attempts FROM public;
 REVOKE ALL ON lab_attempts FROM anon;
 REVOKE ALL ON lab_attempts FROM authenticated;
 GRANT SELECT ON lab_attempts TO authenticated;
+GRANT ALL ON lab_attempts TO service_role;

@@ -177,6 +177,27 @@ describe("getStudentContext — retrieval eligibility (P0 #1)", () => {
     expect(readQueries("study_days")).toHaveLength(0);
   });
 
+  it("يستخدم المادة والدرس والهدف المحفوظين عندما لا يرسل العميل سياقًا", async () => {
+    h.state.memories = [
+      { kind: "recent_subject", value: "فيزياء" },
+      { kind: "recent_lesson", value: "الحركة الموجية" },
+      { kind: "goal", value: "اجتياز الامتحان" },
+      { kind: "preferred_style", value: "بصري" },
+    ];
+    h.state.profile = { study_field: "", learning_goal: null };
+
+    const ctx = await getStudentContext(
+      h.makeSupabase() as unknown as SupabaseClient,
+      "u1",
+      {} as MagiclyContextInput,
+    );
+
+    expect(ctx.subject).toBe("فيزياء");
+    expect(ctx.lesson).toBe("الحركة الموجية");
+    expect(ctx.learningGoal).toBe("اجتياز الامتحان");
+    expect(ctx.learningStyle).toBe("visual");
+  });
+
   it("بيقرأ lesson كـ object (شكل UnifiedChat) بدل ما يقع في «درس غير محدد»", async () => {
     // 🐞 G4: UnifiedChat بيبعت { title, subject, content, description } —
     // shortText كانت بتقبل strings بس فالدرس كان دايمًا FALLBACK_LESSON.

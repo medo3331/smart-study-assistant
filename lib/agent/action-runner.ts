@@ -91,7 +91,7 @@ export interface AgentActionRunnerContext {
   };
   /**
    * 🧪 منفذ مختبر الكود (Phase 8) — فتح تمرين. يُموَّر من app/api/lab/*
-   * عبر ExecutionProvider (mock فقط في هذه الجولة — لا تنفيذ حقيقي).
+   * عبر ExecutionProvider (mock للتطوير أو piston خارجي بقرار Phase 4).
    * غيابه = خطأ لطيف EXECUTION_NOT_CONFIGURED (نمط TAVILY_NOT_CONFIGURED).
    */
   lab?: {

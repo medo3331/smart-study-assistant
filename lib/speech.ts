@@ -143,7 +143,11 @@ function ownsSpeech(owner: symbol) {
    مرة واحدة عند التحميل، العربي مش هيتلاقى وهيقرا بصوت إنجليزي.
    -------------------------------------------------------------------------- */
 
-export function useSpeak() {
+/**
+ * @param lang لغة القراءة — "ar" (افتراضي = السلوك القديم: صوت ar-EG) أو
+ *   "en" (صوت إنجليزي en-US) لأكاديمية اللغة. أي قيمة تانية مرفوضة.
+ */
+export function useSpeak({ lang = "ar" }: { lang?: "ar" | "en" } = {}) {
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -183,17 +187,24 @@ export function useSpeak() {
     };
   }, []);
 
-  /** أنسب صوت عربي موجود، وإلا أي صوت (أحسن من مفيش). */
+  /** أنسب صوت للغة المطلوبة، وإلا أي صوت (أحسن من مفيش). */
   const pickVoice = useCallback((): SpeechSynthesisVoice | null => {
     const voices = voicesRef.current;
     if (voices.length === 0) return null;
+    if (lang === "en") {
+      return (
+        voices.find((v) => v.lang === "en-US") ??
+        voices.find((v) => v.lang.startsWith("en")) ??
+        null
+      );
+    }
     // المصري الأول لو موجود، وبعدين أي عربي، وبعدين الافتراضي
     return (
       voices.find((v) => v.lang === "ar-EG") ??
       voices.find((v) => v.lang.startsWith("ar")) ??
       null
     );
-  }, []);
+  }, [lang]);
 
   const stop = useCallback(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -222,7 +233,7 @@ export function useSpeak() {
       const u = new SpeechSynthesisUtterance(clean);
       const voice = pickVoice();
       if (voice) u.voice = voice;
-      u.lang = voice?.lang ?? "ar-EG";
+      u.lang = voice?.lang ?? (lang === "en" ? "en-US" : "ar-EG");
       u.rate = rate;
 
       u.onstart = () => {
@@ -279,9 +290,14 @@ export function useSpeak() {
 interface UseMicOptions {
   /** بيتنده مع كل تحديث — النص الكامل من بداية التسجيل. */
   onTranscript: (text: string, isFinal: boolean) => void;
+  /**
+   * لغة التعرف — whitelist: "ar" (افتراضي = السلوك القديم ar-EG) أو "en" (en-US).
+   * أي قيمة تانية مرفوضة عند المصدر (lib/language-academy/stt).
+   */
+  lang?: "ar" | "en";
 }
 
-export function useMic({ onTranscript }: UseMicOptions) {
+export function useMic({ onTranscript, lang = "ar" }: UseMicOptions) {
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -300,7 +316,7 @@ export function useMic({ onTranscript }: UseMicOptions) {
     setSupported(true);
 
       const rec = new Ctor();
-    rec.lang = "ar-EG";
+    rec.lang = lang === "en" ? "en-US" : "ar-EG";
     rec.continuous = false;
     rec.interimResults = true;
     rec.maxAlternatives = 1;
@@ -347,7 +363,7 @@ export function useMic({ onTranscript }: UseMicOptions) {
       rec.abort();
       recRef.current = null;
     };
-  }, []);
+  }, [lang]);
 
   const start = useCallback(() => {
     const rec = recRef.current;

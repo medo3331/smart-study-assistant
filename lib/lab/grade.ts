@@ -123,13 +123,23 @@ export function gradeRun(
     cases.some((tc) => (typeof tc.expectExitCode === "number" ? tc.expectExitCode : 0) === result.exitCode);
   const { runStatus, failureSummary } = statusOf(result, nonZeroExitIsExpected);
 
-  const outcomes: LabTestOutcome[] = cases.map((tc) => {
-    if (runStatus !== "ok") return { name: tc.name, hidden: Boolean(tc.hidden), passed: false };
-    const expectedExit = typeof tc.expectExitCode === "number" ? tc.expectExitCode : 0;
-    const exitOk = (result.exitCode ?? 0) === expectedExit;
-    const stdoutOk = normalizeOutput(result.stdout) === normalizeOutput(tc.expectedStdout ?? "");
-    return { name: tc.name, hidden: Boolean(tc.hidden), passed: exitOk && stdoutOk };
-  });
+  const outcomes: LabTestOutcome[] = cases.map((tc, i) => ({
+    // 🔒 Phase 4: الاختبار المخفي يرجع **تسمية عامة** (hidden-N) فقط — لا
+    //    اسمه الأصلي ولا stdin ولا expectedStdout (كانت أسماء البذور تكشف
+    //    المدخل/المخرج المتوقع عبر outcome.name).
+    name: tc.hidden ? `hidden-${i + 1}` : tc.name,
+    hidden: Boolean(tc.hidden),
+    passed: false,
+  }));
+  if (runStatus === "ok") {
+    for (let i = 0; i < cases.length; i++) {
+      const tc = cases[i];
+      const expectedExit = typeof tc.expectExitCode === "number" ? tc.expectExitCode : 0;
+      const exitOk = (result.exitCode ?? 0) === expectedExit;
+      const stdoutOk = normalizeOutput(result.stdout) === normalizeOutput(tc.expectedStdout ?? "");
+      outcomes[i].passed = exitOk && stdoutOk;
+    }
+  }
 
   const testsPassed = outcomes.filter((o) => o.passed).length;
   return {

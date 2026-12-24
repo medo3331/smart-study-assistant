@@ -15,6 +15,13 @@ type Conversation = {
   message_count?: number;
 };
 
+type LearningProfileSummary = {
+  goal?: string | null;
+  subject?: string | null;
+  lesson?: string | null;
+  progress?: { completed: number; total: number };
+};
+
 const WELCOME =
   "أهلاً! أنا ماجيكلي، مساعدك الشخصي. اسألني عن أي درس، أو اطلب شرحاً، اختباراً، أو مراجعة — وأنا هنا لمساعدتك.";
 
@@ -31,6 +38,7 @@ export default function MentorPage() {
   ]);
   const [input, setInput] = useState("");
   const [memories, setMemories] = useState<Array<{ kind: string; value: string; updated_at: string }>>([]);
+  const [learningProfile, setLearningProfile] = useState<LearningProfileSummary | null>(null);
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [editingMemory, setEditingMemory] = useState<{ kind: string; value: string } | null>(null);
@@ -62,10 +70,11 @@ export default function MentorPage() {
     setMemoryLoading(true);
     setMemoryError(null);
     try {
-      const response = await fetch("/api/ai/memory");
+      const response = await fetch("/api/learning/profile");
       if (!response.ok) throw new Error("memory_load_failed");
       const data = await response.json();
       setMemories(data.memories ?? []);
+      setLearningProfile(data.profile ?? null);
     } catch {
       setMemoryError("تعذر تحميل الذاكرة.");
     } finally {
@@ -94,6 +103,7 @@ export default function MentorPage() {
       });
       if (!response.ok) throw new Error("memory_delete_failed");
       setMemories((prev) => prev.filter((m) => !(m.kind === memory.kind && m.value === memory.value)));
+      await loadMemories();
     } catch {
       alert("تعذر حذف الذاكرة.");
     } finally {
@@ -126,6 +136,7 @@ export default function MentorPage() {
       );
       setEditingMemory(null);
       setEditValue("");
+      await loadMemories();
     } catch {
       alert("تعذر تعديل الذاكرة.");
     }
@@ -331,6 +342,16 @@ export default function MentorPage() {
 
           <div className="mt-4 rounded-[var(--r-md)] border border-rule bg-paper-2 p-3">
             <p className="text-sm font-semibold text-ink mb-2">ذاكرة التعلم</p>
+            {learningProfile && (
+              <div className="mb-3 space-y-1 rounded border border-rule bg-paper p-2 text-[11px] text-ink-soft">
+                {learningProfile.goal && <p>الهدف: {learningProfile.goal}</p>}
+                {learningProfile.subject && <p>المادة: {learningProfile.subject}</p>}
+                {learningProfile.lesson && <p>الدرس: {learningProfile.lesson}</p>}
+                {learningProfile.progress && learningProfile.progress.total > 0 && (
+                  <p>التقدم: {learningProfile.progress.completed}/{learningProfile.progress.total} دروس</p>
+                )}
+              </div>
+            )}
             {memoryLoading ? (
               <p className="text-xs text-ink-soft">جارٍ تحميل الذاكرة...</p>
             ) : memoryError ? (

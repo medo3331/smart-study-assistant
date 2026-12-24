@@ -97,21 +97,30 @@ describe("M2 — REVOKE صريح شامل TRUNCATE قبل أي GRANT (163/164)",
     expect(visualAssets).not.toMatch(/grant[^\n]*update[^\n]*on public\.visual_assets/i);
   });
 
-  it("db/164 lab_exercises: revoke all ثم grant select فقط", () => {
+  it("db/164 lab_exercises: revoke من public/anon/authenticated + منح عمودي آمن فقط (Phase 4 M1)", () => {
     expect(lab).toMatch(
-      /REVOKE ALL ON lab_exercises FROM anon;\s*\n\s*REVOKE ALL ON lab_exercises FROM authenticated;/,
+      /REVOKE ALL ON lab_exercises FROM public;\s*\n\s*REVOKE ALL ON lab_exercises FROM anon;\s*\n\s*REVOKE ALL ON lab_exercises FROM authenticated;/i,
     );
-    expect(lab).toMatch(/GRANT SELECT ON lab_exercises TO authenticated;/);
-    expect(lab).not.toMatch(/GRANT ALL ON lab_exercises/i);
+    // لا جدول-level SELECT — كان يكشف test_cases/hints.
+    expect(lab).not.toMatch(/GRANT SELECT ON lab_exercises TO authenticated;/i);
+    // المنح العمودي على الأعمدة الآمنة فقط — test_cases/hints غائبان.
+    const grantMatch = lab.match(/GRANT SELECT \(([^)]+)\)\s+ON lab_exercises TO authenticated;/i);
+    expect(grantMatch).not.toBeNull();
+    const cols = grantMatch![1].split(",").map((c) => c.trim().toLowerCase());
+    expect(cols).not.toContain("test_cases");
+    expect(cols).not.toContain("hints");
+    expect(cols).toContain("starter_code");
+    // service_role يكتب كاملًا.
+    expect(lab).toMatch(/GRANT ALL ON lab_exercises TO service_role;/i);
     expect(lab).not.toMatch(/GRANT[^\n]*TRUNCATE[^\n]*ON lab_exercises/i);
   });
 
-  it("db/164 lab_attempts: revoke all ثم grant select فقط (الكتابة service_role حصرًا)", () => {
+  it("db/164 lab_attempts: revoke من public/anon/authenticated + select owner + all service_role", () => {
     expect(lab).toMatch(
-      /REVOKE ALL ON lab_attempts FROM anon;\s*\n\s*REVOKE ALL ON lab_attempts FROM authenticated;/,
+      /REVOKE ALL ON lab_attempts FROM public;\s*\n\s*REVOKE ALL ON lab_attempts FROM anon;\s*\n\s*REVOKE ALL ON lab_attempts FROM authenticated;/i,
     );
     expect(lab).toMatch(/GRANT SELECT ON lab_attempts TO authenticated;/);
-    expect(lab).not.toMatch(/GRANT ALL ON lab_attempts/i);
+    expect(lab).toMatch(/GRANT ALL ON lab_attempts TO service_role;/i);
     expect(lab).not.toMatch(/GRANT[^\n]*INSERT[^\n]*ON lab_attempts/i);
     expect(lab).not.toMatch(/GRANT[^\n]*TRUNCATE[^\n]*ON lab_attempts/i);
   });
