@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_ACTION_INSTRUCTIONS } from "@/lib/agent/actions";
 import { resolveDomainDirective } from "@/lib/ai/teaching-domains";
-import { EVAL_CASES } from "../scripts/evals/cases";
+import { EVAL_CASES, latestEvalMessage, normalizeEvalTurns } from "../scripts/evals/cases";
 import { buildEvalSystemPrompt } from "../scripts/evals/prompt";
 
 function caseById(id: string) {
@@ -30,9 +30,15 @@ describe("Eval simulation — مطابقة برومبت السيرفر", () => {
   it("كشف المجال بيستخدم نفس directive بتاعه السيرفر", () => {
     const tc = caseById("explain_medical_term");
     const prompt = buildEvalSystemPrompt(tc);
-    const directive = resolveDomainDirective({ message: tc.turns[tc.turns.length - 1] });
+    const directive = resolveDomainDirective({ message: latestEvalMessage(tc) });
 
     expect(directive).toBeTruthy();
     expect(prompt).toContain(directive!);
+  });
+
+  it("المحادثات متعددة الأدوار بتبقّى user/assistant مش كل الرسائل user", () => {
+    const messages = normalizeEvalTurns(caseById("memory_topic").turns);
+    expect(messages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
+    expect(latestEvalMessage(caseById("memory_topic"))).toBe("كمّل الشرح اللي بديناه على الدايرة");
   });
 });

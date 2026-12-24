@@ -1,6 +1,6 @@
 import { assemblePromptV2 } from "../../lib/ai/prompt-architecture";
 import { resolveDomainDirective } from "../../lib/ai/teaching-domains";
-import type { EvalCase } from "./cases";
+import { latestEvalMessage, type EvalCase } from "./cases";
 
 const EVAL_DATA_BLOCKS = [
   {
@@ -21,10 +21,6 @@ const EVAL_DATA_BLOCKS = [
 const CASUAL_EVAL_DIRECTIVE =
   "⚡ رسالة دردشة خفيفة (تحية/شكر/تأكيد) — رد قصير جدًا (سطر أو اتنين) باللهجة المصرية الدافئة، بدون أي قسم ملخصات وبدون أدوات وبدون بحث، ولو مناسب اسأله سؤال واحد محدد يساعده يبدأ.";
 
-function latestMessage(tc: EvalCase): string {
-  return tc.turns[tc.turns.length - 1] ?? "";
-}
-
 /**
  * نبني الـ system prompt بنفس تجميع السيرفر، من غير استيراد أي module
  * server-only حتى يشتغل سكربت Eval standalone عبر tsx:
@@ -33,7 +29,7 @@ function latestMessage(tc: EvalCase): string {
  *   تكون موجودة فعلًا، مع نفس Zone 2 للذاكرة وسياق المنصة.
  */
 export function buildEvalSystemPrompt(tc: EvalCase): string {
-  const message = latestMessage(tc);
+  const message = latestEvalMessage(tc);
 
   if (tc.category === "casual") {
     return assemblePromptV2(
