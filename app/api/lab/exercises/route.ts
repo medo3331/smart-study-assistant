@@ -10,7 +10,7 @@ import { requireUser } from "@/lib/api-guard";
 import {
   buildClientExercise,
   clampDifficulty,
-  getLabExerciseForRun,
+  getLabExerciseSafe,
   isValidDomain,
   isValidExerciseId,
   isValidLanguage,
@@ -33,10 +33,10 @@ export async function GET(req: Request) {
   const language = url.searchParams.get("language");
   const difficulty = clampDifficulty(url.searchParams.get("difficulty"));
 
-  // تمرين واحد.
+  // تمرين واحد — بالأعمدة الآمنة فقط (عميل المستخدم لا يقرأ test_cases/hints).
   if (id) {
     if (!isValidExerciseId(id)) return errorJson("معرّف التمرين غير صالح.", "INVALID_EXERCISE_ID", 400);
-    const row = await getLabExerciseForRun(supabase, id);
+    const row = await getLabExerciseSafe(supabase, id);
     if (!row) return errorJson("التمرين مش موجود.", "EXERCISE_NOT_FOUND", 404);
     return NextResponse.json({ exercise: buildClientExercise(row) });
   }

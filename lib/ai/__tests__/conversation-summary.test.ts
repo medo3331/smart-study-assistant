@@ -202,6 +202,7 @@ vi.mock("@/lib/ai/router", () => ({
 }));
 vi.mock("@/lib/ai/routing", () => ({
   routeCandidates: () => [],
+  withTierChatPreference: (_task: string, candidates: unknown[]) => candidates,
   completeChatWithProviderFallback: vi.fn(),
 }));
 vi.mock("@/lib/ai/model-state", () => ({

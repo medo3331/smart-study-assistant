@@ -4,8 +4,9 @@
 //
 // القواعد (تقرير Phase 8 + قرار المستخدم):
 //   - لا تنفيذ كود على سيرفر التطبيق — التنفيذ حصرًا عبر ExecutionProvider
-//     (mock فقط في هذه الجولة؛ غياب LAB_EXECUTION_PROVIDER ⇒ فشل لطيف 503
-//     مع EXECUTION_NOT_CONFIGURED وrefund كامل).
+//     خارجي (mock للتطوير، أو piston عبر PISTON_API_URL بقرار المستخدم
+//     Phase 4؛ غياب الإعداد ⇒ فشل لطيف 503 مع EXECUTION_NOT_CONFIGURED
+//     وrefund كامل).
 //   - test cases لا تغادر السيرفر أبدًا (نمط lesson_quiz_attempts) — الرد
 //     يمر حصرًا عبر buildClientRunSummary.
 //   - الكريدت: 1 لكل تشغيل (CREDIT_COSTS["lab-run"]) — reserve قبل التنفيذ،
@@ -35,6 +36,7 @@ import {
   isValidExerciseId,
   type LabExerciseRow,
 } from "@/lib/lab/exercises";
+import { buildCodingEvidenceParams } from "@/lib/lab/evidence";
 import {
   LAB_BURST_WINDOW_MS,
   LAB_ERRORS,
@@ -92,22 +94,29 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
 
   try {
-    // 6) التمرين كاملًا (test_cases سيرفر-فقط).
-    const exercise = await getLabExerciseForRun(supabase, exerciseId);
+    // 6) التمرين كاملًا (test_cases سيرفر-فقط) — **service role حصرًا**: بعد
+    //    المنح العمودي (Phase 4 M1) عميل المستخدم لا يقرأ test_cases/hints.
+    const exercise = await getLabExerciseForRun(createServiceClient(), exerciseId);
     if (!exercise) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
     }
 
-    // 7) مزود التنفيذ — mock فقط في هذه الجولة؛ غيابه ⇒ refund + 503 لطيف.
+    // 6b) تمرين بلا اختبارات ⇒ خطأ تحقق آمن مع refund — وليس 502 مزيف.
+    const cases: LabTestCase[] = (exercise.test_cases ?? []).slice(0, LAB_LIMITS.maxTestsPerExercise);
+    if (cases.length === 0) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson("التمرين بلا اختبارات محفوظة — تواصل مع الدعم.", "EXERCISE_HAS_NO_TESTS", 422);
+    }
+
+    // 7) مزود التنفيذ — mock أو piston (PISTON_API_URL) حسب env؛ غيابه ⇒ refund + 503 لطيف.
     const provider = getExecutionProvider();
     if (!provider) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_NOT_CONFIGURED", 503);
     }
 
-    // 8) تنفيذ لكل اختبار (stdin خاص بكل واحد) + تقييم نقي.
-    const cases: LabTestCase[] = (exercise.test_cases ?? []).slice(0, LAB_LIMITS.maxTestsPerExercise);
+    // 8) تنفيذ لكل اختبار (stdin خاص بكل واحد) + تقييم نقي. (cases مُتحقَّق منه في 6b)
     const language = exercise.language || "python";
     const grades: LabGradeSummary[] = [];
     const results = [];
@@ -168,6 +177,38 @@ export async function POST(req: Request) {
       // فشل كتابة الدليل ⇒ فشل بنية ⇒ refund (الطالب لا يدفع عن عطلنا).
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return errorJson("تعذّر تسجيل المحاولة — جرب تاني.", "ATTEMPT_WRITE_FAILED", 500);
+    }
+
+    // 9b) دليل إتقان coding_exercise (best-effort): source_id = معرّف المحاولة
+    // (idempotent عبر unique(user_id, evidence_type, source_id, topic_name)) ثم
+    // refresh_user_skill_mastery — الكاتب الموحد الوحيد لـ user_weaknesses.
+    // user.id من الجلسة المصادقة فقط، وفشل الأدلة لا يفسد result المحفوظ
+    // (نفس نمط exam-sessions answers).
+    try {
+      const evidence = buildCodingEvidenceParams({
+        userId: user.id,
+        attemptId: attemptRow.id,
+        topicName: exercise.topic_name,
+        difficulty: exercise.difficulty,
+        testsTotal: merged.testsTotal,
+        testsPassed: merged.testsPassed,
+      });
+      if (evidence) {
+        const admin = createServiceClient();
+        const { error: evidenceError } = await admin.rpc("record_skill_evidence", evidence);
+        if (evidenceError) {
+          console.warn("[lab/run] evidence skipped:", evidenceError.message);
+        } else {
+          const { error: refreshError } = await admin.rpc("refresh_user_skill_mastery", {
+            p_user: user.id,
+          });
+          if (refreshError) {
+            console.warn("[lab/run] mastery refresh skipped:", refreshError.message);
+          }
+        }
+      }
+    } catch (e) {
+      console.warn("[lab/run] evidence wiring failed:", (e as Error).message);
     }
 
     // 10) الرد الآمن — buildClientRunSummary هو المخرج الوحيد المسموح:

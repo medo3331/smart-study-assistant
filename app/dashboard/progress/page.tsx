@@ -19,6 +19,13 @@ import {
   type HeatmapCell,
 } from "@/lib/analytics/derive";
 
+/* Phase 3 — إتقان المهارات من user_weaknesses (helper نقي، نفس عقود mastery bands) */
+import {
+  skillMasteryViewFromRows,
+  type SkillMasteryViewItem,
+  type UserWeaknessRow,
+} from "@/lib/skill-mastery-view";
+
 /* ⚡ التحليلات (recharts) بتتحمّل كسول — مش محتاجينها في أول حزمة للصفحة */
 const AnalyticsSection = dynamic(
   () => import("@/app/dashboard/components/AnalyticsSection").then((m) => m.AnalyticsSection),
@@ -83,6 +90,12 @@ export default function ProgressExperiencePage() {
     heatmapCells: HeatmapCell[];
   } | null>(null);
   const [profileTheme, setProfileTheme] = useState<ThemeColor>("amber");
+  // 🧠 Phase 3 — إتقان المهارات (user_weaknesses). حالة مستقلة عن تقدم الخطة:
+  // فشل قراءة الإتقان لا يسقط صفحة التقدم، والعكس.
+  const [mastery, setMastery] = useState<{
+    state: "loading" | "ready" | "error" | "empty";
+    items: SkillMasteryViewItem[];
+  }>({ state: "loading", items: [] });
 
   const load = useCallback(async () => {
     setState("loading");
@@ -109,6 +122,24 @@ export default function ProgressExperiencePage() {
       const profTheme = (profile as { theme?: string | null } | null)?.theme;
       if (profTheme === "amber" || profTheme === "emerald" || profTheme === "coral" || profTheme === "cyan") {
         setProfileTheme(profTheme);
+      }
+
+      // 🧠 Phase 3 — إتقان المهارات من user_weaknesses. القراءة بعميل المستخدم
+      // نفسه + RLS (owner-readable) و eq صريح على user.id — لا user id من الجسم.
+      // النسب المعروضة من correct/attempts أو mastery_level المحفوظ فقط — لا تخمين.
+      try {
+        setMastery((m) => ({ ...m, state: "loading" }));
+        const { data: weakRows, error: weakErr } = await supabase
+          .from("user_weaknesses")
+          .select("topic_name, subject_id, mastery_level, attempts, correct, error_count")
+          .eq("user_id", user.id)
+          .order("mastery_level", { ascending: true })
+          .limit(50);
+        if (weakErr) throw weakErr;
+        const items = skillMasteryViewFromRows((weakRows ?? []) as UserWeaknessRow[]);
+        setMastery({ state: items.length === 0 ? "empty" : "ready", items });
+      } catch {
+        setMastery({ state: "error", items: [] });
       }
 
       // Active study config (same logic as dashboard/page.tsx)
@@ -427,7 +458,10 @@ export default function ProgressExperiencePage() {
 
         {/* Empty */}
         {state === "empty" && data && (
-          <EmptyState subject={data.subject} />
+          <div className="space-y-4">
+            <EmptyState subject={data.subject} />
+            <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
+          </div>
         )}
 
         {/* Ready */}
@@ -464,6 +498,9 @@ export default function ProgressExperiencePage() {
               <BreakdownCard breakdown={data.breakdown} hasCourses={data.hasCourses} />
               <HistoryCard weekly={data.weekly} />
             </div>
+
+            {/* 🧠 Phase 3 — إتقان المهارات من أدلة مصححة سيرفر-سايد (user_weaknesses) */}
+            <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
 
             {/* 📊 التحليلات الكاملة — انتقلت هنا من الداشبورد (نفس البيانات الحقيقية من activity_log) */}
             {analytics && (
@@ -915,5 +952,139 @@ function EmptyState({ subject }: { subject: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/* ───────── Phase 3: إتقان المهارات ───────── */
+
+const MASTERY_BAND_LABELS: Record<string, string> = {
+  basics: "أساس",
+  weak: "ضعيف",
+  reinforce: "تعزيز",
+  challenge: "تحدٍّ",
+  unknown: "غير محدد",
+};
+
+const MASTERY_STEP_KIND_LABELS: Record<string, string> = {
+  lesson: "درس",
+  review: "مراجعة",
+  practice: "تمرين",
+  quiz: "كويز",
+};
+
+function masteryBandColor(band: string): string {
+  if (band === "basics" || band === "weak") return "var(--warning)";
+  if (band === "reinforce") return "var(--accent)";
+  if (band === "challenge") return "var(--success)";
+  return "var(--muted)";
+}
+
+function SkillMasterySection({
+  mastery,
+  onRetry,
+}: {
+  mastery: { state: "loading" | "ready" | "error" | "empty"; items: SkillMasteryViewItem[] };
+  onRetry: () => void;
+}) {
+  return (
+    <section
+      aria-label="إتقان المهارات"
+      className="rounded-[20px] border p-5 sm:p-6"
+      style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>
+          إتقان المهارات
+        </p>
+        <span className="font-mono text-[10px]" style={{ color: "var(--muted)" }}>
+          المصدر: user_weaknesses — أدلة مصححة سيرفر-سايد
+        </span>
+      </div>
+
+      {mastery.state === "loading" && (
+        <div className="mt-4 space-y-2" aria-busy="true" aria-label="جاري تحميل الإتقان">
+          <div className="h-10 animate-pulse rounded-xl" style={{ background: "var(--card-secondary)" }} />
+          <div className="h-10 animate-pulse rounded-xl" style={{ background: "var(--card-secondary)" }} />
+        </div>
+      )}
+
+      {mastery.state === "error" && (
+        <div className="mt-4 rounded-2xl border border-dashed p-4 text-center" style={{ borderColor: "var(--rule)" }} role="alert">
+          <p className="text-sm font-bold" style={{ color: "var(--text)" }}>تعذر تحميل إتقان المهارات.</p>
+          <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>تقدم الخطة فوق سليم — الإتقان بيجي من أدلة التشخيص والامتحانات.</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-bold transition hover:brightness-110"
+            style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {mastery.state === "empty" && (
+        <div className="mt-4 rounded-2xl border border-dashed p-4 text-center" style={{ background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))", borderColor: "var(--rule)" }}>
+          <p className="text-sm font-bold" style={{ color: "var(--text)" }}>لا توجد أدلة إتقان بعد</p>
+          <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>
+            أكمل اختبار تشخيص أو امتحان — الإتقان بيُبنى من أدائك المصحح، مش من تخمين.
+          </p>
+          <Link
+            href="/onboarding?step=assess"
+            className="mt-3 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-bold transition hover:brightness-110"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+          >
+            ابدأ تشخيصًا <span aria-hidden>←</span>
+          </Link>
+        </div>
+      )}
+
+      {mastery.state === "ready" && (
+        <ul className="mt-4 flex flex-col gap-2.5">
+          {mastery.items.slice(0, 6).map((item) => {
+            const color = masteryBandColor(item.band);
+            return (
+              <li
+                key={item.topic}
+                className="flex flex-wrap items-center gap-2 rounded-2xl border p-3"
+                style={{ background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))", borderColor: "var(--rule)" }}
+              >
+                <span className="min-w-0 flex-1 truncate text-sm font-bold" style={{ color: "var(--text)" }}>
+                  {item.topic}
+                </span>
+                <span
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                  style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, border: `1px solid color-mix(in srgb, ${color} 20%, transparent)`, color }}
+                >
+                  {MASTERY_BAND_LABELS[item.band] ?? item.band}
+                </span>
+                {item.percent !== null && (
+                  <span className="font-mono text-xs font-bold" style={{ color }}>
+                    {item.percent}%
+                  </span>
+                )}
+                {item.attempts > 0 && (
+                  <span className="font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+                    {item.correct}/{item.attempts}
+                  </span>
+                )}
+                {item.stepKind && (
+                  <span
+                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px]"
+                    style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--muted)" }}
+                  >
+                    التالي: {MASTERY_STEP_KIND_LABELS[item.stepKind] ?? item.stepKind}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="mt-3 font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+        النسب من correct/attempts الحقيقية — موضوع بلا أدلة يظهر «غير محدد»، بلا تخمين.
+      </p>
+    </section>
   );
 }

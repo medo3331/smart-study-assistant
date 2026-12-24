@@ -1,25 +1,24 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-guard";
 import { isSensitiveMemoryValue } from "@/lib/magic/memory";
+import {
+  LEARNING_MEMORY_KINDS,
+  normalizeLearningMemoryValue,
+} from "@/lib/ai/learning-memory";
 
 /**
- * 🔒 أنواع الذاكرة المسموحة (نفس قيد CHECK في db/ai-learning.sql).
- *
- * ⚠️ أمان (P0، 2026-11): بدون قائمة سماح، أي كلاينت يقدر يخزّن
- * `kind = "system_directive"` ويحقن تعليمات في الـprompt. الـPATCH/DELETE
- * بيرفضوا أي نوع خارج القائمة **قبل** أي كتابة.
+ * 🔒 أنواع الذاكرة المسموحة — نفس قائمة CHECK في Phase 2 migration.
+ * أي نوع خارج القائمة يُرفض قبل أي كتابة.
  */
-const MEMORY_KINDS = new Set([
-  "weak_topic",
-  "preferred_style",
-  "recent_subject",
-  "recent_lesson",
-  "completed_topic",
-  "common_mistake",
-]);
+const MEMORY_KINDS = new Set<string>(LEARNING_MEMORY_KINDS);
 
-/** يقصّ لأقصى ٣٠٠ حرف (مطابق لقيد CHECK) ويسطّح أي أسطر جديدة. */
+/** تنظيف موحّد للقيمة الجديدة قبل الحفظ. */
 function normalizeMemoryValue(value: string): string {
+  return normalizeLearningMemoryValue(value) ?? "";
+}
+
+/** Reference values identify existing rows and may be one character long. */
+function normalizeMemoryReference(value: string): string {
   return value.replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
@@ -37,7 +36,10 @@ export async function GET() {
     return NextResponse.json({ error: { message: "تعذر تحميل الذاكرة." } }, { status: 500 });
   }
 
-  return NextResponse.json({ memories: data ?? [] });
+  const memories = (data ?? []).filter(
+    (row: { value?: unknown }) => typeof row.value === "string" && normalizeLearningMemoryValue(row.value) !== null,
+  );
+  return NextResponse.json({ memories });
 }
 
 export async function DELETE(req: Request) {
@@ -46,7 +48,7 @@ export async function DELETE(req: Request) {
 
   const body = await req.json().catch(() => null);
   const kind = typeof body?.kind === "string" ? body.kind : "";
-  const value = typeof body?.value === "string" ? body.value : "";
+  const value = normalizeMemoryReference(typeof body?.value === "string" ? body.value : "");
   if (!MEMORY_KINDS.has(kind) || !value) {
     return NextResponse.json({ error: { message: "kind أو value غير صالح." } }, { status: 400 });
   }
@@ -71,9 +73,8 @@ export async function PATCH(req: Request) {
 
   const body = await req.json().catch(() => null);
   const kind = typeof body?.kind === "string" ? body.kind : "";
-  const oldValue = typeof body?.oldValue === "string" ? body.oldValue.trim() : "";
-  const newValue =
-    typeof body?.newValue === "string" ? normalizeMemoryValue(body.newValue) : "";
+  const oldValue = normalizeMemoryReference(typeof body?.oldValue === "string" ? body.oldValue : "");
+  const newValue = normalizeMemoryValue(typeof body?.newValue === "string" ? body.newValue : "");
   if (!MEMORY_KINDS.has(kind) || !oldValue || !newValue || isSensitiveMemoryValue(newValue)) {
     return NextResponse.json(
       { error: { message: "kind, oldValue, newValue مطلوبة وصالحة." } },

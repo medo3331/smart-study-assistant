@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit } from "@/lib/api-guard";
+import { DEFAULT_STT_LANGUAGE, normalizeSttLanguage, whisperLanguageCode } from "@/lib/language-academy/stt";
 
 // 🎙️ Speech-to-Text — Whisper large-v3 عبر Groq (مجاني).
 //
@@ -7,7 +8,9 @@ import { requireUser, checkRateLimit } from "@/lib/api-guard";
 //    والمتصفح — بالعامية المصرية بيفهم نصًا ويغلط كتير، وعلى بعض المتصفحات
 //    مش موجود أصلًا. Whisper بيفهم اللهجات المصرية بجدية أكبر.
 //
-// الطلب: multipart/form-data { audio: File } (webm/ogg من MediaRecorder).
+// الطلب: multipart/form-data { audio: File, language?: "ar" | "en" } (webm/ogg من MediaRecorder).
+//    `language` اختياري بـ whitelist (ar/en) — الافتراضي "ar" (السلوك السابق).
+//    أي قيمة أخرى ⇒ 400 (رفض آمن، مش تخمين).
 // الرد: { ok: true, text }.
 
 const GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
@@ -30,10 +33,23 @@ export async function POST(req: Request) {
   }
 
   let audio: File | null = null;
+  let language = DEFAULT_STT_LANGUAGE;
   try {
     const form = await req.formData();
     const f = form.get("audio");
     if (f instanceof File && f.size > 0) audio = f;
+    // لغة التعرف — whitelist ar/en فقط؛ غيابها ⇒ الافتراضي ar (السلوك القديم).
+    const rawLang = form.get("language");
+    if (rawLang !== null) {
+      const normalized = normalizeSttLanguage(rawLang);
+      if (!normalized) {
+        return NextResponse.json(
+          { error: { message: "لغة التعرف غير مدعومة — المتاح: ar أو en.", code: "STT_INVALID_LANGUAGE" } },
+          { status: 400 },
+        );
+      }
+      language = normalized;
+    }
   } catch {
     return NextResponse.json({ error: { message: "بيانات غير صالحة." } }, { status: 400 });
   }
@@ -48,7 +64,7 @@ export async function POST(req: Request) {
     const upstream = new FormData();
     upstream.append("file", audio, audio.name || "speech.webm");
     upstream.append("model", "whisper-large-v3");
-    upstream.append("language", "ar");
+    upstream.append("language", whisperLanguageCode(language));
     upstream.append("response_format", "json");
 
     const res = await fetch(GROQ_STT_URL, {

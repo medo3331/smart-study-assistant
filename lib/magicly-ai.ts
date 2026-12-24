@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isSensitiveMemoryValue, looksLikeFilename, rankMemories } from "@/lib/magic/memory";
+import { rankMemories } from "@/lib/magic/memory";
 import { getCurrentLesson, getStudentProgress, searchUserFiles, shouldMarkCurrentLessonComplete, updateStudyProgress } from "@/lib/magicly-tools";
 import type { ChatIntent } from "@/lib/ai/chat-intent";
 import { assemblePromptV2, type PromptDataBlock } from "@/lib/ai/prompt-architecture";
@@ -13,6 +13,11 @@ import {
 } from "@/lib/ai/teaching-domains";
 import { classifyMasteryBand } from "@/lib/ai/skill-mastery";
 import { EXAM_REQUEST_PROMPT_RULES } from "@/lib/exam-request";
+import {
+  latestLearningMemoryValue,
+  normalizeLearningMemoryValue,
+  replaceStudentSessionContext,
+} from "@/lib/ai/learning-memory";
 
 export const MAGICLY_MODES = ["explain", "quiz", "summarize", "review", "file", "flashcards"] as const;
 export type MagiclyMode = (typeof MAGICLY_MODES)[number];
@@ -50,6 +55,15 @@ type LearningStyle = StudentContext["learningStyle"];
 
 function isLearningStyle(value: unknown): value is LearningStyle {
   return value === "practical" || value === "visual" || value === "academic";
+}
+
+function learningStyleFromMemory(value: string | null): LearningStyle | null {
+  if (isLearningStyle(value)) return value;
+  const text = value?.toLowerCase() ?? "";
+  if (/visual|بصري|بصريه|رسم|مخطط|diagram/.test(text)) return "visual";
+  if (/academic|أكاديم|اكاديم|نظري|تعريف/.test(text)) return "academic";
+  if (/practical|عملي|أمثلة|امثلة|تطبيق/.test(text)) return "practical";
+  return null;
 }
 
 /** 👤 الاسم الأول من display_name — أول كلمة معقولة (2..20 حرف) أو فاضي. */
@@ -285,11 +299,13 @@ export async function getStudentContext(
 ): Promise<StudentContext> {
   const configId = shortText(input.configId);
   const lessonDay = typeof input.lessonDay === "number" && Number.isInteger(input.lessonDay) ? input.lessonDay : null;
+  const inputSubject = shortText(input.subject) || nestedText(input.lesson, "subject");
+  const inputLesson = shortText(input.lesson);
   const fallback: Pick<StudentContext, "subject" | "lesson" | "learningStyle" | "studyField" | "learningGoal"> = {
     // المادة: الأول من `subject` مباشرة، وإلا من جوّه كائن الدرس
     // (UnifiedChat بيبعت `lesson.subject` ومابيبعتش `subject` منفصل).
-    subject: shortText(input.subject) || nestedText(input.lesson, "subject") || FALLBACK_SUBJECT,
-    lesson: shortText(input.lesson) || FALLBACK_LESSON,
+    subject: inputSubject || FALLBACK_SUBJECT,
+    lesson: inputLesson || FALLBACK_LESSON,
     learningStyle: isLearningStyle(input.learningStyle) ? input.learningStyle : "practical",
     studyField: shortText(input.studyField) || "",
     learningGoal: shortText(input.learningGoal) || "",
@@ -311,16 +327,23 @@ export async function getStudentContext(
     const rawMemories = memoryResult.error
       ? []
       : ((memoryResult.data ?? []) as Array<{ kind: string; value: string; updated_at?: string }>)
-          .filter((memory) => !isSensitiveMemoryValue(memory.value));
+          .filter((memory) => normalizeLearningMemoryValue(memory.value) !== null);
+    const memorySubject = latestLearningMemoryValue(rawMemories, "recent_subject");
+    const memoryLesson = latestLearningMemoryValue(rawMemories, "recent_lesson");
+    const memoryGoal = latestLearningMemoryValue(rawMemories, "goal");
+    const memoryStyle = latestLearningMemoryValue(rawMemories, "preferred_style");
     return {
       ...fallback,
+      subject: inputSubject || memorySubject || fallback.subject,
+      lesson: inputLesson || memoryLesson || fallback.lesson,
+      learningStyle: learningStyleFromMemory(memoryStyle) ?? fallback.learningStyle,
       progress: { completed: 0, total: 0 },
       // فشل القراءة متوقّع قبل تنفيذ db/ai-learning.sql — المحادثة تكمل عادي.
       // 🧠 المرحلة 3 — بالسؤال: ترتيب بالصلة؛ بدونه: آخر 8 (السلوك القديم).
       memories: (latestMessage ? rankMemories(rawMemories, latestMessage, 8) : rawMemories.slice(0, 8))
         .map(({ kind, value }) => ({ kind, value })),
       studyField: profileResult.data?.study_field ?? fallback.studyField,
-      learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
+      learningGoal: profileResult.data?.learning_goal ?? memoryGoal ?? fallback.learningGoal,
       stage: profileResult.data?.stage ?? "",
       grade: profileResult.data?.grade ?? "",
       firstName: extractFirstName(profileResult.data?.display_name),
@@ -340,21 +363,25 @@ export async function getStudentContext(
   const completed = days.filter((day) => day.is_completed).length;
 
   const rawMemories = (memoryResult.error ? [] : ((memoryResult.data ?? []) as Array<{ kind: string; value: string; updated_at?: string }>))
-    .filter((memory) => !isSensitiveMemoryValue(memory.value));
+    .filter((memory) => normalizeLearningMemoryValue(memory.value) !== null);
+  const memorySubject = latestLearningMemoryValue(rawMemories, "recent_subject");
+  const memoryLesson = latestLearningMemoryValue(rawMemories, "recent_lesson");
+  const memoryGoal = latestLearningMemoryValue(rawMemories, "goal");
+  const memoryStyle = latestLearningMemoryValue(rawMemories, "preferred_style");
 
   return {
-    subject: shortText(configResult.data?.subject) || fallback.subject,
-    lesson: shortText(currentDay?.topic) || fallback.lesson,
+    subject: shortText(configResult.data?.subject) || memorySubject || fallback.subject,
+    lesson: shortText(currentDay?.topic) || memoryLesson || fallback.lesson,
     learningStyle: isLearningStyle(currentDay?.learning_style)
       ? currentDay.learning_style
-      : fallback.learningStyle,
+      : learningStyleFromMemory(memoryStyle) ?? fallback.learningStyle,
     progress: { completed, total: days.length },
     // failure here is expected before running db/ai-learning.sql; chat continues normally.
     // 🧠 المرحلة 3 — بالسؤال: ترتيب بالصلة؛ بدونه: آخر 8 (السلوك القديم).
     memories: (latestMessage ? rankMemories(rawMemories, latestMessage, 8) : rawMemories.slice(0, 8))
       .map(({ kind, value }) => ({ kind, value })),
     studyField: profileResult.data?.study_field ?? fallback.studyField,
-    learningGoal: profileResult.data?.learning_goal ?? fallback.learningGoal,
+    learningGoal: profileResult.data?.learning_goal ?? memoryGoal ?? fallback.learningGoal,
     stage: profileResult.data?.stage ?? "",
     grade: profileResult.data?.grade ?? "",
     firstName: extractFirstName(profileResult.data?.display_name),
@@ -427,44 +454,17 @@ export async function rememberSessionContext(
   _latestMessage = ""
 ) {
   void _latestMessage;
-  const subject = shortText(context.subject);
-  const lesson = shortText(context.lesson);
-
-  const now = new Date().toISOString();
-  const rows: Array<{ user_id: string; kind: string; value: string; updated_at: string }> = [];
-
-  // 🧠 نظافة الذاكرة: «LEC3.pdf» مش مادة — عنوان المصدر المفتوح من مساحة
-  //    العمل بيتسرّب أحيانًا لحقل المادة، فمنسجلهوش أصلًا.
-  if (subject && subject !== FALLBACK_SUBJECT && !looksLikeFilename(subject)) {
-    rows.push({ user_id: userId, kind: "recent_subject", value: subject, updated_at: now });
-  }
-  if (lesson && lesson !== FALLBACK_LESSON && !looksLikeFilename(lesson)) {
-    rows.push({ user_id: userId, kind: "recent_lesson", value: lesson, updated_at: now });
-  }
+  const subject = normalizeLearningMemoryValue(shortText(context.subject));
+  const lesson = normalizeLearningMemoryValue(shortText(context.lesson));
 
   // مفيش قيم حقيقية → مفيش أي كتابة ولا حذف.
-  if (rows.length === 0) return;
+  if (!subject && !lesson) return;
 
-  const sessionKinds = ["recent_subject", "recent_lesson"];
-
-  const { error: deleteError } = await supabase
-    .from("ai_memories")
-    .delete()
-    .eq("user_id", userId)
-    .in("kind", sessionKinds);
-
-  if (deleteError) {
-    console.warn("[magicly-ai] تعذّر حذف ذكريات الجلسة القديمة:", deleteError.message);
-    return;
-  }
-
-  const { error: upsertError } = await supabase
-    .from("ai_memories")
-    .upsert(rows, { onConflict: "user_id,kind,value" });
-
-  // الكتابة non-blocking: فشل الجدول (migration غير منفّذة) لا يكسر المحادثة.
-  if (upsertError) {
-    console.warn("[magicly-ai] تعذّر حفظ ذكريات الجلسة:", upsertError.message);
+  // RPC atomic عندما تكون Migration Phase 2 مفعّلة؛ الـfallback في الخدمة
+  // يحافظ على السلوك_old قبل تطبيقها. فشل الحفظ non-blocking للمحادثة.
+  const result = await replaceStudentSessionContext(supabase, userId, subject, lesson);
+  if (!result.ok) {
+    console.warn("[magicly-ai] تعذّر حفظ ذكريات الجلسة:", result.error ?? "unknown error");
   }
 }
 
@@ -582,6 +582,8 @@ export function buildMagiclySystemPrompt(
         "\n- الدرس: " + context.lesson +
         "\n- التقدم: " + context.progress.completed + "/" + context.progress.total + " دروس مكتملة" +
         "\n- أسلوب التعلّم: " + context.learningStyle +
+        (context.learningGoal ? "\n- الهدف التعليمي: " + context.learningGoal : "") +
+        (context.studyField ? "\n- التخصص: " + context.studyField : "") +
         (context.stage ? "\n- المرحلة: " + context.stage : "") +
         (context.grade ? "\n- الصف: " + context.grade : ""),
     },

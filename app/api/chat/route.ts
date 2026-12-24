@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
@@ -33,6 +33,8 @@ import { refreshModelStateCache } from "@/lib/ai/model-state";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels, CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { extractLearningMemoryFromTurnMetered } from "@/lib/ai/learning-memory";
 import {
   buildExamAnswer,
   buildExamHref,
@@ -515,6 +517,45 @@ export async function POST(req: Request) {
       answer,
       chatCitations
     );
+
+    // Keep durable-memory extraction off the critical response path. Every
+    // additional provider call is metered: the shared helper reserves credits
+    // before the extraction LLM call, skips silently when the student cannot
+    // afford the reserve, and refunds on extraction failure. Direct route
+    // tests have no after() request scope, so they do not trigger an
+    // untracked provider call.
+    const learnFromTurn = () => {
+      const usage = resolveUsageRequestContext(req, user.id);
+      const run = async () => {
+        try {
+          await extractLearningMemoryFromTurnMetered({
+            supabase: createServiceClient(),
+            userId: user.id,
+            userText: latestMessage,
+            assistantText: answer,
+            usage,
+            extract: async ({ prompt, system, usage: memoryUsage }) => {
+              const extraction = await aiRouter.completeChat("chat", {
+                messages: [
+                  { role: "system", content: system },
+                  { role: "user", content: prompt },
+                ],
+                ...(memoryUsage ? { usage: memoryUsage } : {}),
+              });
+              return { ok: true, answer: extraction.content };
+            },
+          });
+        } catch (error) {
+          console.warn("[chat] learning memory extraction failed (non-blocking):", error);
+        }
+      };
+      try {
+        after(run);
+      } catch {
+        // Best-effort only; never delay or fail the student's answer.
+      }
+    };
+    learnFromTurn();
 
     return NextResponse.json({
       ...data,

@@ -141,7 +141,8 @@ import {
 import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
-import { MEMORY_EXTRACTION_SYSTEM, buildMemoryDirective, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
+import { buildMemoryDirective } from "@/lib/magic/memory";
+import { extractLearningMemoryFromTurnMetered, storeDurableLearningMemories } from "@/lib/ai/learning-memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { buildMentorDirective } from "@/lib/magic/mentor";
@@ -540,6 +541,9 @@ export async function POST(req: Request) {
       }
       prompt = "حلل المرفق واشرحه لي بالتفصيل.";
     }
+    // النص العادي بدون task يستاهل Automatic routing، لكن مع fallback legacy
+    // لو المزوّدات غير مهيأة. الملفات/الصور مش داخلين في القاعدة دي.
+    const isImplicitChat = !requestedTask && !imageInput && !fileInput && !fileRef;
     // النص الأصلي للطالب قبل حقن مصادر الـ workspace — المحفوظ في الذاكرة
     // لازم يكون كلام الطالب + المرفق، مش بلوكات المراجع المحقونة.
     const userPromptForMemory = prompt;
@@ -671,13 +675,14 @@ export async function POST(req: Request) {
       }
       modelToUse = m.id;
       resolvedVia = "explicit";
-    } else if (requestedTask) {
+    } else if (requestedTask || isImplicitChat) {
       // ---- Automatic routing (§5): task → candidates → health → access → first allowed ----
+      const routingTask = requestedTask ?? "chat";
       // 🆙 Pro/Ultra في الدردشة: Gemini أول (أفضل جودة مقاسة 4.43/5).
       //    Free/Basic: القائمة الافتراضية (120b → 20b) — كوتة Gemini
       //    ومحدودية rate limit محجوزة للمشتركين. fail-open ⇒ free.
       let tierForRouting: import("@/lib/ai/service-registry").ServiceTier = "free";
-      if (requestedTask === "chat" && userId && supabase && !isAnonymous) {
+      if (routingTask === "chat" && userId && supabase && !isAnonymous) {
         try {
           const { resolveServiceTier } = await import("@/lib/ai/service-registry");
           resolvedTier = await resolveServiceTier(supabase, userId);
@@ -685,10 +690,15 @@ export async function POST(req: Request) {
         } catch { /* free default */ }
       }
       const candidates = withTierChatPreference(
-        requestedTask,
-        routeCandidates(requestedTask),
+        routingTask,
+        routeCandidates(routingTask),
         tierForRouting,
       );
+      // لو الراوتر مش لاقي مرشح في بيئة غير مهيأة والطلب عادي بدون task،
+      // نكمل بالـ legacy model بدل ما نرجع 404 للطالب.
+      if (candidates.length === 0 && isImplicitChat) {
+        candidates.push({ provider: "groq", model: CURRENT_AI_MODEL });
+      }
       if (candidates.length === 0) {
         return NextResponse.json(
           { ok: false, error: `لا يوجد موديل متاح للمهمة: ${requestedTask}`, code: "TASK_UNAVAILABLE", task: requestedTask },
@@ -2195,11 +2205,11 @@ export async function POST(req: Request) {
         // 🧠 منفذ الذاكرة الدائمة — أداة save_memory بتحفظ عن الطالب فعلًا
         memory:
           userId && supabase && !isAnonymous
-            ? ((memUserId, memDb) => ({
+            ? ((memUserId) => ({
                 save: async (kind: string, value: string) => {
-                  await storeDurableMemories(memDb, memUserId, [{ kind, value }]);
+                  await storeDurableLearningMemories(createServiceClient(), memUserId, [{ kind, value }]);
                 },
-              }))(userId, supabase)
+              }))(userId)
             : undefined,
         // 🛤️ منفذ المسارات — خطوات المسار بتتسجل كمهام في مخطط الطالب
         // بدون مواعيد (مافيش افتراض)، والعنوان مسبوق باسم المسار ورقم الخطوة.
@@ -2473,36 +2483,30 @@ export async function POST(req: Request) {
     // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
     //    الطالب من رسالته ورد المساعد، ثم حفظها في `ai_memories` بسقف.
     //    best-effort بالكامل — بيتنفّذ عبر `after()` فمايأخّرش الرد ولا
-    //    يكسره، وفشل الجدول (migration غير منفّذة) متوقّع ومتسامح.
+    //    يكسره. كل نداء LLM إضافي بيتم حسابه: الحجز قبل النداء، والتخطي
+    //    بصمت لو الرصيد لا يكفي، والاسترجاع عند الفشل — عبر الدالة المشتركة
+    //    `extractLearningMemoryFromTurnMetered` في lib/ai/learning-memory.
     const learnFromTurn = (userText: string, assistantText: string) => {
       if (!(userId && supabase && !isAnonymous)) return;
-      const turnUser = userText.slice(0, 1500);
-      const turnAssistant = assistantText.slice(0, 2500);
-      if (turnUser.trim().length < 8) return;
-      const db = supabase;
+      if (userText.slice(0, 1500).trim().length < 8) return;
       const run = async () => {
         try {
-          const extraction = await unifiedAI({
-            prompt: `رسالة الطالب:\n${turnUser}\n\nرد المساعد:\n${turnAssistant}`,
-            system: MEMORY_EXTRACTION_SYSTEM,
-            task: "chat",
-            // 🔍 نداء LLM إضافي لكل رسالة — كان غير مرئي في ai_usage خالص
-            //    (recordAttempt بيتخطى لما usage فاضي). مفتاح مستقل `-memory`
-            //    عشان مايتعارضش مع تسجيل النداء الأساسي.
-            ...(input.usage
-              ? {
-                  usage: {
-                    ...input.usage,
-                    idempotencyKey: `${input.usage.idempotencyKey}-memory`,
-                  },
-                }
-              : {}),
+          await extractLearningMemoryFromTurnMetered({
+            supabase: createServiceClient(),
+            userId: userId as string,
+            userText,
+            assistantText,
+            usage: input.usage,
+            extract: async ({ prompt, system, usage: memoryUsage }) => {
+              const extraction = await unifiedAI({
+                prompt,
+                system,
+                task: "chat",
+                ...(memoryUsage ? { usage: memoryUsage } : {}),
+              });
+              return { ok: extraction.ok, answer: extraction.answer ?? "" };
+            },
           });
-          if (!extraction.ok) return;
-          const candidates = parseMemoryExtraction(extraction.answer);
-          if (candidates.length > 0) {
-            await storeDurableMemories(db, userId as string, candidates);
-          }
         } catch (e) {
           console.warn("[magic-memory] extraction failed:", e);
         }
