@@ -414,6 +414,10 @@ export function FloatingAssistant() {
     return () => { alive = false; };
   }, []);
 
+  /* 🔒 كل الـ hooks لازم تتسجّل قبل أي early return. إخفاء الفقاعة في
+     صفحة الشات لا يجب أن يغيّر عدد الـ hooks بين renders. */
+  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
+
   if (pathname === "/chat") return null;
 
   async function send(overrideText?: string) {
@@ -556,7 +560,6 @@ export function FloatingAssistant() {
     }
   };
   /* 🔊 تأكيد التكلفة قبل أي صوت طويل */
-  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
   const playTts = (text: string) => requestTts(text, playTtsInner);
   const speakWelcome = async () => {
     if (welcomedRef.current || typeof window === "undefined") return;
