@@ -540,6 +540,9 @@ export async function POST(req: Request) {
       }
       prompt = "حلل المرفق واشرحه لي بالتفصيل.";
     }
+    // النص العادي بدون task يستاهل Automatic routing، لكن مع fallback legacy
+    // لو المزوّدات غير مهيأة. الملفات/الصور مش داخلين في القاعدة دي.
+    const isImplicitChat = !requestedTask && !imageInput && !fileInput && !fileRef;
     // النص الأصلي للطالب قبل حقن مصادر الـ workspace — المحفوظ في الذاكرة
     // لازم يكون كلام الطالب + المرفق، مش بلوكات المراجع المحقونة.
     const userPromptForMemory = prompt;
@@ -671,13 +674,14 @@ export async function POST(req: Request) {
       }
       modelToUse = m.id;
       resolvedVia = "explicit";
-    } else if (requestedTask) {
+    } else if (requestedTask || isImplicitChat) {
       // ---- Automatic routing (§5): task → candidates → health → access → first allowed ----
+      const routingTask = requestedTask ?? "chat";
       // 🆙 Pro/Ultra في الدردشة: Gemini أول (أفضل جودة مقاسة 4.43/5).
       //    Free/Basic: القائمة الافتراضية (120b → 20b) — كوتة Gemini
       //    ومحدودية rate limit محجوزة للمشتركين. fail-open ⇒ free.
       let tierForRouting: import("@/lib/ai/service-registry").ServiceTier = "free";
-      if (requestedTask === "chat" && userId && supabase && !isAnonymous) {
+      if (routingTask === "chat" && userId && supabase && !isAnonymous) {
         try {
           const { resolveServiceTier } = await import("@/lib/ai/service-registry");
           resolvedTier = await resolveServiceTier(supabase, userId);
@@ -685,10 +689,15 @@ export async function POST(req: Request) {
         } catch { /* free default */ }
       }
       const candidates = withTierChatPreference(
-        requestedTask,
-        routeCandidates(requestedTask),
+        routingTask,
+        routeCandidates(routingTask),
         tierForRouting,
       );
+      // لو الراوتر مش لاقي مرشح في بيئة غير مهيأة والطلب عادي بدون task،
+      // نكمل بالـ legacy model بدل ما نرجع 404 للطالب.
+      if (candidates.length === 0 && isImplicitChat) {
+        candidates.push({ provider: "groq", model: CURRENT_AI_MODEL });
+      }
       if (candidates.length === 0) {
         return NextResponse.json(
           { ok: false, error: `لا يوجد موديل متاح للمهمة: ${requestedTask}`, code: "TASK_UNAVAILABLE", task: requestedTask },

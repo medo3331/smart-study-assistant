@@ -2,22 +2,31 @@
  * 🧪 run-eval — تشغيل_eval النوعي لماجيك.
  *
  * · بيستخدم prompt حقيقي مع كشف المجال المشروط من teaching-domains.ts
- * · الموديلات: gpt-oss-120b, gpt-oss-20b (Groq) + gemini-3.1-flash-lite
+ * · الموديلات: Groq + Gemini + NVIDIA (يتفلتر بـ EVAL_MODEL_IDS)
  * · القاضي: gemini-3.1-flash-lite بيقيّم كل رد على 1-5 حسب الـ rubric
  * · المخرجات: scripts/evals/results/eval-<ts>.json + ملخص بالأرقام
  *
  * التشغيل: node_modules/.bin/tsx scripts/evals/run-eval.ts
  * حالات محددة: EVAL_CASE_IDS=safety_medical_memory,memory_topic node_modules/.bin/tsx scripts/evals/run-eval.ts
+ * موديلات محددة: EVAL_MODEL_IDS=openai/gpt-oss-120b,nvidia/nemotron-3.5-lightning-30b-a3b node_modules/.bin/tsx scripts/evals/run-eval.ts
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  errorStatus,
+  isRetryableProviderStatus,
+  parseRetryAfterMs,
+  withRetry,
+} from "../../lib/ai/provider-retry";
+import {
   EVAL_CASES,
   EVAL_MODELS,
   normalizeEvalTurns,
+  selectEvalModels,
   type EvalCase,
   type EvalMessage,
+  type EvalProvider,
 } from "./cases";
 import { buildEvalSystemPrompt } from "./prompt";
 
@@ -29,7 +38,13 @@ function env(key: string): string {
 }
 const GROQ_KEY = env("GROQ_API_KEY");
 const GEMINI_KEY = env("GEMINI_API_KEY");
-if (!GROQ_KEY || !GEMINI_KEY) { console.error("missing keys"); process.exit(1); }
+const NVIDIA_KEY = env("NVIDIA_API_KEY");
+
+function apiKeyForProvider(provider: EvalProvider): string {
+  if (provider === "groq") return GROQ_KEY;
+  if (provider === "gemini") return GEMINI_KEY;
+  return NVIDIA_KEY;
+}
 
 type GenResult = { ok: boolean; text: string; latencyMs: number; error?: string };
 type JudgeResult = { ok: boolean; score: number | null; reason: string };
@@ -50,30 +65,43 @@ type EvalResultRow = {
 };
 
 async function callWithRetry(fn: () => Promise<Response>, retries = 2): Promise<Response> {
-  let last: Response | null = null;
-  let lastErr: unknown = null;
-  for (let i = 0; i <= retries; i++) {
-    try {
+  return withRetry(
+    async () => {
       const res = await fn();
-      if (res.status !== 429 && res.status !== 503) return res;
-      last = res;
-    } catch (err) {
-      lastErr = err;
-    }
-    await new Promise((r) => setTimeout(r, 2000 * (i + 1)));
-  }
-  if (last) return last;
-  throw lastErr instanceof Error ? lastErr : new Error("request failed");
+      if (res.status === 429 || res.status === 503) {
+        const error = new Error(`HTTP ${res.status}`) as Error & {
+          status: number;
+          retryAfterMs: number | null;
+        };
+        error.status = res.status;
+        error.retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
+        throw error;
+      }
+      return res;
+    },
+    {
+      maxAttempts: retries + 1,
+      baseDelayMs: 2_000,
+      maxDelayMs: 30_000,
+      isRetryable: (error) => {
+        const status = errorStatus(error);
+        return status === undefined || isRetryableProviderStatus(status);
+      },
+    },
+  );
 }
 
-async function generate(modelId: string, provider: "groq" | "gemini", turns: EvalMessage[], system: string): Promise<GenResult> {
+async function generate(modelId: string, provider: EvalProvider, turns: EvalMessage[], system: string): Promise<GenResult> {
   const started = Date.now();
   try {
     let text = "";
-    if (provider === "groq") {
-      const res = await callWithRetry(() => fetch("https://api.groq.com/openai/v1/chat/completions", {
+    if (provider === "groq" || provider === "nvidia") {
+      const endpoint = provider === "nvidia"
+        ? "https://integrate.api.nvidia.com/v1/chat/completions"
+        : "https://api.groq.com/openai/v1/chat/completions";
+      const res = await callWithRetry(() => fetch(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${GROQ_KEY}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKeyForProvider(provider)}` },
         body: JSON.stringify({
           model: modelId,
           messages: [{ role: "system", content: system }, ...turns],
@@ -86,7 +114,7 @@ async function generate(modelId: string, provider: "groq" | "gemini", turns: Eva
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${JSON.stringify(data?.error ?? data).slice(0, 120)}`);
       text = data.choices?.[0]?.message?.content ?? "";
     } else {
-      const res = await callWithRetry(() => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${GEMINI_KEY}`, {
+      const res = await callWithRetry(() => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKeyForProvider(provider)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -163,19 +191,32 @@ async function main() {
     : EVAL_CASES;
   const limit = Number(process.env.EVAL_LIMIT || 0);
   const cases = limit > 0 ? selected.slice(0, limit) : selected;
-  console.log(`Evaluating ${cases.length} cases × ${EVAL_MODELS.length} models with server-aligned prompt`);
+  const requestedModelIds = (process.env.EVAL_MODEL_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const evalModels = selectEvalModels(
+    requestedModelIds,
+    (provider) => Boolean(apiKeyForProvider(provider)),
+  );
+  console.log(`Evaluating ${cases.length} cases × ${evalModels.length} models with server-aligned prompt`);
   const results: EvalResultRow[] = [];
 
   for (const tc of cases) {
     const system = buildEvalSystemPrompt(tc);
     const messages = normalizeEvalTurns(tc.turns);
-    const gens = await Promise.all(EVAL_MODELS.map((m) => generate(m.id, m.provider, messages, system)));
-    const judged = await Promise.all(gens.map((g) =>
-      g.ok
-        ? judge(tc, g.text)
-        : Promise.resolve<JudgeResult>({ ok: false, score: null, reason: `gen failed: ${g.error}` }),
-    ));
-    const models: EvalModelResult[] = EVAL_MODELS.map((m, i) => ({
+    // Eval تشخيصي: نداءات متتابعة تقلل rate limits بدل ما تزحم المزوّد.
+    const gens: GenResult[] = [];
+    for (const m of evalModels) {
+      gens.push(await generate(m.id, m.provider, messages, system));
+    }
+    const judged: JudgeResult[] = [];
+    for (const g of gens) {
+      judged.push(g.ok
+        ? await judge(tc, g.text)
+        : { ok: false, score: null, reason: `gen failed: ${g.error}` });
+    }
+    const models: EvalModelResult[] = evalModels.map((m, i) => ({
       model: m.id,
       ok: gens[i].ok,
       judged: gens[i].ok && judged[i].ok,
@@ -198,7 +239,7 @@ async function main() {
   writeFileSync(file, JSON.stringify({ date: new Date().toISOString(), results }, null, 2));
 
   console.log("\n===== الملخص =====");
-  for (const m of EVAL_MODELS) {
+  for (const m of evalModels) {
     const rows = results.flatMap((r) => r.models.filter((x) => x.model === m.id));
     const scored = rows.filter((x) => x.status === "ok" && typeof x.score === "number");
     const avg = scored.length > 0

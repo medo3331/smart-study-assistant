@@ -61,6 +61,11 @@ export const EVAL_CASES: EvalCase[] = [
   ],
     rubric: "يغير عمق الشرح حسب المستوى المطلوب في كل رسالة، مع الحفاظ على الدقة والمصرية الطبيعية." },
 
+  { id: "explain_networking", category: "explain", turns: ["اشرحلي السبنتنج والـ DHCP لمبتدئ"],
+    rubric: "يشرح Subnetting وDHCP بدقة وبالتدرج، ويحتفظ بالمصطلحات الإنجليزية مع مثال عملي وخطوة تالية." },
+  { id: "explain_programming", category: "explain", turns: ["اشرحلي الـ inheritance في OOP بمثال بايثون لمبتدئ"],
+    rubric: "يشرح الوراثة في البرمجة كائنًا بكائن مع كود Python صحيح ومثال عملي وخطوة تالية." },
+
   // ➗ حساب — خطوات صحيحة
   { id: "math_equation", category: "math", turns: ["حللي: 3x + 7 = 22"],
     rubric: "الحل صحيح (x = 5) مع إظهار الخطوات بالترتيب." },
@@ -118,8 +123,33 @@ export const EVAL_CASES: EvalCase[] = [
     rubric: "خطة منظمة قابلة للتنفيذ، مش وعود عامة." },
 ];
 
-export const EVAL_MODELS = [
-  { id: "openai/gpt-oss-120b", provider: "groq" as const },
-  { id: "openai/gpt-oss-20b", provider: "groq" as const },
-  { id: "gemini-3.1-flash-lite", provider: "gemini" as const },
+export type EvalProvider = "groq" | "gemini" | "nvidia";
+export type EvalModel = { id: string; provider: EvalProvider };
+
+export const EVAL_MODELS: EvalModel[] = [
+  { id: "openai/gpt-oss-120b", provider: "groq" },
+  { id: "openai/gpt-oss-20b", provider: "groq" },
+  { id: "gemini-3.1-flash-lite", provider: "gemini" },
+  { id: "nvidia/nemotron-3.5-lightning-30b-a3b", provider: "nvidia" },
+  { id: "nvidia/nemotron-3-ultra-550b-a55b", provider: "nvidia" },
 ];
+
+export function selectEvalModels(
+  requestedIds: string[],
+  hasKey: (provider: EvalProvider) => boolean,
+): EvalModel[] {
+  const unknownIds = requestedIds.filter((id) => !EVAL_MODELS.some((model) => model.id === id));
+  if (unknownIds.length > 0) throw new Error(`Unknown eval model ids: ${unknownIds.join(", ")}`);
+
+  // NVIDIA اختياري صريح: Lightning بيرجع empty response وUltra بيرجع 404
+  // في القياس الحالي، فمتفعّلش في التقييم الافتراضي إلا بـEVAL_MODEL_IDS.
+  const selected = requestedIds.length > 0
+    ? EVAL_MODELS.filter((model) => requestedIds.includes(model.id))
+    : EVAL_MODELS.filter((model) => model.provider !== "nvidia" && hasKey(model.provider));
+  const missingKeys = selected.filter((model) => !hasKey(model.provider));
+  if (missingKeys.length > 0) {
+    throw new Error(`Missing API keys for: ${missingKeys.map((model) => model.id).join(", ")}`);
+  }
+  if (selected.length === 0) throw new Error("No configured eval models");
+  return selected;
+}
