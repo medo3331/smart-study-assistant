@@ -3,10 +3,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
 import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildMemoryDirective } from "@/lib/magic/memory";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
+import { extractCitations } from "@/lib/ai/chat-citations";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
@@ -234,6 +237,8 @@ export async function POST(req: Request) {
     //    ⇒ بنحقن نص المصدر بالكامل (٨٠٠٠ حرف) لما الـ resolver يلاقي
     //    مصدر مملوك للطالب.
     let sourceContext = "";
+    // 📎 Citations (المرحلة 2) — المصدر النشط ونصه لاستخراج الأدلة بعد الرد.
+    let activeSource: { family: "lecture" | "material"; sourceId: string; title: string } | null = null;
     if (allowFileSearch) {
       try {
         const built = await buildWorkspaceSourceContext({
@@ -243,6 +248,7 @@ export async function POST(req: Request) {
         });
         if (built.ok && built.context) {
           sourceContext = built.context;
+          activeSource = { family: built.source.family, sourceId: built.source.id, title: built.source.title };
         } else {
         }
       } catch (e) {
@@ -327,6 +333,10 @@ export async function POST(req: Request) {
         // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
         //    (ترجع null عنده) — وإلا توجيه قصير في Zone 1.
         ...(feedbackDirective ? [feedbackDirective] : []),
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        ...(buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null)
+          ? [buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null) as string]
+          : []),
       ],
     });
     // Phase 4.1 (F5) — الإلحاقان النصيان بعد التجميع (محتوى المصدر + المقتطفات)
@@ -434,6 +444,15 @@ export async function POST(req: Request) {
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
       const isTimeout = error.reasonCode === "TIMEOUT" || error.status === 408;
+      alertOwnerOfError({
+        route: "/api/chat",
+        code: isTimeout ? "REQUEST_TIMEOUT" : isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+        httpStatus: isTimeout ? 504 : isUnavailable ? 503 : isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: user.id,
+        userEmail: user.email ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {
@@ -459,7 +478,7 @@ export async function POST(req: Request) {
 
     const data = completion.payload;
     const answer = completion.content;
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
     // 💳 تسوية المحفظة (سياسة السجل الحالي: الحجز = الخصم النهائي لكل رسالة —
     //    بسعر الموديل المطلوب) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).
@@ -486,12 +505,15 @@ export async function POST(req: Request) {
 
     // الحفظ best-effort: لو migration المحادثات لسه ما اتشغلتش، الشات
     // يفضل شغّال ولا نحرم الطالب من الرد بسبب ميزة تاريخ إضافية.
+    // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+    const chatCitations = extractCitations(answer, activeSource, sourceContext);
     const savedConversationId = await saveTurn(
       supabase,
       user.id,
       conversationId,
       safeMessages.at(-1)?.content ?? "",
-      answer
+      answer,
+      chatCitations
     );
 
     return NextResponse.json({
@@ -501,6 +523,8 @@ export async function POST(req: Request) {
       //   الراية دي بتضمن إن مافيش عميل يرجّع رد فاضي.
       answer: completion.content,
       conversationId: savedConversationId || undefined,
+      // 📎 Citations — الاقتباسات الموثّقة لرسالة المساعدة دي.
+      ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
       suggestedAgent: suggestAgentFromText(safeMessages.at(-1)?.content ?? "") ?? undefined,
       // 💳 شفافية الفوترة للـ UI: المحفوظ/المسدد/المسترجع + الاستخدام الفعلي.
       billing: {
@@ -544,7 +568,8 @@ async function saveTurn(
   userId: string,
   conversationId: string,
   userMessage: string,
-  answer: string
+  answer: string,
+  citations?: unknown
 ) {
   if (!answer) return "";
   try {
@@ -571,7 +596,7 @@ async function saveTurn(
     if (savedId) {
       await supabase.from("chat_messages").insert([
         { conversation_id: savedId, user_id: userId, role: "user", content: userMessage },
-        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer },
+        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) },
       ]);
       await supabase
         .from("chat_conversations")

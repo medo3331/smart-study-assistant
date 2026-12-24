@@ -108,6 +108,7 @@ import { PreparatoryDashboard } from "@/components/dashboard/preparatory/Prepara
 import { SecondaryDashboard } from "@/components/dashboard/secondary/SecondaryDashboard";
 import { BaccalaureateDashboard } from "@/components/dashboard/baccalaureate/BaccalaureateDashboard";
 import { UniversityDashboard } from "@/components/dashboard/university/UniversityDashboard";
+import ReferralInviteCard from "@/app/dashboard/components/ReferralInviteCard";
 
 // âڑ”ï¸ڈ تقسيم الأيام لفصول (Chapters) كل 5 أيام - يشغّل زرار Boss Fight بعد كل فصل مكتمل
 // ✅ ملحوظة: نفس القيمة دي متعرّفة جوه StudySections.tsx كمان (بيستخدمها في عرض زرار البوس) -
@@ -175,16 +176,34 @@ export default function DashboardPage() {
     })();
   }, [supabase, eduContext?.stageId, eduContext?.gradeId, eduContext?.trackId, eduContext?.universityId, eduContext?.facultyId, eduContext?.departmentId]);
 
+  /* 📓 طالب نظام النوت بوك بيعيش في مساحة العمل — أي محاولة تفتح
+     الداشبورد الرئيسي بتحوّله لمساحة العمل. نظام الدروس بيفضل الداشبورد
+     القديم متاح للطالب من زرار الداشبورد. */
   useEffect(() => {
     if (!supabase) return;
     void (async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: prof } = await supabase.from("profiles").select("persona,university_id,faculty_id,department_id,academic_level_id,semester_id,education_stage_id,education_grade_id,education_track_id,subject").eq("id",user.id).maybeSingle();
+        const { data: prof } = await supabase.from("profiles").select("learning_path").eq("id", user.id).maybeSingle();
+        if (prof?.learning_path === "notebook") {
+          router.replace("/dashboard/workspace?system=notebook");
+        }
+      } catch { /* فشل الفحص ⇒ الداشبورد يفضل شغال عادي */ }
+    })();
+  }, [supabase, router]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    void (async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data: prof, error: educationProfileError } = await supabase.from("profiles").select("*").eq("id",user.id).maybeSingle();
+        if (educationProfileError) throw educationProfileError;
         const ctx = getEducationContext(prof || {});
         setEduContext(ctx);
-        if (ctx.stageId) {
+        if (ctx.stageId || (ctx.universityId && (ctx.facultyId || ctx.departmentId))) {
           setEduLoading(true); setEduError(null);
           const list = await getAvailableSubjects(supabase, ctx);
           setEduSubjects(list);
@@ -221,9 +240,44 @@ export default function DashboardPage() {
   const [streak, setStreak] = useState(1);
   const [theme, setTheme] = useState<ThemeColor>("amber");
 
+  /* 📓 دفاتري على الداشبورد — نفس دفاتر مساحة العمل (workspace_subjects).
+     كل دفتر بيفتح المساحة مفلترة عليه بـ?subject=<الاسم>.
+     best-effort: فشل الجدول (migration ناقص/RLS) ⇒ القسم مش بيظهر خالص. */
+  const [workspaceNotebooks, setWorkspaceNotebooks] = useState<Array<{ id: string; name: string; count: number }>>([]);
+
   /* ًںگ£ الرفيق الملبوس — استعلام واحد، وأي فشل معناه الرفيق الأصلي.
      مش داخل في `isInitialized` عن قصد: الصفحة مالهاش تستنى إيموجي. */
   const companion = useEquippedCompanion(supabase, authUser?.id ?? null);
+
+  /* 📓 جلب الدفاتر (best-effort) — عداد المصادر من materials.subject_id. */
+  useEffect(() => {
+    if (!supabase || !authUser) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [subjectsRes, materialsRes] = await Promise.all([
+          supabase.from("workspace_subjects").select("id, name").eq("user_id", authUser.id).limit(200),
+          supabase.from("materials").select("id, subject_id").eq("user_id", authUser.id),
+        ]);
+        if (cancelled) return;
+        if (subjectsRes.error || !subjectsRes.data) return;
+        const counts = new Map<string, number>();
+        for (const m of (materialsRes.data ?? []) as Array<{ subject_id: string | null }>) {
+          if (m.subject_id) counts.set(m.subject_id, (counts.get(m.subject_id) ?? 0) + 1);
+        }
+        setWorkspaceNotebooks(
+          subjectsRes.data
+            .filter((s): s is { id: string; name: string } => Boolean(s.name))
+            .map((s) => ({ id: s.id, name: s.name, count: counts.get(s.id) ?? 0 }))
+        );
+      } catch {
+        /* الداشبورد مايستناش الدفاتر — فشلهم صامت */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, supabase]);
 
   const level = levelFromXp(xp);
   const xpForCurrentLevelStart = (level - 1) * XP_PER_LEVEL;
@@ -428,14 +482,18 @@ export default function DashboardPage() {
       try {
         const {
           data: { user },
+          error: authError,
         } = await supabase.auth.getUser();
+        if (authError) throw authError;
 
         let currentUser = user;
 
         if (!currentUser) {
           const {
             data: { session },
+            error: sessionError,
           } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
 
           if (session?.user) {
             currentUser = session.user;
@@ -452,16 +510,19 @@ export default function DashboardPage() {
         setAuthUser(currentUser);
         setIsGuestUser(!!currentUser.is_anonymous);
 
-        const { data: profileData } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        const { data: profileData, error: profileError } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        if (profileError) throw profileError;
 
         let profile = profileData;
 
         if (!profile) {
-          const { data: newProfile } = await supabase
+          const { data: newProfile, error: newProfileError } = await supabase
             .from("profiles")
             .insert({ id: currentUser.id, xp: 0, streak: 1, theme: "amber" })
             .select()
             .maybeSingle();
+          if (newProfileError) throw newProfileError;
+          if (!newProfile) throw new Error("Profile could not be initialized");
           profile = newProfile;
           // ًںھ™ Phase 4.0 — مكافأة التسجيل +20 (مرة/عمر عبر trigger + fallback idempotent).
           // الـ trigger trg_signup_bonus يمنحها server-side عند insert، وهذا fallback يغطي
@@ -506,12 +567,13 @@ export default function DashboardPage() {
         let existingConfig: Record<string, any> | null = null;
 
         if (savedConfigId) {
-          const { data: chosen } = await supabase
+          const { data: chosen, error: chosenError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .eq("id", savedConfigId)
             .maybeSingle();
+          if (chosenError) throw chosenError;
 
           // لو مش موجود مابنصفّرش العمود هنا: الـ FK (on delete set null)
           // بيعمل ده لوحده وقت الحذف. الحالة الوحيدة اللي نوصل لها هنا هي
@@ -522,12 +584,13 @@ export default function DashboardPage() {
         if (!existingConfig) {
           // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
           //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
-          const { data: newestBatch } = await supabase
+          const { data: newestBatch, error: newestBatchError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
             .limit(20);
+          if (newestBatchError) throw newestBatchError;
 
           existingConfig =
             (newestBatch ?? []).find(
@@ -547,11 +610,12 @@ export default function DashboardPage() {
           };
           activeConfigId = existingConfig.id;
 
-          const { data: existingDays } = await supabase
+          const { data: existingDays, error: existingDaysError } = await supabase
             .from("study_days")
             .select("*")
             .eq("config_id", existingConfig.id)
             .order("day_number", { ascending: true });
+          if (existingDaysError) throw existingDaysError;
 
           if (existingDays && existingDays.length > 0) {
             setDays(
@@ -1532,7 +1596,7 @@ export default function DashboardPage() {
 
   return (
     <div
-      className="min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
+      className="min-h-screen w-full min-w-0 p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
       style={{
         backgroundColor: "var(--app-bg)",
         backgroundImage: "var(--app-bg-image)",
@@ -1547,10 +1611,10 @@ export default function DashboardPage() {
           والبانر ده الدعوة الوحيدة للتسجيل — بيتقفل لو مش محتاجه. */}
       {isGuestUser && !guestBannerDismissed && (
         <div
-          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
           role="status"
         >
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             🎁 أنت بتستكشف كزائر — جرّب كل حاجة براحتك.{" "}
             <span className="text-ink-soft">اعمل حساب عشان خطتك وتقدمك يتحفظوا.</span>
           </span>
@@ -1604,11 +1668,11 @@ export default function DashboardPage() {
       {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
       {isEmergencyMode && (
         <div
-          className="mb-4 flex items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
           role="status"
         >
           <span aria-hidden>🎯</span>
-          <span className="flex-1">
+          <span className="min-w-0 flex-1">
             وضع التركيز شغّال — بنوريك المهم بس: خطتك، مهام اليوم، وموادك.{" "}
             <span className="text-ink-soft">الألعاب والإنجازات والإحصائيات متخفية لحد ما تقفله.</span>
           </span>
@@ -1628,6 +1692,7 @@ export default function DashboardPage() {
         </div>
       )}
 
+        <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6">
         <WelcomeCard
           initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
           name={displayName}
@@ -1639,16 +1704,30 @@ export default function DashboardPage() {
           avatarUrl={railAccountFromUser(authUser)?.avatarUrl}
         />
 
-        {/* ⚡ Magic — ترحيب واقتراح اليوم (Next Best Action من بيانات حقيقية) */}
-        <MagicWelcome />
+        {/* المزايا الجانبية محفوظة، لكن مقفولة افتراضيًا عشان البداية تفضل هادية */}
+        <DashboardSection id="magic-and-referrals" title="ماجيك والإحالات" hint="ترحيب المساعد ودعوة الأصدقاء" defaultOpen={false}>
+          {!isGuestUser && <ReferralInviteCard />}
+          <MagicWelcome />
+        </DashboardSection>
+        </div>
 
+      <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 sm:space-y-10">
+          {/* أهم إجراء للطالب قبل أي قسم جانبي */}
+          <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
+            <NextBestAction
+              action={nextBestAction}
+              onAction={handleNextBestAction}
+              onOpenAi={handleOpenAiAssistant}
+            />
+          </div>
 
-      <div className="max-w-6xl mx-auto space-y-6 sm:space-y-10">
           {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
           <ExamCountdownCard />
 
-          {/* 🎮 رحلة زنقة الفاينل — ماجيك والسلم التدريجي لدروس المادة الجارية */}
-          <FinalSurvivalCard />
+          {/* 🎮 رحلة زنقة الفاينل — متاحة دائمًا داخل قسم قابل للطي */}
+          <DashboardSection id="final-survival" title="زنقة الفاينل" hint="رحلتك نحو الامتحان" defaultOpen={false}>
+            <FinalSurvivalCard />
+          </DashboardSection>
 
           {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
           <AssistantGreetingBanner
@@ -1675,7 +1754,7 @@ export default function DashboardPage() {
 
           {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
           {!isEmergencyMode && (
-          <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة">
+          <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة" defaultOpen={false}>
               <div className="motion-safe:group-open:animate-[mw-spin-in_700ms_cubic-bezier(0.22,1,0.36,1)]">
               <MagicWheelDashboard
             currentDay={currentDayNumber}
@@ -1700,13 +1779,6 @@ export default function DashboardPage() {
           </DashboardSection>
           )}
 
-        <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
-          <NextBestAction
-            action={nextBestAction}
-            onAction={handleNextBestAction}
-            onOpenAi={handleOpenAiAssistant}
-          />
-        </div>
         {isPrimary && primaryDashboardSafe ? (
           <div className="space-y-6">
             {primaryDashboardSafe}
@@ -1827,6 +1899,43 @@ export default function DashboardPage() {
             {!isEmergencyMode && <SmartNotesDiscoveryCard />}
           </DashboardSection>
 
+          {/* 📓 دفاتري — دفاتر مساحة العمل (نظام النوت بوك) على الداشبورد.
+              بيظهر بس للي عنده دفاتر — طالب الخطة الدراسية مش بيتزحم. */}
+          {workspaceNotebooks.length > 0 && (
+            <DashboardSection
+              id="notebooks"
+              title="📓 دفاتري"
+              hint="مساحة عمل النوت بوك — اضغط دفتر يفتحلك مصادره وأدواته"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {workspaceNotebooks.map((nb) => (
+                  <button
+                    key={nb.id}
+                    type="button"
+                    onClick={() => router.push(`/dashboard/workspace?subject=${encodeURIComponent(nb.name)}`)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                      nb.count
+                        ? "border-rule bg-paper text-ink hover:bg-paper-3"
+                        : "border-dashed border-rule bg-paper text-ink-soft hover:bg-paper-3"
+                    }`}
+                    title={`افتح دفتر «${nb.name}» في مساحة العمل`}
+                  >
+                    📓 {nb.name}
+                    {nb.count ? <span className="ms-1 text-[10px] text-ink-soft">· {nb.count} مصدر</span> : null}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/workspace")}
+                  className="rounded-full border border-rule-strong bg-paper-3 px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-paper"
+                  title="افتح مساحة العمل واعمل دفتر جديد"
+                >
+                  ＋ دفتر جديد
+                </button>
+              </div>
+            </DashboardSection>
+          )}
+
           <DashboardSection id="materials" title="المواد الدراسية" hint={headerSubtitle} defaultOpen>
             <StudySections
           config={config}
@@ -1873,7 +1982,7 @@ export default function DashboardPage() {
               ومهامه ومواده بس، مش إحصائيات ولا متجر ولا جيميفيكيشن */}
           {!isEmergencyMode && (
           <>
-          <DashboardSection id="progress" title="تقدمي وإنجازاتي" defaultOpen>
+          <DashboardSection id="progress" title="تقدمي وإنجازاتي" hint="الإحصائيات والرفيق والدوري" defaultOpen={false}>
             <DashboardStats
               streak={streak}
               progressPct={days.length > 0 ? overallProgress : null}
@@ -2126,24 +2235,28 @@ export default function DashboardPage() {
         }
       />
 
-          {eduContext && eduContext.stageId && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule">
-              <h3 className="font-display text-lg mb-3">{eduContext.stageId ? (eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك") : "موادك"}</h3>
-              {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {eduSubjects.map((s: any) => (
-                    <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
-                      <div className="font-semibold text-sm">{s.name}</div>
-                      <div className="text-xs text-ink-soft">من المنهج</div>
+          <div className="mx-auto w-full min-w-0 max-w-6xl mt-6">
+            <DashboardSection id="education-subjects" title="مواد المنهج" hint="المواد المرتبطة بملفك التعليمي" defaultOpen={false}>
+              {eduContext && eduContext.stageId && (
+                <div className="w-full">
+                  <h3 className="font-display text-lg mb-3">{eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك"}</h3>
+                  {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {eduSubjects.map((s: any) => (
+                        <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
+                          <div className="font-semibold text-sm">{s.name}</div>
+                          <div className="text-xs text-ink-soft">من المنهج</div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {(!eduContext || !eduContext.stageId) && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
-          )}
+              {(!eduContext || !eduContext.stageId) && (
+                <div className="w-full text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
+              )}
+            </DashboardSection>
+          </div>
     </div>
   );
 }

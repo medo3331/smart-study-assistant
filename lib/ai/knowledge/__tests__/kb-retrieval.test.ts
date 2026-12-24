@@ -24,6 +24,7 @@ function row(overrides: Partial<KnowledgeItemRow> = {}): KnowledgeItemRow {
     domain: "physics",
     content: "التيار المار في موصل يتناسب طرديًا مع فرق الجهد.",
     status: "approved",
+    visibility: "public",
     version: 1,
     language: "ar",
     primarySource: { id: "22222222-2222-4222-8222-222222222222", kind: "document", refType: null, refId: null, url: null, title: "مرجع الفيزياء — الفصل الثاني" },
@@ -63,6 +64,10 @@ describe("filterApprovedItems — البوابة الوحيدة للاسترجا
     ];
     const out = filterApprovedItems(items);
     expect(out.map((i) => i.id)).toEqual(["d"]);
+  });
+
+  it("يرفض المحتوى الخاص حتى لو كانت حالته approved", () => {
+    expect(filterApprovedItems([row({ visibility: "private" })])).toEqual([]);
   });
 
   it("يرفض صفًا بلا محتوى أو بحالة ناقصة", () => {

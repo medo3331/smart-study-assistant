@@ -6,6 +6,7 @@ import MIcon from './MIcon';
 import PreviewCard from './PreviewCard';
 import { TopControls } from '@/components/TopControls';
 import { useLanguage } from '@/lib/i18n/LanguageProvider';
+import { trackEvent } from '@/lib/growth/track';
 import { createClient } from '@/lib/supabase/client';
 import { readStoredReferralCode, saveReferralCode } from '@/lib/referral/client';
 import styles from './Hero.module.css';
@@ -108,7 +109,7 @@ export default function Hero() {
           زي الموكاب). EN/☀ اتبدّلوا بـ TopControls (لغة+ثيم شغّالين). */}
       <nav className={styles.nav}>
         <div className={styles.navActions}>
-          <Link href={startHref} className={`${styles.btnPrimary} ${styles.navStart}`}>
+          <Link href={startHref} className={`${styles.btnPrimary} ${styles.navStart}`} onClick={() => trackEvent('landing_cta', { where: 'nav' })}>
             {t.nav_start}
           </Link>
           <Link href="/login" className={`${styles.btnGhost} ${styles.navSignin}`}>
@@ -200,7 +201,7 @@ export default function Hero() {
             {t.hero_subtitle}
           </p>
           <div className={styles.ctaRow}>
-            <Link href={startHref} className={styles.btnPrimary}>
+            <Link href={startHref} className={styles.btnPrimary} onClick={() => trackEvent('landing_cta', { where: 'hero' })}>
               {t.hero_cta}
             </Link>
             <Link href="/demo" className={styles.btnGhost}>

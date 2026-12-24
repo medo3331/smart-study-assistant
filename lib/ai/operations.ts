@@ -88,6 +88,25 @@ export async function recordAiOperation(
     console.warn("ai operations: extended columns rejected, falling back to base row:", error.message);
     ({ error } = await supabase.from("ai_operations").insert(baseRow));
   }
+  if (error) {
+    // 🛟 شبكة أمان التسجيل (2026-12-18): عميل المستخدم بيفشل لو الجلسة
+    //    ضايعة أو السياق زائر (RLS بيرفض auth.uid() = user_id). إعادة
+    //    المحاولة بعميل الخدمة (بيزوّد RLS) — بشرط أن المفتاح موجود.
+    //    ده اللي خلى جدول ai_operations شبه فاضي في الإنتاج رغم إن
+    //    سياسة الإدخال موجودة: الاستدعاءات كانت `void` (بتضيع مع تجمّد
+    //    الـlambda بعد الرد — نفس درس usage-scheduler الموثّق) + سياق
+    //    الزائر بيرفض دايمًا. الراوترات بقت تستخدم `await` + الشبكة دي.
+    try {
+      const { createServiceClient, isServiceKeyConfigured } = await import("@/lib/supabase/admin");
+      if (isServiceKeyConfigured()) {
+        const svc = createServiceClient();
+        ({ error } = await svc.from("ai_operations").insert(extendedRow.latency_ms !== undefined || extendedRow.fallback_attempts ? extendedRow : baseRow));
+        if (error) ({ error } = await svc.from("ai_operations").insert(baseRow));
+      }
+    } catch (svcError) {
+      console.warn("ai operations: service-client fallback failed:", svcError instanceof Error ? svcError.message : String(svcError));
+    }
+  }
   if (error) console.warn("ai operations: could not record", error.message);
 }
 

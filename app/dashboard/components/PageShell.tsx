@@ -58,6 +58,10 @@ interface PageShellProps {
   feedbackPage?: FeedbackPage;
   /** اسم الميزة في سؤال الرأي. الافتراضي عنوان الصفحة. */
   feedbackLabel?: string;
+  /** بديل سياقي للتضمين داخل المركز الموحد؛ الصفحات الرئيسية بتستخدم القيم الافتراضية. */
+  embedded?: boolean;
+  /** عرض أوسع لمساحة العمل والمركز والمجتمع، مع نفس الهيكل. */
+  wide?: boolean;
   children: React.ReactNode;
 }
 
@@ -68,46 +72,56 @@ export function PageShell({
   action,
   feedbackPage,
   feedbackLabel,
+  embedded: embeddedOverride,
+  wide = false,
   children,
 }: PageShellProps) {
   const router = useRouter();
   const theme = usePenTheme();
   const themeStyles = THEME_STYLES[theme];
   // مدموجة في المركز التعليمي الموحد؟ من غير شريط جانبي ومن غير حشو الصفحة الكامل —
-  // المركز هو اللي بيدير التخطيط والتابات.
-  const embedded = useHubEmbedded();
+  // المركز هو اللي بيدير التخطيط والتابات. البدل السياقي بيستخدم لما المركز نفسه
+  // يلبس القشرة العامة بدل ما يلبسها كل تاب.
+  const hubEmbedded = useHubEmbedded();
+  const embedded = embeddedOverride ?? hubEmbedded;
 
   return (
     <div
       className={
         embedded
-          ? "p-4 sm:p-6 font-sans text-ink"
-          : "min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans bg-paper text-ink pb-24"
+          ? "w-full min-w-0 font-sans text-ink"
+          : "min-h-screen w-full min-w-0 p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans bg-paper text-ink pb-24"
       }
       dir="rtl"
     >
       {!embedded && <NavRail themeStyles={themeStyles} />}
 
-      <div className={embedded ? "space-y-6" : "max-w-5xl mx-auto space-y-6"}>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+      <div
+        className={
+          embedded
+            ? "w-full min-w-0 space-y-6"
+            : `mx-auto w-full min-w-0 ${wide ? "max-w-7xl" : "max-w-5xl"} space-y-6`
+        }
+      >
+        <div className="flex min-w-0 items-start justify-between gap-4 flex-wrap">
           <div className="min-w-0">
             <p className="eyebrow eyebrow-flush mb-2">{eyebrow}</p>
             {/* الضربة الوحيدة في الصفحة: عنوانها */}
-            <h1 className={embedded ? "text-lg font-black" : "h2"}>
+            <h1 className={embedded ? "text-lg font-black break-words" : "h2 break-words"}>
               <span className={embedded ? "" : "mark mark-tilt"}>{title}</span>
             </h1>
             {lede && <p className="text-xs text-ink-soft leading-relaxed mt-2 max-w-xl">{lede}</p>}
           </div>
 
           {!embedded && (
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
               {action}
               <button onClick={() => router.push("/dashboard")} className="btn btn-quiet text-sm">
                 الداشبورد
               </button>
             </div>
           )}
-          {embedded && action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
+          {embedded && action && <div className="flex min-w-0 flex-wrap items-center gap-2">{action}</div>}
         </div>
 
         {children}

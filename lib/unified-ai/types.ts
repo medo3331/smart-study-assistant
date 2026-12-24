@@ -27,6 +27,8 @@ export interface UnifiedAIInput {
   // Phase H: explicit task/model — server validates; client cannot bypass policy
   task?: string;  // optional AiTaskType for routing; if omitted defaults to "chat"
   model?: string; // optional model id; if provided server checks entitlement BEFORE reserve
+  /** Magic edition — server-side only، بيتحدد من باقة المستخدم في الـ route. */
+  edition?: "v1" | "v2" | "v3";
   // Unified brain: server-built system prompt (persona + student context + study facts).
   // Built server-side only — client must never send it.
   system?: string;
@@ -37,6 +39,25 @@ export interface UnifiedAIInput {
    * اللي يبني input، فمافيش أي مسار من الـ body لهذا الحقل.
    */
   temperature?: number;
+  /**
+   * ⏱ مهلة نداء المزوّد الأساسي بالمللي ثانية (server-side فقط).
+   * الافتراضي القديم 25s كان بيوصل قبل ما الاستدلال على سياق كبير
+   * (محاضرة 48k حرف) يخلص ⇒ 408 من المزوّد ⇒ 504 للطالب.
+   * الـ route بيبعت 90s للمحادثة الرئيسية (تحت سقف 300s من maxDuration).
+   */
+  timeoutMs?: number;
+  /**
+   * 🗃️ P-Cache — نص مستخرج مسبقًا من كاش المرفقات (نفس checksum لنفس
+   * المستخدم). موجود ⇒ استخراج الملف (OCR/رؤية) بيتخطى خالص والاستدلال
+   * يبدأ فورًا. server-side فقط — العميل لا يرسل شيئًا.
+   */
+  preExtractedText?: string;
+  /**
+   * 🔭 سقوف صفحات الرؤية حسب الباقة (server-side فقط — الـ route بيحسبها
+   * من `resolveServiceTier`): pro/ultra بيترفعوا عن الافتراضي.
+   */
+  visionMaxPages?: number;
+  visionPrimaryMaxPages?: number;
   /**
    * 🧠 ذاكرة المحادثة — أدوار المحادثة الحالية من `chat_messages` (server-side فقط).
    *
@@ -72,10 +93,29 @@ export interface UnifiedAIInput {
   onDelta?: (delta: string) => void;
 }
 
+/**
+ * 💰 محاولة مزوّد واحدة كما رآها المحرك — للتسوية الفعلية (Phase 4).
+ * بترجع مع النتيجة عشان الراوت يوازن الحجز مع الاستهلاك الحقيقي
+ * عبر settleUnifiedAiUsage بدل الخصم الثابت.
+ */
+export interface UnifiedUsageAttempt {
+  provider: string;
+  model: string;
+  ok: boolean;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  error?: string;
+}
+
 export interface UnifiedAIResult {
   ok: boolean;
   agentUsed: string;              // which agent router selected (hidden from user display, used for logging/debug)
   answer: string;                 // final response
+  /**
+   * 💰 التسوية الفعلية — محاولات المزوّد الحقيقية (الأساسية + الـfallback).
+   * موجودة في النجاح فقط؛ الفشل بيرجّع الحجز كاملًا فما يحتاجش تسوية.
+   */
+  usageReport?: { attempts: UnifiedUsageAttempt[] };
   extractedText?: string;         // OCR result (if image)
   metadata?: {
     ocrEngine?: 1 | 3;
@@ -84,6 +124,7 @@ export interface UnifiedAIResult {
     imageProcessed?: boolean;
     visionUsed?: boolean;
     visionFallback?: boolean;
+    edition?: "v1" | "v2" | "v3";
   };
   reasoning?: string;             // why router chose this agent (for debug / coach context)
   /**

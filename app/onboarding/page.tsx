@@ -8,14 +8,29 @@ import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import AssessmentFlow from "@/components/assessment/AssessmentFlow";
+import UniversitySelect from "@/components/UniversitySelect";
+import { resolveUniversitySelection } from "@/lib/education/university-search";
 import {
+  landingHome,
+  parseLearningPath,
   personaToRole,
   roleHome,
   safeNext,
 } from "@/lib/auth-roles";
+import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
+import {
+  educationGradeLabel,
+  educationStageLabel,
+  educationTrackLabel,
+  isSchoolStageCode,
+  isTrackStageCode,
+  trackRequiredForGrade,
+  tracksForGrade,
+} from "@/lib/education/taxonomy";
 
 type Role = "student" | "graduate" | "freelancer";
-type StepKey = "role" | "stage" | "grade" | "track" | "subjects" | "assess";
+type LearningPath = "notebook" | "lessons" | "social";
+type StepKey = "role" | "path" | "stage" | "grade" | "track" | "subjects" | "assess";
 
 /* Canonical taxonomy records read from DB — not hardcoded names */
 interface StageRow { id: string; name: string; code: string; order_index: number };
@@ -41,6 +56,11 @@ export default function OnboardingPage() {
   const [role, setRole] = useState<Role>("student");
   const [step, setStep] = useState<StepKey>("role");
 
+  /* 🎯 مسار التعلّم — الخطوة التوجيهية بعد الهوية (هجرة 183) */
+  const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
+  /* 🔁 وضع تغيير النظام (?edit=1) — مستخدم مكتمل بيرجع من الإعدادات يختار مسار ومواد من جديد */
+  const [editMode, setEditMode] = useState(false);
+
   /* Taxonomy state */
   const [stages, setStages] = useState<StageRow[]>([]);
   const [grades, setGrades] = useState<GradeRow[]>([]);
@@ -50,8 +70,15 @@ export default function OnboardingPage() {
   const [trackId, setTrackId] = useState<string | null>(null);
 
   const [loadingTax, setLoadingTax] = useState(false);
+  const [uniLoading, setUniLoading] = useState(false);
+  const [taxError, setTaxError] = useState<string | null>(null);
+  const [uniError, setUniError] = useState<string | null>(null);
+  const [taxRetry, setTaxRetry] = useState(0);
+  const [uniRetry, setUniRetry] = useState(0);
 
   /* University student sub-type (from PersonaPicker) */
+  /* ابدأ بدون افتراض: pendingStudentType بيحدد المدرسة/الجامعة بعد mount.
+     القيمة school الافتراضية كانت ممكن تلغي اختيار الجامعة المحفوظ. */
   const [studentType, setStudentType] = useState<"school" | "university" | null>(null);
   const [universityId, setUniversityId] = useState<string | null>(null);
   const [facultyId, setFacultyId] = useState<string | null>(null);
@@ -71,6 +98,26 @@ export default function OnboardingPage() {
   const [subCustom, setSubCustom] = useState("");
   const [loadingSubs, setLoadingSubs] = useState(false);
 
+  /* نفس قواعد الثانوية/البكالوريا في كل خطوات التسجيل والتعديل. */
+  const schoolStages = stages.filter((stage) => isSchoolStageCode(stage.code));
+  const selectedStage = stages.find((stage) => stage.id === stageId);
+  const selectedGrade = grades.find((grade) => grade.id === gradeId);
+  const selectedStageCode = selectedStage?.code ?? null;
+  const selectedGradeOrder = selectedGrade?.order_index ?? 0;
+  const needsTrack = trackRequiredForGrade(selectedStageCode, selectedGradeOrder);
+
+  /* حسابات قديمة ممكن يكون عندها Stage=UNIVERSITY في العمود المدرسي.
+     بنحوّلها لفرع الجامعة بدل ما نرفض الحفظ أو نظهر مرحلة بلا صفوف. */
+  useEffect(() => {
+    if (selectedStageCode !== "UNIVERSITY" || studentType === "university") return;
+    setStudentType("university");
+    setStageId(null);
+    setGrades([]);
+    setGradeId(null);
+    setTrackId(null);
+    if (step !== "path") setStep("stage");
+  }, [selectedStageCode, studentType, step]);
+
   /* ---- Read pending student type from PersonaPicker ---- */
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -89,28 +136,64 @@ export default function OnboardingPage() {
 
   /* ---- Load university taxonomy (once, when university student) ---- */
   useEffect(() => {
-    if (studentType !== 'university' || uniData.universities.length > 0) return;
+    if (studentType !== 'university' || (uniData.universities.length > 0 && !uniError)) return;
+    let cancelled = false;
     void (async () => {
+      setUniLoading(true);
+      setUniError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const [{ data: univ }, { data: fac }, { data: dept }, { data: lvl }, { data: sem }] = await Promise.all([
+        const [univResult, facResult, deptResult, lvlResult, semResult] = await Promise.all([
           supabase.from('universities').select('id, name, code').order('name'),
           supabase.from('university_faculties').select('id, name, code, university_id').order('name'),
           supabase.from('university_departments').select('id, name, code, faculty_id').order('name'),
           supabase.from('university_levels').select('id, name, code, order_index').order('order_index'),
           supabase.from('university_semesters').select('id, name, code').order('name'),
         ]);
-        const uData = { universities: univ || [], faculties: fac || [], departments: dept || [], levels: lvl || [], semesters: sem || [] };
-        setUniData(uData);
-        // If there's a pre-selected university (resume / localStorage), keep it; else default to first
+        /* Supabase returns query errors in `error`; they do not throw by default.
+           لازم نقرأهم عشان خطأ RLS أو عمود ناقص ما يبانش كـ«قائمة فاضية». */
+        const coreFailed = [univResult, facResult, deptResult].find((result) => result.error);
+        if (coreFailed?.error) throw coreFailed.error;
+        if (cancelled) return;
+        const universities = (univResult.data ?? []) as UniTaxonomyRow[];
+        const faculties = (facResult.data ?? []) as UniTaxonomyRow[];
+        const optionalFailed = [lvlResult, semResult].find((result) => result.error);
+        setUniData({
+          universities,
+          faculties,
+          departments: (deptResult.data ?? []) as UniTaxonomyRow[],
+          levels: lvlResult.error ? [] : ((lvlResult.data ?? []) as UniTaxonomyRow[]),
+          semesters: semResult.error ? [] : ((semResult.data ?? []) as UniTaxonomyRow[]),
+        });
+        if (optionalFailed) {
+          console.warn('onboarding optional university level/semester load failed:', optionalFailed.error);
+          setUniError(locale === 'ar'
+            ? 'الجامعات والكلية اتحمّلوا، لكن المستوى أو الترم مش متاح حاليًا.'
+            : 'Universities and faculties loaded, but level or semester is unavailable.');
+        }
+        // Never silently choose the first university. A returning student can resume
+        // their saved choice; stale pending IDs are discarded instead of producing
+        // an empty faculty list.
         const preUni = typeof window !== 'undefined' ? window.localStorage.getItem('pendingUniversityId') || null : null;
-        const firstUniId = (univ && univ[0]) ? univ[0].id : null;
-        setUniversityId((prev) => prev ?? preUni ?? firstUniId);
-      } catch { /* silent */ }
+        setUniversityId((prev) => {
+          const candidate = prev ?? preUni;
+          return resolveUniversitySelection(universities, candidate);
+        });
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding university taxonomy load failed:', cause);
+          setUniError(locale === 'ar'
+            ? 'مش قادرين نحمّل بيانات الجامعة والكلية دلوقتي. حاول تاني.'
+            : 'We could not load university and faculty data. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setUniLoading(false);
+      }
     })();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studentType]);
+  }, [studentType, uniRetry]);
 
   /* ---- Auth guard + existing profile read ---- */
   useEffect(() => {
@@ -141,16 +224,51 @@ export default function OnboardingPage() {
         return;
       }
       if (!cancelled && user) {
-        const { data: profile } = await supabase
+        const { data: profile, error: profileError } = await supabase
           .from("profiles")
-          .select("persona, onboarded_at, education_stage_id, education_grade_id, education_track_id, university_id, faculty_id, department_id, academic_level_id, semester_id, subject, subjects, custom_university")
+          .select("*")
           .eq("id", user.id)
           .maybeSingle();
 
+        /* لا نفرض حساب مكتمل يعود لأسئلة التسجيل إذا كانت قراءة البروفايل فشلت.
+           الداشبورد العام هو fallback آمن ويمنع حلقة onboarding ↔ dashboard. */
+        if (profileError || (!profile && user.user_metadata?.onboarded_at)) {
+          console.error("onboarding profile read failed:", profileError ?? "profile not found");
+          if (!cancelled) router.replace("/dashboard");
+          return;
+        }
+
         /* Deep link ?step=assess — إعادة تحديد المستوى من الداشبورد: نفس الصفحة الموحدة، الكويز على طول */
         const deepAssess = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("step") === "assess";
+        /* 🔁 ?edit=1 — تغيير النظام من الإعدادات: مستخدم مكتمل بيرجع يختار مساره ومواده من جديد */
+        const editPath = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("edit") === "1";
 
         if (!cancelled && profile?.onboarded_at) {
+          if (editPath) {
+            const doneRole = personaToRole(profile.persona);
+            if (doneRole) setRole(doneRole);
+            setLearningPath(parseLearningPath(profile.learning_path ?? null));
+            /* تعبئة بياناته المحفوظة — الخطوات الجاية جاهزة وهو بيراجع/يغيّر براحته */
+            if (profile.education_stage_id) setStageId(profile.education_stage_id);
+            if (profile.education_grade_id) setGradeId(profile.education_grade_id);
+            if (profile.education_track_id) setTrackId(profile.education_track_id);
+            if (profile.university_id) setUniversityId(profile.university_id);
+            if (profile.faculty_id) setFacultyId(profile.faculty_id);
+            if (profile.department_id) setDepartmentId(profile.department_id);
+            if (profile.academic_level_id) setAcademicLevelId(profile.academic_level_id);
+            if (profile.semester_id) setSemesterId(profile.semester_id);
+            if (profile.custom_university) setCustomUniversity(profile.custom_university);
+            if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+            if (profile.custom_department) setCustomDepartment(profile.custom_department);
+            if (Array.isArray(profile.subjects) && profile.subjects.length) setSubSelected(profile.subjects as string[]);
+            if (profile.subject) setOpenSubject(profile.subject);
+            if (profile.university_id || profile.custom_university) setStudentType("university");
+            else if (profile.education_stage_id) setStudentType("school");
+            setEditMode(true);
+            setStep("path");
+            setChecking(false);
+            return;
+          }
           if (deepAssess) {
             const doneRole = personaToRole(profile.persona);
             if (doneRole) setRole(doneRole);
@@ -159,51 +277,66 @@ export default function OnboardingPage() {
             return;
           }
           const doneRole = personaToRole(profile.persona);
-          router.replace(doneRole ? roleHome(doneRole) : "/dashboard");
+          router.replace(doneRole ? landingHome(doneRole, profile.learning_path) : "/dashboard");
           return;
         }
         if (!cancelled) {
           const existing = personaToRole(profile?.persona);
           if (existing) {
             setRole(existing);
-            /* استكمال من وسط التدفّق: كل خطوة اتحفظت بياناتها الطالب مكمل من بعدها */
+            /* 🎯 مسار التعلّم — اللي اختاره قبل أي refresh بيرجع معاه */
+            if (profile?.learning_path) setLearningPath(parseLearningPath(profile.learning_path));
+            /* استكمال من وسط التدفّق: كل خطوة اتحفظت بياناتها الطالب مكمل من بعدها.
+               الطالب اللي لسه ماوصلش لخطوة المسار بيرجع ليها (مش لخطوة المرحلة). */
+            const needsPath = !profile?.learning_path;
+            /* 📓 النوت بوك: رحلة مختلفة — بيانات المرحلة والكويز مش جزء منها */
+            const isNotebook = profile?.learning_path === "notebook";
             const stageSet = !!profile?.education_stage_id;
             const gradeSet = !!profile?.education_grade_id;
-            const uniComplete = !!profile?.university_id && !!profile?.department_id && !!profile?.academic_level_id && !!profile?.semester_id;
-            const uniPartial = !!profile?.university_id || !!profile?.custom_university;
+            const uniIdentity = !!(profile?.university_id || profile?.custom_university);
+            const uniMajor = !!(profile?.faculty_id || profile?.department_id || profile?.custom_faculty || profile?.custom_department);
+            const uniComplete = uniIdentity && uniMajor;
+            const uniPartial = uniIdentity || uniMajor;
             if (deepAssess) {
-              /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول */
+              /* إعادة اختبار لمستخدم كملّش الأونبوردنج — الكويز على طول
+                 (وطالب النوت بوك هيتحول لمساحة العمل بضمانة الـ effect) */
               setStep("assess");
             } else if (existing === "student" && uniComplete) {
               /* الجامعة كاملة → خطوة المواد (أو الكويز لو المادة المفتوحة محفوظة) */
               setStudentType("university");
               setUniversityId(profile.university_id);
+              if (profile.custom_university) setCustomUniversity(profile.custom_university);
               setFacultyId(profile.faculty_id || null);
               setDepartmentId(profile.department_id || null);
               setAcademicLevelId(profile.academic_level_id || null);
               setSemesterId(profile.semester_id || null);
-              if (profile.subject) {
+              if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+              if (profile.custom_department) setCustomDepartment(profile.custom_department);
+              if (profile.subject && !isNotebook) {
                 setStep("assess");
               } else {
                 if (Array.isArray(profile.subjects)) setSubSelected(profile.subjects as string[]);
                 setStep("subjects");
               }
             } else if (existing === "student" && uniPartial) {
-              /* جامعي متوقف في نص التدفّق — مكانه بيانات الجامعة مش الصف */
+              /* جامعي متوقف في نص التدفّق — النوت بوك بيكمل على المواد، الباقي على بيانات الجامعة */
               setStudentType("university");
               setUniversityId(profile.university_id || null);
-              setStep("stage");
+              if (profile.custom_university) setCustomUniversity(profile.custom_university);
+              if (profile.custom_faculty) setCustomFaculty(profile.custom_faculty);
+              if (profile.custom_department) setCustomDepartment(profile.custom_department);
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "stage"));
             } else if (existing === "student" && stageSet && gradeSet) {
               setStudentType("school");
               setStageId(profile.education_stage_id || null);
               setGradeId(profile.education_grade_id || null);
-              setStep("track");
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "track"));
             } else if (existing === "student" && stageSet) {
               setStudentType("school");
               setStageId(profile.education_stage_id || null);
-              setStep("grade");
+              setStep(needsPath ? "path" : (isNotebook ? "subjects" : "grade"));
             } else {
-              setStep(existing === "student" ? "stage" : "assess");
+              setStep(existing === "student" ? (needsPath ? "path" : (isNotebook ? "subjects" : "stage")) : "assess");
             }
           } else if (deepAssess) {
             setStep("assess");
@@ -216,23 +349,61 @@ export default function OnboardingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* لما context الدراسي يتغير بعد تحميل البروفايل، المواد القديمة من السياق
+     السابق لازم تتشال. أول سياق بعد checking بيتسجّل بس من غير مسح. */
+  const subjectContextKey = JSON.stringify([
+    studentType,
+    universityId,
+    facultyId,
+    departmentId,
+    academicLevelId,
+    semesterId,
+    stageId,
+    gradeId,
+    trackId,
+  ]);
+  const subjectContextRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (checking) return;
+    if (subjectContextRef.current === null) {
+      subjectContextRef.current = subjectContextKey;
+      return;
+    }
+    if (subjectContextRef.current === subjectContextKey) return;
+    subjectContextRef.current = subjectContextKey;
+    setSubSelected([]);
+    setOpenSubject("");
+  }, [checking, subjectContextKey]);
+
   /* ---- Load stages (once) ---- */
   useEffect(() => {
     if (stages.length > 0) return;
+    let cancelled = false;
     void (async () => {
       setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_stages")
           .select("id, name, code, order_index")
           .order("order_index", { ascending: true });
-        if (data) setStages(data as StageRow[]);
-      } catch { /* silent — UI shows empty, retry via back/edit allowed */ }
-      setLoadingTax(false);
+        if (loadError) throw loadError;
+        if (!cancelled) setStages((data ?? []) as StageRow[]);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education stages load failed:', cause);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل المراحل الدراسية. حاول تاني.'
+            : 'We could not load education stages. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setLoadingTax(false);
+      }
     })();
-  }, [stages.length]);
+    return () => { cancelled = true; };
+  }, [stages.length, taxRetry, locale]);
 
   /* ---- Load grades when stage selected ---- */
   // ضبط أثناء الرندر عند تغيّر المرحلة (نمط React الموصى به بدل setState داخل الـeffect)
@@ -244,49 +415,73 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (!stageId) return;
+    let cancelled = false;
     void (async () => {
       setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_grades")
           .select("id, stage_id, name, code, order_index")
           .eq("stage_id", stageId)
           .order("order_index", { ascending: true });
-        if (data) setGrades(data as GradeRow[]);
-      } catch {}
-      setLoadingTax(false);
+        if (loadError) throw loadError;
+        if (!cancelled) setGrades((data ?? []) as GradeRow[]);
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education grades load failed:', cause);
+          setGrades([]);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل الصفوف الدراسية. حاول تاني.'
+            : 'We could not load grades. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setLoadingTax(false);
+      }
     })();
-  }, [stageId]);
+    return () => { cancelled = true; };
+  }, [stageId, taxRetry, locale]);
 
-  /* ---- Load tracks when Baccalaureate stage + grade selected ---- */
-  // الجلب داخل الـeffect مباشرة (نمط React الموثّق) — مفيش setState متزامن بره مسار الجلب
+  /* ---- Load tracks for Secondary and Baccalaureate (grades 2/3 only) ---- */
   useEffect(() => {
     if (step !== "track") return;
+    if (!stageId || !gradeId || !needsTrack) {
+      setTracks([]);
+      if (!needsTrack && selectedGrade) setTrackId(null);
+      return;
+    }
+    let cancelled = false;
     void (async () => {
-      if (!stageId || !gradeId) { setTracks([]); return; }
-      /* Only show tracks for Baccalaureate; guard via stage code read from stage row */
-      const stage = stages.find((s) => s.id === stageId);
-      if (!stage || stage.code !== "BACCALAUREATE") { setTracks([]); setTrackId(null); return; }
       setLoadingTax(true);
+      setTaxError(null);
       try {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
-        const { data } = await supabase
+        const { data, error: loadError } = await supabase
           .from("education_tracks")
           .select("id, stage_id, grade_id, name, code")
           .eq("stage_id", stageId)
           .order("name", { ascending: true });
-        /* Prefer tracks linked to selected grade; if none linked, show all for stage */
-        let filtered = (data || []) as TrackRow[];
-        const linked = filtered.filter((t) => t.grade_id === gradeId);
-        if (linked.length > 0) filtered = linked;
-        setTracks(filtered);
-      } catch {}
-      setLoadingTax(false);
+        if (loadError) throw loadError;
+        if (!cancelled) {
+          setTracks(tracksForGrade((data ?? []) as TrackRow[], selectedStageCode, gradeId, selectedGradeOrder));
+        }
+      } catch (cause) {
+        if (!cancelled) {
+          console.error('onboarding education tracks load failed:', cause);
+          setTracks([]);
+          setTaxError(locale === 'ar'
+            ? 'مش قادرين نحمّل الشعب الدراسية. حاول تاني.'
+            : 'We could not load tracks. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setLoadingTax(false);
+      }
     })();
-  }, [step, stageId, gradeId, stages]);
+    return () => { cancelled = true; };
+  }, [step, stageId, gradeId, needsTrack, selectedStageCode, selectedGradeOrder, selectedGrade, taxRetry, locale]);
 
   /* ---- Load subjects when step === "subjects" (same sources AssessmentFlow uses) ---- */
   useEffect(() => {
@@ -297,10 +492,14 @@ export default function OnboardingPage() {
         if (!supabaseRef.current) supabaseRef.current = createClient();
         const supabase = supabaseRef.current;
         if (studentType === 'university') {
-          /* مواد الجامعة: بالجامعة والقسم — المزروع عام لكل الفرق والترمات */
-          if (!(universityId && departmentId)) { setSubOptions([]); return; }
-          const { data: subs } = await supabase.from("university_subjects").select("name").eq("university_id", universityId).eq("department_id", departmentId);
-          setSubOptions(((subs ?? []) as { name: string }[]).map((s) => s.name));
+          /* نفس سياق الأسيسمنت: الجامعة + الكلية أو القسم؛ المستوى والترم اختياريان. */
+          setSubOptions(await getUniversitySubjectNames(supabase, {
+            universityId,
+            facultyId,
+            departmentId,
+            academicLevelId,
+            semesterId,
+          }));
         } else {
           if (!(stageId && gradeId)) { setSubOptions([]); return; }
           let ids: string[] = [];
@@ -320,7 +519,7 @@ export default function OnboardingPage() {
       } catch { setSubOptions([]); }
       finally { setLoadingSubs(false); }
     })();
-  }, [step, role, studentType, universityId, departmentId, stageId, gradeId, trackId]);
+  }, [step, role, studentType, universityId, facultyId, departmentId, academicLevelId, semesterId, stageId, gradeId, trackId]);
 
   function toggleSub(name: string): void {
     setSubSelected((prev) => (prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name]));
@@ -333,31 +532,115 @@ export default function OnboardingPage() {
     setSubCustom("");
   }
 
-  /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل) */
+  /** التبديل بين المدرسة والجامعة بيمسح البيانات القديمة من السياق الآخر. */
+  function selectStudentType(next: "school" | "university"): void {
+    if (studentType === next) return;
+    setStudentType(next);
+    setStageId(null);
+    setGrades([]);
+    setGradeId(null);
+    setTrackId(null);
+    setTracks([]);
+    setUniversityId(null);
+    setFacultyId(null);
+    setDepartmentId(null);
+    setAcademicLevelId(null);
+    setSemesterId(null);
+    setCustomUniversity("");
+    setCustomFaculty("");
+    setCustomDepartment("");
+    setSubSelected([]);
+    setOpenSubject("");
+  }
+
+  /** خطوة المواد: حفظ المواد + المادة المفتوحة + onboarded_at (آخر خطوة في التسجيل)
+   *  📓 النوت بوك: المواد اختيارية — ممكن يدخل مساحة العمل فاضي ويبدأ من المصادر. */
   async function saveSubjectsAndContinue(): Promise<void> {
     if (role !== "student" || saving) return;
+    const isNotebook = learningPath === "notebook";
     const selected = Array.from(new Set(subSelected.filter((s) => s.trim())));
-    if (selected.length === 0) { setError(locale === "ar" ? "اختر مادة واحدة على الأقل (أو اكتب مادتك)." : "Pick at least one subject (or type yours)."); return; }
-    if (!openSubject || !selected.includes(openSubject)) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
+    if (!isNotebook && selected.length === 0) { setError(locale === "ar" ? "اختر مادة واحدة على الأقل (أو اكتب مادتك)." : "Pick at least one subject (or type yours)."); return; }
+    if (!isNotebook && (!openSubject || !selected.includes(openSubject))) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
+    if (isNotebook && openSubject && !selected.includes(openSubject)) { setError(locale === "ar" ? "اختار المادة اللي عايز تفتحها دلوقتي." : "Pick the subject you want to open."); return; }
     setSaving(true); setError(null);
     try {
       if (!supabaseRef.current) supabaseRef.current = createClient();
       const supabase = supabaseRef.current;
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) { setError(locale === "ar" ? "غير مصرح." : "Not authorized."); setSaving(false); return; }
+
+      /* 📚 مسار الدروس محتاج config فعلي قبل الداشبورد القديم:
+         من غير كده بيعرض كارت «مفيش خطة مذاكرة» بدل الواجهة الرئيسية.
+         بنعيد استخدام أي config موجود للمادة نفسها، أو نعمل واحد بسيط من غير AI أو كويز. */
+      let lessonsConfigId: string | null = null;
+      if (learningPath === "lessons") {
+        const subjectName = openSubject.trim();
+        const { data: existingConfigs, error: configLookupError } = await supabase
+          .from("study_configs")
+          .select("id")
+          .eq("user_id", auth.user.id)
+          .eq("subject", subjectName)
+          .order("created_at", { ascending: false })
+          .limit(1);
+        if (configLookupError) throw configLookupError;
+        lessonsConfigId = existingConfigs?.[0]?.id ?? null;
+        if (!lessonsConfigId) {
+          const { data: newConfig, error: configInsertError } = await supabase
+            .from("study_configs")
+            .insert({
+              user_id: auth.user.id,
+              subject: subjectName,
+              category: "دراسة أكاديمية",
+              days_count: 7,
+              curriculum_level: "intermediate",
+              focus_topics: selected.slice(0, 10),
+              curriculum_version: 1,
+            })
+            .select("id")
+            .single();
+          if (configInsertError) throw configInsertError;
+          lessonsConfigId = newConfig.id;
+        }
+      }
+
       const { error: upErr } = await supabase
         .from("profiles")
-        .update({ subjects: selected, subject: openSubject, onboarded_at: new Date().toISOString() })
+        .update({
+          subjects: selected,
+          subject: openSubject || null,
+          onboarded_at: new Date().toISOString(),
+          ...(lessonsConfigId ? { active_config_id: lessonsConfigId } : {}),
+        })
         .eq("id", auth.user.id);
       if (upErr) {
         console.error("subjects upsert failed:", upErr.message);
         setError(locale === "ar" ? "حفظ فشل." : "Save failed.");
         setSaving(false); return;
       }
-      void supabase.auth.updateUser({ data: { role: "student", onboarded_at: new Date().toISOString() } })
-        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      const { error: metadataError } = await supabase.auth.updateUser({
+        data: { role: "student", onboarded_at: new Date().toISOString() },
+      });
+      if (metadataError) console.error("metadata sync (non-blocking):", metadataError.message);
       setSaving(false);
-      setStep("assess");
+      /* في وضع تعديل النظام: بعد مراجعة المواد نرجعه للصفحة بتاعه من غير كويز تاني. */
+      if (editMode) {
+        router.replace(learningPath === "notebook" ? "/dashboard/workspace" : "/dashboard");
+        router.refresh();
+        return;
+      }
+      if (learningPath === "notebook") {
+        /* 🎯 مسار النوت بوك — المواد آخر خطوة: دخول مباشر على مساحة العمل
+           بكل أدوات الشرح ونظام النوت بوك، من غير كويز تحديد المستوى. */
+        router.push("/dashboard/workspace");
+        router.refresh();
+      } else if (learningPath === "lessons") {
+        /* 📚 مسار الدروس: المواد بتتسجل مرة واحدة، وبعدها الداشبورد القديم
+           بيفتح مباشرة من غير إعادة تحديد البيانات في AssessmentFlow. */
+        router.replace("/dashboard");
+        router.refresh();
+      } else {
+        setStep("assess");
+      }
     } catch {
       setError(locale === "ar" ? "حصلت مشكلة." : "Something went wrong.");
       setSaving(false);
@@ -386,6 +669,8 @@ export default function OnboardingPage() {
     /** خطوة المواد بتكتب onboarded_at بعدين — الطالب في نص التدفّق من غيرها عشان
         الريفريش في النص يرجّعه لخطوة المواد مش ينقله للداشبورد وهو ناقص. */
     setOnboarded?: boolean;
+    /** 🎯 مسار التعلّم — undefined = متلمسوش (مفيش تغيير)، null = «حددني بعدين». */
+    learningPath?: LearningPath | null;
   }): Promise<{ ok: boolean; error?: string }> {
     if (!supabaseRef.current) supabaseRef.current = createClient();
     const supabase = supabaseRef.current;
@@ -401,13 +686,23 @@ export default function OnboardingPage() {
       /* تخطي — مفيش بيانات دراسية خالص: الطالب يدخل الداشبورد على طول */
       const { error: upErr } = await supabase
         .from("profiles")
-        .upsert({ id: user.id, persona: data.persona, onboarded_at: data.onboardedAtIso }, { onConflict: "id" });
+        .upsert(
+          {
+            id: user.id,
+            persona: data.persona,
+            onboarded_at: data.onboardedAtIso,
+            ...(data.learningPath !== undefined ? { learning_path: data.learningPath } : {}),
+          },
+          { onConflict: "id" },
+        );
       if (upErr) {
         console.error("onboarding minimal upsert failed:", upErr.message);
         return { ok: false, error: locale === "ar" ? "حفظ فشل." : "Save failed." };
       }
-      void supabase.auth.updateUser({ data: { role: data.persona === "grad" ? "graduate" : data.persona, onboarded_at: data.onboardedAtIso } })
-        .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+      const { error: metadataError } = await supabase.auth.updateUser({
+        data: { role: data.persona === "grad" ? "graduate" : data.persona, onboarded_at: data.onboardedAtIso },
+      });
+      if (metadataError) console.error("metadata sync (non-blocking):", metadataError.message);
       return { ok: true };
     }
 
@@ -437,20 +732,25 @@ export default function OnboardingPage() {
 
     /* If student and stage selected, verify IDs belong to valid taxonomy relations */
     if (data.persona === "student" && data.studentType !== 'university' && data.stageId) {
-      /* Read stage row to confirm code is valid taxonomy record */
       const { data: sRow } = await supabase.from("education_stages").select("id, code").eq("id", data.stageId).maybeSingle();
       if (!sRow) return { ok: false, error: locale === "ar" ? "مرحلة غير صالحة." : "Invalid stage." };
-      const validStages = ["PRIMARY", "PREPARATORY", "SECONDARY", "BACCALAUREATE"];
-      if (!validStages.includes(sRow.code)) return { ok: false, error: locale === "ar" ? "مرحلة غير موجودة." : "Stage not found." };
+      if (!isSchoolStageCode(sRow.code)) {
+        return { ok: false, error: sRow.code === "UNIVERSITY"
+          ? (locale === "ar" ? "الجامعة لها بياناتها الخاصة — اختار طالب جامعة." : "University students use the university details form.")
+          : (locale === "ar" ? "مرحلة غير موجودة." : "Stage not found.") };
+      }
+      let gradeOrder: number | null = null;
       if (data.gradeId) {
-        const { data: gRow } = await supabase.from("education_grades").select("id, stage_id").eq("id", data.gradeId).maybeSingle();
+        const { data: gRow } = await supabase.from("education_grades").select("id, stage_id, order_index").eq("id", data.gradeId).maybeSingle();
         if (!gRow || gRow.stage_id !== data.stageId) return { ok: false, error: locale === "ar" ? "صف لا يتوافق مع المرحلة." : "Grade does not match stage." };
+        gradeOrder = gRow.order_index;
       }
       if (data.trackId) {
-        const { data: tRow } = await supabase.from("education_tracks").select("id, stage_id").eq("id", data.trackId).maybeSingle();
+        if (!data.gradeId || !isTrackStageCode(sRow.code)) return { ok: false, error: locale === "ar" ? "الشعبة أو المسار غير مناسب للمرحلة." : "Track does not match stage." };
+        const { data: tRow } = await supabase.from("education_tracks").select("id, stage_id, grade_id").eq("id", data.trackId).maybeSingle();
         if (!tRow || tRow.stage_id !== data.stageId) return { ok: false, error: locale === "ar" ? "مسار لا يتوافق." : "Track does not match stage." };
-        /* Track only allowed for Baccalaureate */
-        if (sRow.code !== "BACCALAUREATE") return { ok: false, error: locale === "ar" ? "المسار فقط للبكالوريا." : "Track only for Baccalaureate." };
+        if (tRow.grade_id && tRow.grade_id !== data.gradeId) return { ok: false, error: locale === "ar" ? "المسار لا يتوافق مع الصف المختار." : "Track does not match grade." };
+        if (!trackRequiredForGrade(sRow.code, gradeOrder)) return { ok: false, error: locale === "ar" ? "الصف الأول عام — لا يحتاج شعبة." : "The first year does not require a track." };
       }
     }
 
@@ -458,6 +758,8 @@ export default function OnboardingPage() {
       persona: data.persona,
     };
     if (data.setOnboarded !== false) fields.onboarded_at = data.onboardedAtIso;
+    /* 🎯 مسار التعلّم — بيتكتب مع أي حفظ لما يكون متحدد (حتى «حددني بعدين» = null صريح) */
+    if (data.learningPath !== undefined) fields.learning_path = data.learningPath;
     // School student: existing taxonomy
     if (data.persona === "student" && data.studentType !== 'university') {
       fields.education_stage_id = data.stageId ?? null;
@@ -509,31 +811,40 @@ export default function OnboardingPage() {
       console.error("onboarding upsert failed:", upErr.message);
       return { ok: false, error: locale === "ar" ? "حفظ فشل." : "Save failed." };
     }
-    /* Metadata sync (advisory, non-blocking) */
-    void supabase.auth.updateUser({ data: { role: data.persona === "grad" ? "graduate" : data.persona, onboarded_at: data.onboardedAtIso } })
-      .then(({ error }) => { if (error) console.error("metadata sync (non-blocking):", error.message); });
+    /* metadata هو مجرد hint للـproxy. أثناء الاستكمال نمسح الأثر القديم
+       من محاولات سابقة، ونكتبه فقط بعد الإنهاء الفعلي في خطوة المواد. */
+    const { error: metadataError } = await supabase.auth.updateUser({
+      data: {
+        role: data.persona === "grad" ? "graduate" : data.persona,
+        onboarded_at: data.setOnboarded === false ? null : data.onboardedAtIso,
+      },
+    });
+    if (metadataError) console.error("metadata sync (non-blocking):", metadataError.message);
     return { ok: true };
   }
 
   /* ---- حمولة الحفظ المشتركة (الإنهاء + الحفظ التلقائي) ---- */
   function buildAcademicPayload() {
-    /* studentType بيتحدد جوّه الأونبوردنج نفسه (أو من PersonaPicker عن طريق التخزين) — الحالة أولاً */
-    const studentTypeFromStorage = typeof window !== 'undefined' ? (window.localStorage.getItem('pendingStudentType') || null) : null;
-    const studentTypeParam = studentType ?? (studentTypeFromStorage === 'university' ? 'university' : (studentTypeFromStorage === 'school' ? 'school' : null));
-    /* بيانات الجامعة من الحالة مباشرة — التخزين fallback للتوافق مع PersonaPicker */
-    const storageUni = (key: string): string | null => (typeof window !== 'undefined' ? window.localStorage.getItem(key) || null : null);
+    /* الحالة هي مصدر الحقيقة بعد قراءة pendingStudentType على mount.
+       قراءة التخزين تاني هنا كانت ممكن ترجّع اختيار قديم بعد ما الطالب
+       يغيّر النظام أو يمسح الجامعة، فتبقى المواد من سياق تاني. */
+    const studentTypeParam = studentType;
+    /* University fields come from the current form state. Pending localStorage values
+       are copied into state on mount; using them again here would resurrect an old
+       selection after the student changes or clears the university. */
     const persona: "student" | "grad" | "freelancer" = role === "graduate" ? "grad" : role;
     return {
       persona,
+      learningPath: learningPath,
       studentType: studentTypeParam,
       stageId: (role === "student" && studentTypeParam !== 'university') ? stageId : null,
       gradeId: (role === "student" && studentTypeParam !== 'university') ? gradeId : null,
-      trackId: (role === "student" && studentTypeParam !== 'university' && stageId && stages.find(s => s.id === stageId)?.code === "BACCALAUREATE") ? trackId : null,
-      universityId: studentTypeParam === 'university' ? (universityId || storageUni('pendingUniversityId')) : null,
-      facultyId: studentTypeParam === 'university' ? (facultyId || storageUni('pendingFacultyId')) : null,
-      departmentId: studentTypeParam === 'university' ? (departmentId || storageUni('pendingDepartmentId')) : null,
-      academicLevelId: studentTypeParam === 'university' ? (academicLevelId || storageUni('pendingAcademicLevelId')) : null,
-      semesterId: studentTypeParam === 'university' ? (semesterId || storageUni('pendingSemesterId')) : null,
+      trackId: (role === "student" && studentTypeParam !== 'university' && isTrackStageCode(selectedStageCode) && gradeId) ? trackId : null,
+      universityId: studentTypeParam === 'university' ? universityId : null,
+      facultyId: studentTypeParam === 'university' ? facultyId : null,
+      departmentId: studentTypeParam === 'university' ? departmentId : null,
+      academicLevelId: studentTypeParam === 'university' ? academicLevelId : null,
+      semesterId: studentTypeParam === 'university' ? semesterId : null,
       customUniversity: studentTypeParam === 'university' ? customUniversity : null,
       customFaculty: studentTypeParam === 'university' ? customFaculty : null,
       customDepartment: studentTypeParam === 'university' ? customDepartment : null,
@@ -548,7 +859,10 @@ export default function OnboardingPage() {
     setSaving(true); setError(null);
     const { ok, error: err } = await persist({ ...buildAcademicPayload(), onboardedAtIso: new Date().toISOString(), setOnboarded: false });
     setSaving(false);
-    if (!ok) console.error("onboarding progress save failed:", err);
+    if (!ok) {
+      console.error("onboarding progress save failed:", err);
+      setError(err || (locale === "ar" ? "حفظ فشل. جرّب تاني." : "Save failed. Try again."));
+    }
     return ok;
   }
 
@@ -558,14 +872,16 @@ export default function OnboardingPage() {
     /* التحقق الكامل بس عند الإنهاء — الحفظ التلقائي بيقبل بيانات ناقصة */
     if (role === "student" && p.studentType !== 'university' && !p.stageId) { setError(locale === "ar" ? "اختر المرحلة." : "Select stage."); setSaving(false); return; }
     if (role === "student" && p.studentType !== 'university' && p.stageId && !p.gradeId) { setError(locale === "ar" ? "اختر الصف." : "Select grade."); setSaving(false); return; }
+    if (role === "student" && p.studentType !== 'university' && needsTrack && tracks.length > 0 && !p.trackId) { setError(locale === "ar" ? "اختر الشعبة أو المسار." : "Select a track."); setSaving(false); return; }
     if (role === "student" && p.studentType === 'university' && !(p.universityId || customUniversity.trim())) { setError(locale === "ar" ? "اختر الجامعة أو اكتب اسمها." : "Select a university or type its name."); setSaving(false); return; }
-    if (role === "student" && p.studentType === 'university' && !((facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)) { setError(locale === "ar" ? "أكمل بيانات الجامعة (أو اكتبها بنفسك لو مش موجودة)." : "Complete university details (or type them if missing)."); setSaving(false); return; }
+    if (role === "student" && p.studentType === 'university' && !((p.facultyId || customFaculty.trim()) || (p.departmentId || customDepartment.trim()))) { setError(locale === "ar" ? "اختار الكلية أو التخصص (أو اكتبهم بنفسك)." : "Choose a faculty or major (or type it yourself)."); setSaving(false); return; }
     const { ok, error: err } = await persist({ ...p, onboardedAtIso: new Date().toISOString(), setOnboarded: false });
     if (!ok) {
       setError(err || (locale === "ar" ? "حصلت مشكلة." : "Something went wrong."));
       setSaving(false); return;
     }
     /* الخطوة التالية: الطالب → خطوة المواد (onboarded_at بيتكتب فيها). غير الطالب → الأسسمنت على طول. */
+    setSaving(false);
     setStep(role === "student" ? "subjects" : "assess");
   }
 
@@ -597,31 +913,58 @@ export default function OnboardingPage() {
       setSaving(false); return;
     }
     const next = currentNext();
-    router.push(next || roleHome(role));
+    router.push(next || landingHome(role, learningPath));
     router.refresh();
   }
 
   /* ---- Back navigation ---- */
   function goBack(): void {
-    if (step === "stage") { setStep("role"); setStageId(null); }
+    if (step === "path") { setStep("role"); setLearningPath(null); }
+    else if (step === "stage") { setStep("path"); setStageId(null); }
     else if (step === "grade") { setStep("stage"); setGradeId(null); }
     else if (step === "track") { setStep("grade"); setTrackId(null); }
-    else if (step === "subjects") { setStep("stage"); }
+    else if (step === "subjects") {
+      if (learningPath === "notebook") setStep("path");
+      else if (studentType === "university") setStep("stage");
+      else if (needsTrack) setStep("track");
+      else if (gradeId) setStep("grade");
+      else setStep("stage");
+    }
     else if (step === "assess") { setStep(role === "student" ? "subjects" : "role"); }
   }
 
-  /* ---- Progress indicator: ٤ خطوات معنونة للطالب — تعليمات واضحة وهو بيسجل ---- */
+  /* ---- Progress indicator: ٥ خطوات معنونة للطالب — تعليمات واضحة وهو بيسجل ---- */
   const progressSteps: { key: string; labelAr: string; labelEn: string; covers: StepKey[] }[] = [
     { key: "who", labelAr: "إنت إيه؟", labelEn: "Who you are", covers: ["role"] },
+    { key: "path", labelAr: "مسارك", labelEn: "Your path", covers: ["path"] },
     { key: "academic", labelAr: "بياناتك الدراسية", labelEn: "Academic info", covers: ["stage", "grade", "track"] },
     { key: "subjects", labelAr: "موادك", labelEn: "Your subjects", covers: ["subjects"] },
     { key: "assess", labelAr: "تحديد مستواك", labelEn: "Assessment", covers: ["assess"] },
   ];
   const visibleProgress = progressSteps.filter((s) => {
     if (role !== "student" && s.key === "academic") return false;
+    /* 📓 النوت بوك: مفيش بيانات دراسية ولا تحديد مستوى — رحلته مختلفة */
+    if (role === "student" && learningPath === "notebook" && (s.key === "academic" || s.key === "assess")) return false;
+    if (role === "student" && learningPath === "lessons" && s.key === "assess") return false;
     return true;
   });
   const activeIndex = visibleProgress.findIndex((s) => s.covers.includes(step));
+
+  /* 📓 ضمانة مزدوجة — طالب النوت بوك مستحيل يشوف شاشة تحديد المستوى:
+     أي وصول ليها (لخبطة resume، رابط قديم، ?step=assess) بيتحول لمساحة العمل فورًا. */
+  useEffect(() => {
+    if (step === "assess" && role === "student" && learningPath === "notebook") {
+      router.replace("/dashboard/workspace");
+    }
+  }, [step, role, learningPath, router]);
+
+  /* لو رجعنا لخطوة التراك لصف لا يحتاجها (أول ثانوي/بكالوريا أو أي مرحلة عادية),
+     نكمّل للمواد مباشرة بدل شاشة فاضية. */
+  useEffect(() => {
+    if (step === "track" && role === "student" && selectedGrade && !needsTrack) {
+      setStep("subjects");
+    }
+  }, [step, role, selectedGrade, needsTrack]);
 
   if (checking) {
     return (
@@ -649,7 +992,7 @@ export default function OnboardingPage() {
               style={{ background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
               onClick={() => {
                 const next = currentNext();
-                router.push(next || roleHome(role));
+                router.push(next || landingHome(role, learningPath));
                 router.refresh();
               }}
             >
@@ -665,11 +1008,22 @@ export default function OnboardingPage() {
 
 
   const isStudent = role === "student";
-  const baccStageCode = stages.find((s) => s.id === stageId)?.code;
-  /* خطوة التراك تظهر لكل مدرسي عنده مرحلة+صف: البكالوريا بشعبة، الباقي زر متابعة لخطوة المواد —
-     (كانت بتتعلّق لو استكمال رجع مدرسي غير بكالوريا لخطوة التراك). */
-  const showTrackStep = isStudent && !!stageId && !!gradeId && (step as string) === "track";
-  const showTrack = baccStageCode === "BACCALAUREATE";
+  const selectedUniversityName = uniData.universities.find((university) => university.id === universityId)?.name || customUniversity.trim();
+  const selectedFacultyName = uniData.faculties.find((faculty) => faculty.id === facultyId)?.name || customFaculty.trim();
+  const selectedDepartmentName = uniData.departments.find((department) => department.id === departmentId)?.name || customDepartment.trim();
+  const universitySummary = [selectedFacultyName, selectedDepartmentName].filter(Boolean).join(" / ");
+  const selectedUniversityFaculties = universityId
+    ? uniData.faculties.filter((faculty) => faculty.university_id === universityId)
+    : [];
+  const selectedUniversityDepartments = universityId
+    ? uniData.departments.filter((department) => {
+        const faculty = uniData.faculties.find((item) => item.id === department.faculty_id);
+        return faculty?.university_id === universityId && (!facultyId || department.faculty_id === facultyId);
+      })
+    : [];
+  /* الثانوية والبكالوريا: الصف الأول عام، والصف الثاني والثالث بيحتاجوا شعبة/مسار. */
+  const showTrackStep = isStudent && !!stageId && !!gradeId && step === "track";
+  const showTrack = needsTrack;
 
   return (
     <div className="auth auth--form-first" dir={locale === "ar" ? "rtl" : "ltr"}>
@@ -736,6 +1090,32 @@ export default function OnboardingPage() {
               {error}
             </div>
           )}
+          {taxError && (step === 'stage' || step === 'grade' || step === 'track') && (
+            <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>{taxError}</span>
+              <button
+                type="button"
+                className="small muted"
+                style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                onClick={() => setTaxRetry((value) => value + 1)}
+              >
+                {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+              </button>
+            </div>
+          )}
+          {uniError && step === 'stage' && studentType === 'university' && (
+            <div className="notice notice-error row" role="alert" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>{uniError}</span>
+              <button
+                type="button"
+                className="small muted"
+                style={{ background: 'none', border: 0, padding: 0, font: 'inherit', textDecoration: 'underline', cursor: 'pointer' }}
+                onClick={() => setUniRetry((value) => value + 1)}
+              >
+                {locale === 'ar' ? 'إعادة المحاولة' : 'Try again'}
+              </button>
+            </div>
+          )}
 
           {/* STEP 1 — ROLE */}
           {step === "role" && (
@@ -763,8 +1143,7 @@ export default function OnboardingPage() {
                       aria-checked={selected}
                       onClick={() => {
                         setRole(optRole);
-                        if (opt.id === "school") setStudentType("school");
-                        else if (opt.id === "university") setStudentType("university");
+                        if (opt.id === "school" || opt.id === "university") selectStudentType(opt.id);
                         else setStudentType(null);
                       }}
                       className="row"
@@ -796,8 +1175,9 @@ export default function OnboardingPage() {
                 className="btn btn-marker btn-block"
                 onClick={() => {
                   /* الحفظ التلقائي من أول خطوة: الـpersona بيتكتب قبل الانتقال —
-                     عشان الأسسمنت (وأي refresh) يعرف مين المستخدم من غير إعادة سؤال */
-                  if (role === "student") { void (async () => { await saveProgressNow(); setStep("stage"); })(); }
+                     عشان الأسسمنت (وأي refresh) يعرف مين المستخدم من غير إعادة سؤال.
+                     🎯 الطالب → خطوة «مسارك» الأولى (هجرة 183) قبل البيانات الدراسية. */
+                  if (role === "student") { void (async () => { if (await saveProgressNow()) setStep("path"); })(); }
                   else { void finish(); }
                 }}
                 disabled={saving}
@@ -810,7 +1190,135 @@ export default function OnboardingPage() {
             </>
           )}
 
-          {/* STEP 2 — STAGE (school student only — الجامعي له شاشة بيانات الجامعة لوحده) */}
+          {/* STEP 2 — PATH 🎯 — مسار التعلّم: أول سؤال حقيقي بعد الهوية (هجرة 183).
+              مفيش قفل — المسار مجرد «الصفحة اللي بتستقبلك» وبيتغير من الإعدادات. */}
+          {step === "path" && (
+            <>
+              <h2 className="h3" style={{ margin: 0 }}>
+                {editMode
+                  ? (locale === "ar" ? "🔄 غيّر نظامك" : "🔄 Change your system")
+                  : (locale === "ar" ? "🎯 عايز تستخدم Magiclly إزاي؟" : "🎯 How do you want to use Magiclly?")}
+              </h2>
+              <p className="small muted" style={{ margin: 0 }}>
+                {editMode
+                  ? (locale === "ar"
+                    ? "اختار النظام الجديد — بعد كده هتعدي على موادك تاني وهنوصلك للصفحة بتاعته."
+                    : "Pick the new system — you'll review your subjects next, then we'll take you there.")
+                  : (locale === "ar"
+                    ? "اختر مسارك — دي الصفحة اللي هنفتحها لك. تقدر تغيّره في أي وقت، وكل حاجة هتفضل متاحة."
+                    : "Pick your path — it only decides your landing page. Change it anytime; everything stays available.")}
+              </p>
+              <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "مسارك" : "Your path"}>
+                {[
+                  {
+                    id: "notebook" as LearningPath,
+                    emoji: "📓",
+                    label: locale === "ar" ? "نظام النوت بوك" : "Notebook system",
+                    desc: locale === "ar"
+                      ? "ارفع محاضرتك وملفاتك — والمساعد والأدوات كلها عليها: ملخص، كروت مراجعة، بودكاست، وامتحان"
+                      : "Upload your lectures — mentor, flashcards, podcast and exams on top of them",
+                  },
+                  {
+                    id: "lessons" as LearningPath,
+                    emoji: "📚",
+                    label: locale === "ar" ? "الدروس والخطة والمراحل" : "Lessons & study plan",
+                    desc: locale === "ar"
+                      ? "خطة مذاكرة ودروس مرتبة بمراحل — النظام يوصلك إنت وصلت لفين وإيه اللي جاي"
+                      : "An organized study plan with stages — the system tracks where you are",
+                  },
+                  {
+                    id: "social" as LearningPath,
+                    emoji: "👥",
+                    label: locale === "ar" ? "تعلّم مع أصحابك" : "Learn with friends",
+                    desc: locale === "ar"
+                      ? "غرف مذاكرة جماعية، مسابقات، ومجتمع طلاب يساعدوا بعض"
+                      : "Group study rooms, competitions, and a student community",
+                  },
+                ].map((opt) => {
+                  const selected = learningPath === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setLearningPath(opt.id)}
+                      className="row"
+                      style={{
+                        gap: "12px", padding: "14px 16px",
+                        background: selected ? "color-mix(in srgb, var(--marker) 14%, transparent)" : "var(--paper)",
+                        border: `1.5px solid ${selected ? "var(--ink)" : "var(--rule-strong)"}`,
+                        borderRadius: "var(--r-sm)", cursor: "pointer", font: "inherit",
+                        color: "inherit", textAlign: "start",
+                      }}
+                    >
+                      <span style={{ fontSize: "1.5rem", lineHeight: 1.2 }}>{opt.emoji}</span>
+                      <span className="stack" style={{ gap: 0 }}>
+                        <b style={{ fontFamily: "var(--font-display)" }}>{opt.label}</b>
+                        <span className="small muted">{opt.desc}</span>
+                      </span>
+                      <span aria-hidden="true" style={{
+                        marginInlineStart: "auto", width: "22px", height: "22px", borderRadius: "50%",
+                        display: "grid", placeItems: "center", border: "1.5px solid var(--rule-strong)",
+                        background: selected ? "var(--ink)" : "transparent", color: selected ? "var(--paper-2)" : "transparent", flex: "none",
+                      }}>{selected ? "✓" : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-marker btn-block"
+                disabled={saving}
+                onClick={() => {
+                  /* المسار بيتحفظ فورًا (حتى قبل باقي البيانات) — أي refresh بيرجّعه صح،
+                     والتوجيه النهائي بعد الأسسمنت بيقراه من البروفايل.
+                     📓 النوت بوك نظام مستقل: مفيش مرحلة ولا صف ولا جامعة — المواد على طول. */
+                  void (async () => { if (await saveProgressNow()) setStep(role === "student" ? (learningPath === "notebook" ? "subjects" : "stage") : "assess"); })();
+                }}
+              >
+                {saving
+                  ? t.login_loading
+                  : (locale === "ar" ? (editMode ? "استمر" : "استمر — آخر خطوة وهنبدأ 🚀") : "Continue")}
+              </button>
+              <button
+                type="button"
+                className="small muted"
+                style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
+                onClick={() => {
+                  /* «حددني بعدين» — null صريح بيتحفظ، والوصول يفضل الافتراضي */
+                  setLearningPath(null);
+                  void (async () => { if (await saveProgressNow()) setStep(role === "student" ? "stage" : "assess"); })();
+                }}
+                disabled={saving}
+              >
+                {locale === "ar" ? "مش متأكد — حددلي بعدين" : "Not sure — decide later"}
+              </button>
+              {editMode && role === "student" && (
+                <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => setStep("stage")} disabled={saving}>
+                  {locale === "ar" ? "تغيير البيانات الدراسية (المرحلة أو الجامعة)" : "Change academic details"}
+                </button>
+              )}
+              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={() => { if (editMode) router.push("/dashboard/settings"); else setStep("role"); }} disabled={saving}>
+                {locale === "ar" ? "← رجوع" : "← Back"}
+              </button>
+            </>
+          )}
+
+          {/* اختيار نوع الطالب ظاهر في نفس الخطوة عشان المدرسة والجامعة متبقاش شاشة واحدة فقط */}
+          {step === "stage" && isStudent && (
+            <div className="row" style={{ gap: "8px", flexWrap: "wrap" }} role="group" aria-label={locale === "ar" ? "نوع الطالب" : "Student type"}>
+              <button type="button" className="chip" aria-pressed={studentType === "school"} onClick={() => selectStudentType("school")}>
+                🏫 {locale === "ar" ? "طالب مدرسة" : "School student"}
+              </button>
+              <button type="button" className="chip" aria-pressed={studentType === "university"} onClick={() => selectStudentType("university")}>
+                🎓 {locale === "ar" ? "طالب جامعة" : "University student"}
+              </button>
+            </div>
+          )}
+
+          {/* STEP 3 — STAGE (school student only — الجامعي له شاشة بيانات الجامعة لوحده) */}
           {step === "stage" && isStudent && studentType !== 'university' && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
@@ -819,31 +1327,33 @@ export default function OnboardingPage() {
               <p className="small muted" style={{ margin: 0 }}>
                 {locale === "ar" ? "من قاعدة البيانات — لا تعتمد على أسماء ثابتة." : "From the database — not hardcoded names."}
               </p>
-              {loadingTax && stages.length === 0 ? (
+              {loadingTax && schoolStages.length === 0 ? (
                 <p className="mono muted">{t.login_loading}</p>
               ) : (
                 <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "المرحلة" : "Education stage"}>
-                  {stages.map((s) => {
+                  {schoolStages.map((s) => {
                     const selected = stageId === s.id;
                     return (
                       <button key={s.id} type="button" role="radio" aria-checked={selected}
-                        onClick={() => { setStageId(s.id); setGradeId(null); setTrackId(null); }}
+                        onClick={() => { setStageId(s.id); setGrades([]); setGradeId(null); setTrackId(null); setTracks([]); }}
                         className="row" style={{
                           gap: "12px", padding: "14px 16px", borderRadius: "var(--r-sm)",
                           border: `1.5px solid ${selected ? "var(--ink)" : "var(--rule-strong)"}`,
                           background: selected ? "color-mix(in srgb, var(--marker) 14%, transparent)" : "var(--paper)",
                           cursor: "pointer", font: "inherit", color: "inherit", textAlign: "start",
                         }}>
-                        <b style={{ fontFamily: "var(--font-display)", fontSize: "1.05rem" }}>{s.name}</b>
-                        <span className="small muted" style={{ marginInlineStart: "auto" }}>{s.code}</span>
+                        <b style={{ fontFamily: "var(--font-display)", fontSize: "1.05rem" }}>{educationStageLabel(s, locale === "ar" ? "ar" : "en")}</b>
                       </button>
                     );
                   })}
-                  {stages.length === 0 && (<p className="small muted">{locale === "ar" ? "لم يتم تحميل المراحل." : "Stages not loaded."}</p>)}
+                  {schoolStages.length === 0 && (<p className="small muted">{locale === "ar" ? "لم يتم تحميل المراحل." : "Stages not loaded."}</p>)}
                 </div>
               )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => { if (stageId) { setStep("grade"); } else { setError(locale === "ar" ? "اختر مرحلة." : "Select stage."); } }} disabled={saving || !stageId}>
+                <button type="button" className="btn btn-marker btn-block" onClick={() => {
+                  if (!stageId) { setError(locale === "ar" ? "اختر مرحلة." : "Select stage."); return; }
+                  void (async () => { if (await saveProgressNow()) setStep("grade"); })();
+                }} disabled={saving || !stageId}>
                   {locale === "ar" ? "استمر" : "Continue"}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
@@ -861,17 +1371,32 @@ export default function OnboardingPage() {
                 {locale === "ar" ? "بيانات الجامعة" : "University details"}
               </h2>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar" ? "من قاعدة البيانات — لا تعتمد على أسماء ثابتة." : "From the database — verified taxonomy."}
+                {locale === "ar" ? "اسم الجامعة والكلية أو التخصص فقط — من غير ترم أو سنة دراسية." : "University and faculty or major only — no semester or academic year."}
               </p>
               <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "الجامعة" : "University"}>
+                <p className="small muted" style={{ margin: 0 }}>
+                  {locale === "ar" ? "اختر الكلية أو التخصص — واحدة تكفي، والاثنين مش مطلوبين." : "Choose a faculty or major — one is enough; both are optional."}
+                </p>
                 {/* University — قايمة من الداتابيز + إدخال حر لو مش موجودة */}
                 <div>
-                  <b className="small">{locale === "ar" ? "الجامعة" : "University"}</b>
-                  <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                    {uniData.universities.map((u) => (
-                      <button key={u.id} type="button" className="chip" aria-pressed={universityId === u.id && !customUniversity.trim()} onClick={() => { setUniversityId(u.id); setCustomUniversity(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: universityId === u.id && !customUniversity.trim() ? "var(--ink)" : "var(--paper)", color: universityId === u.id && !customUniversity.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{u.name}</button>
-                    ))}
-                  </div>
+                  <UniversitySelect
+                    id="onb-university"
+                    label={locale === "ar" ? "الجامعة" : "University"}
+                    options={uniData.universities}
+                    value={universityId}
+                    loading={uniLoading}
+                    onChange={(id) => {
+                      if (id === universityId) return;
+                      setUniversityId(id);
+                      setCustomUniversity("");
+                      setFacultyId(null);
+                      setCustomFaculty("");
+                      setDepartmentId(null);
+                      setCustomDepartment("");
+                      setAcademicLevelId(null);
+                      setSemesterId(null);
+                    }}
+                  />
                   {/* الإدخال الحر ظاهر دايمًا كعرض أساسي — مش مخبي ورا لينك. الكتابة بتلغي اختيار الـchip والعكس. */}
                   <label className="field-label" htmlFor="onb-uni-custom" style={{ marginTop: "10px" }}>
                     {locale === "ar" ? "جامعتك مش في القايمة؟ اكتبها هنا ✍️" : "University not listed? Type it here ✍️"}
@@ -881,7 +1406,18 @@ export default function OnboardingPage() {
                     className="field"
                     style={{ fontSize: "1.05rem", padding: "12px 14px" }}
                     value={customUniversity}
-                    onChange={(e) => { setCustomUniversity(e.target.value); if (e.target.value.trim()) setUniversityId(null); }}
+                    onChange={(e) => {
+                      setCustomUniversity(e.target.value);
+                      if (e.target.value.trim()) {
+                        setUniversityId(null);
+                        setFacultyId(null);
+                        setCustomFaculty("");
+                        setDepartmentId(null);
+                        setCustomDepartment("");
+                        setAcademicLevelId(null);
+                        setSemesterId(null);
+                      }
+                    }}
                     placeholder={locale === "ar" ? "اكتب اسم جامعتك" : "Type your university name"}
                     maxLength={120}
                   />
@@ -889,10 +1425,20 @@ export default function OnboardingPage() {
                 {/* Faculty — قايمة + إدخال حر (شغال حتى مع جامعة مكتوبة حرًا) */}
                 <div>
                   <b className="small">{locale === "ar" ? "الكلية" : "Faculty"}</b>
+                  {universityId && !uniLoading && uniData.universities.length > 0 && selectedUniversityFaculties.length === 0 && (
+                    <p className="small muted" role="status">
+                      {locale === 'ar'
+                        ? 'مفيش كليات مسجلة للجامعة دي حالياً — اكتب كليتك في الخانة تحت.'
+                        : 'No faculties are listed for this university yet — type yours below.'}
+                    </p>
+                  )}
                   {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.faculties.filter((f) => f.university_id === universityId).map((f) => (
-                        <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id && !customFaculty.trim()} onClick={() => { setFacultyId(f.id); setCustomFaculty(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--paper)", color: facultyId === f.id && !customFaculty.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{f.name}</button>
+                      {selectedUniversityFaculties.map((f) => (
+                        <button key={f.id} type="button" className="chip" aria-pressed={facultyId === f.id && !customFaculty.trim()} onClick={() => {
+                          if (facultyId !== f.id) { setDepartmentId(null); setCustomDepartment(""); }
+                          setFacultyId(f.id); setCustomFaculty("");
+                        }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: facultyId === f.id && !customFaculty.trim() ? "var(--ink)" : "var(--paper)", color: facultyId === f.id && !customFaculty.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{f.name}</button>
                       ))}
                     </div>
                   )}
@@ -912,9 +1458,16 @@ export default function OnboardingPage() {
                 {/* Department / التخصص — قايمة + إدخال حر */}
                 <div>
                   <b className="small">{locale === "ar" ? "القسم / التخصص" : "Department / Major"}</b>
-                  {facultyId && (
+                  {universityId && !uniLoading && uniData.universities.length > 0 && selectedUniversityDepartments.length === 0 && (
+                    <p className="small muted" role="status">
+                      {locale === 'ar'
+                        ? 'مفيش أقسام مسجلة للاختيار ده حالياً — اكتب تخصصك في الخانة تحت.'
+                        : 'No departments are listed for this selection yet — type yours below.'}
+                    </p>
+                  )}
+                  {universityId && (
                     <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.departments.filter((d) => d.faculty_id === facultyId).map((d) => (
+                      {selectedUniversityDepartments.map((d) => (
                         <button key={d.id} type="button" className="chip" aria-pressed={departmentId === d.id && !customDepartment.trim()} onClick={() => { setDepartmentId(d.id); setCustomDepartment(""); }} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--rule-strong)"}`, background: departmentId === d.id && !customDepartment.trim() ? "var(--ink)" : "var(--paper)", color: departmentId === d.id && !customDepartment.trim() ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{d.name}</button>
                       ))}
                     </div>
@@ -932,31 +1485,15 @@ export default function OnboardingPage() {
                     maxLength={120}
                   />
                 </div>
-                {/* Level */}
-                {(departmentId || customDepartment.trim()) && (
-                  <div>
-                    <b className="small">{locale === "ar" ? "المستوى" : "Academic Level"}</b>
-                    <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.levels.map((l) => (
-                        <button key={l.id} type="button" className="chip" aria-pressed={academicLevelId === l.id} onClick={() => setAcademicLevelId(l.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${academicLevelId === l.id ? "var(--ink)" : "var(--rule-strong)"}`, background: academicLevelId === l.id ? "var(--ink)" : "var(--paper)", color: academicLevelId === l.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{l.name}</button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {/* Semester */}
-                {academicLevelId && (
-                  <div>
-                    <b className="small">{locale === "ar" ? "الترم" : "Semester"}</b>
-                    <div className="row" style={{ gap: "8px", flexWrap: "wrap" }}>
-                      {uniData.semesters.map((s) => (
-                        <button key={s.id} type="button" className="chip" aria-pressed={semesterId === s.id} onClick={() => setSemesterId(s.id)} style={{ padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${semesterId === s.id ? "var(--ink)" : "var(--rule-strong)"}`, background: semesterId === s.id ? "var(--ink)" : "var(--paper)", color: semesterId === s.id ? "var(--paper-2)" : "var(--ink)", fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit" }}>{s.name}</button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
+              {selectedUniversityName && universitySummary && (
+                <div className="notice notice-ok" role="status">
+                  <b>{locale === "ar" ? "ملخص بياناتك: " : "Summary: "}</b>
+                  {selectedUniversityName} — {universitySummary}
+                </div>
+              )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving || !((universityId || customUniversity.trim()) && (facultyId || customFaculty.trim()) && (departmentId || customDepartment.trim()) && academicLevelId && semesterId)}>
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving || !((universityId || customUniversity.trim()) && ((facultyId || customFaculty.trim()) || (departmentId || customDepartment.trim())))}>
                   {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
@@ -983,12 +1520,12 @@ export default function OnboardingPage() {
                     const selected = gradeId === g.id;
                     return (
                       <button key={g.id} type="button" role="radio" aria-checked={selected}
-                        onClick={() => { setGradeId(g.id); setTrackId(null); }}
+                        onClick={() => { setGradeId(g.id); setTrackId(null); setTracks([]); }}
                         style={{
                           padding: "9px 16px", borderRadius: "999px", border: `1.5px solid ${selected ? "var(--ink)" : "var(--rule-strong)"}`,
                           background: selected ? "var(--ink)" : "var(--paper)", color: selected ? "var(--paper-2)" : "var(--ink)",
                           fontSize: "var(--t-sm)", fontWeight: 600, cursor: "pointer", font: "inherit",
-                        }}>{g.name}</button>
+                        }}>{educationGradeLabel(g, locale === "ar" ? "ar" : "en")}</button>
                     );
                   })}
                   {grades.length === 0 && <p className="small muted">{locale === "ar" ? "لا توجد صفوف." : "No grades."}</p>}
@@ -997,10 +1534,10 @@ export default function OnboardingPage() {
               <div className="row" style={{ gap: "10px" }}>
                 <button type="button" className="btn btn-marker btn-block" onClick={() => {
                   if (!gradeId) { setError(locale === "ar" ? "اختر صف." : "Select grade."); return; }
-                  const stageCode = stages.find((s) => s.id === stageId)?.code;
-                  if (stageCode === "BACCALAUREATE") {
-                    /* البكالوريا → خطوة الشعبة: بنحفظ المرحلة والصف فورًا قبلها */
-                    void (async () => { await saveProgressNow(); setStep("track"); })();
+                  const gradeOrder = grades.find((g) => g.id === gradeId)?.order_index ?? 0;
+                  if (trackRequiredForGrade(selectedStageCode, gradeOrder)) {
+                    /* الثانوية والبكالوريا (الصف الثاني والثالث) → خطوة الشعبة/المسار */
+                    void (async () => { if (await saveProgressNow()) setStep("track"); })();
                   } else { void finish(); }
                 }} disabled={saving || !gradeId}>
                   {saving ? t.login_loading : (locale === "ar" ? "استمر" : "Continue")}
@@ -1018,13 +1555,15 @@ export default function OnboardingPage() {
             <>
               <h2 className="h3" style={{ margin: 0 }}>
                 {showTrack
-                  ? (locale === "ar" ? "المسار (البكالوريا)" : "Track (Baccalaureate)")
+                  ? (selectedStageCode === "SECONDARY"
+                    ? (locale === "ar" ? "الشعبة (الثانوي)" : "Secondary track")
+                    : (locale === "ar" ? "المسار (البكالوريا)" : "Baccalaureate track"))
                   : (locale === "ar" ? "خلصنا بياناتك الدراسية ✅" : "Academic info done ✅")}
               </h2>
               {showTrack && (
                 <>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar" ? "من taxonomy — Medicine / Engineering / Business / Humanities." : "From taxonomy — Medicine / Engineering / Business / Humanities."}
+                {locale === "ar" ? "اختار الشعبة أو المسار من قاعدة البيانات — مواد صفك هتتبنى عليها." : "Choose your track from the database — your subjects will use it."}
               </p>
               {loadingTax ? <p className="mono muted">{t.login_loading}</p> : (
                 <div className="stack" style={{ gap: "10px" }} role="radiogroup" aria-label={locale === "ar" ? "المسار" : "Track"}>
@@ -1039,19 +1578,18 @@ export default function OnboardingPage() {
                           background: selected ? "color-mix(in srgb, var(--marker) 14%, transparent)" : "var(--paper)",
                           cursor: "pointer", font: "inherit", color: "inherit", textAlign: "start",
                         }}>
-                        <b style={{ fontFamily: "var(--font-display)" }}>{tr.name}</b>
-                        <span className="small muted" style={{ marginInlineStart: "auto" }}>{tr.code}</span>
+                        <b style={{ fontFamily: "var(--font-display)" }}>{educationTrackLabel(tr, locale === "ar" ? "ar" : "en")}</b>
                       </button>
                     );
                   })}
-                  {tracks.length === 0 && (<p className="small muted">{locale === "ar" ? "لا توجد مسارات لهذا الصف — كمّل على طول." : "No tracks for this grade — continue."}</p>)}
+                  {tracks.length === 0 && (<p className="small muted">{locale === "ar" ? "مفيش شعب متاحة لهذا الصف حاليًا — تقدر تكمل وموادك هتتسجل يدويًا." : "No tracks are available for this grade — you can continue and add subjects manually."}</p>)}
                 </div>
               )}
                 </>
               )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving}>
-                  {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void finish()} disabled={saving || loadingTax || (showTrack && tracks.length > 0 && !trackId)}>
+                  {saving ? t.login_loading : (locale === "ar" ? "استمر للمواد" : "Continue to subjects")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
@@ -1065,12 +1603,18 @@ export default function OnboardingPage() {
           {step === "subjects" && isStudent && (
             <>
               <h2 className="h3" style={{ margin: 0 }}>
-                {locale === "ar" ? "موادك 📚" : "Your subjects 📚"}
+                {learningPath === "notebook"
+                  ? (locale === "ar" ? "📓 نظّم مصادرك" : "📚 Organize your sources")
+                  : (locale === "ar" ? "موادك 📚" : "Your subjects 📚")}
               </h2>
               <p className="small muted" style={{ margin: 0 }}>
-                {locale === "ar"
-                  ? "اختار المواد اللي بتذاكرها، وبعدين حدد المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك."
-                  : "Pick the subjects you study, then choose the one to open now — your plan builds on it."}
+                {learningPath === "notebook"
+                  ? (locale === "ar"
+                    ? "اختاري اختياري — سمّي المواد/الدفاتر اللي هترفع فيها محاضراتك، أو ادخل فاضي وابدأ من المصادر على طول."
+                    : "Optional — name the notebooks you'll upload lectures into, or go straight to your sources.")
+                  : (locale === "ar"
+                    ? "اختار المواد اللي بتذاكرها، وبعدين حدد المادة اللي عايز تفتحها دلوقتي — هتتبني عليها خطتك."
+                    : "Pick the subjects you study, then choose the one to open now — your plan builds on it.")}
               </p>
               {loadingSubs ? (
                 <p className="mono muted">{t.login_loading}</p>
@@ -1113,7 +1657,7 @@ export default function OnboardingPage() {
                     </div>
                   )}
 
-                  {subOptions.length === 0 && subSelected.length === 0 && (
+                  {subOptions.length === 0 && (
                     <div>
                       <label className="field-label" htmlFor="onb-subject-input">{locale === "ar" ? "اكتب موادك (مادة في كل سطر)" : "Type your subjects (one per line)"}</label>
                       <textarea
@@ -1153,14 +1697,22 @@ export default function OnboardingPage() {
                 </>
               )}
               <div className="row" style={{ gap: "10px" }}>
-                <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || subSelected.length === 0}>
-                  {saving ? t.login_loading : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
+                <button type="button" className="btn btn-marker btn-block" onClick={() => void saveSubjectsAndContinue()} disabled={saving || (learningPath !== "notebook" && subSelected.length === 0)}>
+                  {saving
+                    ? t.login_loading
+                    : learningPath === "notebook"
+                      ? (locale === "ar" ? "يلا ندخل مساحة العمل" : "Open your workspace")
+                      : learningPath === "lessons"
+                        ? (locale === "ar" ? "افتح الداشبورد" : "Open dashboard")
+                        : (locale === "ar" ? "ابدأ تحديد مستواك" : "Start assessment")}
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={goBack} disabled={saving}>← {locale === "ar" ? "رجوع" : "Back"}</button>
               </div>
-              <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
-                {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
-              </button>
+              {learningPath !== "notebook" && (
+                <button type="button" className="small muted" style={{ alignSelf: "center", background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }} onClick={skipAll} disabled={saving}>
+                  {locale === "ar" ? "تخطّي — ادخل الداشبورد على طول" : "Skip — go to dashboard"}
+                </button>
+              )}
             </>
           )}
 

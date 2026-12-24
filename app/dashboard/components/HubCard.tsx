@@ -2,48 +2,62 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { LayoutGrid, X } from "lucide-react";
-import { HUB_CORE_GROUPS, HUB_LOUNGE_GROUPS, hubTabHref } from "./hub-links";
+import { ChevronDown, LayoutGrid, X } from "lucide-react";
+import {
+  BILLING_LINKS,
+  HUB_CORE_GROUPS,
+  HUB_LOUNGE_GROUPS,
+  hubTabHref,
+  type HubLinkItem,
+} from "./hub-links";
 
 /* ==========================================================================
-   كرت المركز التعليمي الموحد — ثابت في الداشبورد
+   كرت الداشبورد — مداخل قليلة وواضحة في البداية
 
-   كرت دايمي مصنّف بالفئة: شريط بيتحرك بصفحات الدراسة (المركز التعليمي الموحد)،
-   وشريط تاني بالترفيه والمجتمع (الجزء المنفصل /dashboard/lounge).
-   الباقة والرصيد مش هنا — ليهم مجموعة مستقلة في القايمة والشريط العلوي.
-   الكارت يقبل الإخفاء (X → localStorage) وبرجع بزر صغير.
+   كان شريط طويل بيعرض كل الصفحات دفعة واحدة. دلوقتي الداشبورد بيعرض
+   أربع مداخل مفيدة، والدليل الكامل باقي في عنصر details بنقرة واحدة.
+   مفيش ميزة اتشالت من المنتج.
    ========================================================================== */
 
 const HIDE_KEY = "magicly_hub_card_hidden";
 
-interface Chip {
-  key: string;
-  label: string;
-  href: string;
-}
+const PRIMARY_LINKS = [
+  {
+    key: "workspace",
+    label: "مساحة العمل",
+    hint: "الشات والمصادر والأدوات",
+    icon: "📚",
+    href: "/dashboard/workspace",
+  },
+  {
+    key: "courses",
+    label: "المواد والدروس",
+    hint: "خطة مذاكرتك",
+    icon: "📖",
+    href: "/dashboard/hub?g=learning&t=courses",
+  },
+  {
+    key: "planner",
+    label: "المخطط",
+    hint: "نظّم أيامك ومهامك",
+    icon: "🗓️",
+    href: "/dashboard/planner",
+  },
+  {
+    key: "progress",
+    label: "تقدمي",
+    hint: "التقدّم والإنجازات",
+    icon: "📈",
+    href: "/dashboard/progress",
+  },
+] as const;
 
-function marqueeRow(chips: Chip[], ariaLabel: string) {
-  return (
-    <div className="hub-marquee relative" role="group" aria-label={ariaLabel}>
-      <div className="hub-marquee-track">
-        {[0, 1].map((copy) => (
-          <div key={copy} className="hub-marquee-seq" aria-hidden={copy === 1}>
-            {chips.map((c) => (
-              <Link
-                key={`${copy}-${c.key}`}
-                href={c.href}
-                tabIndex={copy === 1 ? -1 : undefined}
-                className="hub-chip"
-              >
-                <span className="hub-chip-dot" aria-hidden />
-                {c.label}
-              </Link>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+function directoryHref(groupId: string, item: HubLinkItem): string {
+  if (item.href) return item.href;
+  const basePath = HUB_LOUNGE_GROUPS.some((group) => group.id === groupId)
+    ? "/dashboard/lounge"
+    : "/dashboard/hub";
+  return hubTabHref(basePath, groupId, item.id);
 }
 
 export function HubCard() {
@@ -75,7 +89,6 @@ export function HubCard() {
 
   if (hidden === null) return null; // لحد ما نقرا التخزين — مفيش وميض
 
-  // مخفي → سطر رفيع واحد يسمح برجّعه (نفس نمط «رجّع رفيقك»)
   if (hidden) {
     return (
       <button
@@ -83,37 +96,20 @@ export function HubCard() {
         onClick={restore}
         className="mono w-full text-xs text-ink-soft hover:text-ink border border-dashed border-rule rounded-[var(--r-sm)] py-2.5 hover:bg-paper-3 transition"
       >
-        اعرض كرت المركز التعليمي الموحد 🏛️
+        اعرض مداخل مساحتك 🏛️
       </button>
     );
   }
 
-  /* 📚 صفحات الدراسة — المركز التعليمي الموحد */
-  const studyChips: Chip[] = HUB_CORE_GROUPS.flatMap((g) =>
-    g.items.map((i) => ({
-      key: `${g.id}:${i.id}`,
-      label: i.label,
-      href: i.href ?? hubTabHref("/dashboard/hub", g.id, i.id),
-    })),
-  );
-
-  /* 🎮 المجتمع والترفيه — الجزء المنفصل */
-  const funChips: Chip[] = HUB_LOUNGE_GROUPS.flatMap((g) =>
-    g.items.map((i) => ({
-      key: `${g.id}:${i.id}`,
-      label: i.label,
-      href: i.href ?? hubTabHref("/dashboard/lounge", g.id, i.id),
-    })),
-  );
+  const directoryGroups = [...HUB_CORE_GROUPS, ...HUB_LOUNGE_GROUPS];
 
   return (
     <section
-      aria-label="المركز التعليمي الموحد — كل صفحات المنصة مصنّفة"
+      aria-label="مداخل مساحتك — الدروس والمصادر والتقدم"
       className="rounded-2xl border overflow-hidden"
       style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 4px 18px var(--shade)" }}
     >
-      {/* رأس الكرت */}
-      <div className="flex items-center gap-3 px-4 pt-3.5 pb-2.5">
+      <div className="flex items-center gap-3 px-4 pt-3.5 pb-3">
         <span
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--accent)]"
           style={{ backgroundColor: "color-mix(in srgb, var(--accent) 14%, transparent)" }}
@@ -122,15 +118,15 @@ export function HubCard() {
           <LayoutGrid size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-black text-[var(--text)] leading-snug">المركز التعليمي الموحد</h2>
+          <h2 className="text-sm font-black text-[var(--text)] leading-snug">مساحتك</h2>
           <p className="text-xs text-[var(--text-muted)] leading-snug">
-            كل صفحاتك مصنّفة حسب الفئة — افتح أي صفحة من الشريط
+            المداخل الأساسية أولًا — وكل الأدوات في مكان واحد.
           </p>
         </div>
         <button
           type="button"
           onClick={hide}
-          aria-label="إخفاء كرت المركز التعليمي الموحد — تقدر ترجّعه في أي وقت"
+          aria-label="إخفاء كرت مساحتك — تقدر ترجّعه في أي وقت"
           title="إخفاء الكرت"
           className="shrink-0 rounded-full p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--rule)] hover:text-[var(--text)]"
         >
@@ -138,27 +134,61 @@ export function HubCard() {
         </button>
       </div>
 
-      {/* 📚 الدراسة — المركز التعليمي الموحد */}
-      <div className="border-t" style={{ borderColor: "var(--rule)" }}>
-        <div className="flex items-center justify-between gap-2 px-4 pt-2">
-          <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>📚 دراستك وخدماتك</p>
-          <Link href="/dashboard/hub" className="text-[11px] font-bold shrink-0" style={{ color: "var(--accent)" }}>
-            كل الصفحات ←
+      <div className="grid grid-cols-2 gap-2 px-4 pb-4 lg:grid-cols-4">
+        {PRIMARY_LINKS.map((item) => (
+          <Link
+            key={item.key}
+            href={item.href}
+            className="group rounded-xl border px-3 py-3 transition hover:bg-paper-3"
+            style={{ borderColor: "var(--rule)" }}
+          >
+            <span className="text-xl" aria-hidden>{item.icon}</span>
+            <span className="mt-2 block text-xs font-black text-[var(--text)]">{item.label}</span>
+            <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--text-muted)]">{item.hint}</span>
           </Link>
-        </div>
-        {marqueeRow(studyChips, "صفحات الدراسة والخدمات")}
+        ))}
       </div>
 
-      {/* 🎮 المجتمع والترفيه — الجزء المنفصل */}
-      <div className="border-t" style={{ borderColor: "var(--rule)" }}>
-        <div className="flex items-center justify-between gap-2 px-4 pt-2">
-          <p className="text-[11px] font-black" style={{ color: "var(--muted)" }}>🎮 المجتمع والترفيه</p>
-          <Link href="/dashboard/lounge" className="text-[11px] font-bold shrink-0" style={{ color: "var(--accent)" }}>
-            الجزء كامل ←
-          </Link>
+      <details className="group border-t" style={{ borderColor: "var(--rule)" }}>
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-xs font-bold text-[var(--text-muted)] transition hover:bg-paper-3 [&::-webkit-details-marker]:hidden">
+          <span>كل الأدوات والمزايا</span>
+          <ChevronDown size={15} aria-hidden className="transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="grid gap-4 border-t px-4 py-4 sm:grid-cols-2" style={{ borderColor: "var(--rule)" }}>
+          {directoryGroups.map((group) => (
+            <div key={group.id}>
+              <p className="mb-2 text-[11px] font-black text-[var(--text)]">{group.label}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {group.items.map((item) => (
+                  <Link
+                    key={item.id}
+                    href={directoryHref(group.id, item)}
+                    className="rounded-full border px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition hover:bg-paper-3 hover:text-[var(--text)]"
+                    style={{ borderColor: "var(--rule)" }}
+                  >
+                    {item.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div>
+            <p className="mb-2 text-[11px] font-black text-[var(--text)]">الباقة والرصيد</p>
+            <div className="flex flex-wrap gap-1.5">
+              {BILLING_LINKS.map((item) => (
+                <Link
+                  key={item.id}
+                  href={item.href ?? "/dashboard/balance"}
+                  className="rounded-full border px-2.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] transition hover:bg-paper-3 hover:text-[var(--text)]"
+                  style={{ borderColor: "var(--rule)" }}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </div>
+          </div>
         </div>
-        {marqueeRow(funChips, "صفحات المجتمع والترفيه")}
-      </div>
+      </details>
     </section>
   );
 }

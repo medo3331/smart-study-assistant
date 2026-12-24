@@ -29,6 +29,7 @@ interface ItemWithSourceDb {
   domain: string | null;
   content: string;
   status: string;
+  visibility?: string | null;
   version: number;
   language: string | null;
   published_at: string | null;
@@ -53,9 +54,10 @@ export async function GET(req: Request) {
   let query = service
     .from("knowledge_items")
     .select(
-      "id, topic_key, subject, domain, content, status, version, language, published_at, primary_source:knowledge_sources(kind, title, url)",
+      "id, topic_key, subject, domain, content, status, visibility, version, language, published_at, primary_source:knowledge_sources(kind, title, url)",
     )
     .eq("status", "approved")
+    .eq("visibility", "public")
     .order("published_at", { ascending: false })
     .limit(limit);
 
@@ -81,6 +83,7 @@ export async function GET(req: Request) {
     domain: r.domain ?? null,
     content: r.content ?? "",
     status: r.status ?? "",
+    visibility: r.visibility ?? null,
     version: typeof r.version === "number" ? r.version : 1,
     language: r.language ?? null,
     primarySource: r.primary_source

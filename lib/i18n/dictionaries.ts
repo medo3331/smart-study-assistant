@@ -494,8 +494,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     diff_no: 'مش موجود',
     hero_eyebrow: 'المذاكرة بقت أسهل',
     hero_title: 'المذاكرة صعبة وتقيلة؟ سهّلناها عليك',
-    hero_subtitle: 'كل أدوات المذاكرة اللي تحتاجها في مكان واحد. ابدأ خطتك وخلّي ما تبقى علينا.',
-    hero_cta: 'ابدأ خطتك مجانًا',
+    hero_subtitle: 'ملخص + اختبار + فيديو سبورة بشرح مصري — من محاضرتك في دقايق. مذاكرة بالعامية زي ما بتفكر بالظبط.',
+    hero_cta: 'ابدأ مجانًا — ارفع محاضرة',
     hero_cta_secondary: 'شوف إزاي بيشتغل',
     annotation: 'مفهوم صعب؟ اسأل هنا',
 
@@ -573,8 +573,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     hero_mockup_alt:
       'لقطة من لوحة التحكم: ملف محاضرة مرفوع واتقرأ، كارت التركيز الحالي وعليه شريط تقدّم، وملخص وبطاقات مراجعة وأسئلة اتولدوا من نفس الملف.',
 
-    trust1: 'يدعم PDF والصور',
-    trust2: 'بالعربي والإنجليزي',
+    trust1: 'فيديو شرح بصوت مصري',
+    trust2: 'ملخص واختبار من محاضرتك',
     trust3: 'من غير بطاقة ائتمان',
     trust4: 'إجابات من ملفك أنت',
 
@@ -627,12 +627,12 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     outcome3_title: 'خطة تخلي البداية أسهل',
     outcome3_desc: 'قسّم مذاكرتك لخطوات يومية صغيرة تقدر تلتزم بها.',
 
-    hero_title_a: 'لو المذاكرة صعبة،',
+    hero_title_a: 'ارفع محاضرتك،',
     hero_title_mark: 'ماجيكلي',
-    hero_title_b: 'هيسهّلها عليك.',
-    hero_step1: 'ارفع ملزمتك',
-    hero_step2: 'يولّد لك خطتك',
-    hero_step3: 'ابدأ المذاكرة',
+    hero_title_b: 'يحوّلها لشرح بالرسم والصوت.',
+    hero_step1: 'ارفع محاضرة (PDF أو صورة)',
+    hero_step2: 'يولّد ملخص واختبار',
+    hero_step3: 'اتفرج على فيديو الشرح',
     brand: 'ماجيكلي',
     brand_tagline: 'للمذاكرة بسحر',
 
@@ -934,8 +934,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     diff_no: 'Not included',
     hero_eyebrow: 'Studying just got easier',
     hero_title: 'Studying feels hard and heavy? We made it easier',
-    hero_subtitle: 'Every study tool you need in one place. Start your plan and leave the rest to us.',
-    hero_cta: 'Start your plan, free',
+    hero_subtitle: 'Summary + quiz + a whiteboard explainer video in Egyptian Arabic — from your lecture in minutes. Study the way you actually think.',
+    hero_cta: 'Start free — upload a lecture',
     hero_cta_secondary: 'See how it works',
     annotation: 'Stuck on something? Ask right here',
 
@@ -1013,8 +1013,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     hero_mockup_alt:
       'A snapshot of the dashboard: an uploaded lecture file that has been read, a current-focus card with a progress bar, and a summary, flashcards and questions generated from that same file.',
 
-    trust1: 'PDF and images',
-    trust2: 'Arabic and English',
+    trust1: 'Narrated explainer video',
+    trust2: 'Summary & quiz from your lecture',
     trust3: 'No credit card',
     trust4: 'Answers from your own file',
 
@@ -1067,12 +1067,12 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     outcome3_title: 'A plan that makes starting easier',
     outcome3_desc: 'Break studying into smaller daily steps you can actually keep up with.',
 
-    hero_title_a: 'If studying feels hard,',
+    hero_title_a: 'Upload a lecture,',
     hero_title_mark: 'Magicly',
-    hero_title_b: 'makes it easier.',
-    hero_step1: 'Upload your notes',
-    hero_step2: 'It builds your plan',
-    hero_step3: 'Start studying',
+    hero_title_b: 'turns it into a narrated whiteboard video.',
+    hero_step1: 'Upload a lecture (PDF or photo)',
+    hero_step2: 'Get a summary & quiz',
+    hero_step3: 'Watch the explainer video',
     brand: 'Magicly',
     brand_tagline: 'study with magic',
 

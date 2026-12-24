@@ -1,217 +1,252 @@
-import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
-import { chatRollingLimitForTier } from "@/lib/ai/chat-usage";
 import Link from "next/link";
-import { getPlanSettings } from "@/lib/plans/settings";
+import { redirect } from "next/navigation";
+
 import { createClient } from "@/lib/supabase/server";
-import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
+import { getPlanSettings } from "@/lib/plans/settings";
+import {
+  loadPlanOffers,
+  planFeatureLines,
+  planTagline,
+  formatOfferPrice,
+  PLAN_PERIOD_LABEL,
+  type PlanOffer,
+  type PlanPeriod,
+} from "@/lib/plans/offers";
+import { loadPaymentInstructions } from "@/lib/plans/payment-instructions-server";
+import CheckoutRequestClient from "@/components/store/CheckoutRequestClient";
 import { BundlesPanel } from "@/components/plans/BundlesPanel";
-import PlansPaymentInfo from "@/components/plans/PaymentInfo";
+import PremiumTrialCard from "@/components/plans/PremiumTrialCard";
 import PlansUnavailable from "@/components/plans/PlansUnavailable";
-import { SITE_LINKS } from "@/lib/site-links";
-
-type PlanRow = {
-  plan_key: string;
-  name: string | null;
-  display_name_ar: string | null;
-  profile_limit: number | null;
-  messages_per_2h: number | null;
-  uploads_daily: number | null;
-  max_file_size_mb: number | null;
-  file_types: string[] | null;
-  video_audio_exclusive: boolean | null;
-  trial_days: number | null;
-  price_monthly: number | null;
-  credits_monthly: number | null;
-  currency: string | null;
-  is_active: boolean | null;
-};
-
-const PLAN_META: Record<string, { accent: string; border: string; badge?: string; icon: string }> = {
-  free: { accent: "from-slate-400 to-slate-600", border: "border-slate-700", icon: "🌱" },
-  basic: { accent: "from-[var(--info)] to-[var(--info-ink)]", border: "border-[var(--info)]/50", icon: "✨" },
-  pro: { accent: "from-[var(--interactive)] to-[var(--accent-highlight)]", border: "border-[var(--interactive)]/50", badge: "الأكثر شعبية", icon: "⚡" },
-  ultra: { accent: "from-amber-400 to-orange-500", border: "border-amber-500/50", badge: "أقصى أداء", icon: "🚀" },
-};
 
 /**
- * المزايا — أرقام حقيقية فقط: الحدود اللي الكود بيطبّقها فعلًا.
- *   - نافذة الرسايل: db/181 (100/150/200/500 لكل 5 ساعات) عبر chatRollingLimitForTier.
- *   - الكريدت: plan_prices.credits (منحة الأسبوع/الشهر الفعلية).
- * ممنوع نص تسويقي بدون رقم («غير محدود عمليًا») — بيكذب على الطالب.
+ * /plans — خطوة الطلب للمستخدم المسجّل (مش صفحة أسعار تانية).
+ *
+ * قبل كده كانت الصفحة دي بتعرض شبكة باقات كاملة بأسعارها، وكانت /pricing
+ * بتعرض نفس الحاجة بأرقام مكتوبة في الكود — صفحتين بيقولوا حاجتين
+ * مختلفتين لنفس المشتري. دلوقتي:
+ *   /pricing = العرض الوحيد (الباقات + الحدود + حزم الكريدت)، لأي زائر.
+ *   /plans   = الطلب: اختار باقة → أنشئ الطلب → بيانات التحويل → تأكيد الدفع.
+ *
+ * ⚠️ الأسعار والحدود بتيجي من loadPlanOffers (القاعدة فقط). الصفحة دي
+ * مابتكتبش رقم سعر ولا حد بنفسها.
+ * ⚠️ بيانات التحويل من loadPaymentInstructions — مفيش أرقام في المستودع.
+ * ⚠️ مرجع الطلب (MG-XXXX) بيتولد عند الإنشاء وبيتعرض مع بيانات التحويل.
  */
-function planFeatures(
-  p: PlanRow,
-  creditsWeekly: number | null,
-  creditsMonthly: number | null,
-): string[] {
-  const out: string[] = [];
-  out.push(`${chatRollingLimitForTier(p.plan_key)} رسالة AI كل 5 ساعات`);
-  if (creditsWeekly != null && creditsMonthly != null) {
-    out.push(`كريدت AI: ${creditsWeekly} أسبوعيًا أو ${creditsMonthly} شهريًا`);
-  } else if (p.credits_monthly != null) {
-    out.push(`${p.credits_monthly} كريدت AI شهريًا`);
-  }
-  out.push(`${p.uploads_daily ?? "—"} رفع ملفات/يوم · حتى ${p.max_file_size_mb ?? "—"} MB`);
-  out.push(p.video_audio_exclusive ? "رفع فيديو وصوت مسموح" : "بدون رفع فيديو/صوت");
-  if (Array.isArray(p.file_types) && p.file_types.length) out.push(`أنواع الملفات: ${p.file_types.join(", ")}`);
-  if (p.trial_days && p.trial_days > 0) out.push(`تجربة مجانية ${p.trial_days} يوم`);
-  return out;
-}
 
-export default async function PlansPageServer() {
-  const settings = await getPlanSettings();
+export const dynamic = "force-dynamic";
+
+export default async function PlansOrderPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ plan?: string; period?: string }>;
+}) {
+  const sp = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  const isAuthenticated = !!user && !user.is_anonymous;
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  // خطوة الطلب محتاجة حساب — الزائر بيرجع للعرض العام.
+  // (الفحص المباشر على user عشان TypeScript يضيّق النوع بعد redirect.)
+  if (!user || user.is_anonymous) {
+    redirect("/login?next=%2Fplans");
+  }
+  const isAuthenticated = true;
 
   let userPlan: "free" | "premium" | "unknown" = "free";
-  if (user && !user.is_anonymous) {
-    try {
-      const { data: ent } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: "plan", p_value: "premium" });
-      userPlan = ent ? "premium" : "free";
-    } catch { userPlan = "unknown"; }
+  try {
+    const { data: ent } = await supabase.rpc("has_entitlement", {
+      p_user_id: user.id,
+      p_kind: "plan",
+      p_value: "premium",
+    });
+    userPlan = ent ? "premium" : "free";
+  } catch {
+    userPlan = "unknown";
   }
 
-  const s = settings || { freePeriodEnabled: true, paymentsEnabled: false, source: "default" };
+  const [offersResult, settings, instructions] = await Promise.all([
+    loadPlanOffers(supabase),
+    getPlanSettings(),
+    loadPaymentInstructions(),
+  ]);
 
-  const { data: plansData, error: plansError } = await supabase
-    .from("subscription_plans")
-    .select("plan_key, name, display_name_ar, profile_limit, messages_per_2h, uploads_daily, max_file_size_mb, file_types, video_audio_exclusive, trial_days, price_monthly, credits_monthly, currency, is_active")
-    .eq("is_active", true)
-    .order("plan_key", { ascending: true });
+  if (!offersResult.ok) return <PlansUnavailable />;
+  const offers = offersResult.offers;
+  const paidOffers = offers.filter((o) => !o.isFree && o.prices.length > 0);
 
-  // ⚠️ مصدر الحقيقة الوحيد = القاعدة. لا fallback: أي قيم مكتوبة هنا تصبح
-  // بيانات كاذبة بمجرد تغيّر الباقة (drift حقيقي حدث فعلًا في الأسعار والحدود).
-  // فشل القراءة أو عدم وجود باقات نشطة = خطأ صريح قابل لإعادة المحاولة.
-  if (plansError || !plansData || plansData.length === 0) {
-    return <PlansUnavailable />;
+  if (paidOffers.length === 0) {
+    return (
+      <main dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] flex items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-4">
+          <h1 className="text-2xl font-extrabold">مفيش باقات مدفوعة متاحة حاليًا</h1>
+          <p className="text-[var(--text-muted)] leading-relaxed">
+            كل الميزات مفتوحة مجانًا دلوقتي. أول ما تتاح باقة مدفوعة هتلاقيها هنا.
+          </p>
+          <Link
+            href="/pricing"
+            className="inline-block px-5 py-2.5 rounded-xl bg-[var(--interactive)]/20 text-[var(--interactive-ink)] font-bold"
+          >
+            شوف الباقات والحدود
+          </Link>
+        </div>
+      </main>
+    );
   }
 
-  const displayPlans = plansData as PlanRow[];
+  const requestedKey = (sp.plan ?? "").toLowerCase();
+  const selected: PlanOffer =
+    paidOffers.find((o) => o.key === requestedKey) ?? paidOffers[0];
 
-  // أسعار الفترتين + كريدت المنحة من plan_prices — الأسبوعي أساسي والشهري خيار.
-  const { data: priceRows } = await supabase
-    .from("plan_prices")
-    .select("plan_key, period, price, credits, is_active")
-    .eq("is_active", true);
-  type PriceRow = { plan_key: string; period: string; price: number; credits: number | null };
-  const priceMap = new Map(
-    ((priceRows ?? []) as PriceRow[]).map((r) => [`${r.plan_key}:${r.period}`, { price: Number(r.price), credits: r.credits == null ? null : Number(r.credits) }]),
-  );
-  const weeklyPrice = (key: string, fallback: number | null): number | null => priceMap.get(`${key}:weekly`)?.price ?? fallback;
-  const monthlyPrice = (key: string): number | null => priceMap.get(`${key}:monthly`)?.price ?? null;
-  const planCredits = (key: string, period: string): number | null => priceMap.get(`${key}:${period}`)?.credits ?? null;
+  const requestedPeriod: PlanPeriod | null =
+    sp.period === "monthly" ? "monthly" : sp.period === "weekly" ? "weekly" : null;
+  const hasPeriod = (candidate: PlanPeriod) => selected.prices.some((p) => p.period === candidate);
+  const period: PlanPeriod =
+    requestedPeriod && hasPeriod(requestedPeriod)
+      ? requestedPeriod
+      : hasPeriod("weekly")
+        ? "weekly"
+        : selected.prices[0].period;
+
+  const priceRow = selected.prices.find((p) => p.period === period) ?? selected.prices[0];
+  const features = planFeatureLines(selected);
+  const hrefFor = (key: string, nextPeriod: PlanPeriod) => `/plans?plan=${encodeURIComponent(key)}&period=${nextPeriod}`;
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)] px-4 sm:px-6 md:px-10 py-10 md:py-16">
-      <div className="max-w-6xl mx-auto">
-        <header className="mb-10 md:mb-14 text-center">
-          <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight leading-tight mb-3 text-[var(--text)]">خطط Magiclly</h1>
-          <p className="text-base md:text-lg text-[var(--text-muted)] leading-relaxed max-w-2xl mx-auto">اختر الباقة التي تناسبك. كل ميزة مبنية على ما موجود فعلاً في المنصة.</p>
+    <main dir="rtl" className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 md:py-14">
+        <header className="mb-8">
+          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight mb-2">إنشاء طلب اشتراك</h1>
+          <p className="text-[var(--text-muted)] leading-relaxed">
+            اختار الباقة، أنشئ الطلب، حوّل المبلغ على بيانات التحويل، واكتب{" "}
+            <b className="text-[var(--text)]">مرجع الطلب</b> في ملاحظة التحويل. المراجعة والتفعيل
+            بيد الإدارة.
+          </p>
         </header>
 
-        {s.freePeriodEnabled && (
-          <div className="rounded-2xl border bg-[var(--interactive)]/10 border-[var(--interactive)]/30 p-4 md:p-5 mb-10 flex items-start gap-3">
-            <span aria-hidden className="text-xl shrink-0">🎁</span>
-            <div>
-              <h2 className="font-bold text-[var(--interactive-ink)] text-base mb-1">فترة تجريبية مجانية</h2>
-              <p className="text-sm text-[var(--text-muted)]">حالياً جميع الميزات متاحة مجانًا. لا حاجة للدفع الآن — يمكنك الاستمتاع بكل ما في المنصة.</p>
-            </div>
+        {userPlan === "premium" && (
+          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-4 mb-6 text-sm">
+            حسابك مشترك في <b className="text-[var(--interactive-ink)]">Premium</b> حاليًا — الحدود
+            الموسّعة مفعّلة. تقدر تطلب تمديد أو ترقية من نفس الصفحة.
           </div>
         )}
-        {/* عرض نهاية السنة — Pro مُفعّل للجميع حتى 31/12 */}
-        <div className="rounded-2xl border bg-gradient-to-l from-[var(--interactive)]/15 to-transparent border-[var(--interactive)]/40 p-5 md:p-6 mb-10 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-          <span aria-hidden className="text-3xl shrink-0">🎁</span>
-          <div className="flex-1">
-            <h2 className="font-extrabold text-[var(--interactive-ink)] text-lg mb-1">عرض نهاية السنة: باقة Pro مجانًا للجميع</h2>
-            <p className="text-sm text-[var(--text-muted)] leading-relaxed">
-              مُفعّلة لكل الطلاب مجانًا حتى <b className="text-[var(--text)]">31 ديسمبر</b> — استمتع بكل ميزات Pro بدون أي رسوم.
-              ولو مش لاقي الباقة متفعّلة عندك، تواصل مع الدعم وهنظبطها لك فورًا.
-            </p>
-          </div>
-          <a
-            href={`${SITE_LINKS.whatsapp}?text=${encodeURIComponent("أهلاً، باقة Pro مش متفعّلة عندي رغم عرض نهاية السنة — محتاج مساعدة")}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="shrink-0 rounded-xl bg-[var(--success)]/15 border border-[var(--success)]/40 text-[var(--success-ink)] font-bold px-5 py-3 hover:bg-[var(--success)]/25 transition text-sm"
-          >
-            💬 كلّم الدعم واتساب
-          </a>
+
+        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-4 mb-6 text-sm text-[var(--text-muted)] leading-relaxed">
+          {settings.paymentsEnabled
+            ? "الدفع بالتحويل اليدوي مفعّل: أنشئ الطلب، حوّل المبلغ، وأكّد الدفع برقم العملية."
+            : "الدفع الآلي موقوف حاليًا — تقدر تنشئ الطلب وتبعت التحويل، أو تكمّل مع الدعم داخل المنصة."}{" "}
+          <Link href="/pricing" className="text-[var(--interactive-ink)] underline underline-offset-4">
+            مقارنة كل الباقات والحدود
+          </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-8 mb-12">
-          {displayPlans.map((p) => {
-            const meta = PLAN_META[p.plan_key] || PLAN_META.free;
-            const isCurrent = (p.plan_key === "free" && userPlan === "free") || (p.plan_key !== "free" && userPlan === "premium");
-            return (
-              <section key={p.plan_key} className={`relative rounded-3xl border ${meta.border} bg-[var(--surface-1)] p-6 md:p-8 shadow-xl overflow-hidden flex flex-col`}>
-                <div className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r ${meta.accent} opacity-80`} />
-                {meta.badge && (
-                  <span className="absolute top-4 left-4 text-[10px] font-bold bg-[color-mix(in_srgb,var(--text)_10%,transparent)] text-[var(--text)] px-2.5 py-1 rounded-full">{meta.badge}</span>
-                )}
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-2xl font-extrabold text-[var(--text)] flex items-center gap-2">
-                    <span aria-hidden>{meta.icon}</span>
-                    {p.display_name_ar || p.name || p.plan_key}
-                  </h2>
-                  {isCurrent && <span className="text-xs font-bold bg-[var(--success)]/20 text-[var(--success-ink)] px-2.5 py-1 rounded-full">الحالي</span>}
-                </div>
-                <p className="text-2xl font-extrabold text-[var(--text)] mb-2">{weeklyPrice(p.plan_key, p.price_monthly) && (weeklyPrice(p.plan_key, p.price_monthly) as number) > 0 ? `${(weeklyPrice(p.plan_key, p.price_monthly) as number).toFixed(2)} ${p.currency || "EGP"}/أسبوع` : "مجاني"}</p>
-                {monthlyPrice(p.plan_key) ? (
-                  <p className="text-[13px] text-[var(--text-muted)] mb-2">
-                    أو <b className="text-[var(--text)] ltr-num">{(monthlyPrice(p.plan_key) as number).toFixed(2)} {p.currency || "EGP"}</b> شهريًا —{" "}
-                    <a href={`/checkout/${p.plan_key}?period=monthly`} className="text-[var(--interactive-ink)] underline underline-offset-4">اشترك شهريًا</a>
+        {/* ── ١) اختيار الباقة ── */}
+        <section aria-labelledby="pick-plan" className="mb-6">
+          <h2 id="pick-plan" className="text-lg font-extrabold mb-3">
+            ١) اختار الباقة
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {paidOffers.map((offer) => {
+              const isSelected = offer.key === selected.key;
+              const weekly = offer.prices.find((p) => p.period === "weekly") ?? offer.prices[0];
+              return (
+                <Link
+                  key={offer.key}
+                  href={hrefFor(offer.key, period)}
+                  aria-current={isSelected ? "true" : undefined}
+                  className={
+                    "rounded-2xl border-2 p-4 transition " +
+                    (isSelected
+                      ? "border-[var(--interactive)] bg-[var(--interactive)]/10"
+                      : "border-[var(--border-strong)] bg-[var(--surface-1)] hover:border-[var(--interactive)]/50")
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <b className="text-[var(--text)]">{offer.name}</b>
+                    {offer.isPopular && (
+                      <span className="rounded-full bg-[var(--interactive)]/20 px-2 py-0.5 text-[10px] font-bold text-[var(--interactive-ink)]">
+                        الأكثر طلبًا
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-extrabold text-[var(--interactive-ink)]">
+                    {formatOfferPrice(weekly.price, offer.currency)}
+                    <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                      {" /"}
+                      {PLAN_PERIOD_LABEL[weekly.period]}
+                    </span>
                   </p>
-                ) : null}
-                <p className="text-[var(--text-muted)] text-sm mb-6">
-                  {p.plan_key === "free" ? "ابدأ الآن — كل ما تحتاجه للتجربة بدون أي دفع." : p.plan_key === "pro" ? "حدود أعلى وكريدت أكبر — للمذاكرة اليومية والتحضير للاختبارات." : "أقصى أداء وحدود أعلى للاستخدام المكثف."}
-                </p>
-                <ul className="space-y-3 mb-8 flex-1">
-                  {planFeatures(p, planCredits(p.plan_key, "weekly"), planCredits(p.plan_key, "monthly")).map((f) => (
-                    <li key={f} className="flex items-center gap-3 text-sm">
-                      <span aria-hidden className="text-[var(--success-ink)] text-base">✓</span>
-                      <span className="text-[var(--text)] font-medium">{f}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="pt-4 border-t border-[var(--border-strong)]">
-                  {p.plan_key === "free" ? (
-                    <Link href="/dashboard" className="inline-block w-full text-center rounded-xl bg-slate-500/10 hover:bg-slate-500/20 text-slate-300 font-bold py-3.5 transition">متاح مجانًا</Link>
-                  ) : (
-                    <a href={`/checkout/${p.plan_key}`} className={`inline-block w-full text-center rounded-xl font-bold py-3.5 transition ${s.paymentsEnabled ? "bg-gradient-to-r from-[var(--interactive)] to-[var(--accent-highlight)] text-[var(--on-accent)]" : "bg-[var(--interactive)]/15 text-[var(--interactive-ink)] hover:bg-[var(--interactive)]/25"}`}>
-                      {s.paymentsEnabled ? "اشترك الآن" : "تواصل للاشتراك"}
-                    </a>
+                  {planTagline(offer.key) && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                      {planTagline(offer.key)}
+                    </p>
                   )}
-                  <p className="text-[11px] text-[var(--text-muted)] mt-2 text-center">
-                    {s.paymentsEnabled ? "الدفع مفعل — تواصل عبر WhatsApp للاشتراك." : "الدفع غير مفعل حالياً."}
-                  </p>
-                </div>
-              </section>
-            );
-          })}
-        </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
 
-        {/* الحزم المجمعة — اشتراك + كريدت هدية (bundles) */}
+        {/* ── ٢) الطلب ── */}
+        <section aria-labelledby="order-plan" className="mb-8">
+          <h2 id="order-plan" className="text-lg font-extrabold mb-3">
+            ٢) أنشئ الطلب
+          </h2>
+          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-xl font-extrabold">{selected.name}</h3>
+                <p className="text-sm text-[var(--text-muted)]">
+                  {formatOfferPrice(priceRow.price, selected.currency)} / {PLAN_PERIOD_LABEL[priceRow.period]}
+                  {priceRow.credits != null ? ` · ${priceRow.credits} كريدت` : ""}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                {selected.prices.map((p) => (
+                  <Link
+                    key={p.period}
+                    href={hrefFor(selected.key, p.period)}
+                    aria-current={p.period === period ? "true" : undefined}
+                    className={
+                      "rounded-xl border px-3 py-1.5 text-xs font-bold transition " +
+                      (p.period === period
+                        ? "border-[var(--interactive)] bg-[var(--interactive)]/15 text-[var(--interactive-ink)]"
+                        : "border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]")
+                    }
+                  >
+                    {PLAN_PERIOD_LABEL[p.period]} · {formatOfferPrice(p.price, selected.currency)}
+                  </Link>
+                ))}
+              </div>
+            </div>
+
+            <ul className="space-y-2 mb-5">
+              {features.map((f) => (
+                <li key={f} className="flex items-center gap-2 text-sm">
+                  <span className="text-[var(--success-ink)]">✓</span>
+                  <span className="text-[var(--text)]">{f}</span>
+                </li>
+              ))}
+            </ul>
+
+            <CheckoutRequestClient
+              planKey={selected.key}
+              period={period}
+              isAuthenticated={isAuthenticated}
+              paymentsEnabled={settings.paymentsEnabled}
+              instructions={instructions}
+            />
+          </div>
+        </section>
+
         <BundlesPanel isAuthenticated={isAuthenticated} />
-        <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 mb-8">
-          <h2 className="font-bold mb-3">تكلفة عمليات AI (credits)</h2>
-          <ul className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
-            {Object.entries(CREDIT_COSTS).map(([k, v]) => (
-              <li key={k} className="flex justify-between border-b border-[var(--border-strong)] py-1">
-                <span>{k}</span>
-                <span className="font-bold">{v}</span>
-              </li>
-            ))}
-          </ul>
+        <div className="mt-10">
+          <PremiumTrialCard />
         </div>
-        <PremiumTrialCard />
-        <PlansPaymentInfo />
 
-        <footer className="text-center text-xs text-[var(--text-muted)] pt-6 border-t border-[var(--border-strong)]">
-          <p>Magiclly — Plans • {s.paymentsEnabled ? "الدفع مفعل" : "الدفع غير مفعل حالياً"} • لا يوجد Stripe • لا يوجد checkout</p>
+        <footer className="mt-10 text-center text-xs text-[var(--text-muted)] pt-6 border-t border-[var(--border-strong)]">
+          Magiclly — طلب اشتراك بتحويل يدوي · المراجعة بيد الإدارة
         </footer>
       </div>
-    </div>
+    </main>
   );
 }
-

@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { approvePurchaseRequest, rejectPurchaseRequest } from "@/app/admin/actions/purchase-requests";
 import type { PurchaseRequestAdminView } from "@/lib/admin/purchase-requests";
+import { orderReferenceSearchTerm } from "@/lib/store/order-reference";
 
 const PAGE_SIZE = 20;
 
@@ -41,10 +42,15 @@ export default function PurchaseRequestsTable({ requests }: { requests: Purchase
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
+    // مرجع الطلب: بيقبل "7k4p" أو "MG-7K4P" — ده اللي المستخدم بيكتبه في
+    // ملاحظة التحويل، فالأدمن بيلزق نفس الحاجة في البحث.
+    const referenceQuery = orderReferenceSearchTerm(search);
     return requests.filter((r) => {
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       if (q === "") return true;
+      if (referenceQuery && (r.order_reference ?? "").toUpperCase() === referenceQuery) return true;
       return (
+        (r.order_reference ?? "").toLowerCase().includes(q) ||
         (r.user_email ?? "").toLowerCase().includes(q) ||
         (r.user_name ?? "").toLowerCase().includes(q) ||
         (r.user_code ?? "").toLowerCase().includes(q) ||
@@ -103,7 +109,7 @@ export default function PurchaseRequestsTable({ requests }: { requests: Purchase
           </select>
         </label>
         <label className="block text-sm text-slate-300">
-          بحث (بريد / اسم / كود / مرجع دفع)
+          بحث (بريد / اسم / كود / مرجع الطلب / مرجع الدفع)
           <input
             value={search}
             onChange={(e) => { setSearch(e.target.value); setPage(0); }}
@@ -117,6 +123,7 @@ export default function PurchaseRequestsTable({ requests }: { requests: Purchase
           <thead className="bg-slate-900/60 text-amber-300">
             <tr>
               <th className="px-3 py-2 text-right">المستخدم</th>
+              <th className="px-3 py-2 text-right">مرجع الطلب</th>
               <th className="px-3 py-2 text-right">النوع</th>
               <th className="px-3 py-2 text-right">الهدف</th>
               <th className="px-3 py-2 text-right">المبلغ</th>
@@ -129,7 +136,7 @@ export default function PurchaseRequestsTable({ requests }: { requests: Purchase
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-slate-400">لا توجد طلبات مطابقة</td>
+                <td colSpan={9} className="px-3 py-6 text-center text-slate-400">لا توجد طلبات مطابقة</td>
               </tr>
             ) : (
               rows.map((r) => {
@@ -143,6 +150,13 @@ export default function PurchaseRequestsTable({ requests }: { requests: Purchase
                       <div className="font-mono text-[10px] text-slate-500" dir="ltr">
                         {r.user_code ? `${r.user_code} · ` : ""}{r.user_id.slice(0, 8)}…
                       </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      {r.order_reference ? (
+                        <span className="font-mono font-bold text-slate-200" dir="ltr">{r.order_reference}</span>
+                      ) : (
+                        <span className="text-[10px] text-slate-500">—</span>
+                      )}
                     </td>
                     <td className="px-3 py-2">{r.kind === "plan" ? "اشتراك" : r.kind === "coins" ? "كوينز" : "كريدت"}</td>
                     <td className="px-3 py-2">

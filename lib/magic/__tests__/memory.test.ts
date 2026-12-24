@@ -342,3 +342,36 @@ describe("buildMagiclySystemPrompt — untrusted-memory framing (P0 #4)", () => 
     expect(prompt).toContain("لا توجد ذكريات مفيدة محفوظة بعد");
   });
 });
+
+describe("نظافة الذاكرة + توجيه الاستخدام (2026-12)", () => {
+  it("looksLikeFilename يكتشف أسماء الملفات ويرفض أسماء المواد", async () => {
+    const { looksLikeFilename } = await import("../memory");
+    expect(looksLikeFilename("LEC3.pdf")).toBe(true);
+    expect(looksLikeFilename("lecture 4-1.docx")).toBe(true);
+    expect(looksLikeFilename("Optical Fiber.mp4")).toBe(true);
+    expect(looksLikeFilename("Operation Research")).toBe(false);
+    expect(looksLikeFilename("شبكات")).toBe(false);
+    expect(looksLikeFilename("")).toBe(false);
+  });
+
+  it("buildMemoryDirective يرجع null بدون ذكريات", async () => {
+    const { buildMemoryDirective } = await import("../memory");
+    expect(buildMemoryDirective([], "أحمد")).toBeNull();
+    expect(buildMemoryDirective([{ kind: "recent_subject", value: "LEC3.pdf" }], "أحمد")).toBeNull();
+  });
+
+  it("buildMemoryDirective يبني توجيهًا بالاسم ويتعامل مع مواعيد الخطة", async () => {
+    const { buildMemoryDirective } = await import("../memory");
+    const d = buildMemoryDirective(
+      [
+        { kind: "goal", value: "امتحان في 14 يناير" },
+        { kind: "preferred_style", value: "يفضل أمثلة عملية" },
+      ],
+      "أحمد",
+    );
+    expect(d).not.toBeNull();
+    expect(d).toContain("أحمد");
+    expect(d).toContain("موعد/خطة متسجلة");
+    expect(d).toContain("مايسألش");
+  });
+});

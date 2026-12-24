@@ -21,6 +21,7 @@ import {
   hasVisionProvider,
   isPageVisionEnabled,
   maxVisionPages,
+  maxVisionPrimaryPages,
   transcribePageWithVision,
 } from './ai/ingest/page-vision';
 
@@ -476,6 +477,16 @@ export type ExtractOptions = {
    * الافتراضي `OCR_TIME_BUDGET_MS` (150s). قيمة 0 ⇒ قطع فوري (بلا نداءات).
    */
   ocrTimeBudgetMs?: number;
+  /**
+   * 🔭 سقف صفحات الرؤية للمشكوك فقط (بعد فشل OCR) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPages()`).
+   */
+  visionMaxPages?: number;
+  /**
+   * 🚀 سقف صفحات الرؤية الأساسية (Gemini قبل ocr.space) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPrimaryPages()`).
+   */
+  visionPrimaryMaxPages?: number;
 };
 
 /* ═══════════════════════════ استخراج PPTX ═══════════════════════════ */
@@ -866,7 +877,19 @@ export async function extractDocument(
       const ocrStartedAt = Date.now();
       const ocrBudgetMs = Math.max(options.ocrTimeBudgetMs ?? OCR_TIME_BUDGET_MS, 0);
       // 🔭 P3: سقف صفحات الرؤية لكل مستند — للمشكوك فقط (بعد فشل OCR).
-      let visionBudget = isPageVisionEnabled() && hasVisionProvider() ? maxVisionPages() : 0;
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
+      let visionBudget =
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionMaxPages ?? 0, maxVisionPages())
+          : 0;
+      // 🚀 P-V2: الرؤية **الأساسية** — Gemini يُجرَّب قبل ocr.space لكل صفحة
+      //    ممسوحة (أسرع بكتير من مهلة 25s/صفحة، وأدق في العربية، ومش بياخد
+      //    من كوتة OCR). منفصلة عن سقف المشكوك عشان الفشل بعد OCR يفضل له فرصة.
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
+      let visionPrimaryBudget =
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionPrimaryMaxPages ?? 0, maxVisionPrimaryPages())
+          : 0;
       for (const page of pages) {
         if (!page.viaOcr) continue;
         // ⏱️ ميزانية الزمن: ما خلصت ⇒ الباقي يتعلّم غير مقروء (partial صادق)
@@ -887,6 +910,41 @@ export async function extractDocument(
             canvasImport,
           });
           renderedBytes = new Uint8Array(rendered as ArrayBuffer);
+          // 🚀 P-V2 — الرؤية الأساسية: Gemini قبل ocr.space. النجاح ⇒ الصفحة
+          //    اتحلت وفينشر الـ OCR خالص. الفشل/النص التافه ⇒ OCR كالعادة.
+          if (visionPrimaryBudget > 0) {
+            visionPrimaryBudget -= 1;
+            const primaryStartedAt = Date.now();
+            try {
+              const primaryText = await transcribePageWithVision(renderedBytes, {
+                pageNumber: page.number,
+              });
+              if (options.metering) {
+                void recordShadowUsage({
+                  ctx: {
+                    userId: options.metering.userId,
+                    operationId: options.metering.operationId ?? null,
+                    idempotencyKey: `${options.metering.idempotencyKey}:vp${page.number}`,
+                  },
+                  feature: 'vision',
+                  unit: 'pages',
+                  units: 1,
+                  attemptNo: 0,
+                  provider: 'page-vision-primary',
+                  status: primaryText ? 'completed' : 'error',
+                  latencyMs: Date.now() - primaryStartedAt,
+                });
+              }
+              if (primaryText && primaryText.replace(/\s/g, '').length >= MIN_USEFUL_CHARS) {
+                page.text = primaryText.trim();
+                page.empty = false;
+                page.viaVision = true;
+                continue; // الصفحة اتحلت بالرؤية — الـ OCR مش محتاج
+              }
+            } catch (err) {
+              console.warn(`extract-text: فشل الرؤية الأساسية لصفحة ${page.number} — هجرّب OCR:`, err);
+            }
+          }
           const ocrText = await extractTextFromImage(
             apiKey,
             renderedBytes,

@@ -15,6 +15,21 @@ export default function Error({
 }) {
   useEffect(() => {
     console.error('Route error:', error);
+    // 🚨 إبلاغ المالك بالكراش — نفس خط أنابيب إشعارات السيرفر. best-effort:
+    // فشل النداء ما يكسرش عرض صفحة الخطأ نفسها.
+    try {
+      fetch('/api/owner/client-error', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: error?.message,
+          stack: error?.stack,
+          digest: error?.digest,
+          url: typeof window !== 'undefined' ? window.location.href : '',
+        }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
   }, [error]);
 
   return (

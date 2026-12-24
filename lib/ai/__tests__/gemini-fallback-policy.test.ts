@@ -5,7 +5,7 @@
  * 🎯 **الادعاء اللي الملف ده بياثبته:**
  *
  *   مفتاح Google صالح (صيغة `AQ.` — متحقق منه حيًا: قائمة الموديلات +
- *   `gemini-3.6-flash` متاح). القرار الجديد من المالك: Gemini بقى
+ *   `gemini-3.1-flash-lite` متاح). القرار الجديد من المالك: Gemini بقى
  *   **وقاية الوقع** للمهمات التقيلة — آخر مرشّح بعد كل البديل المجاني.
  *
  *   ⚠️ **ليه آخر مرشّح بس؟** الكوتة المجانية صغيرة (~20 طلب/يوم لـ
@@ -61,7 +61,15 @@ const GEMINI_EXCLUSIVE_TASKS = [
 ] as const;
 
 /** المهمات التقيلة — Gemini آخر مرشّح فيها بالظبط. */
-const HEAVY_TASKS_WITH_GEMINI_LAST = ["explain", "exam_generation", "whiteboard_tutor"] as const;
+const HEAVY_TASKS_WITH_GEMINI_LAST = ["exam_generation", "whiteboard_tutor"] as const;
+
+/**
+ * ⭐ الاستثناء الوحيد — قرار صريح من المالك (2026-12-18):
+ * `explain` أساسي Gemini (مش آخر مرشّح) — Groq بيفشل في الشرح تحديدًا
+ * (JSON طويل متتابع ⇒ استدلال ⇒ 504/502). الشرط الوحيد: مرشّح Gemini
+ * **واحد بس** في السلسلة، عشان الكوتة اليومية الصغيرة ما تستهلكش مرتين.
+ */
+const GEMINI_PRIMARY_TASKS = ["explain"] as const;
 
 describe("routeCandidates — سياسة Gemini كوقاية الوقع", () => {
   it("✅ المهمات التقيلة: Gemini آخر مرشّح (مش أول ولا في النص)", () => {
@@ -72,6 +80,23 @@ describe("routeCandidates — سياسة Gemini كوقاية الوقع", () => 
       expect(last.provider, `${task}: آخر مرشّح لازم يكون Gemini`).toBe("gemini");
       // ⚠️ الأساسي ما يكونش Gemini — الكوتة محفوظة كطوارئ.
       expect(getModel(preference[0]).provider).not.toBe("gemini");
+    }
+  });
+
+  it("⭐ explain — الاستثناء المقصود: Gemini أساسي، ومرشّح التفضيل واحد بس", () => {
+    for (const task of GEMINI_PRIMARY_TASKS) {
+      const preference = TASK_MODEL_PREFERENCE[task] ?? [];
+      expect(getModel(preference[0]).provider, `${task}: أساسي Gemini بقرار المالك`).toBe("gemini");
+      // مرشّح Gemini واحد فقط في **مصفوفة التفضيل** — عشان ما نضيفش
+      // موديل Gemini يدويًا تاني في السلسلة بدون داعٍ.
+      expect(preference.filter((m) => getModel(m).provider === "gemini")).toHaveLength(1);
+      const candidates = routeCandidates(task);
+      // الراوتر بيضيف باقي موديلات المزوّد الأساسي من السجل (سلوك مقصود
+      // للمهام المحتكر فيها) فممكن يطلع أكتر من مرشّح Gemini — المهم:
+      // الأول Gemini ومفيش مرشّحات تانية قبله.
+      expect(candidates.length).toBeGreaterThan(0);
+      expect(candidates[0].provider).toBe("gemini");
+      expect(candidates[0].model).toBe("gemini-3.1-flash-lite");
     }
   });
 

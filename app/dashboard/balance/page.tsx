@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Coins, CreditCard, RefreshCw, Wallet } from "lucide-react";
 import { PageShell, DataNotice, LoadingSheets } from "@/app/dashboard/components/PageShell";
 import { usePlanQuota } from "@/lib/upsell/use-plan-quota";
+import { UsageStatus } from "@/components/unified-ai/UsageStatus";
 
 /* ==========================================================================
    الرصيد والباقة
@@ -119,23 +120,13 @@ export default function BalancePage() {
           </section>
 
           {messages && messages.limit > 0 && (
-            <section className="sheet-card p-5 space-y-2">
-              <div className="flex items-center gap-2">
-                <Coins size={16} aria-hidden className="text-ink-soft" />
-                <h2 className="text-sm font-bold text-ink m-0">رسائل المساعد</h2>
-              </div>
-              <p className="text-xs text-ink-soft m-0">
-                استخدمت <span className="ltr-num font-bold text-ink">{messages.used}</span> من{" "}
-                <span className="ltr-num font-bold text-ink">{messages.limit}</span> رسالة في آخر ٢٤ ساعة.
-              </p>
-              <div className="h-2 rounded-full bg-paper-3 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-amber-500"
-                  style={{
-                    width: `${Math.min(100, Math.round((messages.used / Math.max(1, messages.limit)) * 100))}%`,
-                  }}
-                />
-              </div>
+            <section className="sheet-card p-5" aria-label="رسائل المساعد في آخر 24 ساعة">
+              <UsageStatus
+                usage={{
+                  remaining: Math.max(0, messages.limit - messages.used),
+                  limit: messages.limit,
+                }}
+              />
             </section>
           )}
 
@@ -160,29 +151,16 @@ export default function BalancePage() {
                 <span>
                   ⚡ كريدت الشات: <span className="ltr-num font-bold text-ink">{quota.chat.creditsToday}</span>
                 </span>
-                <span>
-                  🪟 متاح في النافذة (٥ ساعات):{" "}
-                  <span className="ltr-num font-bold text-ink">
-                    {quota.chat.rolling.remaining}/{quota.chat.rolling.limit}
-                  </span>
-                  {quota.chat.rolling.resetAt && (
-                    <> — بتتصفّر حوالي{" "}
-                      <span className="font-bold text-ink">
-                        {new Date(quota.chat.rolling.resetAt).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit" })}
-                      </span>
-                    </>
-                  )}
-                </span>
               </div>
               {quota.chat.rolling.limit > 0 && (
-                <div className="h-2 rounded-full bg-paper-3 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${quota.chat.rolling.used / quota.chat.rolling.limit >= 0.8 ? "bg-rose-500" : "bg-violet-500"}`}
-                    style={{
-                      width: `${Math.min(100, Math.round((quota.chat.rolling.used / quota.chat.rolling.limit) * 100))}%`,
-                    }}
-                  />
-                </div>
+                <UsageStatus
+                  usage={{
+                    remaining: quota.chat.rolling.remaining,
+                    limit: quota.chat.rolling.limit,
+                    resetAt: quota.chat.rolling.resetAt,
+                    windowHours: quota.chat.rolling.windowHours,
+                  }}
+                />
               )}
               {quota.todayBreakdown && quota.todayBreakdown.length > 0 && (
                 <ul className="space-y-1.5 list-none m-0 p-0 pt-1">

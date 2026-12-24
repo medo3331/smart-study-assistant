@@ -29,6 +29,7 @@ import { getRuntimePriority, isModelRuntimeEnabled } from "./model-state";
 import type { AiUsageContext } from "./usage-context";
 import { recordAiUsage, type UsageStatus } from "./usage-accounting";
 import { scheduleUsageRecording } from "./usage-scheduler";
+import { magicEditionForPlan } from "./magic-editions";
 
 /**
  * 🗺️ يحوّل نتيجة محاولة المزوّد لحالة `ai_usage_events`.
@@ -63,7 +64,9 @@ function mapAttemptStatus(error: unknown): UsageStatus {
 /** سياسة المهام الحالية — مرجع التوافق والاختبارات (test-ai-router.mjs يعتمد عليه). */
 export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> = {
   chat: "groq",
-  explain: "groq",
+  // B4-ROUTER (2026-12-18): الشرح اتنقل لـ Gemini — مفتاح صالح متحقَّق منه حيًا
+  // (gemini-3.1-flash-lite — 1.1s قياس حي) + سياق 1M ياخد المحاضرة كاملة.
+  explain: "gemini",
   summarize: "groq",
   content: "groq",
   marketing_copy: "groq",
@@ -177,18 +180,24 @@ const TASK_CAPABILITIES: Readonly<Record<AiTaskType, AiCapability[]>> = {
  */
 export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]>> = {
   /**
-   * 🔥 **الدردشة** — موديل **سريع** أولاً.
+   * 🔥 **الدردشة** — موديل **سريع + قوي في العربية** أولاً.
    *
-   * ⚠️ **ليه تغيير**: `gpt-oss-120b` موديل **استدلال** ⇒ بطيء، وبيحرق
-   *    توكنز تفكير مع كل رسالة، وبيضرب سقف الـrate limit على الشات.
-   *    `gpt-oss-20b` أسرع بكتير وبيجيب نفس الجودة للمحادثة العادية،
-   *    والقوي (`120b`) فضل **بديل** لو وحد برد بشكل سيء.
+   * ⚠️ **قياس حي 2026-12-23** (scripts/evals/live-model-check.mjs — 5 أسئلة):
+   *   · gpt-oss-20b: عربي مختلط لغات والكتابة فصحى مش مصرية ⇒ اتنزل للآخر.
+   *   · nemotron-3.5-lightning-30b-a3b: **موديل تفكير** — بيصرف كل التوكنز
+   *     على `reasoning_content` ويطلع `content: null` ⇒ EMPTY_RESPONSE
+   *     وحتمي fallback (وقت وكوتة ضايعين). ⛔ اتشال من سلسلة الدردشة.
+   *   · gpt-oss-120b: ~600ms وعربي طبيعي جيد ⇒ **الأول** (القياس نفى إنه بطيء).
+   *   · gemini-3.1-flash-lite كان الأفضل لهجةً (~900ms) لكنه **ممنوع في chat
+   *     بقرار سياسة الكوتة (2026-12-18)** — الكوتة للمهمات التقيلة.
    */
   chat: [
-    "openai/gpt-oss-20b",             // Groq — سريع (من غير استدلال)
-    "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "nvidia/nemotron-3-ultra-550b-a55b", // احتياطي أقوى عند NVIDIA قبل الرجوع لـ Groq
-    "openai/gpt-oss-120b",            // Groq كمان احتياطي (استدلال)
+    "openai/gpt-oss-120b",            // Groq — سريع + عربي جيد (قياس حي)
+    "openai/gpt-oss-20b",             // Groq — بديل سريع ورخيص
+    // ⛔ nemotron-3.5-lightning-30b-a3b و nemotron-3-ultra-550b-a55b اتشالوا:
+    //    موديلات تفكير ⇒ content فاضي على الدردشة السريعة.
+    // ⛔ Gemini مش في القائمة الثابتة (كوتة 2026-12-18) — لكن المحصلين
+    //    Pro/Ultra بياخدوه أول عبر withTierChatPreference في الـ route.
   ],
   /**
    * 🔥 **توليد الامتحانات** — سريع + JSON موثوق (و**مش** استدلال).
@@ -206,21 +215,25 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "nvidia/nemotron-3-ultra-550b-a55b",
     "openai/gpt-oss-120b",            // آخر resort (استدلال — أبطأ)
     // 🛟 Gemini آخر أمل — بعد كل البديل. JSON بيتحقق عندنا فمفيش مشكلة.
-    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
   ],
   /**
-   * 🔥 **الشرح** — الموديل القوي (استدلال) كما هو.
+   * 🔥 **الشرح** — Gemini أولاً (B4-ROUTER 2026-12-18).
    *
-   * ⚠️ **ليه**: الشرح محتاج تفكير وربط، ووقته قصير (مش نداءات متتابعة
-   *    زي التوليد) ⇒ مفيش سبب نستخدمه موديل خفيف.
+   * ⚠️ **ليه**: المفتاح اتصحّح واتحقق منه حيًا — والموديل gemini-3.1-flash-lite
+   *    سريع جدًا (1.1s قياس حي؛ 3.6-flash كان بياخد 57s واتوقّف).
+   *    سياق 1M يعني المحاضرة/الملف الطويل يدخل كامل من غير تقسيم، والشرح
+   *    محتاج تفكير — وgpt-oss-120b فضل بديل أول لو Gemini ضغط/فشل.
    */
   explain: [
-    "openai/gpt-oss-120b",            // Groq — استدلال (الشرح محتاج تفكير)
+    "gemini-3.1-flash-lite",          // Gemini — سياق 1M + رؤية (1.1s قياس حي)
+    "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
-    // 🛟 Gemini آخر أمل — قوي في العربي، وكوته اليومية صغيرة فبيستقبل
-    // بس لما كل البديل يقع (429/5xx). الحد اليومي بيتفرض من ai_models.
-    "gemini-3.6-flash",
+    // 🛟 ملاحظة سياسة (2026-12-18): explain **استثناء مقصود** — Gemini أساسي
+    // هنا بقرار صريح من المالك (Groq بيفشل في الشرح تحديدًا: JSON طويل
+    // متتابع ⇒ استدلال ⇒ 504/502). مفيش تكرار تاني لـ Gemini في آخر
+    // السلسلة — المرشّح الأول بيغطي الدور، والتكرار مالوش لازمة.
   ],
   coding: [
     // ⚠️ `deepseek-v4-flash` اتشال — معطّل (404 فعليًا، اتأكد مرتين).
@@ -256,10 +269,13 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    // ⛔ مفيش Gemini — سياسة كوتة Gemini (2026-12-18): مهمة رخيصة متوسطة الحجم،
+    //    الكوتة محجوزة للمهمات التقيلة (explain/exam/whiteboard).
   ],
   lesson_analysis: [
     "openai/gpt-oss-120b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    // ⛔ مفيش Gemini — نفس سياسة كوتة Gemini (2026-12-18).
   ],
   planning: [
     "nvidia/nemotron-3.5-lightning-30b-a3b", // nvidia أولًا — زي المصفوفة الأصلية
@@ -308,8 +324,23 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // 🛟 وقاية الوقع — لما Groq وNVIDIA يقعوا كلهم (زي حوادث 429/413 المتكررة)
     // Gemini يستلم المهمة بدل ما الطالب يشوف فشل. كوته اليومية صغيرة
     // (~20 طلب) فبتتكفي كطوارئ، والحد بيتفرض من جدول ai_models.
-    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
   ],
+};
+
+/**
+ * ⏱️ حد أدنى للمهلة حسب المهمة — المهمات الاستدلالية الطويلة (JSON متتابع كبير)
+ * كانت بتقع في مهلة المزوّد الافتراضية (Groq 20s / NVIDIA 30s) **قبل ما الموديل
+ * يكمّل إطلاقًا** — أدلة حقيقية: `explain` على groq-120b وقع عند 21.5s،
+ * و`lesson-whiteboard`/`explain` على nemotron-ultra وقعوا عند 30.0s بالظبط
+ * (2026-12-17/18) ⇒ «All AI candidates failed» رغم إن الموديلات كانت هتكمّل.
+ * الراوتر بيرفع المهلة للأرضية دي قبل الاستدعاء، والمزوّد ياخد أطول قيمة.
+ */
+export const TASK_TIMEOUT_FLOOR_MS: Partial<Record<AiTaskType, number>> = {
+  explain: 60_000,
+  whiteboard_tutor: 60_000,
+  exam_generation: 60_000,
+  lesson_analysis: 60_000,
 };
 
 export function capabilitiesForTask(task: AiTaskType): AiCapability[] {
@@ -651,7 +682,17 @@ export class AiRouter {
         continue;
       }
 
-      const request: AiChatRequest = candidate.model ? { ...input, model: candidate.model } : input;
+      // ⏱️ أرضية المهلة حسب المهمة — أطول قيمة بين طلب المستدعي وأرضية المهمة.
+      //    `|| undefined` يحافظ على غياب المهلة لو الاتنين فاضيين (سلوك المزوّد الافتراضي).
+      const timeoutFloorMs = TASK_TIMEOUT_FLOOR_MS[task] ?? 0;
+      const effectiveTimeoutMs = Math.max(input.timeoutMs ?? 0, timeoutFloorMs) || undefined;
+      const request: AiChatRequest = {
+        ...input,
+        ...(candidate.model ? { model: candidate.model } : {}),
+        timeoutMs: effectiveTimeoutMs,
+        // كوتة مزوّد مش تستاهل انتظار جوه النداء: الراوتر هيتقل للبديل فورًا.
+        retryOnRateLimit: false,
+      };
       const startedAt = Date.now();
       // 🧾 ترقيم المحاولات: بنلتقط القيمة **قبل** الزيادة، فالأول = 0.
       //
@@ -887,7 +928,11 @@ export async function completeChatWithProviderFallback(
             status: mapAttemptStatus(error),
             units: 1,
             latencyMs: Date.now() - startedAt,
-            metadata: { path: "fallback", source: ctx.source, httpStatus: status },
+            metadata: {
+              path: "fallback",
+              source: ctx.source,
+              httpStatus: error instanceof AiProviderError ? error.status : null,
+            },
           })
         );
       }
@@ -897,3 +942,28 @@ export async function completeChatWithProviderFallback(
   throw new AiProviderError("All AI providers failed", 503, "groq" as AiProviderName);
 }
 
+
+/**
+ * 🆙 تفضيل الموديل حسب باقة المستخدم (server-side فقط).
+ *
+ * · بياخد أعلى إصدار **نشط** من السجل الموحّد `magic-editions.ts`.
+ *   حاليًا: Free/Basic ⇒ V1، وPro/Ultra ⇒ V2 (Gemini).
+ *   V3 planned مش بيدخل في Routing لحد ما eval يفعّله.
+ * · المرشح بيتاخد مبنيًا من `routeCandidates("explain")` عشان ينزل بنفس
+ *   فحص التهيئة/الصحة/القدرات — مش بيتبني يدويًا.
+ * · لو الإصدار غير متاح أو غير صحي، الـ helper بيرجع القائمة كما هي.
+ */
+export function withTierChatPreference(
+  task: AiTaskType,
+  candidates: RouteCandidate[],
+  tier: "free" | "basic" | "pro" | "ultra",
+): RouteCandidate[] {
+  if (task !== "chat") return candidates;
+  const edition = magicEditionForPlan(tier);
+  // V1 هو الافتراضي الأصلي — مفيش حقن.
+  if (!edition || edition.id === "v1") return candidates;
+  const preferred = routeCandidates("explain").find((c) => c.model === edition.modelId);
+  if (!preferred) return candidates;
+  const rest = candidates.filter((c) => c.model !== edition.modelId);
+  return [preferred, ...rest];
+}

@@ -41,11 +41,11 @@ describe("Phase 4.1 — lateDataBlocks بنية العزل", () => {
 
   it("ترتيب اللاصق: Zone 1 → Zone 2 (dataBlocks) → lateDataBlocks الأخيرة", () => {
     const prompt = assemblePromptV2({
-      dataBlocks: [{ label: "ذاكرة", content: "الذاكرة" }],
-      lateDataBlocks: [{ label: "مصدر", content: "المصدر" }],
+      dataBlocks: [{ label: "ذاكرة", content: "memory-block-marker" }],
+      lateDataBlocks: [{ label: "مصدر", content: "late-source-marker" }],
     });
-    const memoryPos = prompt.indexOf("الذاكرة");
-    const sourcePos = prompt.indexOf("المصدر");
+    const memoryPos = prompt.indexOf("memory-block-marker");
+    const sourcePos = prompt.indexOf("late-source-marker");
     expect(prompt.indexOf(DATA_ZONE_HEADER)).toBeGreaterThan(-1);
     expect(memoryPos).toBeGreaterThan(prompt.indexOf(DATA_ZONE_HEADER));
     expect(sourcePos).toBeGreaterThan(memoryPos);

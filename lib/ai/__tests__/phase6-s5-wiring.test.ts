@@ -62,6 +62,15 @@ describe("Phase 5 — كتلة المعرفة المعتمدة: مع المجا�
     }
   });
 
+  it("يمرر نص السؤال في مساري المسجّل والزائر لتفعيل Semantic Retrieval", () => {
+    const calls = [...route.matchAll(/retrieveApprovedKnowledgeBlock\(/g)];
+    expect(calls).toHaveLength(2);
+    for (const match of calls) {
+      const start = match.index ?? 0;
+      expect(route.slice(start, start + 220)).toContain("query: prompt");
+    }
+  });
+
   it("الكتلة تدخل dataBlocks فقط — لا لصق بعد التجميع ولا حقن نصي خارج الغلاف", () => {
     // مسار المسجّل: push داخل dataBlocks قبل التجميع
     const kbPush = route.indexOf("if (kbBlock) dataBlocks.push(kbBlock);");

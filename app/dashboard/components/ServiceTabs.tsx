@@ -3,6 +3,9 @@
 import { Suspense, useCallback, useMemo, type ComponentType } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import type { LearningPath } from "@/lib/auth-roles";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
+import { PageShell } from "./PageShell";
 import {
   ArrowLeft,
   BookOpen,
@@ -68,15 +71,8 @@ interface ServiceTabsProps {
   crumbRoot?: string;
   /** تشغيل فلتر الفئات (لو البنود عليها تصنيف خدمة) */
   withFilter?: boolean;
-}
-
-/* سكيلتون موحد — الصفحة أعرض (max-w-7xl) عشان المحتوى يتنفس */
-function ServiceShell({ children }: { children: React.ReactNode }) {
-  return (
-    <main className="min-h-screen pb-24" dir="rtl" style={{ background: "var(--app-bg)" }}>
-      <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">{children}</div>
-    </main>
-  );
+  /** المسار الحالي عشان شريط النظام يبان بنفس الشكل في المسارات التلاتة. */
+  path?: LearningPath;
 }
 
 /* --------------------------------------------------------------------------
@@ -183,7 +179,7 @@ function PageTabs({ ariaLabel, items }: { ariaLabel: string; items: PageTabEntry
       </span>
     );
     const label = (
-      <span className="min-w-0">
+      <span className="min-w-0 break-words">
         {i.label}
         {i.groupLabel ? (
           variant === "desktop" ? (
@@ -223,14 +219,14 @@ function PageTabs({ ariaLabel, items }: { ariaLabel: string; items: PageTabEntry
       </div>
 
       {/* موبايل — شبكة كروت كبيرة */}
-      <div role="tablist" aria-label={ariaLabel} className="mt-3 grid grid-cols-2 gap-2 sm:hidden">
+      <div role="tablist" aria-label={ariaLabel} className="mt-3 grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 sm:hidden">
         {items.map((i) => renderTab(i, "mobile"))}
       </div>
     </>
   );
 }
 
-function ServiceTabsContent({ basePath, groups, title, lede, crumbRoot, withFilter }: ServiceTabsProps) {
+function ServiceTabsContent({ basePath, groups, title, withFilter }: ServiceTabsProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const gParam = searchParams.get("g");
@@ -268,23 +264,6 @@ function ServiceTabsContent({ basePath, groups, title, lede, crumbRoot, withFilt
 
   return (
     <>
-      {/* الترويسة */}
-      <header className="mb-5">
-        <nav aria-label="مسار التنقل" className="mb-3 flex items-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
-          <Link href="/dashboard" className="hover:underline" style={{ color: "var(--muted)" }}>
-            الرئيسية
-          </Link>
-          <span aria-hidden>/</span>
-          <span style={{ color: "var(--text)", fontWeight: 700 }}>{crumbRoot ?? title}</span>
-        </nav>
-        <h1 className="text-[22px] font-black tracking-tight sm:text-[26px]" style={{ color: "var(--text)" }}>
-          {title}
-        </h1>
-        <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
-          {lede}
-        </p>
-      </header>
-
       {/* 🏷️ فلتر الفئات */}
       {withFilter && services.length > 0 && (
         <div className="mb-3 flex items-center gap-2 flex-wrap" role="group" aria-label="فلتر حسب الخدمة">
@@ -384,7 +363,7 @@ function ServiceTabsContent({ basePath, groups, title, lede, crumbRoot, withFilt
       )}
 
       {/* المحتوى */}
-      <section className="mt-4 rounded-2xl border p-4 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }} role="tabpanel">
+      <section className="sheet-card mt-4 p-4 sm:p-6" role="tabpanel">
         {filterActive && activeItem ? (
           activeItem.comp ? (
             <ActivePane comp={activeItem.comp} />
@@ -427,11 +406,19 @@ function LinkOut({ href, label }: { href: string; label: string }) {
 }
 
 export default function ServiceTabs(props: ServiceTabsProps) {
+  const { title, lede, crumbRoot, path } = props;
   return (
-    <ServiceShell>
-      <Suspense fallback={<div className="h-64 rounded-2xl bg-[var(--rule)] animate-pulse" aria-hidden />}>
+    <PageShell
+      eyebrow={crumbRoot ?? title}
+      title={title}
+      lede={lede}
+      wide
+      embedded={false}
+    >
+      {path ? <PathSystemBanner only={path} /> : null}
+      <Suspense fallback={<div className="sheet-card h-64 animate-pulse p-6" aria-hidden />}>
         <ServiceTabsContent {...props} />
       </Suspense>
-    </ServiceShell>
+    </PageShell>
   );
 }

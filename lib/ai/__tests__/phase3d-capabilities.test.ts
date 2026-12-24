@@ -7,10 +7,10 @@ describe("Phase 3D capabilities", () => {
     expect(modelSupports("openai/gpt-oss-20b", "image")).toBe(false);
   });
   it("gemini supports images", () => {
-    expect(modelSupports("gemini-3.6-flash", "image")).toBe(true);
+    expect(modelSupports("gemini-3.1-flash-lite", "image")).toBe(true);
   });
   it("selects gemini for image only when key exists", () => {
-    expect(selectModelForTask("image_understanding", { GEMINI_API_KEY: "k", GROQ_API_KEY: "g" })).toBe("gemini-3.6-flash");
+    expect(selectModelForTask("image_understanding", { GEMINI_API_KEY: "k", GROQ_API_KEY: "g" })).toBe("gemini-3.1-flash-lite");
     // llama-3.2-11b-vision-preview اتشالت من Groq — Groq لوحده مبقاش بيرجّع موديل رؤية.
     expect(selectModelForTask("image_understanding", { GROQ_API_KEY: "g" })).toBeNull();
     expect(selectModelForTask("image_understanding", { OPENROUTER_API_KEY: "o" })).toBe("nvidia/nemotron-3.5-super-vl:free");

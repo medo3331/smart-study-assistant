@@ -6,6 +6,7 @@ import { PageShell, LoadingSheets, DataNotice } from "../../components/PageShell
 import { useAuthUser } from "../../components/use-page-data";
 import { fetchMaterials } from "@/lib/pages-data";
 import type { Material } from "@/lib/pages-data";
+import { PathSystemBanner } from "@/components/PathSystemBanner";
 
 export default function InboxPage() {
   const router = useRouter();
@@ -34,14 +35,15 @@ export default function InboxPage() {
   }, [session, supabase, router]);
 
   return (
-    <PageShell eyebrow="Inbox" title="الملفات غير المنظمة" lede="Inbox — صنّفها manually">
+    <PageShell eyebrow="Inbox" title="الملفات غير المنظمة" lede="Inbox — صنّفها manually" wide>
+      <PathSystemBanner />
       {notice && <DataNotice message={notice} />}
       {loading ? <LoadingSheets /> : (
         <div className="space-y-4">
           <div className="sheet-card p-4">
             <h3 className="font-semibold mb-2">المحاضرات</h3>
             {lectures.length === 0 ? <p className="tag">لا توجد محاضرات غير منظمة.</p> : lectures.map((l) => (
-              <div key={l.id} className="flex items-center justify-between py-2 border-b border-rule last:border-0">
+              <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-rule last:border-0">
                 <span className="text-sm">{l.title}</span>
                 <div className="flex items-center gap-2">
                   {l.status && <span className="tag">{l.status}</span>}
@@ -53,7 +55,7 @@ export default function InboxPage() {
           <div className="sheet-card p-4">
             <h3 className="font-semibold mb-2">الملفات</h3>
             {materials.length === 0 ? <p className="tag">لا توجد ملفات غير منظمة.</p> : materials.map((m) => (
-              <div key={m.id} className="flex items-center justify-between py-2 border-b border-rule last:border-0">
+              <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-rule last:border-0">
                 <span className="text-sm">{m.title}</span>
                 <button className="btn text-xs" disabled>تنظيم</button>
               </div>

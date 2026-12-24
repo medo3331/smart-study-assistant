@@ -62,6 +62,7 @@ export function filterApprovedItems(rows: KnowledgeItemRow[]): ApprovedKnowledge
   const out: ApprovedKnowledgeItem[] = [];
   for (const row of rows ?? []) {
     if (!row || !isRetrievableStatus(row.status)) continue;
+    if (row.visibility !== "public") continue;
     const content = (row.content ?? "").trim();
     if (!content) continue;
     out.push({

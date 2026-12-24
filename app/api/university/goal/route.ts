@@ -2,6 +2,7 @@ import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { runAiTask } from "@/lib/ai/tasks/runner";
+import { getUniversitySubjectNames } from "@/lib/education/university-subjects";
 
 const UNI_CAPABILITIES = [
   { id: "study", label: "ذاكر المادة", href: "/dashboard", reason: "شرح أكاديمي معمق", keywords: ["ذاكر", "درس", "شرح", "مادة"] },
@@ -71,10 +72,9 @@ export async function POST(req: Request) {
     let subjectHints: string[]=[]; let stageCode:string|null=null;
     try{
       if(ctx.stageId){ const {data: s}=await supabase.from("education_stages").select("code").eq("id", ctx.stageId).maybeSingle(); stageCode=s?.code??null; }
-      // Try university_subjects if university context
-      if(ctx.universityId && ctx.departmentId && ctx.academicLevelId && ctx.semesterId){
-        const {data: subs}=await supabase.from("university_subjects").select("name").eq("university_id", ctx.universityId).eq("department_id", ctx.departmentId).eq("academic_level_id", ctx.academicLevelId).eq("semester_id", ctx.semesterId);
-        if(subs) subjectHints=subs.map((s:{name:string})=>s.name).slice(0,12);
+      // University subjects use the same faculty/major fallback as onboarding.
+      if(ctx.universityId && (ctx.facultyId || ctx.departmentId)){
+        subjectHints=(await getUniversitySubjectNames(supabase, ctx)).slice(0,12);
       } else if(ctx.stageId){
         const q=supabase.from("curricula").select("id").eq("stage_id", ctx.stageId);
         const {data: cur}=await q;

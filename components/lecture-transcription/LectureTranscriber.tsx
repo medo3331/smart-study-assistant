@@ -65,6 +65,12 @@ import {
 } from "@/lib/media/lecture-recovery";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
+import { CostConfirm } from "@/components/ui/CostConfirm";
+import {
+  COST_CONFIRM_THRESHOLD_CREDITS,
+  estimateSttCreditsFromBytes,
+  estimateSttMinutesFromBytes,
+} from "@/lib/usage-estimate";
 
 /** خصائص بطاقة الاسترداد — كلها قيم للعرض فقط، بلا أي بيانات مستخدم. */
 type RecoveryCardProps = {
@@ -319,6 +325,8 @@ function readSaveInfo(payload: unknown): SaveInfo {
 /** المكوّن الرئيسي — كل حالة الشاشة في متغيرات واحدة واضحة. */
 export function LectureTranscriber({ subjectId }: { subjectId?: string | null } = {}) {
   const [file, setFile] = useState<File | null>(null);
+  /* 🔊 تأكيد تكلفة التفريغ قبل البدء — الملفات الطويلة (٥ كريدت+) */
+  const [costConfirm, setCostConfirm] = useState<{ credits: number; minutes: number } | null>(null);
 
 // 🧡 اسم الملف الأصلي قبل الضغط (للعرض واحد)
   const [originalName, setOriginalName] = useState<string | null>(null);
@@ -691,8 +699,17 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
    * ⚠️ الملف **مش** بيمرّ في أي جسم طلب للفانكشن: بينزل من المتصفح
    * للتخزين على signed URL، وElevenLabs بيسحبه من هناك.
    */
-  const run = useCallback(async () => {
+  const run = useCallback(async (confirmed?: unknown) => {
     if (!file || working) return;
+    /* 🔊 قبل أي تفريغثقيل: تقدير التكلفة + تأكيد الطالب (onClick={run} بيبعت
+       event — لذلك الفحصstrict === true عشان Event متمنعش التحذير). */
+    if (confirmed !== true) {
+      const credits = estimateSttCreditsFromBytes(file.size);
+      if (credits >= COST_CONFIRM_THRESHOLD_CREDITS) {
+        setCostConfirm({ credits, minutes: estimateSttMinutesFromBytes(file.size) });
+        return;
+      }
+    }
 
     setPhase("working");
     setError(null);
@@ -827,6 +844,21 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
 
   return (
     <div className="space-y-5" dir="rtl" lang="ar">
+      <CostConfirm
+        open={costConfirm !== null}
+        title="تفريغ تسجيل طويل"
+        message={
+          costConfirm
+            ? `التسجيل ده حوالي ${costConfirm.minutes.toFixed(1)} دقيقة صوت ⇒ التكلفة ≈ ${costConfirm.credits.toLocaleString("ar-EG")} كريدت. تحب تكمل التفريغ؟`
+            : ""
+        }
+        busy={working}
+        onConfirm={() => {
+          setCostConfirm(null);
+          void run(true);
+        }}
+        onCancel={() => setCostConfirm(null)}
+      />
       {/* ───────── منطقة الرفع ───────── */}
       <div
         onDragOver={(event) => {

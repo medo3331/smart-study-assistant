@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Star, LogOut, MessageCircle, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { landingHome, parseLearningPath, type LearningPath } from "@/lib/auth-roles";
 import { useTheme, ACCENT_IDS, ACCENT_META } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
 import MagicPersonaPicker from "@/components/MagicPersonaPicker";
@@ -57,6 +58,9 @@ export default function SettingsPage() {
      زي ما الداشبورد بيكتبه. لوحده مش نظام data-theme (ThemeId) اللي
      العجلة ودرج الشكل بيغيّروه — الاتنين بيترقّوا على بعض زي ما كانوا. */
   const [themeColor, setThemeColor] = useState<ThemeColor>("amber");
+  /* 🎯 مسار التعلّم (notebook/lessons/social) — بيتقرأ من البروفايل وبيتغيّر من الأونبوردنج (?edit=1) */
+  const [isStudent, setIsStudent] = useState(false);
+  const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
 
   /* ---------- تعديل البروفايل ---------- */
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -96,7 +100,7 @@ export default function SettingsPage() {
         }
         const { data: prof } = await supabase
           .from("profiles")
-          .select("public_user_code, avatar_url, display_name, theme")
+          .select("public_user_code, avatar_url, display_name, theme, persona, learning_path")
           .eq("id", user.id)
           .maybeSingle();
         const profileRow = (prof ?? {}) as {
@@ -104,6 +108,8 @@ export default function SettingsPage() {
           public_user_code?: string | null;
           avatar_url?: string | null;
           theme?: string | null;
+          persona?: string | null;
+          learning_path?: string | null;
         };
         if (!cancelled) {
           setUserId(user.id);
@@ -118,6 +124,10 @@ export default function SettingsPage() {
           setAvatarUrl(profileRow.avatar_url ?? null);
           const savedColor = profileRow.theme as ThemeColor | null;
           if (savedColor && savedColor in THEME_STYLES) setThemeColor(savedColor);
+          if (profileRow.persona === "student") {
+            setIsStudent(true);
+            setLearningPath(parseLearningPath(profileRow.learning_path ?? null));
+          }
         }
 
         // الباقة والرصيد — مسار قائم ومستقل؛ فشله ما يسقطش الصفحة.
@@ -449,6 +459,26 @@ export default function SettingsPage() {
             </Link>
           </div>
         </section>
+
+        {/* ---- تغيير النظام — الطالب بس ---- */}
+        {isStudent && (
+          <section className={CARD} aria-label="تغيير النظام">
+            <p className={SECTION_TITLE}>تغيير النظام</p>
+            <p className="text-xs leading-5 text-ink-soft m-0">
+              نظامك الحالي: <b>{learningPath === "notebook" ? "📓 نظام النوت بوك" : learningPath === "lessons" ? "📚 الدروس والخطة" : learningPath === "social" ? "👥 التعلّم مع الأصدقاء" : "مش محدد بعد"}</b>.
+              عايز تجرب نظام تاني — مواد وكده؟ هنرجعك تختار من الأول وهنوصلك للصفحة بتاعة النظام الجديد.
+            </p>
+            <div className="mt-3">
+              <Link
+                href="/onboarding?edit=1"
+                className="btn btn-marker text-sm"
+                style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
+              >
+                🔄 غيّر نظامك
+              </Link>
+            </div>
+          </section>
+        )}
 
         {/* ---- المظهر ---- */}
         <section className={CARD} aria-label="المظهر">

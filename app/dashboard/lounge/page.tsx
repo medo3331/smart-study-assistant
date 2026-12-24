@@ -20,6 +20,7 @@ export default function LoungePage() {
         title="المجتمع والترفيه"
         lede="زمايلك وألعابك ومكافآتك — استراحة دراستك في مكان واحد."
         crumbRoot="المجتمع والترفيه"
+        path="social"
         withFilter
       />
     </HubEmbedContext.Provider>

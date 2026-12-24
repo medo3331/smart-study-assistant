@@ -417,12 +417,16 @@ describe("🔥 تخصيص الموديل لكل ميزة (Task-Specific Models)"
     expect(routing).toContain("AI_PROVIDER_BY_TASK");
   });
 
-  it("خريطة التوجيه: التوليد⇒سريع، الشرح⇒قوي، الشات⇒سريع", () => {
+  it("خريطة التوجيه: التوليد⇒سريع، الشرح⇒Gemini (سياق 1M)، الشات⇒سريع", () => {
     const routing = read("lib/ai/routing.ts");
     // ⚠️ الموديل الأساسي للتوليد لازم يكون سريع (مش استدلال).
     expect(routing).toMatch(/exam_generation:\s*\[\s*"openai\/gpt-oss-20b"/);
-    expect(routing).toMatch(/explain:\s*\[\s*"openai\/gpt-oss-120b"/);
-    expect(routing).toMatch(/chat:\s*\[\s*"openai\/gpt-oss-20b"/);
+    // B4-ROUTER (2026-12-18): الشرح على Gemini أولاً — سياق 1M.
+    // ⚡ 2026-12-18: gemini-3.1-flash-lite (1.1s قياس حي) بدل 3.6-flash (57s — موقوف).
+    expect(routing).toMatch(/explain:\s*\[\s*"gemini-3\.1-flash-lite"/);
+    // ⚡ 2026-12-23: الشات على gpt-oss-120b أولاً (قياس حي: ~600ms وعربي جيد)،
+    //    و20b بديل — nemotron اتشال (موديل تفكير ⇒ content فاضي).
+    expect(routing).toMatch(/chat:\s*\[\s*"openai\/gpt-oss-120b"/);
   });
 
   it("المهمة الجديدة مسجّلة في سجل المهام والـrunner", () => {
@@ -445,13 +449,13 @@ describe("🔥 تخصيص الموديل لكل ميزة (Task-Specific Models)"
     expect(engine).toContain("محاولتين");
   });
 
-  it("السجل: qwen/qwen3.8-27b (بديل llama المحجوب) مسجّل بس **معطّل** لحد الفحص الحي", () => {
+  it("السجل: qwen/qwen3.8-27b مسجّل ومفعّل بعد الفحص الحي (B4-ROUTER 2026-12-18)", () => {
     const models = read("lib/ai/models.ts");
     expect(models).toContain("qwen/qwen3.8-27b");
-    // ⚠️ موديل محتاج فحص حي في التفضيلات = كل نداء بيضيع وقته.
-    expect(models).toMatch(/id: "qwen\/qwen3\.8-27b"[\s\S]{0,600}?enabled: false/);
+    // ✅ الفحص الحي عدّى (موجود في /v1/models بعد تدوير المفاتيح) ⇒ مفعّل.
+    expect(models).toMatch(/id: "qwen\/qwen3\.8-27b"[\s\S]{0,600}?enabled: true/);
     const routing = read("lib/ai/routing.ts");
-    // ⚠️ قائمة تفضيلات التوليد ما فيهاش الموديل غير المتحقق منه.
+    // ⚠️ قائمة تفضيلات التوليد ما فيهاش الموديل — التوليد ثابت على 20b.
     const block = routing.slice(routing.indexOf("exam_generation: ["), routing.indexOf("]", routing.indexOf("exam_generation: [")));
     expect(block).not.toContain("qwen/qwen3.8-27b");
   });

@@ -26,12 +26,13 @@
  *
  * Anonymous: يبقى مجانًا للـ free models فقط (لا Credits ولا Entitlements) — لا يستخدم رصيد مصادق عليه
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 import { NextResponse } from "next/server";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
+import { extractCitations } from "@/lib/ai/chat-citations";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import type { MagicPersonaId } from "@/lib/magic/personas";
 
@@ -88,9 +89,13 @@ import {
 } from "@/lib/ai/rate-limit";
 import { findModel } from "@/lib/ai/models";
 import { isModelRuntimeEnabled, refreshModelStateCache } from "@/lib/ai/model-state";
-import { routeCandidates } from "@/lib/ai/routing";
+import { routeCandidates, withTierChatPreference } from "@/lib/ai/routing";
+import { magicEditionForPlan } from "@/lib/ai/magic-editions";
+import { handleMagicDirectQuery } from "@/lib/ai/magic-direct";
+import { magicQuizArtifactReply } from "@/lib/ai/magic-quiz";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import type { AiUsageContext } from "@/lib/ai/usage-context";
+import { settleUnifiedAiUsage, type UsageAttempt } from "@/lib/ai/unified-ai-billing";
 import { aiRouter } from "@/lib/ai/router";
 import {
   addCoveragePrefix,
@@ -136,7 +141,7 @@ import {
 import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
-import { MEMORY_EXTRACTION_SYSTEM, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
+import { MEMORY_EXTRACTION_SYSTEM, buildMemoryDirective, parseMemoryExtraction, storeDurableMemories } from "@/lib/magic/memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
 import { buildMentorDirective } from "@/lib/magic/mentor";
@@ -406,6 +411,9 @@ export async function POST(req: Request) {
   let reserveRef: string | null = null;
   // 💳 الكريدت المحجوز فعليًا (سعر الموديل المطلوب) — للتتبع اليومي والرد.
   let creditCost = 1;
+  // 💰 التسوية الفعلية (Phase 4) — اتكتبت تسوية جزئية على الليدجر؟
+  //    لو آه: الاسترداد الكامل بعدها هيبقى over-refund — بمسحه من مسارات الفشل.
+  let settlementCommitted = false;
   // 💬 شغلة الرسالة المشتركة (100/5h) — مرجع الاسترجاع عند الفشل.
   let chatSlotRef: string | null = null;
   let userId: string | null = null;
@@ -431,6 +439,9 @@ export async function POST(req: Request) {
     let previousTail = "";
     // ⚡ البث الحقيقي — العميل يطلب NDJSON streaming (chat فقط، بدون مرفقات).
     let wantsStream = false;
+    // 🎫 P-Ticket — مرجع ملف مرفوع مسبقًا للتخزين بالتذكرة الموقّعة
+    //    (بدل بايتات في جسم الطلب): { path, name, type, size }.
+    let fileRef: { path: string; name: string; type: string; size: number } | null = null;
     // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها) — بيانات غير موثوقة.
     let notesContext = "";
 
@@ -442,6 +453,20 @@ export async function POST(req: Request) {
       if (f instanceof File) fileInput = f;
       const i = formData.get("imageInput");
       if (i instanceof File) imageInput = i;
+      const fr = formData.get("fileRef");
+      if (typeof fr === "string" && fr.trim()) {
+        try {
+          const parsed = JSON.parse(fr) as { path?: unknown; name?: unknown; type?: unknown; size?: unknown };
+          if (typeof parsed.path === "string" && typeof parsed.name === "string") {
+            fileRef = {
+              path: parsed.path,
+              name: parsed.name,
+              type: typeof parsed.type === "string" ? parsed.type : "",
+              size: typeof parsed.size === "number" ? parsed.size : 0,
+            };
+          }
+        } catch { /* ignore */ }
+      }
       const lang = formData.get("language");
       if (typeof lang === "string") language = lang;
       const nc = formData.get("notesContext");
@@ -464,6 +489,13 @@ export async function POST(req: Request) {
       previousTail = typeof pt === "string" ? pt : "";
       const st = formData.get("stream");
       wantsStream = st === "1" || st === "true";
+      // 📎 «اسأل الملف ده» (المرحلة 3) — الواجهة بتبعت المصدر المثبّت في الـ
+      //    FormData (شات مساحة العمل)، وكان بيتقرأ من JSON بس ⇒ الباياس
+      //    ماكانش بيوصّل خالص. نفس أسماء الحقول في المسارين.
+      const fl = formData.get("lectureId");
+      if (typeof fl === "string" && fl) lectureId = fl;
+      const fm = formData.get("materialId");
+      if (typeof fm === "string" && fm) materialId = fm;
     } else {
       const body = await req.json().catch(() => null);
       if (!body || typeof body !== "object") {
@@ -483,14 +515,27 @@ export async function POST(req: Request) {
       wantsStream = rawStream === true || rawStream === "1";
       const rawNotes = (body as Record<string, unknown>).notesContext;
       if (typeof rawNotes === "string") notesContext = rawNotes;
+      // 🎫 P-Ticket — مرجع ملف مرفوع مسبقًا للتخزين (مسار JSON).
+      const rawFileRef = (body as Record<string, unknown>).fileRef;
+      if (rawFileRef && typeof rawFileRef === "object") {
+        const fr = rawFileRef as { path?: unknown; name?: unknown; type?: unknown; size?: unknown };
+        if (typeof fr.path === "string" && typeof fr.name === "string") {
+          fileRef = {
+            path: fr.path,
+            name: fr.name,
+            type: typeof fr.type === "string" ? fr.type : "",
+            size: typeof fr.size === "number" ? fr.size : 0,
+          };
+        }
+      }
       // Legacy: body.model as X handled above
     }
 
     // 📎 مرفق بدون نص رسالة سؤال صالح — كان بيرجّع 400 وكان الطالب مش قادر
     //    يبعت محاضرة من غير ما يكتب كلام معاها. الاسم بيتحفظ في ذاكرة المحادثة.
-    const attachmentName = fileInput?.name || imageInput?.name || "";
+    const attachmentName = fileInput?.name || imageInput?.name || fileRef?.name || "";
     if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
-      if (!imageInput && !fileInput) {
+      if (!imageInput && !fileInput && !fileRef) {
         return NextResponse.json({ ok: false, error: "المطلوب نص (prompt)", code: "INVALID_REQUEST" }, { status: 400 });
       }
       prompt = "حلل المرفق واشرحه لي بالتفصيل.";
@@ -511,6 +556,41 @@ export async function POST(req: Request) {
     } catch {
       userId = null;
       isAnonymous = false;
+    }
+
+    // ---- 🎫 P-Ticket: مرجع ملف مرفوع مسبقًا للتخزين ⇒ تحميله وبنائه كـ File ----
+    // الملكية صارمة: المسار لازم يبدأ بـ {userId}/chat/ — غير كده نتجاهله.
+    // fail-open للحالة المشروعة (فشل التحميل ⇒ رسالة واضحة للطالب).
+    if (fileRef && userId && supabase) {
+      const { isOwnedChatAttachmentPath, CHAT_ATTACHMENT_BUCKET } = await import("@/lib/chat/upload-ticket");
+      const { downloadFileBytes } = await import("@/lib/files/storage");
+      if (!isOwnedChatAttachmentPath(fileRef.path, userId)) {
+        return NextResponse.json(
+          { ok: false, error: "مرجع الملف غير صالح.", code: "INVALID_FILE_REF" },
+          { status: 400 },
+        );
+      }
+      try {
+        const bytes = await downloadFileBytes(fileRef.path, CHAT_ATTACHMENT_BUCKET);
+        const built = new File([bytes as unknown as BlobPart], fileRef.name, {
+          type: fileRef.type || "application/octet-stream",
+        });
+        if (built.type.startsWith("image/")) imageInput = built;
+        else fileInput = built;
+      } catch (refErr) {
+        console.warn("[unified-ai] fileRef download failed:", refErr);
+        return NextResponse.json(
+          { ok: false, error: "مقدرتش أقرا الملف المرفوع — جرّب تبعته تاني.", code: "FILE_REF_UNREADABLE" },
+          { status: 502 },
+        );
+      }
+    }
+
+    // ---- ⚡ Magic Direct Answers: الرصيد/المواد/الذاكرة ----
+    // أسئلة البيانات بتتجاوب مباشرة من الداتابيز، من غير LLM ومن غير حجز كريدت.
+    if (userId && supabase && !isAnonymous && !imageInput && !fileInput && !fileRef) {
+      const direct = await handleMagicDirectQuery({ prompt, supabase, userId });
+      if (direct) return NextResponse.json(direct, { status: 200 });
     }
 
     // ---- Phase H: Model resolution + Access Policy (BEFORE reserve) ----
@@ -535,6 +615,8 @@ export async function POST(req: Request) {
 
     let modelToUse: string = CURRENT_AI_MODEL;
     let resolvedVia: "explicit" | "auto" | "default" = "default";
+    // 🆙 باقة المستخدم بتتحل مرة واحدة وتُتشارك بين توجيه الدردشة وسقوف الرؤية.
+    let resolvedTier: import("@/lib/ai/service-registry").ServiceTier | null = null;
 
     if (requestedModel) {
       // ---- Explicit model request (§4) ----
@@ -591,7 +673,22 @@ export async function POST(req: Request) {
       resolvedVia = "explicit";
     } else if (requestedTask) {
       // ---- Automatic routing (§5): task → candidates → health → access → first allowed ----
-      const candidates = routeCandidates(requestedTask);
+      // 🆙 Pro/Ultra في الدردشة: Gemini أول (أفضل جودة مقاسة 4.43/5).
+      //    Free/Basic: القائمة الافتراضية (120b → 20b) — كوتة Gemini
+      //    ومحدودية rate limit محجوزة للمشتركين. fail-open ⇒ free.
+      let tierForRouting: import("@/lib/ai/service-registry").ServiceTier = "free";
+      if (requestedTask === "chat" && userId && supabase && !isAnonymous) {
+        try {
+          const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+          resolvedTier = await resolveServiceTier(supabase, userId);
+          tierForRouting = resolvedTier;
+        } catch { /* free default */ }
+      }
+      const candidates = withTierChatPreference(
+        requestedTask,
+        routeCandidates(requestedTask),
+        tierForRouting,
+      );
       if (candidates.length === 0) {
         return NextResponse.json(
           { ok: false, error: `لا يوجد موديل متاح للمهمة: ${requestedTask}`, code: "TASK_UNAVAILABLE", task: requestedTask },
@@ -926,6 +1023,41 @@ export async function POST(req: Request) {
     };
     if (imageInput) input.imageInput = imageInput;
     if (fileInput) input.fileInput = fileInput;
+    // 🔭 سقوف صفحات الرؤية حسب الباقة (server-side فقط): pro/ultra بيتحلل
+    //    لهم صفحات ممسوحة أكتر في المحاضرات والملفات. fail-open ⇒ free.
+    if (fileInput && userId && supabase && !isAnonymous) {
+      try {
+        const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+        // reuse the tier already resolved for chat routing when available.
+        const tier = resolvedTier ?? await resolveServiceTier(supabase, userId);
+        resolvedTier = tier;
+        if (tier === "ultra") {
+          input.visionPrimaryMaxPages = 32;
+          input.visionMaxPages = 12;
+        } else if (tier === "pro") {
+          input.visionPrimaryMaxPages = 16;
+          input.visionMaxPages = 8;
+        }
+        // basic/free: الافتراضيات (8 أساسية / 4 مشكوك) زي ما هي.
+      } catch (tierErr) {
+        console.warn("[unified-ai] vision tier resolution failed (non-blocking):", tierErr);
+      }
+    }
+    // 🗃️ P-Cache — نفس الملف (نفس checksum) اتحلل قبل كده؟ ناخد النص من
+    //    الكاش فورًا ونتخطى OCR/الرؤية خالص. fail-open: أي فشل ⇒ فحص جديد.
+    if (fileInput && userId && supabase && !isAnonymous) {
+      try {
+        const { attachmentChecksum, lookupExtractedTextCache } = await import("@/lib/chat/attachments");
+        const bytes = new Uint8Array(await fileInput.arrayBuffer());
+        const checksum = attachmentChecksum(bytes);
+        const cached = await lookupExtractedTextCache(supabase, userId, checksum);
+        if (cached) {
+          input.preExtractedText = cached;
+        }
+      } catch (cacheErr) {
+        console.warn("[unified-ai] extraction cache lookup failed (non-blocking):", cacheErr);
+      }
+    }
 
     // 🧾 Phase 5-C5: هوية الطلب بتتولّد هنا **مرة واحدة** وبتنزل جوه
     // `unifiedAI` لكل محاولة مزوّد. المسار ده كان بيلفّ على
@@ -988,6 +1120,9 @@ export async function POST(req: Request) {
     // 🏗️ Phase 2 (مراجعة نهائية) — توجيهات التحكم الديناميكية بتتحسب مبكرًا
     //    وتدخل Zone 1 (منطقة التعليمات) عبر التجميع الموحد، بدل اللصق بعد
     //    Zone البيانات. نفس النصوص والشروط — بس في المكان الصحيح.
+    // طلبات الامتحان بتتولد كأداة تفاعلية؛ نعطل البث المؤقت ليها عشان
+    // أسئلة أو إجابات الموديل الخام متظهرش قبل ما نعرف نتيجة الأداة.
+    let examRequestActive = containsExamSignal(prompt);
     const lateDirectives: string[] = [];
     if (typeof rawPage === "string" && rawPage.trim()) {
       lateDirectives.push(`--- مكان الطالب في الموقع الآن ---\n${rawPage.trim().slice(0, 200)} — وجّه الطالب داخل المنصة بناءً على مكانه، ولو طلبه محتاج صفحة تانية قوله عليها مباشرة وباختصار.`);
@@ -1061,42 +1196,225 @@ export async function POST(req: Request) {
     }
     if (userId && supabase && !isAnonymous && !casualChat) {
       try {
-        const studentContext = await getStudentContext(supabase, userId, ctxInput, prompt);
+        // 🚀 موازاة جمع السياق — كل القراءات دي مستقلة عن بعض وكانت بتتنادى
+        //    واحدة ورا التانية (زمن الرد = مجموعها كله، كان ممكن يوصل 10+ ثواني).
+        //    دلوقتي بتتنادى كلها معًا هنا (fan-out) وزمن الرد = أبطأ واحدة بس.
+        //    سلوك الفشل محفوظ زي الأول: best-effort لكل مصدر بنفس رسائل الـ
+        //    log، وفشل studentContext / toolFacts / weaknesses التكيفية /
+        //    تاريخ المحادثة يلغي البلوك كله (نفس الـ catch الخارجي).
+        let ctxFatal: unknown = null;
+        const fatalGuard = <T>(p: Promise<T>): Promise<T> =>
+          p.catch((e) => { if (ctxFatal === null) ctxFatal = e; return null as unknown as T; });
+        const soft = <T>(p: Promise<T>, log: (e: unknown) => void, fallback: T): Promise<T> =>
+          p.catch((e) => { log(e); return fallback; });
+        const selfImproveSince = new Date(Date.now() - SELF_IMPROVE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
+        const ctxP = {
+          // ⚠️ كل نداء داخل async IIFE — عشان خطأ sync (مثال: mock ناقص في
+          //    الاختبارات) يتحول rejection تمسكه soft/fatalGuard، بدل ما
+          //    يكسر بناء الـctxP كله.
+          studentContext: fatalGuard((async () => getStudentContext(supabase, userId, ctxInput, prompt))()),
+          toolFacts: fatalGuard(
+            (async () => getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" }))(),
+          ),
+          workspaceDigest: soft(
+            (async () => getWorkspaceDigest(supabase, userId))(),
+            (e) => console.error("[UNIFIED-AI DEBUG] digest failed:", e),
+            null,
+          ),
+          recentQuestions: soft(
+            (async () => getRecentQuestions(supabase, userId))(),
+            (e) => console.error("[UNIFIED-AI DEBUG] recent questions failed:", e),
+            [] as string[],
+          ),
+          profileBlock: soft(
+            (async () => buildStudentContextBlock(userId))(),
+            (e) => console.warn("[unified-ai] student profile data failed, continuing without it:", e),
+            null,
+          ),
+          finalSurvival: soft(
+            (async () => buildFinalSurvivalBlock(supabase, userId))(),
+            (e) => console.warn("[unified-ai] final survival context failed (non-blocking):", e),
+            null,
+          ),
+          magicStyle: soft(
+            (async () => (await supabase.from("profiles").select("magic_style").eq("id", userId).maybeSingle()).data?.magic_style ?? null)(),
+            (e) => console.warn("[unified-ai] magic style load failed (non-blocking):", e),
+            null,
+          ),
+          weakRows: soft(
+            (async () => (await supabase
+              .from("user_weaknesses")
+              .select("topic_name, error_count, mastery_level")
+              .eq("user_id", userId)
+              .order("error_count", { ascending: false })
+              .limit(3)).data ?? [])(),
+            (e) => console.warn("[unified-ai] weaknesses load failed (non-blocking):", e),
+            [] as Array<{ topic_name: string; error_count: number; mastery_level: number }>,
+          ),
+          pendingTasks: soft(
+            (async () => makeAgentTasksPort(supabase, userId).listTasks())(),
+            (e) => console.warn("[unified-ai] pending tasks context failed (non-blocking):", e),
+            [],
+          ),
+          mentorRow: soft(
+            (async () => {
+              const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
+                fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
+                supabase
+                  .from("materials")
+                  .select("id", { count: "exact", head: true })
+                  .eq("user_id", userId)
+                  .then((r: { count: number | null }) => r.count ?? 0)
+                  .catch(() => 0),
+                supabase
+                  .from("lectures")
+                  .select("id", { count: "exact", head: true })
+                  .eq("user_id", userId)
+                  .then((r: { count: number | null }) => r.count ?? 0)
+                  .catch(() => 0),
+                // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
+                supabase
+                  .from("ai_study_plans")
+                  .select("title, plan_data")
+                  .eq("is_archived", false)
+                  .order("created_at", { ascending: false })
+                  .limit(1)
+                  .maybeSingle()
+                  .catch(() => null),
+              ]);
+              return { planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor };
+            })(),
+            (e) => console.warn("[unified-ai] mentor directive failed (non-blocking):", e),
+            null,
+          ),
+          feedbackRows: soft(
+            (async () => (await supabase
+              .from("magic_message_feedback")
+              .select("rating, note")
+              .eq("user_id", userId)
+              .gte("created_at", selfImproveSince)
+              .order("created_at", { ascending: false })
+              .limit(30)).data ?? null)(),
+            (e) => console.warn("[unified-ai] self-improve load failed (non-blocking):", e),
+            null,
+          ),
+          worship: soft(
+            (async () => {
+              const [worshipRow, worshipSettings] = await Promise.all([
+                supabase
+                  .from("worship_progress")
+                  .select("prayers, adhkar, quran_pages")
+                  .eq("user_id", userId)
+                  .eq("day", todayISO())
+                  .maybeSingle(),
+                supabase
+                  .from("profiles")
+                  .select("worship_settings")
+                  .eq("id", userId)
+                  .maybeSingle(),
+              ]);
+              return { worshipRow, worshipSettings };
+            })(),
+            (e) => console.warn("[unified-ai] worship context failed (non-blocking):", e),
+            null,
+          ),
+          gameRows: soft(
+            (async () => (await supabase
+              .from("game_profiles")
+              .select("game_id, xp, best_score, plays")
+              .eq("user_id", userId)
+              .order("xp", { ascending: false })
+              .limit(5)).data ?? null)(),
+            (e) => console.warn("[unified-ai] games context failed (non-blocking):", e),
+            null,
+          ),
+          community: soft(
+            (async () => {
+              const [postsRes, friendsRes] = await Promise.all([
+                supabase
+                  .from("community_posts")
+                  .select("title, created_at")
+                  .eq("user_id", userId)
+                  .order("created_at", { ascending: false })
+                  .limit(3),
+                supabase
+                  .from("friendships")
+                  .select("id", { count: "exact", head: true })
+                  .or(`user_id.eq.${userId},friend_id.eq.${userId}`),
+              ]);
+              return { postsRes, friendsRes };
+            })(),
+            (e) => console.warn("[unified-ai] community context failed (non-blocking):", e),
+            null,
+          ),
+          attachmentRetrieval:
+            userId && supabase && !isAnonymous && incomingConversationId
+              ? soft(
+                  (async () => buildAttachmentRetrievalBlock(supabase, {
+                    userId,
+                    conversationId: incomingConversationId,
+                    query: prompt,
+                  }))(),
+                  (retrievalError) => console.warn("[unified-ai] attachment retrieval failed (non-blocking):", retrievalError),
+                  null,
+                )
+              : Promise.resolve(null),
+          conversationTurns: incomingConversationId
+            ? fatalGuard((async () => loadConversationTurns(supabase, userId, incomingConversationId))())
+            : Promise.resolve([]),
+          summaryRow: incomingConversationId
+            ? soft(
+                (async () => (await supabase
+                  .from("chat_conversations")
+                  .select("summary")
+                  .eq("id", incomingConversationId)
+                  .eq("user_id", userId)
+                  .maybeSingle()).data)(),
+                (e) => console.warn("[unified-ai] conversation summary load failed (non-blocking):", e),
+                null,
+              )
+            : Promise.resolve(null),
+          // 🎓📈 best-effort (كانت قنبلة مؤجلة: فشلها هنا كان بيكسر بناء
+          //    الـ system prompt كله) — fallback مصفوفة فاضية ⇒ تكييف عام.
+          adaptiveWeaknesses: soft(
+            (async () => getStudentWeaknesses(supabase, userId))(),
+            (e) => console.warn("[unified-ai] adaptive weaknesses load failed (non-blocking):", e),
+            [] as Awaited<ReturnType<typeof getStudentWeaknesses>>,
+          ),
+          studentSnippets:
+            intentResult.intent !== "WORKSPACE_SEARCH" && intentResult.intent !== "RECORDED_LECTURES_SEARCH"
+              ? soft(
+                  (async () => retrieveStudentSnippets(supabase, userId, prompt))(),
+                  (e) => console.error("[UNIFIED-AI DEBUG] student retrieval failed:", e),
+                  null,
+                )
+              : Promise.resolve(null),
+        };
+
+        const studentContext = await ctxP.studentContext;
+        if (ctxFatal) throw ctxFatal;
         const selectedMode = parseMode(rawMode, prompt, intentResult.intent);
 
-        const toolFacts = await getStudyToolFacts(supabase, userId, ctxInput, prompt, { allowFileSearch: intentResult.intent === "WORKSPACE_SEARCH" });
-        let workspaceDigest: string | null = null;
-        try {
-          workspaceDigest = await getWorkspaceDigest(supabase, userId);
-        } catch (e) {
-          console.error("[UNIFIED-AI DEBUG] digest failed:", e);
-        }
+        const toolFacts = await ctxP.toolFacts;
+        if (ctxFatal) throw ctxFatal;
+        const workspaceDigest = await ctxP.workspaceDigest;
         // 🧠 ذاكرة أسئلة الطالب عبر كل المحادثات — «بيسأل عن ايه قبل كده».
-        let recentQuestions: string[] = [];
-        try {
-          recentQuestions = await getRecentQuestions(supabase, userId);
-        } catch (e) {
-          console.error("[UNIFIED-AI DEBUG] recent questions failed:", e);
-        }
+        const recentQuestions = await ctxP.recentQuestions;
         // 🏗️ Phase 2.3 — تجميع واحد عبر Prompt Architecture: كل البيانات
         //    تُجمع ككتل Zone 2 وتُمرَّر لبنّاي النظام، بدل لصق نصوص متتالية
         //    بعد التعليمات. best-effort لكل كتلة — فشل أي مصدر لا يوقف الشات.
         const dataBlocks: PromptDataBlock[] = [];
-        try {
-          dataBlocks.push(await buildStudentContextBlock(userId));
-        } catch (e) {
-          console.warn("[unified-ai] student profile data failed, continuing without it:", e);
-        }
+        const profileBlock = await ctxP.profileBlock;
+        if (profileBlock) dataBlocks.push(profileBlock);
         // 🧭 Phase 5 — وضع زنقة الفاينل في Zone 2: الوكيل يعرف وضع الطالب
         //    في خطط الامتحانات النشطة (تواريخ/إنجاز/تأخر/مهمة الحالية) ويرد
         //    بصدق. best-effort — فشلها ما يوقفش الشات.
-        try {
+        const finalSurvivalBlock = await ctxP.finalSurvival;
+        if (finalSurvivalBlock) {
           dataBlocks.push({
             label: "وضع زنقة الفاينل (خطط الامتحانات)",
-            content: await buildFinalSurvivalBlock(supabase, userId),
+            content: finalSurvivalBlock,
           });
-        } catch (e) {
-          console.warn("[unified-ai] final survival context failed (non-blocking):", e);
         }
         const magiclySystemExtras: MagiclySystemExtras = { dataBlocks };
         // 🌐 Phase 4.1 (F5) — نتائج الويب Zone 2 (بيانات داخل الغلاف)، وتعليمة
@@ -1108,29 +1426,13 @@ export async function POST(req: Request) {
         if (webUnavailableNotice) lateDirectives.push(webUnavailableNotice);
         // 🎭 طباع ماجيك اللي الطالب اختارها بنفسه (profiles.magic_style) —
         //    نفس العقل الموحد بس النبرة بتتغير. best-effort: فشل = الافتراضي.
-        let magicStyleDirective: string | null = null;
-        try {
-          const { data: styleRow } = await supabase
-            .from("profiles")
-            .select("magic_style")
-            .eq("id", userId)
-            .maybeSingle();
-          magicStyleDirective = buildStyleDirective(styleRow?.magic_style) || null;
-        } catch (e) {
-          console.warn("[unified-ai] magic style load failed (non-blocking):", e);
-        }
+        const magicStyleDirective = buildStyleDirective(await ctxP.magicStyle) || null;
         // 🎯 نقاط ضعفه الفعلية من امتحاناته (user_weaknesses) — ماجيك يقترح
         //    تدريب على اللي بغلط فيه بجد مش تخمين. best-effort.
         //    العدّاد بتاعه بيتقري لتحديد حوار التعارف، والبيانات نفسها كتلة.
         let weakCount = 0;
-        try {
-          const { data: weaknesses } = await supabase
-            .from("user_weaknesses")
-            .select("topic_name, error_count, mastery_level")
-            .eq("user_id", userId)
-            .order("error_count", { ascending: false })
-            .limit(3);
-          const weakRows = (weaknesses ?? []) as Array<{ topic_name: string; error_count: number; mastery_level: number }>;
+        {
+          const weakRows = (await ctxP.weakRows) as Array<{ topic_name: string; error_count: number; mastery_level: number }>;
           weakCount = weakRows.length;
           if (weakRows.length > 0) {
             const weakLines = weakRows
@@ -1141,14 +1443,12 @@ export async function POST(req: Request) {
               content: weakLines,
             });
           }
-        } catch (e) {
-          console.warn("[unified-ai] weaknesses load failed (non-blocking):", e);
         }
         // 📋 مهام الطالب الحالية (planner_goals) — Magic يتابعها معاه (السلوك
         //    المدربي موجود مرة واحدة في الهوية وتعليمات الأدوات).
         let openTasksCountForMentor = 0;
-        try {
-          const pendingTasks = await makeAgentTasksPort(supabase, userId).listTasks();
+        {
+          const pendingTasks = await ctxP.pendingTasks;
           openTasksCountForMentor = pendingTasks.length;
           if (pendingTasks.length > 0) {
             const today = todayISO();
@@ -1159,8 +1459,6 @@ export async function POST(req: Request) {
             });
             dataBlocks.push({ label: "مهام الطالب الحالية (من مخططه)", content: taskLines.join("\n") });
           }
-        } catch (e) {
-          console.warn("[unified-ai] pending tasks context failed (non-blocking):", e);
         }
         // 🔍 حوار التعارف لما البيانات ناقصة — ماجيك يتعرف على الطالب عشان يفيدك بجد
         const knowYou = buildKnowYouDirective({
@@ -1172,44 +1470,24 @@ export async function POST(req: Request) {
         //    best-effort: الخطة وعدّاد الملفات قراءات رخيصة وفشلها = directive بمحتوى عام.
         let mentorDirective: string | null = null;
         try {
-          const [planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor] = await Promise.all([
-            fetchActiveExamPlan(supabase, userId).catch(() => ({ data: null })),
-            supabase
-              .from("materials")
-              .select("id", { count: "exact", head: true })
-              .eq("user_id", userId)
-              .then((r: { count: number | null }) => r.count ?? 0)
-              .catch(() => 0),
-            supabase
-              .from("lectures")
-              .select("id", { count: "exact", head: true })
-              .eq("user_id", userId)
-              .then((r: { count: number | null }) => r.count ?? 0)
-              .catch(() => 0),
-            // 🗓️ أحدث خطة مذاكرة من استوديو ماجيكلي — المرشد يتابع عليها.
-            supabase
-              .from("ai_study_plans")
-              .select("title, plan_data")
-              .eq("is_archived", false)
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle()
-              .catch(() => null),
-          ]);
-          const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
-          mentorDirective = buildMentorDirective({
-            hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
-            hasPlan: Boolean(planForMentor.data),
-            tasksCount: openTasksCountForMentor,
-            hasLearningGoal: Boolean(studentContext.learningGoal),
-            hasWeaknesses: weakCount > 0,
-            studioPlan: studioPlanSummary
-              ? {
-                  title: studioPlanSummary.title,
-                  todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
-                }
-              : null,
-          });
+          const mentorRow = await ctxP.mentorRow;
+          if (mentorRow) {
+            const { planForMentor, materialsCountForMentor, lecturesCountForMentor, studioPlanRowForMentor } = mentorRow;
+            const studioPlanSummary = summarizeStudioPlan(studioPlanRowForMentor, todayISO());
+            mentorDirective = buildMentorDirective({
+              hasMaterials: (materialsCountForMentor ?? 0) + (lecturesCountForMentor ?? 0) > 0,
+              hasPlan: Boolean(planForMentor.data),
+              tasksCount: openTasksCountForMentor,
+              hasLearningGoal: Boolean(studentContext.learningGoal),
+              hasWeaknesses: weakCount > 0,
+              studioPlan: studioPlanSummary
+                ? {
+                    title: studioPlanSummary.title,
+                    todayTasks: studioPlanSummary.todayTasks.map((t) => `${t.topic}${t.durationMinutes ? ` (${t.durationMinutes} د)` : ""}`),
+                  }
+                : null,
+            });
+          }
         } catch (e) {
           console.warn("[unified-ai] mentor directive failed (non-blocking):", e);
         }
@@ -1217,14 +1495,7 @@ export async function POST(req: Request) {
         //    directive حي بيتحقن في الـ system prompt. best-effort: فشل = بدون توجيه.
         let selfImproveDirective: string | null = null;
         try {
-          const since = new Date(Date.now() - SELF_IMPROVE_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
-          const { data: feedbackRows } = await supabase
-            .from("magic_message_feedback")
-            .select("rating, note")
-            .eq("user_id", userId)
-            .gte("created_at", since)
-            .order("created_at", { ascending: false })
-            .limit(30);
+          const feedbackRows = await ctxP.feedbackRows;
           if (feedbackRows && feedbackRows.length > 0) {
             const rows = feedbackRows as Array<{ rating: string; note: string | null }>;
             selfImproveDirective = buildSelfImproveDirective({
@@ -1243,16 +1514,11 @@ export async function POST(req: Request) {
           : null;
         // 📚 مقتطفات دائمة من ملفات الطالب — لما النية مش بحث ملفات (بحث
         //    ملفات بيسيبها لمصدر الـ workspace الكامل عشان ما يتزاحموش).
-        if (intentResult.intent !== "WORKSPACE_SEARCH" && intentResult.intent !== "RECORDED_LECTURES_SEARCH") {
-          try {
-            const snippetBlock = formatStudentSnippets(
-              await retrieveStudentSnippets(supabase, userId, prompt)
-            );
-            if (snippetBlock) {
-              dataBlocks.push({ label: "مقتطفات ذات صلة من ملفات الطالب", content: snippetBlock });
-            }
-          } catch (e) {
-            console.error("[UNIFIED-AI DEBUG] student retrieval failed:", e);
+        const snippetsRaw = await ctxP.studentSnippets;
+        if (snippetsRaw) {
+          const snippetBlock = formatStudentSnippets(snippetsRaw);
+          if (snippetBlock) {
+            dataBlocks.push({ label: "مقتطفات ذات صلة من ملفات الطالب", content: snippetBlock });
           }
         }
         // 📓 نوتات الطالب من مفكرته المحلية (العميل بيبعتها مع الرسالة) —
@@ -1268,34 +1534,22 @@ export async function POST(req: Request) {
         // 🕌 عباداته — لو عليه بيانات عبادة (worship) ماجيك يفتكره بلطف.
         //    best-effort: فشل = بدون كتلة.
         try {
-          const today = todayISO();
-          const [worshipRow, worshipSettings] = await Promise.all([
-            supabase
-              .from("worship_progress")
-              .select("prayers, adhkar, quran_pages")
-              .eq("user_id", userId)
-              .eq("day", today)
-              .maybeSingle(),
-            supabase
-              .from("profiles")
-              .select("worship_settings")
-              .eq("id", userId)
-              .maybeSingle(),
-          ]);
-          const prayers = (worshipRow?.data?.prayers ?? null) as Record<string, unknown> | null;
-          // مؤشر مسلم: بيانات عبادة فعلية أو إعدادات worship على البروفايل —
-          // لو مفيش دليل، مايتكلمش في الموضوع خالص (احترام للخصوصية).
-          const settingsObj = (worshipSettings?.data?.worship_settings ?? null) as Record<string, unknown> | null;
+          const worshipData = await ctxP.worship;
+          if (worshipData) {
+            const prayers = (worshipData.worshipRow?.data?.prayers ?? null) as Record<string, unknown> | null;
+            // مؤشر مسلم: بيانات عبادة فعلية أو إعدادات worship على البروفايل —
+            // لو مفيش دليل، مايتكلمش في الموضوع خالص (احترام للخصوصية).
+            const settingsObj = (worshipData.worshipSettings?.data?.worship_settings ?? null) as Record<string, unknown> | null;
           if (prayers || settingsObj) {
             const prayerNames = ["fajr", "dhuhr", "asr", "maghrib", "isha"] as const;
             const donePrayers = prayers
               ? prayerNames.filter((p) => prayers[p] === true).length
               : null;
-            const adhkarObj = (worshipRow?.data?.adhkar ?? null) as Record<string, unknown> | null;
+            const adhkarObj = (worshipData.worshipRow?.data?.adhkar ?? null) as Record<string, unknown> | null;
             const adhkarTotal = adhkarObj
               ? Object.values(adhkarObj).reduce((a: number, v) => a + (typeof v === "number" ? v : 0), 0)
               : null;
-            const quranPages = typeof worshipRow?.data?.quran_pages === "number" ? worshipRow.data.quran_pages : null;
+            const quranPages = typeof worshipData.worshipRow?.data?.quran_pages === "number" ? worshipData.worshipRow.data.quran_pages : null;
             const quranTarget = typeof settingsObj?.quran_daily_target === "number" ? settingsObj.quran_daily_target : 10;
             const lines: string[] = [];
             if (donePrayers !== null) {
@@ -1315,17 +1569,13 @@ export async function POST(req: Request) {
               });
             }
           }
+          }
         } catch (e) {
           console.warn("[unified-ai] worship context failed (non-blocking):", e);
         }
         // 🎮 ألعابه — ماجيك يستخدمها للتحفيز (استراحة محسوبة بعد مذاكرة).
         try {
-          const { data: gameRows } = await supabase
-            .from("game_profiles")
-            .select("game_id, xp, best_score, plays")
-            .eq("user_id", userId)
-            .order("xp", { ascending: false })
-            .limit(5);
+          const gameRows = await ctxP.gameRows;
           if (gameRows && gameRows.length > 0) {
             const gameLines = (gameRows as Array<{ game_id: string; xp: number; best_score: number; plays: number }>)
               .map((g) => `- ${g.game_id}: XP ${g.xp}، أفضل نتيجة ${g.best_score}، لعب ${g.plays} مرة`)
@@ -1340,20 +1590,10 @@ export async function POST(req: Request) {
         }
         // 👥 نشاطه في المجتمع — ماجيك يربطه بالزمايل والتحديات.
         try {
-          const [postsRes, friendsRes] = await Promise.all([
-            supabase
-              .from("community_posts")
-              .select("title, created_at")
-              .eq("user_id", userId)
-              .order("created_at", { ascending: false })
-              .limit(3),
-            supabase
-              .from("friendships")
-              .select("id", { count: "exact", head: true })
-              .or(`user_id.eq.${userId},friend_id.eq.${userId}`),
-          ]);
-          const posts = (postsRes.data ?? []) as Array<{ title: string | null; created_at: string }>;
-          const friendsCount = friendsRes.count ?? 0;
+          const communityData = await ctxP.community;
+          if (communityData) {
+            const posts = (communityData.postsRes.data ?? []) as Array<{ title: string | null; created_at: string }>;
+            const friendsCount = communityData.friendsRes.count ?? 0;
           if (posts.length > 0 || friendsCount > 0) {
             const communityLines: string[] = [];
             if (friendsCount > 0) communityLines.push(`- أصحابه في المجتمع: ${friendsCount}.`);
@@ -1367,6 +1607,7 @@ export async function POST(req: Request) {
               content: communityLines.join("\n"),
             });
           }
+          }
         } catch (e) {
           console.warn("[unified-ai] community context failed (non-blocking):", e);
         }
@@ -1374,21 +1615,13 @@ export async function POST(req: Request) {
           // 🔎 0.5d — استرجاع أجزاء مرفقات المحادثة السابقة حسب السؤال
           //    (خلف سقف 8000 للمرفق المضمّن) — fail-open، وللمسارين
           //    (بث ونص) لأن input.context مشترك.
-          if (userId && supabase && !isAnonymous) {
-            try {
-              const retrievalBlock = await buildAttachmentRetrievalBlock(supabase, {
-                userId,
-                conversationId: incomingConversationId,
-                query: prompt,
-              });
-              if (retrievalBlock) {
-                (context as Record<string, unknown>).attachmentRetrievalBlock = retrievalBlock;
-              }
-            } catch (retrievalError) {
-              console.warn("[unified-ai] attachment retrieval failed (non-blocking):", retrievalError);
+          {
+            const retrievalBlock = await ctxP.attachmentRetrieval;
+            if (retrievalBlock) {
+              (context as Record<string, unknown>).attachmentRetrievalBlock = retrievalBlock;
             }
           }
-          conversationTurns = await loadConversationTurns(supabase, userId, incomingConversationId);
+          conversationTurns = await ctxP.conversationTurns;
           input.history = conversationTurns.map((t) => ({
             role: t.role === "assistant" ? "assistant" : "user",
             content: String(t.content ?? ""),
@@ -1398,12 +1631,7 @@ export async function POST(req: Request) {
           //    فالمحادثة الأطول من 12 دور كانت تنسى كليًا. حقنه الآن
           //    كبيانات مرجعية (مش تعليمات) — المحتوى مشتق من كلام الطالب.
           try {
-            const { data: summaryRow } = await supabase
-              .from("chat_conversations")
-              .select("summary")
-              .eq("id", incomingConversationId)
-              .eq("user_id", userId)
-              .maybeSingle();
+            const summaryRow = await ctxP.summaryRow;
             const summaryText = (summaryRow as { summary: string | null } | null)?.summary?.trim();
             if (summaryText) {
               dataBlocks.push({
@@ -1432,6 +1660,7 @@ export async function POST(req: Request) {
           examTurns.push({ role: "user", content: prompt });
           const examRequest = detectExamRequestFromHistory(examTurns);
           if (examRequest?.active) {
+            examRequestActive = true;
             lateDirectives.push(`--- طلب امتحان صريح ---\n${EXAM_ACTION_DIRECTIVE}`);
           }
         }
@@ -1441,6 +1670,11 @@ export async function POST(req: Request) {
         magiclySystemExtras.knowYou = knowYou || null;
         magiclySystemExtras.mentor = mentorDirective;
         magiclySystemExtras.selfImprove = selfImproveDirective;
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        magiclySystemExtras.memoryDirective = buildMemoryDirective(
+          studentContext.memories ?? [],
+          studentContext.firstName ?? null,
+        );
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;
         magiclySystemExtras.examRequestRules = containsExamSignal(prompt);
@@ -1472,7 +1706,7 @@ export async function POST(req: Request) {
         // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
         //    (المادة/الدرس/التخصص + نقاط ضعف user_weaknesses + كشف regex للرسالة)
         //    مع عدادات مجمعة (معرفات مجالات وأرقام — بلا نصوص رسائل).
-        const weaknesses = await getStudentWeaknesses(supabase, userId);
+        const weaknesses = await ctxP.adaptiveWeaknesses;
         const adaptive = buildAdaptiveDirectives(studentContext, prompt, weaknesses);
         magiclySystemExtras.domainDirective = adaptive.domainDirective;
         magiclySystemExtras.levelDirective = adaptive.levelDirective;
@@ -1506,7 +1740,7 @@ export async function POST(req: Request) {
         //    التجميع) — approved فقط داخل الاستعلام، وnull/خطأ ⇒ لا كتلة
         //    (best-effort — فلسفة null ⇒ لا شيء، الدالة لا تُلقي).
         if (adaptive.domain) {
-          const kbBlock = await retrieveApprovedKnowledgeBlock({ domain: adaptive.domain });
+          const kbBlock = await retrieveApprovedKnowledgeBlock({ domain: adaptive.domain, query: prompt });
           if (kbBlock) dataBlocks.push(kbBlock);
         }
         // 🏗️ Phase 3.2 — توجيه التقسيم يحقن في Zone 1 عبر التجميع (المحرك بيتحقق
@@ -1536,7 +1770,7 @@ export async function POST(req: Request) {
       // 📚 Phase 5 — الزائر: نفس كتلة المعرفة المعتمدة — فقط مع مجال محسوم من
       //    رسالته؛ لا مجال ⇒ لا استدعاء إطلاقًا. best-effort (null ⇒ لا كتلة).
       const guestKbBlock = guestDomainRes.domain
-        ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain })
+        ? await retrieveApprovedKnowledgeBlock({ domain: guestDomainRes.domain, query: prompt })
         : null;
       // 🎓📈 Phase 10 (S5) — الزائر بلا masteryBand عمدًا: مصدر النطاق نقاط
       //    ضعف الطالب من user_weaknesses (بيانات سيرفر للمسجّل حصرًا) —
@@ -1725,6 +1959,8 @@ export async function POST(req: Request) {
     // 🧭 Phase 1 — المصدر النشط بيرجع للواجهة عشان تتبعه كإشارة للرسالة الجاية.
     let workspaceSourceId: string | null = null;
     let workspaceSourceFamily: "lecture" | "material" | null = null;
+    // 📎 Citations (المرحلة 2) — نص المصدر الخام يُحفظ لاستخراج الأدلة بعد الرد.
+    let workspaceSourceContext: string | null = null;
     if (userId && supabase && !isAnonymous && (intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH" || lectureId || materialId)) {
       try {
         const ws = await buildWorkspaceSourceContext({ supabase, userId, message: prompt, lectureId, materialId,
@@ -1738,6 +1974,7 @@ export async function POST(req: Request) {
           workspaceSourceTitle = ws.source.title;
           workspaceSourceId = ws.source.id;
           workspaceSourceFamily = ws.source.family;
+          workspaceSourceContext = ws.context;
           const sourceLabel = ws.source.family === "lecture" ? "محاضرة" : "ملف";
           // 🛡️ Phase 4.2 — إغلاق ثغرة اللصق الباقية: محتوى المصدر (حتى 8000 حرف
           //    غير موثوق) كان يُلصق داخل رسالة الطالب تحت بند يبدأ بـ«تعليمات:» —
@@ -2065,12 +2302,17 @@ export async function POST(req: Request) {
       } catch (e) {
         console.warn("[unified-ai] agent actions failed (non-blocking):", e);
       }
+      // 🔒 لو الأداة أنتجت quiz، نص الرد مايكونش فيه أسئلة/إجابات—الاختبار
+      //    التفاعلي هو العرض الوحيد، والإجابات تظهر بعد اختيار الطالب.
+      const quizReply = magicQuizArtifactReply(artifacts);
+      if (quizReply) answer = quizReply;
       return { answer, artifacts };
     };
 
     // ---- حفظ المحادثة بعد الرد — مشترك بين مساري الـ stream والـ non-stream ----
     // (نسخة من منطق المسار القديم — continuationPart>0 ياخد رسالة assistant فقط.)
-    const persistConversation = async (finalAnswer: string, extractedText?: string) => {
+    // 📎 Citations (المرحلة 2) — تُخزَّن على رسالة المساعد best-effort.
+    const persistConversation = async (finalAnswer: string, extractedText?: string, citations?: unknown) => {
       let savedId = incomingConversationId;
       if (!(userId && supabase && !isAnonymous && finalAnswer)) return "";
       try {
@@ -2097,10 +2339,10 @@ export async function POST(req: Request) {
             : "";
         if (savedId) {
           const rows = continuationPart > 0
-            ? [{ conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer }]
+            ? [{ conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) }]
             : [
                 { conversation_id: savedId, user_id: userId, role: "user", content: `${userPromptForMemory}${attachmentMemory}` },
-                { conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer },
+                { conversation_id: savedId, user_id: userId, role: "assistant", content: finalAnswer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) },
               ];
           await supabase.from("chat_messages").insert(rows);
           await supabase
@@ -2148,6 +2390,12 @@ export async function POST(req: Request) {
     };
 
     const refundReservation = async () => {
+      if (settlementCommitted) {
+        // 💰 التسوية جزئية اتكتبت على الليدجر (نجاح فعلي) — استرداد كامل بعدها
+        //    يرجّع أكتر مما اتحمّل. شغلة الرسالة ترجع كالعادة.
+        await refundChatSlot();
+        return;
+      }
       if (userId && reserveRef && supabase) {
         try {
           await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef });
@@ -2157,6 +2405,69 @@ export async function POST(req: Request) {
       }
       // 💬 فشل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع بنفس السياسة (idempotent).
       await refundChatSlot();
+    };
+    // 💰 التسوية الفعلية (Phase 4 — unified-ai-billing): بعد نجاح النداء
+    //    بنوازن الحجز مع الاستهلاك الحقيقي (توكنز المحاولات: الأساسية + fallback).
+    //    - RPC موجود في الإنتاج من Phase F2 (db/economy-phase-f2-settlement.sql):
+    //      settle_ai_credit(user, ref, charge) — clamp هنا قبلها لأنها ترفض
+    //      charge > reserved، والإفراج الجزئي يُكتب كـ ai_refund بنفس المرجع
+    //      ⇒ refund_ai_credit اللاحق يبقى no-op تلقائيًا (idempotency على
+    //      مستوى القاعدة، مش الكود فقط).
+    //    - تكلفة غير معروفة ⇒ pending_reconcile ⇒ الحجز يفضل زي ما هو.
+    //    - best-effort بالكامل: أي فشل لا يمس الرد (fail-open زي باقي المسارات).
+    //    - الأحداث اتسجلت جوه unifiedAI — بنمرر supabase=null عشان ما نتكررش.
+    const settleFromResult = async (result: UnifiedAIResult) => {
+      try {
+        if (settlementCommitted) return;
+        if (!userId || !supabase || isAnonymous || !reserveRef) return;
+        if (!input.usage) return;
+        const attempts = result.usageReport?.attempts ?? [];
+        if (attempts.length === 0) return;
+        const successIdx = attempts.findIndex((a) => a.ok);
+        if (successIdx < 0) return; // الفشل مساره الاسترداد الكامل
+        const usage = input.usage;
+        const mapped: UsageAttempt[] = attempts.map((a, i) => ({
+          attemptId: `${usage.operationId}:${i}`,
+          operationId: usage.operationId,
+          attemptStatus: i === 0 ? "initial" : "fallback",
+          provider: a.provider,
+          model: a.model,
+          eventStatus: a.ok ? "completed" : "error",
+          inputTokens: a.promptTokens ?? null,
+          outputTokens: a.completionTokens ?? null,
+          cachedTokens: null,
+          estimated: false,
+          latencyMs: null,
+          error: a.error ?? null,
+        }));
+        const settlement = await settleUnifiedAiUsage(
+          null,
+          usage,
+          mapped,
+          successIdx,
+          usage.operationId,
+          attempts[successIdx].model || "unknown", // attempt ناجح من غير موديل مُبلَّغ — اسم محايد بدل null
+          userId,
+        );
+        if (settlement.finalStatus !== "settled") return; // تكلفة غير معروفة ⇒ الحجز يفضل
+        const finalAmount = Math.min(creditCost, Math.max(1, Math.ceil(settlement.credits)));
+        if (finalAmount >= creditCost) return; // الاستهلاك يغطي الحجز — لا فرق يُسترد
+        const res = await supabase.rpc("settle_ai_credit" as unknown as string, {
+          p_user_id: userId,
+          p_ref_id: reserveRef,
+          p_charge: finalAmount,
+        } as unknown as Record<string, unknown>);
+        const msg = ((res as { error?: { message?: string } | null })?.error as { message?: string } | null)?.message || "";
+        if (msg.includes("settle_ai_credit") || msg.includes("function")) {
+          // الهجرة 185 لسه متطبّقتش على القاعدة — نكمل بالسلوك الحالي (fail-open)
+          console.warn("[settlement] settle_ai_credit unavailable, keeping flat charge:", msg);
+          return;
+        }
+        settlementCommitted = true;
+        console.log(`[settlement] operation=${usage.operationId} reserved=${creditCost} final=${finalAmount} credits=${settlement.credits}`);
+      } catch (e) {
+        console.warn("[settlement] skipped (non-blocking):", (e as Error)?.message || String(e));
+      }
     };
 
     // 🧠 المرحلة 3 — التعلم بعد الرد: استخراج موثوق (LLM) لحقائق دائمة عن
@@ -2205,10 +2516,27 @@ export async function POST(req: Request) {
       }
     };
 
+    // 🧠 Magic Edition — التوجيه السلوكي بيتم server-side فقط.
+    // بياخد أعلى إصدار نشط من السجل الموحّد، وV3 planned مش بيظهر هنا.
+    let editionTier = resolvedTier;
+    if (!editionTier && userId && supabase && !isAnonymous) {
+      try {
+        const { resolveServiceTier } = await import("@/lib/ai/service-registry");
+        editionTier = await resolveServiceTier(supabase, userId);
+        resolvedTier = editionTier;
+      } catch { /* free default */ }
+    }
+    const activeEdition = magicEditionForPlan(editionTier ?? "free");
+    if (activeEdition) {
+      input.edition = activeEdition.id;
+      input.system = `${input.system || ""}\n\n${activeEdition.directive}`;
+    }
+    input.system = `${input.system || ""}\n\n🎯 قواعد التجاوب: استخدم بيانات الطالب المتاحة في السياق (المواد، الرصيد، الذاكرة، الملفات) قبل ما تسأل. لو محتاج معلومة ناقصة اسأل سؤال واحد محدد فقط—متسألش سلسلة أسئلة. للخطط اعرض ملخص قصير في الشات والتفصيل في الملف. للامتحان متظهرش الإجابات في نص الرد—اخفها لحد التسليم.`;
+
     // ⚡ البث الحقيقي — NDJSON (chat نصي فقط، بدون مرفقات، بدون تكملة أجزاء).
     // الفحوصات المسبقة (rate limits/credits) عدّت كلها فوق — لو فشلت كانت رجعت
     // JSON عادي. من هنا الرسالة واحدة: delta...delta → reset → done.
-    if (wantsStream && continuationPart === 0 && !imageInput && !fileInput && (requestedTask ?? "chat") === "chat") {
+    if (wantsStream && !examRequestActive && continuationPart === 0 && !imageInput && !fileInput && (requestedTask ?? "chat") === "chat") {
       const encoder = new TextEncoder();
       const ndjson = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -2230,12 +2558,18 @@ export async function POST(req: Request) {
               controller.close();
               return;
             }
+            // 💰 التسوية الفعلية — النجاح اكتمل، نوازن الحجز مع الاستهلاك الفعلي
+            await settleFromResult(result);
             // الأدوات + grounding — الفقاعة المؤقتة تتقفل قبل الجولة التانية.
             const { answer: finalAnswer, artifacts: agentArtifacts } = await runAgentPipeline(
               result,
               () => send({ type: "reset" })
             );
-            const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+            // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+            const chatCitations = workspaceSourceId && workspaceSourceFamily
+              ? extractCitations(finalAnswer, { family: workspaceSourceFamily, sourceId: workspaceSourceId, title: workspaceSourceTitle ?? "" }, workspaceSourceContext)
+              : [];
+            const savedConversationId = await persistConversation(finalAnswer, result.extractedText, chatCitations);
             const creditBalance = await readCreditBalance();
             learnFromTurn(userPromptForMemory, finalAnswer);
             // 💬 نجاح المحادثة ⇒ تتبع يومي (تقارير فقط — لا يمس المحفظة).
@@ -2253,6 +2587,7 @@ export async function POST(req: Request) {
               hasMore: result.hasMore === true,
               creditsUsed: creditCost,
               conversationId: savedConversationId || undefined,
+              ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
               ...(agentArtifacts.length > 0 ? { artifacts: agentArtifacts } : {}),
               metadata: {
                 ...result.metadata,
@@ -2298,6 +2633,9 @@ export async function POST(req: Request) {
         { status: code === "PAYLOAD_TOO_LARGE" ? 413 : 502 }
       );
     }
+
+    // 💰 التسوية الفعلية — النجاح اكتمل، نوازن الحجز مع الاستهلاك الفعلي
+    await settleFromResult(result);
 
     // 🛠️ حلقة تنفيذ أدوات Magic Agent — بحث/مخطط/صورة/ملف/اختبار بتتنفّذ
     //    فعليًا وبتترجع artifacts للواجهة، وكتل magic-action بتتشال من النص.
@@ -2377,6 +2715,9 @@ export async function POST(req: Request) {
                 fileId,
                 status: "processing",
                 brief: computeAttachmentBrief(result.extractedText),
+                // 🗃️ P-Cache — تخزين النص الكامل: المرات الجاية على نفس
+                //    الملف تبدأ من الكاش بدل إعادة الفحص.
+                extractedText: result.extractedText ?? null,
               });
               if (!reg.ok) {
                 console.warn("[unified-ai] attachment registration skipped:", reg.reason);
@@ -2432,7 +2773,11 @@ export async function POST(req: Request) {
       }
     }
     // SUCCESS → consume is implicit (reserve = consume); no extra ledger write
-    const savedConversationId = await persistConversation(finalAnswer, result.extractedText);
+    // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+    const chatCitations = workspaceSourceId && workspaceSourceFamily
+      ? extractCitations(finalAnswer, { family: workspaceSourceFamily, sourceId: workspaceSourceId, title: workspaceSourceTitle ?? "" }, workspaceSourceContext)
+      : [];
+    const savedConversationId = await persistConversation(finalAnswer, result.extractedText, chatCitations);
     const creditBalance = await readCreditBalance();
     learnFromTurn(userPromptForMemory, finalAnswer);
 
@@ -2451,6 +2796,8 @@ export async function POST(req: Request) {
       sourceTitle: workspaceSourceTitle || undefined,
       // 🧭 Phase 1 — تتبع المصدر النشط client-side (إشارة فقط — مش تصريح).
       ...(workspaceSourceId && workspaceSourceFamily ? { sourceId: workspaceSourceId, sourceFamily: workspaceSourceFamily } : {}),
+      // 📎 Citations — الاقتباسات الموثّقة لرسالة المساعدة دي.
+      ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
       // 📊 قياس Understanding الفعلي لهذا الطلب (قرار المستخدم #1) — بدل التقدير.
       understanding: { llmUsed: understandingLlmUsed, decision: understandingDecision },
       agentUsed: result.agentUsed,
@@ -2470,7 +2817,9 @@ export async function POST(req: Request) {
     };
     return NextResponse.json(uiResponse);
   } catch (e: unknown) {
-    if (userId && reserveRef && supabase) {
+    // 💰 لو تسوية جزئية اتكتبت (نجاح فعلي للـAI) — الاسترداد الكامل هيبقى
+    //    over-refund. الرصيد النهائي المكتوب هو الصح.
+    if (userId && reserveRef && supabase && !settlementCommitted) {
       try {
         await supabase.rpc("refund_ai_credit", { p_user_id: userId, p_ref_id: reserveRef });
       } catch (re) {

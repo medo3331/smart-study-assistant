@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { supabaseFetch } from "./retry";
 
 /** عميل Supabase لراوتات السيرفر وServer Components — يدعم Authorization Bearer للاختبار الآلي. */
 export async function createClient() {
@@ -25,7 +26,7 @@ export async function createClient() {
       const supabase = createSupabaseClient(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        { global: { headers: { Authorization: "Bearer " + token } } },
+        { global: { headers: { Authorization: "Bearer " + token }, fetch: supabaseFetch } },
       );
       // إرجاع كائن وهمي يطابق ReturnType<typeof createServerClient>
       return {
@@ -43,6 +44,7 @@ export async function createClient() {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: supabaseFetch },
       cookies: {
         getAll: () => cookieStore.getAll(),
         setAll(cookiesToSet) {

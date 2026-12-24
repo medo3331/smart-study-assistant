@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
@@ -143,6 +144,14 @@ async function generateAndRespond(
     await refundAiCreditIfNeeded(supabase, userId, guard.refId);
     if (!(error instanceof AiProviderError)) throw error;
     const status = error.status === 429 ? 429 : error.status === 503 ? 503 : 502;
+    alertOwnerOfError({
+      route: "/api/lesson-quiz",
+      code: status === 429 ? "PROVIDER_RATE_LIMIT" : status === 503 ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+      httpStatus: status,
+      message: error.message,
+      provider: error.provider,
+      userId,
+    });
     return NextResponse.json(
       { error: { message: status === 429 ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية." : "حصل خطأ أثناء توليد الاختبار. حاول تاني.", code: status === 429 ? "PROVIDER_RATE_LIMIT" : status === 503 ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR" } },
       { status }
@@ -161,7 +170,7 @@ async function generateAndRespond(
     );
   }
 
-  void recordAiOperation(supabase, { userId, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+  await recordAiOperation(supabase, { userId, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
 
   const attemptId = await createAttempt(supabase, userId, questions);
   return NextResponse.json({ questions, attemptId, professorStyle });

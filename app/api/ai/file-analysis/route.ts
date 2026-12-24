@@ -92,7 +92,7 @@ export async function POST(req: Request) {
       if (!(error instanceof AiProviderError)) throw error;
       return NextResponse.json({ error: { message: error.status === 429 ? "الخدمة مشغولة حاليًا. حاول تاني بعد شوية." : "تعذّر تحليل الملف حاليًا." } }, { status: error.status === 429 ? 429 : 502 });
     }
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType, status: "completed", usage: completion.usage, contentLength: completion.content.length });
     return NextResponse.json({ result: completion.content, provider: completion.provider, model: completion.model });
   } catch (error) {
     console.error("file analysis error:", error);

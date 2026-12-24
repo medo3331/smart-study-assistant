@@ -98,6 +98,76 @@ export type PostReactionsSummary = {
   myReactions: string[];
 };
 
+/** نمط غرفة المذاكرة (C34). */
+export type StudyRoomMode = "silent" | "questions" | "challenge";
+
+/** صف غرفة في قائمة الغرف الحية (C34 + C35: تصنيف/رقم/كود). */
+export type StudyRoomRow = {
+  room_id: string;
+  name: string;
+  subject: string | null;
+  category: string;
+  mode: StudyRoomMode;
+  room_number: number | null;
+  invite_code: string | null;
+  host_id: string;
+  host_name: string | null;
+  host_avatar: string | null;
+  max_members: number;
+  member_count: number;
+  online_count: number;
+  session_ends_at: string | null;
+  created_at: string;
+};
+
+/** عضو في غرفة المذاكرة (C34). */
+export type StudyRoomMemberRow = {
+  user_id: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  is_host: boolean;
+  online: boolean;
+  focus_minutes: number;
+  completed_sessions: number;
+};
+
+/** رسالة في شات الغرفة (C34 + C35: وسائط). */
+export type StudyRoomMessageRow = {
+  message_id: string;
+  body: string;
+  created_at: string;
+  author_id: string;
+  author_name: string | null;
+  author_avatar: string | null;
+  media_kind: "image" | "audio" | "file" | null;
+  media_url: string | null;
+  media_name: string | null;
+  media_size: number | null;
+  media_duration: number | null;
+};
+
+/** حالة الغرفة الكاملة لصفحة الغرفة (C34). */
+export type StudyRoomState = {
+  room: {
+    room_id: string;
+    name: string;
+    subject: string | null;
+    category: string;
+    mode: StudyRoomMode;
+    room_number: number | null;
+    invite_code: string | null;
+    host_id: string;
+    host_name: string | null;
+    max_members: number;
+    status: "open" | "closed";
+    created_at: string;
+  };
+  members: StudyRoomMemberRow[];
+  online_count: number;
+  session: { id: string; ends_at: string; duration_seconds: number } | null;
+  is_member: boolean;
+};
+
 /** أخطاء RPCs المنشورات بالعربي. */
 export const POST_ERROR_AR: Record<string, string> = {
   auth_required: "محتاج تسجّل دخولك الأول.",

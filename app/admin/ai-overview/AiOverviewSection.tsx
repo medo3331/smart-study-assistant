@@ -59,7 +59,18 @@ export function AiOverviewSection() {
     fetch("/api/admin/ai-overview")
       .then(async (r) => {
         const j = await r.json();
-        if (!j?.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+        if (!j?.ok) {
+          // رسالة الخطأ ممكن تكون string أو object {message} — نستخرجها بأمان
+          // عشان ما نرميش object جوه Error فتطلع «[object Object]».
+          const rawError = j?.error;
+          const msg =
+            typeof rawError === "string" && rawError.trim()
+              ? rawError
+              : rawError && typeof rawError === "object" && typeof rawError.message === "string"
+                ? rawError.message
+                : `HTTP ${r.status}`;
+          throw new Error(msg);
+        }
         setData(j);
       })
       .catch((e) => setErr(e?.message || "تعذّر جلب البيانات"));

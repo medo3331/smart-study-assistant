@@ -12,22 +12,26 @@ import Link from "next/link";
 import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Globe, Mic, SlidersHorizontal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ExplanationView } from "@/components/unified-ai/ExplanationView";
+import { ChatHeader, type ChatStudyMode } from "@/components/unified-ai/ChatHeader";
+import { MessageContent } from "@/components/unified-ai/MessageContent";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
 import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
 import { FeatureGuide } from "@/components/FeatureGuide";
 import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
+import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
 import { getSupportPhone, buildWhatsAppReport, buildWhatsAppUrl } from "@/lib/unified-ai/whatsapp-report";
 import { CREDIT_COSTS } from "@/lib/ai/credit-pricing";
 import { isMagicPersonaId } from "@/lib/magic/personas";
 import type { AgentArtifact } from "@/lib/agent/actions";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
+import { CitationsBlock } from "@/components/unified-ai/CitationsBlock";
 import { extractPlanDraft, stripPlanFence } from "@/lib/agent/plan-draft";
 import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
 import { PlanApproveCard } from "./PlanApproveCard";
+import { progressStepsForPrompt } from "@/lib/ai/progress";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
 const STYLE_CHIPS = [
   { id: "simpler", label: "🪄 أبسط" },
@@ -73,6 +77,8 @@ type ChatMsg = {
   persona?: string;
   /** 📖 عنوان المصدر المرتبط بالإجابة (workspace/lecture) — citation بسيط. */
   sourceTitle?: string;
+  /** 📎 Citations (المرحلة 2) — اقتباسات موثّقة من المصدر، من السيرفر. */
+  citations?: { family: "lecture" | "material"; sourceId: string; title: string; sentence: string; excerpt: string }[];
   /** إجراءات مقترحة (مثال: زر «افتح مولّد الامتحان»). */
   actions?: { label: string; href: string; external?: boolean }[];
   /** 🛠️ نتائج أدوات Magic Agent (مخططات/ملفات/صور/بحث/اختبارات). */
@@ -91,6 +97,20 @@ type LessonContext = {
   content?: string;
   description?: string;
 };
+
+/** ⏱ مقطع تفريغ من /api/lectures/[id]/segments (index · start · end · text). */
+type LectureSegment = {
+  index: number;
+  start: number;
+  end: number | null;
+  text: string;
+};
+
+/** ثواني ⇒ «12:30» — عرض توقيت المقطع في الفهرس. */
+function segTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 export function UnifiedChat({
   initialContext,
@@ -185,7 +205,7 @@ export function UnifiedChat({
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [studyMode, setStudyMode] = useState<"explain" | "quiz" | "summarize" | "review">("explain");
+  const [studyMode, setStudyMode] = useState<ChatStudyMode>("explain");
   const [conversationId, setConversationId] = useState<string | null>(null);
   // 🧭 Phase 1 — المصدر النشط: إشارة client-side فقط (sourceId من ردود السيرفر
   //    الموثوقة) بتتبعت مع كل رسالة كـ hint — التصريح والملكية بيتحققوا server-side.
@@ -202,6 +222,11 @@ export function UnifiedChat({
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   // 📊 شرائح الشات — لوحة واحدة مفتوحة في المرة (index = رقم رسالة المساعد).
   const [slidesPanel, setSlidesPanel] = useState<{ index: number; loading: boolean; topic?: string; slides?: ChatSlide[] } | null>(null);
+  // 📖 عارض مقاطع المحاضرة المفتوحة — زي فهرس صفحة الدرس: قائمة مقاطع التفريغ
+  //    بتوقيتها، والضغط على مقطع بيبعت «اشرح المقطع ده» للشات فورًا.
+  const [lecturePanelOpen, setLecturePanelOpen] = useState(false);
+  const [lectureSegments, setLectureSegments] = useState<LectureSegment[] | null>(null);
+  const [lectureSegLoading, setLectureSegLoading] = useState(false);
   // 🔊 الشرح الصوتي — مقاطع Orpheus بتتشغّل بالترتيب، والزر بيبوّظ الكل.
   const [speakingIdx, setSpeakingIdx] = useState<number | null>(null);
   const audioRefs = useRef<HTMLAudioElement[]>([]);
@@ -239,6 +264,7 @@ export function UnifiedChat({
     rolling: { remaining: number; limit: number; resetAt: string | null; windowHours: number };
     daily: { messages: number; creditsConsumed: number };
     creditsBalance: number;
+    storage?: { usedBytes: number; capBytes: number } | null;
   } | null>(null);
   const loadChatUsage = useCallback(async () => {
     try {
@@ -254,6 +280,9 @@ export function UnifiedChat({
   // 🌐 بحث في الإنترنت — زر صريح زي ChatGPT: الطالب يتحكم بدل تخمين الكلام.
   const [webSearchOn, setWebSearchOn] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
+  // 💬 رسايل التقدم بتتبني من نية الطلب في `progressStepsForPrompt`—
+  //    مش تيمرات مكررة. بتتسجل عند الإرسال وبتتحدث مع استلام الرد.
+  const [stageNote, setStageNote] = useState<string | null>(null);
   const [rateLimitInfo, setRateLimitInfo] = useState<{
     error: string;
     message?: string;
@@ -467,7 +496,11 @@ export function UnifiedChat({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data?.ok) {
         setConversationId(id);
-        const msgs = (data.messages ?? []).map((m: any) => ({ role: m.role, content: m.content }));
+        const msgs = (data.messages ?? []).map((m: any) => ({
+          role: m.role,
+          content: m.content,
+          ...(Array.isArray(m.citations) && m.citations.length > 0 ? { citations: m.citations } : {}),
+        }));
         setMessages(msgs.length ? msgs : [{ role: "assistant", content: "لا توجد رسائل." }]);
       }
     } catch {}
@@ -648,13 +681,183 @@ export function UnifiedChat({
     }
   };
 
+  /**
+   * 📖 فتح/إغلاق عارض مقاطع المحاضرة المفتوحة — الجلب مرة واحدة (lazy) من
+   *    /api/lectures/[id]/segments (ملكية عبر RLS). الضغط على مقطع بيبعت
+   *    «اشرح المقطع» عبر نفس مسار الإرسال.
+   */
+  const toggleLecturePanel = async () => {
+    if (lecturePanelOpen) {
+      setLecturePanelOpen(false);
+      return;
+    }
+    setLecturePanelOpen(true);
+    if (lectureSegments || lectureSegLoading) return;
+    if (activeSource?.family !== "lecture" || !activeSource.id) return;
+    setLectureSegLoading(true);
+    try {
+      const res = await fetch(`/api/lectures/${activeSource.id}/segments`);
+      const data = await res.json().catch(() => null);
+      const segs = (data?.segments ?? []) as LectureSegment[];
+      setLectureSegments(Array.isArray(segs) ? segs : []);
+    } catch {
+      setLectureSegments([]);
+    } finally {
+      setLectureSegLoading(false);
+    }
+  };
+
+  /** ضغط مقطع في العارض ⇒ أمر شرح مباشر للموديل + إغلاق اللوحة. */
+  const askAboutSegment = (seg: LectureSegment) => {
+    const at = segTime(seg.start);
+    void send(`اشرحلي المقطع رقم ${seg.index + 1} من المحاضرة المفتوحة (بيبدأ من الدقيقة ${at}) بالتفصيل.`);
+    setLecturePanelOpen(false);
+  };
+
+  /**
+   * 📤 P-Big — ملف أكبر من ما الشات يقدر يحلله فورًا ⇒ رفع مباشر لمساحة
+   * العمل (تذكرة موقّعة — الملف عمره ما بيلمس الفانكشن فبيتجاوز حد Vercel
+   * ~4.5MB) + قصصه وفهرسته بنفس pipeline مساحة العمل. بدل إيرور خام:
+   * ماجيك بيستلم الملف ويرد برسالة بسيطة وواضحة.
+   */
+  const sendLargeFileViaWorkspace = async (file: File): Promise<void> => {
+    const name = file.name;
+    const failureText =
+      `📂 «${name}» حجمه كبير على الفحص الفوري في الشات، والرفع التلقائي لمساحة عملك فشل.\n` +
+      `جرّب تاني، أو ارفعه بنفسك من مساحة العمل (صفحة الملفات ← ارفع ملف) وابعتلي اسمه هنا وهشرحهولي صفحة صفحة 👌`;
+    try {
+      // 1) تذكرة موقّعة — نفس مسار رفع مساحة العمل بالظبط
+      const ticketRes = await fetch("/api/files/upload-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, size: file.size }),
+      });
+      const ticket = await ticketRes.json().catch(() => null);
+      if (!ticketRes.ok || !ticket?.ok) {
+        // رسالة السيرفر (حصة تخزين/نوع/حجم) أوضح للطالب من نص عام.
+        setMessages((m) => [...m, {
+          role: "assistant",
+          content: (ticket?.error?.message as string) || failureText,
+        }]);
+        setAttachment(null);
+        return;
+      }
+      // 2) رفع مباشر للتخزين من جهاز الطالب — يتجاوز حد Vercel
+      const put = await fetch(ticket.signedUrl as string, {
+        method: "PUT",
+        body: file,
+        headers: { "content-type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) throw new Error("storage put failed");
+      // 3) إقرار + استخراج + فهرسة/تقطيع بنفس pipeline مساحة العمل
+      const completeRes = await fetch("/api/files/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: ticket.fileId }),
+      });
+      const complete = await completeRes.json().catch(() => null);
+      if (!completeRes.ok || !complete?.ok) throw new Error("complete failed");
+      const material = complete?.material as { id: string; title?: string } | undefined;
+      const unread = ((complete?.document?.unread_pages ?? []) as number[]) ?? [];
+      if (material?.id) {
+        setActiveSource({ id: material.id, family: "material" });
+        setSourceTitle(material.title || name);
+      }
+      setAttachment(null);
+      setMessages((m) => [...m, {
+        role: "assistant",
+        content:
+          `📂 استلمت «${name}» ✅ حجمه كبير على الفحص الفوري في الشات، فحفظته في مساحة عملك وقصصته هناك عشان أفهمه صفحة صفحة ✂️\n` +
+          (unread.length > 0 ? `ملحوظة: ${unread.length} صفحة مصوّرة مش متفهرسة — الباقي كله متاح.\n` : "") +
+          `اسألني عنه براحتك: «اشرحلي ${name}» أو «ملخص الملف» أو أي جزء منه 👌`,
+        sourceTitle: material?.title || name,
+      }]);
+      setFileIndexing({ name });
+      setFileIndexStatus(unread.length > 0 ? "partial" : "ready");
+    } catch {
+      setMessages((m) => [...m, { role: "assistant", content: failureText }]);
+      setAttachment(null);
+    }
+  };
+
   const send = async (overrideText?: string) => {
     const text = (typeof overrideText === "string" ? overrideText : input).trim();
     if (!text && !attachment) return;
     // ⚡ أوامر محلية (سبورة/نوتة) — بتتنفذ عند المستضيف ومتتبعتش للـ AI.
     if (beforeSend && beforeSend(text)) return;
 
-    const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: attachment?.file.name };
+    // 🎫 P-Ticket — ref ملف اترفع للتخزين بالتذكرة الموقّعة (بدون بايتات في
+    //    جسم الطلب). بيتحط في FormData بدل الملف الخام والسيرفر بيقراه.
+    let fileRef: { path: string; name: string; type: string; size: number } | null = null;
+
+    // 📎 P-Big — فحص الحجم قبل الإرسال: بدل إيرور خام، الملف الكبير يتحوّل
+    //    تلقائيًا لرفع مباشر لمساحة العمل (تذكرة موقّعة) وقصص هناك، والصورة
+    //    الكبيرة تتضغط أولًا بنفس منطق مساحة العمل.
+    let effAttachment = attachment;
+    if (effAttachment) {
+      const f = effAttachment.file;
+      const isImg = f.type.startsWith("image/");
+      // 🖼️ سقف الرؤية اترفع لـ5MB — نضغط فقط فوق كده (كان 2MB بيفقد جودة بلا داعي).
+      if (isImg && f.size > 5 * 1024 * 1024) {
+        try {
+          const { prepareFileForUpload } = await import("@/lib/image-compress");
+          const prepared = await prepareFileForUpload(f);
+          if (prepared.error) {
+            setMessages((m) => [...m, { role: "assistant", content: prepared.error as string }]);
+            setAttachment(null);
+            return;
+          }
+          if (prepared.file.size <= 5 * 1024 * 1024) {
+            effAttachment = { ...effAttachment, file: prepared.file };
+            setAttachment(effAttachment);
+          }
+        } catch { /* فشل الضغط ⇒ السيرفر هيرد بالرسالة المناسبة */ }
+      }
+      const effFile = effAttachment.file;
+      const effIsImg = effFile.type.startsWith("image/");
+      // حد جسم الطلب على Vercel ~4.5MB — فوق كده الشات مش هيوصل أصلًا
+      // فنحوّل لمساحة العمل مباشرة (PDF لغاية 100MB هناك).
+      const CHAT_FILE_BODY_LIMIT = 4_400_000;
+      const CHAT_IMAGE_VISION_LIMIT = 5 * 1024 * 1024;
+      const effLimit = effIsImg ? CHAT_IMAGE_VISION_LIMIT : CHAT_FILE_BODY_LIMIT;
+      if (effFile.size > effLimit) {
+        setLoading(true);
+        try {
+          await sendLargeFileViaWorkspace(effFile);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+      // 🎫 فوق ~900KB: رفع بالتذكرة الموقّعة — الملف عمره ما بيلمس جسم
+      //    الطلب والسيرفر بيقراه من التخزين. فشلها ⇒ مسار البايتات عادي.
+      const CHAT_TICKET_THRESHOLD = 900_000;
+      if (effFile.size > CHAT_TICKET_THRESHOLD) {
+        try {
+          const ticketRes = await fetch("/api/chat/upload-ticket", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: effFile.name, size: effFile.size }),
+          });
+          const ticket = await ticketRes.json().catch(() => null);
+          if (ticketRes.ok && ticket?.ok && typeof ticket.path === "string" && typeof ticket.signedUrl === "string") {
+            const put = await fetch(ticket.signedUrl as string, {
+              method: "PUT",
+              body: effFile,
+              headers: { "content-type": effFile.type || "application/octet-stream" },
+            });
+            if (put.ok) {
+              fileRef = { path: ticket.path as string, name: effFile.name, type: effFile.type, size: effFile.size };
+            }
+          }
+        } catch { /* التذكرة فشلت ⇒ مسار البايتات المباشر تحت */ }
+      }
+    }
+
+    const progressSteps = progressStepsForPrompt(text, Boolean(effAttachment));
+    setStageNote(progressSteps[0] ?? null);
+
+    const userMsg: ChatMsg = { role: "user", content: text || "📎 مرفق", attachmentName: effAttachment?.file.name };
     setMessages((m) => [...m, userMsg]);
     setInput("");
     setLoading(true);
@@ -663,11 +866,14 @@ export function UnifiedChat({
       // Build FormData for /api/unified-ai (supports prompt + file/photo)
       const formData = new FormData();
       formData.append("prompt", text);
-      if (attachment) {
-        if (attachment.kind === "image") {
-          formData.append("imageInput", attachment.file, attachment.file.name);
+      if (effAttachment) {
+        if (fileRef) {
+          // 🎫 الملف اترفع للتخزين بالتذكرة — بيبعت المرجع بس (بدون بايتات).
+          formData.append("fileRef", JSON.stringify(fileRef));
+        } else if (effAttachment.kind === "image") {
+          formData.append("imageInput", effAttachment.file, effAttachment.file.name);
         } else {
-          formData.append("file", attachment.file, attachment.file.name);
+          formData.append("file", effAttachment.file, effAttachment.file.name);
         }
       }
       // Pass context language + lesson context (                )
@@ -715,7 +921,7 @@ export function UnifiedChat({
       } catch { /* بدون نوتات — الشات عادي */ }
 
       // ⚡ البث الحقيقي — بدون مرفقات فقط (مسار السيرفر stream للشات النصي).
-      const wantsStreamHere = !attachment;
+      const wantsStreamHere = !effAttachment;
       if (wantsStreamHere) formData.append("stream", "1");
 
       type SuccessPayload = {
@@ -728,6 +934,7 @@ export function UnifiedChat({
         artifacts?: AgentArtifact[];
         actions?: { label: string; href: string; external?: boolean }[];
         sourceTitle?: string;
+        citations?: { family: "lecture" | "material"; sourceId: string; title: string; sentence: string; excerpt: string }[];
         sourceId?: string;
         sourceFamily?: "lecture" | "material";
         metadata?: { balance?: number; persona?: string };
@@ -735,8 +942,14 @@ export function UnifiedChat({
 
       // معالجة النجاح — مشتركة بين مساري الـ NDJSON والـ JSON العادي.
       const applySuccess = async (data: SuccessPayload) => {
+        setStageNote(null);
         // 🧭 تحديث المصدر النشط من رد السيرفر الموثوق (إشارة للرسالة الجاية فقط).
         if (typeof data?.sourceId === "string" && data.sourceId && (data.sourceFamily === "lecture" || data.sourceFamily === "material")) {
+          // مصدر جديد من السيرفر ⇒ فهرس المقاطع القديم يتصفّر (المصدر ممكن يكون محاضرة تانية).
+          if (activeSource?.id !== data.sourceId) {
+            setLectureSegments(null);
+            setLecturePanelOpen(false);
+          }
           setActiveSource({ id: data.sourceId, family: data.sourceFamily });
           if (typeof data?.sourceTitle === "string" && data.sourceTitle) setSourceTitle(data.sourceTitle);
         }
@@ -766,6 +979,7 @@ export function UnifiedChat({
             ...(typeof data?.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
             ...(isMagicPersonaId(data?.metadata?.persona) ? { persona: data.metadata.persona } : {}),
             ...(typeof data?.sourceTitle === "string" && data.sourceTitle ? { sourceTitle: data.sourceTitle } : {}),
+            ...(Array.isArray(data?.citations) && data.citations.length > 0 ? { citations: data.citations } : {}),
             ...(replyActions ? { actions: replyActions } : {}),
             ...(replyArtifacts ? { artifacts: replyArtifacts } : {}),
           },
@@ -787,6 +1001,7 @@ export function UnifiedChat({
         method: "POST",
         body: formData,  // Use FormData instead of JSON
       });
+      setStageNote(progressSteps[1] ?? progressSteps[0] ?? null);
 
       // ⚡ NDJSON streaming — السيرفر رجّع بث بدل JSON (delta/reset/done).
       const resContentType = res.headers.get("content-type") || "";
@@ -831,6 +1046,7 @@ export function UnifiedChat({
 
       const data = await res.json().catch(() => ({}));
       setLoading(false);
+      setStageNote(null);
 
       if (!res.ok || !data?.ok) {
         const code =
@@ -940,6 +1156,7 @@ export function UnifiedChat({
       await applySuccess(data);
     } catch {
       setLoading(false);
+      setStageNote(null);
       const supportPhone = getSupportPhone();
       const waMessage = buildWhatsAppReport({
         errorCode: "NETWORK_ERROR",
@@ -970,6 +1187,7 @@ export function UnifiedChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- الإرسال مرة واحدة لكل nonce فقط.
   }, [externalPrompt?.nonce]);
 
+  const { request: requestTts, confirmElement: ttsConfirmElement } = useTtsConfirm();
   return (
     /* ⚠️ الارتفاع = الشاشة **ناقص** الشريط العلوي (`--nav-h`).
        السبب: الشريط `sticky` — يعني **بياخد مكان من الـ flow** (مش
@@ -985,6 +1203,7 @@ export function UnifiedChat({
        `app/globals.css`. الصفحتان اللي فيها الشات (`/chat` و
        `/lesson/[dayId]`) الاتنين عندهم الشريط فوقهم. */
     <div className={compact ? "flex h-full min-h-0" : "flex h-[calc(100dvh_-_var(--nav-h))] max-h-[calc(100dvh_-_var(--nav-h))]"}>
+      {ttsConfirmElement}
       {/* ⚠️ الـ aside على الموبايل `fixed` — لازم يبدأ **تحت** الشريط
           العلوي (`--nav-h`) وإلا غطّاه. وعلى الديسكتوب `md:static` فيصير
           جوّه الـ flex عادي. */}
@@ -1065,76 +1284,35 @@ export function UnifiedChat({
           {!loadingConversations && conversations.length === 0 && <p className="text-xs text-ink-soft leading-relaxed">ابدأ أول محادثة — هتتخزن هنا تلقائياً وتقدر ترجع لها في أي وقت.</p>}
         </div>
       </aside>
-      {/* ⚠️ عمود المحتوى: صفّان في CSS grid —
-          (1) `minmax(0,1fr)` = منطقة الرسائل (اللي بتسكرول)
-          (2) `auto`            = شريط الكتابة (مثبّت، بيتحسب على مقاسه)
+      {/* ⚠️ عمود المحتوى: ثلاثة صفوف في CSS grid —
+          (1) `auto`            = header الشات الثابت
+          (2) `minmax(0,1fr)` = منطقة الرسائل (اللي بتسكرول)
+          (3) `auto`            = شريط الكتابة (مثبّت، بيتحسب على مقاسه)
 
           الـ `minmax(0,…)` ضرورية: من غيرها الـ row بيكبر على محتوى
           الرسائل والـ composer بينزل تحت الـ fold.
 
           الـ composer **مش** جوه الـ scroller: لو كان جواها كان لازم
           تعمل scroll لحد ما توصله، فكان بيختفي تحت الـ fold. */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto]">
+        <ChatHeader
+          mode={studyMode}
+          onModeChange={setStudyMode}
+          onNewChat={newChat}
+          onOpenDashboard={() => router.push("/dashboard")}
+          onToggleSidebar={compact ? undefined : () => setSidebarOpen((v) => !v)}
+          sidebarOpen={sidebarOpen}
+          usage={chatUsage?.rolling ?? null}
+          credits={creditBalance ?? chatUsage?.creditsBalance ?? null}
+        />
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
-        <button onClick={() => setSidebarOpen((v) => !v)} className="m-2 px-2 py-1 border rounded" aria-label="إظهار/إخفاء المحادثات">☰</button>
         <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">
       {/* 📌 دليل الاستخدام — أول حاجة في العمود، قبل المحادثة نفسها.
           هنا بالذات محتاجه: أربع أوضاع (`Explain` / `Quiz` / `Summarize` /
           `Review`) مكتوبة بالإنجليزي ومن غير شرح، فالمستخدم الجديد
           مش هيعرف يختار. */}
       <FeatureGuide {...guides.chat} storageKey="guide:chat" />
-
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <button onClick={() => router.push("/dashboard")} className="text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--accent)] transition flex items-center gap-1" aria-label="العودة إلى لوحة التحكم">
-          ← لوحة التحكم
-        </button>
-        <button onClick={newChat} className="text-xs font-medium text-[var(--ink-soft)] hover:text-[var(--accent)] transition" aria-label="بدء محادثة جديدة">
-          + محادثة جديدة
-        </button>
-      </div>
-
-      {/*                (                                    ) */}
-      <div className="flex flex-wrap gap-2 mb-4" role="group" aria-label="أوضاع الدراسة">
-        {([
-           { id: "explain", label: "شرح" },
-           { id: "quiz", label: "اختبار سريع" },
-           { id: "summarize", label: "تلخيص" },
-           { id: "review", label: "مراجعة" },
-        ] as const).map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => setStudyMode(m.id)}
-            aria-pressed={studyMode === m.id}
-            className={`text-xs font-bold px-3 py-1.5 rounded-full border transition ${
-              studyMode === m.id
-                ? "bg-[var(--accent)] text-[var(--on-marker)] border-transparent"
-                : "border-rule bg-paper text-ink-soft hover:bg-paper-3"
-            }`}
-          >
-            {m.label}
-          </button>
-        ))}
-        {chatUsage && (
-          <span
-            className="text-xs font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft"
-            aria-label={isAr ? `متبقي ${chatUsage.rolling.remaining} من ${chatUsage.rolling.limit} رسالة في نافذة ${chatUsage.rolling.windowHours} ساعات` : `${chatUsage.rolling.remaining} of ${chatUsage.rolling.limit} messages left in the ${chatUsage.rolling.windowHours}-hour window`}
-            title={isAr ? `الرسائل المتبقية في نافذة ${chatUsage.rolling.windowHours} ساعات — عدّاد مشترك من السيرفر` : `Messages left in the ${chatUsage.rolling.windowHours}-hour rolling window — server-backed shared counter`}
-          >
-            {isAr ? `💬 متاح: ${chatUsage.rolling.remaining}/${chatUsage.rolling.limit}` : `💬 Left: ${chatUsage.rolling.remaining}/${chatUsage.rolling.limit}`}
-          </span>
-        )}
-        {creditBalance !== null && (
-          <Link
-            href="/store"
-            className="text-xs font-bold px-3 py-1.5 rounded-full border border-rule bg-paper text-ink-soft hover:bg-paper-3 transition"
-            aria-label={isAr ? `رصيدك الحالي ${creditBalance} كريدت — اذهب إلى المتجر` : `Current balance ${creditBalance} credits — go to store`}
-          >
-            {isAr ? `رصيدك: ${creditBalance} كريدت` : `Balance: ${creditBalance} credits`}
-          </Link>
-        )}
-      </div>
 
       {/* Chat messages */}
       <div className="space-y-3 mb-4 min-h-[240px]">
@@ -1145,12 +1323,12 @@ export function UnifiedChat({
         const displayContent = planDraft ? stripPlanFence(agentCleaned) : agentCleaned;
         return (
           <div key={i} className={`flex ${msg.role === "user" ? "justify-start" : "justify-end"}`}>
-            <div className={`max-w-[92%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "bg-paper-3 border border-rule text-ink" : "bg-[var(--card-primary)] border border-[var(--rule)] text-ink shadow-sm"}`}>
+            <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "max-w-[85%] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]" : "max-w-[96%] border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text)] shadow-sm"}`}>
               {msg.role === "user" ? (
-                <div className="prose prose-sm max-w-none text-sm leading-relaxed text-ink"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>
+                <div className="prose prose-sm max-w-none text-sm leading-relaxed text-[var(--text)]"><ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown></div>
               ) : (
                 <>
-                  <ExplanationView content={displayContent} />
+                  <MessageContent content={displayContent}>
                   {/* 📄 شيبس «شريحة N» — مراجع المساعد قابلة للضغط: بتفتح الشريحة في المستكشف. */}
                   {onOpenSlide && (() => {
                     const slideNums = collectSlideNumbers(displayContent).slice(0, 6);
@@ -1172,7 +1350,15 @@ export function UnifiedChat({
                     );
                   })()}
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
+                  {/* 📎 Citations (المرحلة 2) — إجابة موثّقة: كل جملة بدليلها من مصادرك */}
+                  {msg.citations && msg.citations.length > 0 && (
+                    <CitationsBlock
+                      citations={msg.citations}
+                      onOpenSource={(c) => router.push(`/workspace/lesson/${c.sourceId}`)}
+                    />
+                  )}
                   {msg.artifacts && msg.artifacts.length > 0 && <AgentArtifacts artifacts={msg.artifacts} />}
+                  </MessageContent>
                 </>
               )}
               {msg.attachmentName && (
@@ -1261,7 +1447,7 @@ export function UnifiedChat({
                     <button type="button" onClick={() => generateSlides(i, msg.content)} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
                       {slidesPanel?.index === i && slidesPanel.loading ? "⏳ جاري التوليد…" : slidesPanel?.index === i ? "✕ إخفاء الشرائح" : "📊 شرائح"}
                     </button>
-                    <button type="button" onClick={() => speakAnswer(i, msg.content)} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
+                    <button type="button" onClick={() => requestTts(msg.content, (t) => speakAnswer(i, t))} className="text-[11px] font-bold px-2.5 py-1 rounded-lg border border-[var(--rule)] text-ink-soft hover:bg-paper-3 transition">
                       {speakingIdx === i ? "⏹ إيقاف" : "🔊 استمع"}
                     </button>
                   </div>
@@ -1283,7 +1469,7 @@ export function UnifiedChat({
         {loading && (
           <div className="flex justify-end">
             <div className="max-w-[85%] rounded-2xl px-4 py-3 bg-[var(--accent)] text-[var(--on-marker)] text-sm flex items-center gap-2">
-              <LoaderCircle className="w-4 h-4 animate-spin" /> جارٍ التفكير…
+              <LoaderCircle className="w-4 h-4 animate-spin" /> {stageNote ?? "جارٍ التفكير…"}
             </div>
           </div>
         )}
@@ -1495,17 +1681,53 @@ export function UnifiedChat({
           <span className="text-ink font-medium truncate flex-1">
             {activeSource.family === "lecture" ? "محاضرة مفتوحة: " : "ملف مفتوح: "}
             <b>{sourceTitle || "مصدر مساحة العمل"}</b>
-            <span className="text-ink-soft"> — اسأل عنه أو حدّد سلايد/صفحة، وأي أمر هيتنفذ عليه</span>
           </span>
+          {activeSource.family === "lecture" && (
+            <button
+              type="button"
+              onClick={() => void toggleLecturePanel()}
+              aria-expanded={lecturePanelOpen}
+              className="shrink-0 rounded-lg border border-[var(--accent)]/40 px-2 py-1 font-bold text-[var(--accent)] hover:bg-[var(--accent)]/15 transition"
+            >
+              {lecturePanelOpen ? "✕ إخفاء الفهرس" : "📖 فهرس المقاطع"}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => { setActiveSource(null); setSourceTitle(null); }}
+            onClick={() => { setActiveSource(null); setSourceTitle(null); setLecturePanelOpen(false); }}
             aria-label="إغلاق المصدر المفتوح"
             title="إغلاق المصدر — الشات يرجع عام"
             className="shrink-0 rounded-lg px-2 py-1 text-ink-soft hover:bg-paper-3 transition"
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* 📖 فهرس مقاطع المحاضرة — زي فهرس صفحة الدرس: دوس مقطع ⇒ ماجيك يشرحه */}
+      {lecturePanelOpen && activeSource?.family === "lecture" && (
+        <div className="mb-2 max-h-64 overflow-y-auto rounded-xl border border-rule bg-paper-2 p-2" role="list" aria-label="فهرس مقاطع المحاضرة">
+          {lectureSegLoading && <p className="p-2 text-xs text-ink-soft">⏳ بيجيب مقاطع المحاضرة…</p>}
+          {!lectureSegLoading && lectureSegments && lectureSegments.length === 0 && (
+            <p className="p-2 text-xs text-ink-soft">المحاضرة دي مافيهاش مقاطع موقّتة — اسأل عنها بحرية والنص كامل متاح للشات.</p>
+          )}
+          {!lectureSegLoading && (lectureSegments?.length ?? 0) > 0 && (
+            <ul className="space-y-1">
+              {lectureSegments!.map((seg) => (
+                <li key={seg.index}>
+                  <button
+                    type="button"
+                    onClick={() => askAboutSegment(seg)}
+                    className="w-full rounded-lg px-2 py-1.5 text-right text-xs text-ink hover:bg-paper-3 transition"
+                  >
+                    <span dir="ltr" className="font-mono font-bold text-[var(--accent)]">{segTime(seg.start)}</span>
+                    <span className="text-ink-soft"> — مقطع {seg.index + 1}: </span>
+                    <span>{seg.text.slice(0, 110)}{seg.text.length > 110 ? "…" : ""}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -1620,6 +1842,10 @@ export function UnifiedChat({
           {`⚡ كريدتس النهارده: ${chatUsage?.daily.creditsConsumed ?? 0} — الطلب = ${CREDIT_COSTS["unified-ai"]} · الشرائح = ${CREDIT_COSTS["generate-slides"]} · الشرح الطويل يكمّل تلقائيًا على أجزاء (حتى ${MAX_CONTINUATION_PARTS})`}
           {chatUsage && (
             <>{" · "}💬 رسايل النهارده: {chatUsage.daily.messages} · متاح في النافذة: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} (5 ساعات)</>
+          )}
+          {/* 💾 مساحة ملفات مساحة العمل — حسب الباقة (server-authoritative). */}
+          {chatUsage?.storage && chatUsage.storage.capBytes > 0 && (
+            <>{" · "}💾 مساحة الملفات: {(chatUsage.storage.usedBytes / (1024 * 1024 * 1024)).toFixed(1)} من {(chatUsage.storage.capBytes / (1024 * 1024 * 1024)).toFixed(0)} جيجا</>
           )}
         </p>
         <div className="flex items-center gap-1 text-[11px] text-ink-soft">

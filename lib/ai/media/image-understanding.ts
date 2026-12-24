@@ -19,8 +19,7 @@ import { extractOcrText } from "./ocr";
 
 // مفتاح OCR من البيئة — نفس ما تستخدمه lib/extract-text.ts
 function getOcrKey(): string {
-  const key = process.env.OCR_SPACE_API_KEY || process.env.NEXT_PUBLIC_OCR_SPACE_API_KEY || "";
-  return key;
+  return process.env.OCR_SPACE_API_KEY || "";
 }
 
 export async function understandImage(

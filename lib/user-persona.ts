@@ -434,3 +434,11 @@ export function clearPendingChoice(): void {
     // مش مشكلة
   }
 }
+
+/** المادة الأساسية المحفوظة أولًا، ثم أول مادة من قائمة المواد عند غيابها. */
+export function resolveSavedPrimarySubject(primary: unknown, subjects: unknown): string {
+  if (typeof primary === "string" && primary.trim()) return primary.trim();
+  if (!Array.isArray(subjects)) return "";
+  const first = subjects.find((subject) => typeof subject === "string" && subject.trim());
+  return typeof first === "string" ? first.trim() : "";
+}

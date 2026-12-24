@@ -21,6 +21,7 @@ import {
 } from "@/app/dashboard/components/nav-config";
 import { NAV_ICONS } from "@/app/dashboard/components/nav-icons";
 import { useIsOwner } from "@/app/dashboard/components/use-is-owner";
+import { HubNavDirectory } from "@/app/dashboard/components/HubNavDirectory";
 
 /* ==========================================================================
    الشريط العلوي — نسخة كاملة من قايمة المنصة
@@ -245,9 +246,13 @@ export function SiteNavbar() {
             id={panelId}
             className="absolute top-full start-0 z-50 mt-1 w-64 rounded-[var(--r-md)] border border-rule bg-paper-2 p-1.5 shadow-lg"
           >
-            <ul className="space-y-0.5">
-              {items.map((item) => renderItem(item, "dropdown"))}
-            </ul>
+            {group.id === "hub" ? (
+              <HubNavDirectory onNavigate={closeMenus} />
+            ) : (
+              <ul className="space-y-0.5">
+                {items.map((item) => renderItem(item, "dropdown"))}
+              </ul>
+            )}
           </div>
         )}
       </div>
@@ -366,7 +371,11 @@ export function SiteNavbar() {
                 <p className="px-3 pb-1.5 text-[0.65rem] font-bold text-ink-soft/70">
                   {isAr ? group.title : group.latin}
                 </p>
-                <ul className="space-y-0.5">{items.map((item) => renderItem(item, "sheet"))}</ul>
+                {group.id === "hub" ? (
+                  <HubNavDirectory onNavigate={closeMenus} />
+                ) : (
+                  <ul className="space-y-0.5">{items.map((item) => renderItem(item, "sheet"))}</ul>
+                )}
               </div>
             );
           })}

@@ -16,6 +16,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { embedTexts, embeddingsEnabled } from "../ingest/embeddings";
 import { buildKnowledgePromptBlock } from "./kb-retrieval";
 import { MAX_KB_ITEMS_PER_BLOCK, type KnowledgeItemRow } from "./kb-types";
 
@@ -26,15 +27,45 @@ interface ItemWithSourceDb {
   domain: string | null;
   content: string;
   status: string;
+  visibility?: string | null;
   version: number;
   language: string | null;
   published_at: string | null;
   primary_source: { kind: string; title: string | null; url: string | null } | null;
 }
 
+function toKnowledgeItemRows(rows: ItemWithSourceDb[]): KnowledgeItemRow[] {
+  return rows.map((r) => ({
+    id: r.id,
+    topicKey: r.topic_key ?? "",
+    subject: r.subject ?? null,
+    domain: r.domain ?? null,
+    content: r.content ?? "",
+    status: r.status ?? "",
+    visibility: r.visibility ?? null,
+    version: typeof r.version === "number" ? r.version : 1,
+    language: r.language === "ar" || r.language === "en" || r.language === "mixed" ? r.language : null,
+    primarySource: r.primary_source
+      ? {
+          id: r.id,
+          kind: r.primary_source.kind,
+          refType: null,
+          refId: null,
+          url: r.primary_source.url,
+          title: r.primary_source.title,
+        }
+      : null,
+    publishedAt: r.published_at ?? null,
+  }));
+}
+
 export interface RetrieveApprovedKnowledgeOpts {
   /** معرف المجال المحسوم سيرفريًا (adaptive.domain / detectDomain) — إلزامي. */
   domain: string;
+  /** نص اختياري لتفعيل Semantic Retrieval مع fallback نصي. */
+  query?: string;
+  /** فلتر مادة اختياري. */
+  subject?: string;
   /** أقصى عدد عناصر — افتراضي 5 ومقيّد بسقف MAX_KB_ITEMS_PER_BLOCK. */
   limit?: number;
   /** حقن عميل الخدمة للاختبارات — الافتراضي createServiceClient(). */
@@ -51,18 +82,53 @@ export async function retrieveApprovedKnowledgeBlock(
   const domain = (opts.domain ?? "").trim().slice(0, 60);
   if (!domain) return null;
   const limit = Math.min(Math.max(opts.limit ?? MAX_KB_ITEMS_PER_BLOCK, 1), MAX_KB_ITEMS_PER_BLOCK);
+  const subject = opts.subject?.trim().slice(0, 160) || null;
 
   try {
     const service = opts.service ?? createServiceClient();
+
+    const query = opts.query?.trim();
+    if (query && embeddingsEnabled()) {
+      try {
+        const embedded = await embedTexts([query]);
+        const vector = embedded?.vectors[0];
+        if (vector) {
+          const { data, error } = await service.rpc("match_knowledge_items", {
+            query_embedding: vector,
+            match_count: limit,
+            filter_domain: domain,
+            filter_subject: subject,
+          });
+          if (error) {
+            console.warn("[kb-server] semantic knowledge query failed; using keyword fallback:", error.message);
+          } else if (Array.isArray(data) && data.length > 0) {
+            const rows = (data as unknown as ItemWithSourceDb[]).filter(
+              (row) => row.domain === domain && (!subject || row.subject === subject),
+            );
+            // A semantic RPC can return rows that the final visibility/status
+            // gate rejects. In that case, use the safe keyword path rather than
+            // returning null and hiding available approved content.
+            const block = buildKnowledgePromptBlock(toKnowledgeItemRows(rows), { maxItems: limit });
+            if (block) return block;
+          }
+        }
+      } catch (semanticError) {
+        console.warn("[kb-server] semantic retrieval unavailable; using keyword fallback:", semanticError);
+      }
+    }
+
     // الاسترجاع دائمًا مقيد بـ approved في الاستعلام نفسه (نفس نمط
     // app/api/knowledge/search/route.ts) والترتيب بالأحدث اعتمادًا.
-    const { data, error } = await service
+    let keywordQuery = service
       .from("knowledge_items")
       .select(
-        "id, topic_key, subject, domain, content, status, version, language, published_at, primary_source:knowledge_sources(kind, title, url)",
+        "id, topic_key, subject, domain, content, status, visibility, version, language, published_at, primary_source:knowledge_sources(kind, title, url)",
       )
       .eq("status", "approved")
-      .eq("domain", domain)
+      .eq("visibility", "public")
+      .eq("domain", domain);
+    if (subject) keywordQuery = keywordQuery.eq("subject", subject);
+    const { data, error } = await keywordQuery
       .order("published_at", { ascending: false })
       .limit(limit);
 
@@ -72,27 +138,7 @@ export async function retrieveApprovedKnowledgeBlock(
     }
 
     const rows = (data ?? []) as unknown as ItemWithSourceDb[];
-    const itemRows: KnowledgeItemRow[] = rows.map((r) => ({
-      id: r.id,
-      topicKey: r.topic_key ?? "",
-      subject: r.subject ?? null,
-      domain: r.domain ?? null,
-      content: r.content ?? "",
-      status: r.status ?? "",
-      version: typeof r.version === "number" ? r.version : 1,
-      language: r.language === "ar" || r.language === "en" || r.language === "mixed" ? r.language : null,
-      primarySource: r.primary_source
-        ? {
-            id: r.id,
-            kind: r.primary_source.kind,
-            refType: null,
-            refId: null,
-            url: r.primary_source.url,
-            title: r.primary_source.title,
-          }
-        : null,
-      publishedAt: r.published_at ?? null,
-    }));
+    const itemRows = toKnowledgeItemRows(rows);
 
     // البوابة الأخيرة: buildKnowledgePromptBlock يُصفّي approved داخليًا
     // ويبني الكتلة بسقوفها (5 عناصر / طول العنصر / طول الكتلة) — لا عناصر ⇒ null.

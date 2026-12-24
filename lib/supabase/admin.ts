@@ -1,5 +1,6 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
+import { supabaseFetch } from "./retry";
 
 /**
  * ═══ Admin / service client — server-only, bypasses RLS ═══
@@ -123,5 +124,6 @@ export function createServiceClient() {
   }
   return createClient(url, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: supabaseFetch },
   });
 }

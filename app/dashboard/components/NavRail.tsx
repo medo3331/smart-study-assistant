@@ -22,6 +22,7 @@ import {
 } from "./nav-config";
 import { clearCachedPages } from "@/lib/pwa-cache";
 import { NAV_ICONS } from "./nav-icons";
+import { HubNavDirectory } from "./HubNavDirectory";
 
 /* --------------------------------------------------------------------------
    أيقونات الأقسام والبنود
@@ -30,8 +31,8 @@ import { NAV_ICONS } from "./nav-icons";
       (`SiteNavbar`) بيستخدمها كمان من غير ما يسحب `framer-motion`.
    -------------------------------------------------------------------------- */
 
-/** كل الأقسام مفتوحة أول مرة — المستخدم يشوف كل حاجة قبل ما يقرر يقفل. */
-const DEFAULT_OPEN_GROUPS: string[] = NAV_GROUPS.map((group) => group.id);
+/** نبدأ بالمجموعة الأساسية فقط؛ باقي المزايا محفوظة في أقسام قابلة للفتح. */
+const DEFAULT_OPEN_GROUPS: string[] = ["main"];
 
 /* ==========================================================================
    قايمة التنقل — فهرس الملزمة
@@ -418,9 +419,13 @@ export function NavRail({
             </button>
 
             <div id={panelId} hidden={!open} className="pt-0.5 pb-1">
-              <ul aria-label={group.title} className="space-y-0.5 list-none m-0 p-0">
-                {items.map(renderItem)}
-              </ul>
+              {group.id === "hub" ? (
+                <HubNavDirectory onNavigate={() => setIsMenuOpen(false)} />
+              ) : (
+                <ul aria-label={group.title} className="space-y-0.5 list-none m-0 p-0">
+                  {items.map(renderItem)}
+                </ul>
+              )}
             </div>
           </div>
         );

@@ -11,6 +11,7 @@ import {
   type TimedSegment,
 } from "@/lib/ai/lecture-intensive";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { notifyOwnerByEmail } from "@/lib/owner/error-alerts";
 import { runAiTask } from "@/lib/ai/tasks/runner";
 import { INTENSIVE_CHUNK_CHARS } from "@/lib/ai/lecture-intensive-prompts";
 import { GROUNDING_RULES } from "@/lib/ai/lecture-prompts";
@@ -54,6 +55,9 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const traceId = createTraceId();
+  /* 🔔 هوية المستخدم للتنبيهات — متعرّف بره الـtry عشان الـcatch يستخدمها. */
+  let alertUserId: string | null = null;
+  let alertUserEmail: string | null = null;
   try {
     // ── ١) المصادقة ──
     const supabase = await createClient();
@@ -66,6 +70,8 @@ export async function POST(
         { status: 401 },
       );
     }
+    alertUserId = user.id;
+    alertUserEmail = user.email ?? null;
 
     const { id } = await ctx.params;
 
@@ -207,6 +213,14 @@ export async function POST(
     });
   } catch (error) {
     if (isProviderRateLimit(error)) {
+      notifyOwnerByEmail({
+        route: "/api/lectures/[id]/ask",
+        code: "PROVIDER_RATE_LIMIT",
+        httpStatus: 429,
+        message: "provider rate limit",
+        userId: alertUserId ?? undefined,
+        userEmail: alertUserEmail ?? undefined,
+      });
       void recordRuntimeError({
         route: "/api/lectures/[id]/ask",
         feature: "lecture",
@@ -231,6 +245,14 @@ export async function POST(
     }
 
     console.error("lectures/ask: خطأ", error);
+    notifyOwnerByEmail({
+      route: "/api/lectures/[id]/ask",
+      code: error instanceof Error ? error.name : "Error",
+      message: error instanceof Error ? error.message : String(error),
+      userId: alertUserId ?? undefined,
+      userEmail: alertUserEmail ?? undefined,
+      severity: "critical",
+    });
     void recordRuntimeError({
       route: "/api/lectures/[id]/ask",
       feature: "lecture",

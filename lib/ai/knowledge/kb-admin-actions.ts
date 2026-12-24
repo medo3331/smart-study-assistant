@@ -32,6 +32,7 @@ interface KnowledgeItemDbRow {
   topic_key: string;
   content: string;
   status: string;
+  visibility?: string | null;
   version: number;
 }
 
@@ -41,7 +42,7 @@ async function loadItem(
 ): Promise<KnowledgeItemDbRow | null> {
   const { data, error } = await service
     .from("knowledge_items")
-    .select("id, topic_key, content, status, version")
+    .select("id, topic_key, content, status, visibility, version")
     .eq("id", id)
     .maybeSingle();
   if (error || !data) return null;
@@ -63,6 +64,7 @@ async function snapshotVersion(
         version: row.version,
         content: row.content,
         status: row.status,
+        visibility: row.visibility ?? null,
         changed_by: changedBy,
         change_note: changeNote,
       },
@@ -115,6 +117,10 @@ export async function approveKnowledgeItem(
     .from("knowledge_items")
     .update({
       status: "approved",
+      visibility: "public",
+      // Content may have changed while the item was private/rejected. Never
+      // leave a stale vector available to semantic retrieval after approval.
+      embedding: null,
       reviewed_by: reviewerId,
       reviewed_at: now,
       published_at: now,

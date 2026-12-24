@@ -23,6 +23,22 @@ export const DURABLE_MEMORY_KINDS = ["goal", "schedule", "strength", "weak_topic
 
 export type DurableMemoryKind = (typeof DURABLE_MEMORY_KINDS)[number];
 
+/**
+ * بيانات طبية أو قانونية أو شخصية حساسة مش مسموح تتحفظ كذاكرة دائمة.
+ * الفحص محافظ على عبارات عالية الثقة عشان مادة قانونية أو طبية للدراسة
+ * تتحفظ كمادة/تفضيل دراسي، مش كحالة شخصية.
+ */
+const SENSITIVE_MEMORY_PATTERNS: readonly RegExp[] = [
+  /تشخيص|أعراض|الدواء|الأدوية|الادوية|دواء|أدوية|ادوية|الجرعة|حالة مرضية|قضيتي|قضية|محكمة|المتهم|المدان|رقم قومي|رقم الحساب|كلمة المرور|بطاقة ائتمان/i,
+  /\bdiagnosis\b|\bsymptoms?\b|\bprescription\b|\bdosage\b|\bmedication\b|\bcourt case\b|\blegal case\b|\bpassword\b|\bnational id\b/i,
+];
+
+export function isSensitiveMemoryValue(value: unknown): boolean {
+  const text = String(value ?? "").trim();
+  if (!text) return false;
+  return SENSITIVE_MEMORY_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 export interface MemoryCandidate {
   kind: string;
   value: string;
@@ -105,8 +121,9 @@ export function rankMemories<T extends RankableMemory>(memories: T[], prompt: st
 
 export const MEMORY_EXTRACTION_SYSTEM = [
   "أنت جزء من ذاكرة Magic Agent — مهمتك الوحيدة استخراج حقائق دائمة عن الطالب من المحادثة.",
-  "الحقائق الدائمة فقط: أهداف، مواعيد امتحانات، نقاط ضعف/قوة، عادات مذاكرة، تفضيلات شرح، معلومات عن الطالب نفسه (سنة دراسية، تخصص).",
+  "الحقائق الدائمة فقط: أهداف دراسية، مواعيد امتحانات، نقاط ضعف/قوة، عادات مذاكرة، تفضيلات شرح ومستوى، وسنة دراسية أو تخصص.",
   "استبعد تمامًا: أسئلة عابرة، محتوى دراسي عام (شرح/تعريفات)، تخمينات، وسياق الجلسة (المادة/الدرس الحاليين — بيحفظهم نظام آخر).",
+  "ممنوع حفظ بيانات طبية أو قانونية أو شخصية حساسة: تشخيصات، أعراض، أدوية وجرعات، قضايا، أرقام شخصية، أو أي معلومة حساسة عن حالة الطالب.",
   "أجب بـ JSON فقط — مصفوفة من 0 إلى 3 عناصر بالشكل:",
   '[{"kind":"goal|schedule|strength|weak_topic|common_mistake|preferred_style|fact","value":"الحققيقة بالعربية (حتى 200 حرف)"}]',
   "لو مافيش أي حقيقة دائمة جديدة — أجب [].",
@@ -148,6 +165,7 @@ export function parseMemoryExtraction(answer: string): MemoryCandidate[] {
     const value = String((item as Record<string, unknown>).value ?? "").trim();
     if (!(DURABLE_MEMORY_KINDS as readonly string[]).includes(kind)) continue;
     if (value.length < 2 || value.length > 200) continue;
+    if (isSensitiveMemoryValue(value)) continue;
     const key = `${kind}:${value}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -177,7 +195,7 @@ export async function storeDurableMemories(
 ): Promise<void> {
   if (candidates.length === 0) return;
   const rows = candidates
-    .filter((c) => !(SESSION_KINDS.includes(c.kind)))
+    .filter((c) => !SESSION_KINDS.includes(c.kind) && !isSensitiveMemoryValue(c.value))
     .map((c) => ({ user_id: userId, kind: c.kind, value: c.value, updated_at: new Date().toISOString() }));
   if (rows.length === 0) return;
 
@@ -219,4 +237,57 @@ export async function storeDurableMemories(
   } catch (e) {
     console.warn("[magic-memory] cap enforcement failed:", e);
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* نظافة الذاكرة — أسماء الملفات مش مواد                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * «LEC3.pdf» مش مادة — بيتخزن لما عنوان المصدر المفتوح (مساحة العمل) يتسرّب
+ * لحقل المادة في السياق. ذاكرة مليانة أسماء ملفات = ضجيج يضيّع الحقائق الحلوة.
+ * اختبار النمط: امتداد ملف معروف في آخر النص.
+ */
+export function looksLikeFilename(value: string): boolean {
+  return /\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|json|png|jpe?g|mp3|mp4|m4a|wav|zip)$/i.test(
+    (value || "").trim(),
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* توجيه استخدام الذاكرة — إزاي ماجيك يتكلم بذكرى مش بعرض                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * توجيه يتحقن في الـ system لما الذاكرة فيها معلومات — الفرق بين «البيانات
+ * موجودة في الـ prompt» و«الطالب يحس إن ماجيك فاكره فعلًا»:
+ *   - يرجّع بالحقائق المحفوظة بشكل طبيعي (مش «حسب ملفي المعلومات»).
+ *   - مايسألش عن حاجة عارفها (هدف/موعد/تفضيل) — يفترضها ويبني عليها.
+ *   - موعد امتحان أو خطة متسجلة = ذكرى نشطة يتابع عليها من نفسه.
+ */
+export function buildMemoryDirective(
+  memories: Array<{ kind: string; value: string }>,
+  firstName: string | null
+): string | null {
+  const real = (memories || []).filter(
+    (m) => m && m.value && !looksLikeFilename(m.value) && !isSensitiveMemoryValue(m.value),
+  );
+  if (real.length === 0) return null;
+
+  const hasSchedule = real.some((m) => m.kind === "schedule" || m.kind === "goal");
+  const nameLine = firstName ? ` الطالب اسمه ${firstName} — ناديه بالاسم أحيانًا بشكل طبيعي (مش في كل رد).` : "";
+
+  return [
+    "أنت فاكر الطالب اللي بتتكلم معاه — دي ذكرياتك المحفوظة عنه (كتلة البيانات «الذاكرة الدائمة»):",
+    "- استخدم الذكريات دي في الرد بشكل طبيعي كأنها خبرة مشتركة بينكم — من غير ما تقول «حسب المعلومات المحفوظة» أو تستعرض إنك بتحفظ.",
+    "- مايسألش الطالب عن حاجة عارفها أصلًا (هدفه، موعده، تفضيله، نقطة ضعفه) — افترضها وابنِ عليها، ولو اتغيرت هيقولك.",
+    hasSchedule
+      ? "- عندك موعد/خطة متسجلة له: لما يبتسم الموضوع بشكل مرتبط، اربط ردك بيها واحسب عليه (باقي كام يوم مثلًا) من غير ما يعيد الشرح."
+      : "",
+    "- لو رجع بعد فترة ورحّب، رحّب بذكر آخر موضوع بينكم في سطر واحد خفيف، وبعدها كمّل عادي.",
+    "- الذكريات بتاعة الطالب بس — ماستخدمهاش في ردود لمستخدم تاني، وماتعملش منها تنبؤات عشوائية مش مضمونة.",
+    nameLine,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { safeNext, mapSignupError, signUpOrUpgrade } from "../signup-flow";
+import { safeNext, mapSignupError, signUpOrUpgrade, resolveSignupNext } from "../signup-flow";
 
 const errorText = {
   sendEmail: "SEND_EMAIL",
@@ -20,6 +20,21 @@ describe("safeNext", () => {
     expect(safeNext("//evil.com", "/dashboard")).toBe("/dashboard");
     expect(safeNext("https://evil.com", "/dashboard")).toBe("/dashboard");
     expect(safeNext("/\\evil.com", "/dashboard")).toBe("/dashboard");
+  });
+});
+
+describe("resolveSignupNext", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { location: { origin: "https://magiclly.com", search: "" } });
+  });
+
+  it("تسجيل الحساب الجديد يذهب للأونبوردنج افتراضيًا", () => {
+    expect(resolveSignupNext()).toBe("/onboarding");
+  });
+
+  it("next الصريح يظل مسيطرًا", () => {
+    window.location.search = "?next=/dashboard/workspace";
+    expect(resolveSignupNext()).toBe("/dashboard/workspace");
   });
 });
 

@@ -69,6 +69,20 @@ describe("summarizeProviderFailure — قراءة سبب فشل المزوّد",
     expect(summary.status).toBe(200);
   });
 
+  it("AiRouteError: cooldown قبل أول نداء ما يمنعش قراءة HTTP الحقيقي", async () => {
+    const { summarizeProviderFailure } = await import("../errors");
+    const { AiRouteError } = await import("../routing");
+
+    const error = new AiRouteError("All AI candidates failed", "chat", [
+      { provider: "groq", ok: false, reason: "RATE_LIMITED cooldown" },
+      { provider: "nvidia", ok: false, reason: "HTTP 429" },
+    ]);
+
+    const summary = summarizeProviderFailure(error);
+    expect(summary.status).toBe(429);
+    expect(summary.allRateLimited).toBe(true);
+  });
+
   it("AiProviderError: بناخد الـstatus والـreasonCode مباشرة", async () => {
     const { summarizeProviderFailure } = await import("../errors");
     const { AiProviderError } = await import("../types");

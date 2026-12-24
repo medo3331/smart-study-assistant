@@ -14,7 +14,7 @@
  *   �¢ Router choice logged server-side only; never shown as picker to user.
  *   �¢ OCR failure → continue with prompt only (resilient), log low confidence.
  */
-import type { UnifiedAIInput, UnifiedAIResult, UnifiedChatTurn } from "./types";
+import type { UnifiedAIInput, UnifiedAIResult, UnifiedUsageAttempt, UnifiedChatTurn } from "./types";
 import { routerSelectAgent } from "./router";
 import { extractTextFromFile, ExtractError } from "../extract-text";
 import { GeminiProvider } from "../ai/gemini";
@@ -132,14 +132,18 @@ function modelFallbackChain(primary: string): Array<{ provider: "groq" | "nvidia
   // لأن unified-ai مش ماشي عبر الراوتر — الراوتر اختار primary خلاص).
   const crossProvider = primaryProvider === "groq" ? "nvidia" : "groq";
   const crossKey = crossProvider === "nvidia" ? (process.env.NVIDIA_API_KEY?.trim() || "") : (process.env.GROQ_API_KEY?.trim() || "");
+  const crossChain: Array<{ provider: "groq" | "nvidia"; model: string }> = [];
   if (crossKey) {
     for (const m of MODEL_REGISTRY) {
       if (m.provider === crossProvider && m.enabled && m.freeEndpoint && m.capabilities.includes("text") && !m.capabilities.includes("vision")) {
-        push(crossProvider, m.id);
+        crossChain.push({ provider: crossProvider, model: m.id });
       }
     }
   }
-  return chain.slice(0, 2);
+  // 🛡️ السقف الإجمالي 3 محاولات fallback، ومع وجود بديل عابر للمزوّد آخر خانة
+  //    محجوزة ليه — تفعيل موديل Groq جديد (qwen) ما يقدرش يطرد الـ cross-provider
+  //    من السلسلة (regression اتصلح 2026-12-18).
+  return [...chain.slice(0, 2), ...crossChain].slice(0, 3);
 }
 
 export async function callGroqWithModel(
@@ -450,7 +454,7 @@ async function attemptNvidiaFallback(
   history?: UnifiedChatTurn[],
   usage?: AiUsageContext,
   attemptSeq?: { n: number }
-): Promise<{ ok: true; content: string; model: string; finishReason?: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string }> {
   const startedAt = Date.now();
   // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزانية.
   const picked: UnifiedChatTurn[] = [];
@@ -492,7 +496,13 @@ async function attemptNvidiaFallback(
         }),
       );
     }
-    return { ok: true, content: res.content, model };
+    return {
+      ok: true,
+      content: res.content,
+      model,
+      promptTokens: res.usage?.promptTokens,
+      completionTokens: res.usage?.completionTokens,
+    };
   } catch (e: unknown) {
     console.error("NVIDIA fallback failed:", e instanceof Error ? e.message : String(e));
     if (usage) {
@@ -618,6 +628,9 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     let extractedText = "";
     let ocrMeta = { engineUsed: 1 as 1 | 3, confidence: "low" as "high" | "medium" | "low" };
     let visionFallback = false;
+    // 💰 التسوية الفعلية (Phase 4) — كل محاولة مزوّد تتسجّل هنا وترجع مع
+    //    النتيجة عشان الراوت يوازن حجز الكريدت مع الاستهلاك الحقيقي.
+    const usageAttempts: UnifiedUsageAttempt[] = [];
 
     // 0. True vision path (Phase 3C) — only if a configured provider supports it.
     const hasImageInput = !!(input.imageInput || input.fileInput);
@@ -661,7 +674,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           metadata: { imageProcessed: true },
         };
       }
-      if (fileForVision.size > 2 * 1024 * 1024) {
+      if (fileForVision.size > 5 * 1024 * 1024) {
         return {
           ok: false,
           agentUsed: 'unknown',
@@ -675,7 +688,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         const buffer = new Uint8Array(await fileForVision.arrayBuffer());
         const base64 = Buffer.from(buffer).toString('base64');
         const candidates = [
-          { modelId: "gemini-3.6-flash", available: !!process.env.GEMINI_API_KEY?.trim(), create: () => new GeminiProvider() },
+          { modelId: "gemini-3.1-flash-lite", available: !!process.env.GEMINI_API_KEY?.trim(), create: () => new GeminiProvider() },
           // llama-3.2-11b-vision-preview اتشالت من Groq (تأكيد 2026-11-06) — كانت بتضيّع
           // محاولة 404 مضمونة قبل البديل؛ super-vl:free متحقّق حيًّا (VALID ✓).
           { modelId: "nvidia/nemotron-3.5-super-vl:free", available: !!process.env.OPENROUTER_API_KEY?.trim(), create: () => new OpenRouterProvider() },
@@ -694,10 +707,12 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
               mimeType: fileForVision.type,
               prompt: input.prompt,
             });
+            usageAttempts.push({ provider: provider.name, model: candidate.modelId, ok: true, promptTokens: null, completionTokens: null });
             return {
               ok: true,
               agentUsed: `${provider.name}-vision`,
               answer: visionResult.content,
+              usageReport: { attempts: usageAttempts },
               metadata: {
                 imageProcessed: true,
                 visionUsed: true,
@@ -718,7 +733,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           try {
             const text = await extractTextFromFile(fileForVision as File, {
               maxFileBytes: 10 * 1024 * 1024,
-              maxImageBytes: 2 * 1024 * 1024,
+              maxImageBytes: 5 * 1024 * 1024,
               maxTextChars: 24_000,
             });
             extractedText = (text || '').trim();
@@ -753,12 +768,22 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // 1. OCR (Magic existing pipeline — lib/extract-text.ts) — only for non-image files (PDF/docx/text).
     // Images are handled by the vision path above; if we reach here with an image, something is inconsistent.
     if (!input.imageInput && input.fileInput) {
+      // 🗃️ P-Cache — نص مستخرج سابقًا لنفس الملف (نفس checksum) موجود ⇒
+      //    نستخدمه فورًا بدل إعادة الفحص كله (ثواني + كوتة OCR بيتوفروا).
+      if (input.preExtractedText && input.preExtractedText.trim().length > 0) {
+        extractedText = input.preExtractedText.trim();
+        ocrMeta = { engineUsed: 1, confidence: extractedText.length > 50 ? "high" : "medium" };
+        console.log("[UnifiedAI] attachment extraction cache hit —", extractedText.length, "chars reused");
+      } else {
       const file = (input.imageInput || input.fileInput) as File;
       try {
         const text = await extractTextFromFile(file, {
           maxFileBytes: 10 * 1024 * 1024,
-          maxImageBytes: 2 * 1024 * 1024,
+          maxImageBytes: 5 * 1024 * 1024,
           maxTextChars: 24_000,
+          // 🔭 سقوف الرؤية حسب الباقة — الـ route بيحسبها (pro/ultra أعلى).
+          ...(input.visionMaxPages !== undefined ? { visionMaxPages: input.visionMaxPages } : {}),
+          ...(input.visionPrimaryMaxPages !== undefined ? { visionPrimaryMaxPages: input.visionPrimaryMaxPages } : {}),
         });
         extractedText = text.trim();
         ocrMeta = { engineUsed: 1, confidence: extractedText.length > 50 ? "high" : "medium" };
@@ -783,6 +808,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
          extractedText = "";
          ocrMeta = { engineUsed: 3, confidence: "low" };
        }
+      }
     }
 
     // TEXT MODEL ROUTING (Phase H): choose text model by capability, not hardcoded Groq.
@@ -885,13 +911,21 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // 🔢 عدّاد محاولات مشترك — كل محاولة مزوّد (نجاح أو فشل) بياخد رقم
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
-    {
-      const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, 25000, input.onDelta, attemptSeq, input.temperature ?? 0.7);
-      if (primary.ok) providerResult = primary;
-      else {
-        lastFailure = primary.error;
-        lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
-      }
+    // ⏱ مهلة الاستدلال الأساسي: 90s (كانت 25s ثابتة — مع سياق محاضرة 48k
+    //    حرف كان Groq بيفصل 408 قبل ما يخلص ⇒ 504 للطالب). input.timeoutMs
+    //    server-side فقط — العميل لا يرسل شيئًا. معلنة هنا ليبقى الـ fallback
+    //    قادرًا يشيل منها سقف 60s.
+    const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 90_000, 25_000), 120_000);
+    const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+    usageAttempts.push(
+      primary.ok
+        ? { provider: "groq", model: modelToUse, ok: true, promptTokens: primary.promptTokens ?? null, completionTokens: primary.completionTokens ?? null }
+        : { provider: "groq", model: modelToUse, ok: false, error: primary.error },
+    );
+    if (primary.ok) providerResult = primary;
+    else {
+      lastFailure = primary.error;
+      lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
     }
     // 📦 فشل 413 = مشكلة في حجم الطلب نفسه — الـ fallback لموديل تاني مش هيحلّها
     //    (الحد على التوكنز مش على المزوّد)، والتقليص التكيفي جرّب كل المستويات جوه
@@ -901,9 +935,14 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
         const r =
           candidate.provider === "groq"
-            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, 20000, undefined, attemptSeq)
+            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
             : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
-        if (r.ok) { providerResult = r; break; }
+        if (r.ok) {
+          usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: true, promptTokens: (r as { promptTokens?: number }).promptTokens ?? null, completionTokens: (r as { completionTokens?: number }).completionTokens ?? null });
+          providerResult = r;
+          break;
+        }
+        usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: false, error: r.error });
         lastFailure = r.error;
         lastPayloadTooLarge = lastPayloadTooLarge || (r as { payloadTooLarge?: boolean }).payloadTooLarge === true;
       }
@@ -938,6 +977,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       agentUsed: decision.agentId,
       answer,
       hasMore,
+      usageReport: { attempts: usageAttempts },
       extractedText: extractedText || undefined,
       metadata: {
         ocrEngine: ocrMeta.engineUsed,
@@ -945,6 +985,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
         languageDetected: lang === "ar" ? "ar" : lang === "en" ? "en" : "mixed",
         imageProcessed: hasImage,
         visionFallback,
+        edition: input.edition,
       },
       reasoning: decision.reason,
     };

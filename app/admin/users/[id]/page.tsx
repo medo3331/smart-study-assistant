@@ -9,6 +9,7 @@ import { AdminCard, AdminNotice, AdminPageHeader } from "@/components/admin/ui";
 import { getUserConsumption } from "@/lib/admin/user-consumption";
 import { getUserProfileInsights } from "@/lib/admin/user-profile-insights";
 import { UserModerationPanel, type ActiveAction } from "./ModerationPanel";
+import { UserAiActivitySection } from "./UserAiActivitySection";
 import { SITE_URL } from "@/lib/seo";
 
 /** تنسيق حجم الملف بالبايت لوحدة مقروءة */
@@ -259,6 +260,8 @@ export default async function AdminUserDetailsPage({
               </p>
             ) : null}
           </AdminCard>
+
+          <UserAiActivitySection userId={id} />
 
           <AdminCard title="ما يدرسه الطالب والتقدم" tone="blue">
             {insights?.courses.length || insights?.workspaceSubjects.length ? (

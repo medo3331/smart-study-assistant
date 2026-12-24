@@ -34,6 +34,11 @@ export interface AttachmentRegistrationInput {
   documentId?: string | null;
   /** ملخص سريع من الاستخراج (fast path 0.5b) — يظهر قبل اكتمال الفهرسة. */
   brief?: string | null;
+  /**
+   * 🗃️ P-Cache — النص المستخرج الكامل للملف. بيتخزن مرة واحدة، ومرات
+   * الجاية على نفس الملف (نفس checksum) بيتاخد من الكاش بدل إعادة الفحص.
+   */
+  extractedText?: string | null;
   status?: "processing" | "ready" | "partial" | "failed";
 }
 
@@ -71,12 +76,25 @@ export async function registerConversationAttachment(
         .eq("checksum", input.checksum)
         .maybeSingle();
       if (existing?.id) {
-        const { error: touchError } = await supabase
-          .from("conversation_attachments")
-          .update({ last_used_at: now })
-          .eq("id", existing.id)
-          .eq("user_id", input.userId);
-        if (touchError) return { ok: false, reason: touchError.message };
+        // 🗃️ P-Cache — لو الصف الموجود لسه من غير نص مستخرج والنص متاح
+        //    دلوقتي، نكمله (backfill) عشان المرات الجاية تاخد الكاش.
+        if (input.extractedText) {
+          try {
+            await supabase
+              .from("conversation_attachments")
+              .update({ last_used_at: now, extracted_text: input.extractedText })
+              .eq("id", existing.id)
+              .eq("user_id", input.userId)
+              .is("extracted_text", null);
+          } catch { /* best-effort — الدمج يكمل */ }
+        } else {
+          const { error: touchError } = await supabase
+            .from("conversation_attachments")
+            .update({ last_used_at: now })
+            .eq("id", existing.id)
+            .eq("user_id", input.userId);
+          if (touchError) return { ok: false, reason: touchError.message };
+        }
         return { ok: true, id: existing.id, deduped: true };
       }
     } catch (e) {
@@ -102,6 +120,7 @@ export async function registerConversationAttachment(
         document_id: input.documentId ?? null,
         status: input.status ?? "processing",
         brief: input.brief ?? null,
+        extracted_text: input.extractedText ?? null,
         expires_at: expiresAt,
         last_used_at: now,
       })
@@ -167,8 +186,37 @@ export async function getConversationAttachments(
   }
 }
 
-/** تحديث حالة المعالجة بعد الـingest (يُستخدم في 0.5b/c — جاهز هنا للعقد). */
-export async function updateAttachmentStatus(
+/**
+ * 🗃️ P-Cache — البحث عن نص مستخرج سابق لنفس الملف (نفس checksum) لأجل
+ * نفس المستخدم. النجاح ⇒ الشات يبدأ من الكاش فورًا بدل إعادة OCR/رؤية
+ * الملف كله (ثواني + كوتة). fail-open: أي فشل ⇒ null ويُعاد الفحص كالعادة.
+ */
+export async function lookupExtractedTextCache(
+  supabase: SupabaseClient,
+  userId: string,
+  checksum: string,
+  /** أقل طول يُعتبر نصًا صالحًا للكاش — أقصر من كده نفضّل فحصًا جديدًا. */
+  minChars = 200,
+): Promise<string | null> {
+  if (!userId || !checksum) return null;
+  try {
+    const { data } = await supabase
+      .from("conversation_attachments")
+      .select("extracted_text")
+      .eq("user_id", userId)
+      .eq("checksum", checksum)
+      .not("extracted_text", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const text = (data as Array<{ extracted_text: string | null }> | null)?.[0]?.extracted_text ?? null;
+    if (!text || text.trim().length < minChars) return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/** تحديث حالة المعالجة بعد الـingest (يُستخدم في 0.5b/c — جاهز هنا للعقد). */export async function updateAttachmentStatus(
   supabase: SupabaseClient,
   userId: string,
   attachmentId: string,

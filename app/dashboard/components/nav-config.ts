@@ -111,11 +111,14 @@ export interface NavGroupDef {
 export const NAV_GROUPS: NavGroupDef[] = [
   {
     id: "main",
-    title: "الرئيسية",
-    latin: "Main",
+    title: "ابدأ من هنا",
+    latin: "Start here",
     icon: "dashboard",
     items: [
       { id: "home", icon: "dashboard", label: "لوحة التحكم", latin: "Dashboard", href: "/dashboard" },
+      { id: "workspace", icon: "workspace", label: "مساحة العمل", latin: "Workspace", href: "/dashboard/workspace" },
+      { id: "planner", icon: "planner", label: "المخطط", latin: "Planner", href: "/dashboard/planner" },
+      { id: "progress", icon: "progress", label: "تقدمي", latin: "Progress", href: "/dashboard/progress" },
     ],
   },
   {
@@ -141,6 +144,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     icon: "community",
     items: [
       { id: "lounge", icon: "community", label: "المجتمع والترفيه", latin: "Lounge", href: "/dashboard/lounge" },
+      { id: "referrals", icon: "referrals", label: "الإحالات", latin: "Referrals", href: "/dashboard/referrals" },
     ],
   },
   {
@@ -151,6 +155,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     icon: "balance",
     items: [
       { id: "balance", icon: "balance", label: "الرصيد والكريدت", latin: "Balance", href: "/dashboard/balance" },
+      { id: "usage", icon: "progress", label: "استهلاك الكريديت", latin: "Usage", href: "/dashboard/usage" },
       { id: "pricing", icon: "pricing", label: "الباقات والاشتراكات", latin: "Pricing", href: "/pricing" },
       { id: "plans", icon: "plans", label: "خطط التذاكر", latin: "Exam Plans", href: "/plans" },
     ],
