@@ -83,7 +83,8 @@ export function serializeAnnotationsForTutor(annotations: WhiteboardAnnotation[]
 
 /* ═════════════════ 2) بناء رسائل الموديل ═════════════════ */
 
-const FEEDBACK_SCHEMA_HINT = `{
+/** مخطط JSON اللي الموديل بيرجّع عليه — مشترك بين المسار النصي ومسار الرؤية (P1). */
+export const FEEDBACK_SCHEMA_HINT = `{
   "commentary": "الشرح/التصحيح للطالب — عربي مبسّط من 2 لـ6 جمل",
   "marks": [{ "index": 0, "verdict": "correct|wrong|hint", "note": "ملاحظة قصيرة عن العنصر ده" }],
   "overlays": [
@@ -97,7 +98,8 @@ const FEEDBACK_SCHEMA_HINT = `{
   "score": 70
 }`;
 
-const JSON_ONLY_RULE =
+/** قاعدة الخرج المشترك — JSON فقط في كل أوضاع التصحيح (نصي ورؤية). */
+export const JSON_ONLY_RULE =
   "\n\nقاعدة خرج صارمة: أعد **JSON فقط** بدون أي نص خارج الـ JSON أو code fences.";
 
 const MODE_INSTRUCTIONS: Record<FeedbackMode, string> = {
