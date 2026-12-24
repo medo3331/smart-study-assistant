@@ -125,12 +125,8 @@ export function NavRail({
   const [clickedId, setClickedId] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  // 🗂️ الأقسام المفتوحة. الحالة هنا (مش جوه كل قسم) عشان لو قفلت قسم
-  // وفتحت التاني، الأول يفضل مقفول — كل مجموعة مستقلة عن التانية.
+  // 🗂️ الأقسام المفتوحة بالضغط فقط؛ الحالة تبقى ثابتة بعد فتح القسم.
   const [openGroups, setOpenGroups] = useState<string[]>(DEFAULT_OPEN_GROUPS);
-  // 🖱️ أقسام مفتوحة بالـ hover — مؤقتة: بتختفي لما الماوس يسيب المجموعة.
-  // الضغط بيفضل بيعمل تثبيت (openGroups) — الـ hover مجرد معاينة سريعة.
-  const [hoverGroups, setHoverGroups] = useState<string[]>([]);
 
   const selfAccount = useSelfAccount(account === undefined);
   const acct = account ?? selfAccount;
@@ -345,8 +341,7 @@ export function NavRail({
         const items = group.items.filter((item) => !item.ownerOnly || isOwner);
         if (items.length === 0) return null;
 
-        const open =
-          openGroups.includes(group.id) || (scope === "rail" && hoverGroups.includes(group.id));
+        const open = openGroups.includes(group.id);
         const GroupIcon = NAV_ICONS[group.icon];
         const groupActive = items.some((item) => item.id === activeId);
         const panelId = `nav-group-${scope}-${group.id}`;
@@ -355,33 +350,6 @@ export function NavRail({
           <div
             key={group.id}
             className="rounded-[var(--r-sm)]"
-            /* 🖱️ في الشريط الثابت: الـ hover بيوسّع المجموعة فورًا عشان
-               الطالب يوصّل لأي صفحة من غير ضغط — والخروج بيرجعها زي ما كانت.
-               الكيبورد كمان: focus بيفتح وblur بره المجموعة بيقفل. */
-            onMouseEnter={
-              scope === "rail"
-                ? () => setHoverGroups((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]))
-                : undefined
-            }
-            onMouseLeave={
-              scope === "rail"
-                ? () => setHoverGroups((prev) => prev.filter((x) => x !== group.id))
-                : undefined
-            }
-            onFocus={
-              scope === "rail"
-                ? () => setHoverGroups((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]))
-                : undefined
-            }
-            onBlur={
-              scope === "rail"
-                ? (e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                      setHoverGroups((prev) => prev.filter((x) => x !== group.id));
-                    }
-                  }
-                : undefined
-            }
           >
             <button
               type="button"
