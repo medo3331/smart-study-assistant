@@ -40,6 +40,12 @@ export const CREDIT_COSTS = {
    * السبورة لأن المخرجات علامات مش درس كامل. الفشل ⇒ استرجاع تلقائي.
    */
   "whiteboard-feedback": 1,
+  /**
+   * ❓ سؤال الطالب عن الرسم نفسه على السبورة (P6) — نداء واحد قصير
+   * (نصي أو vision لو صورة السبورة موجودة) بيرد بإجابة مصرية قصيرة.
+   * نفس حماية الكريدت والـ rate limit بتاعة feedback route.
+   */
+  "whiteboard-ask": 1,
   "image-gen": 1,
   "image-gen-sd": 3,
   "image-gen-premium": 5,
