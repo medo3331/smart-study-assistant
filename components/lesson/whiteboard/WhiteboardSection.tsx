@@ -12,8 +12,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
-import { matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
-import { readWhiteboardLesson, type DrawElement, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
+import { matchNotebookCommand, matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
+import type { WhiteboardVersionSummary } from "@/lib/lesson/whiteboard/versions";
+import { readWhiteboardLesson, type DrawElement, type ImageDraw, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { downloadWhiteboardVideo, shareWhiteboardVideo, type VideoExportProgress } from "@/lib/lesson/whiteboard/export-whiteboard-video";
@@ -148,24 +149,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
 
-  /* ── 💬 شات جوه السبورة — أوامر الرسم بتتاخد محليًا (صفر انتظار)،
-     والأسئلة العادية بتروح لـ UnifiedChat بسياق الدرس بالكامل. ── */
-  const boardChatBeforeSend = useCallback((text: string): boolean => {
-    const cmd = matchWhiteboardCommand(text);
-    if (!cmd) return false; // سؤال عادي — يكمل للشات
-    // «الجزئية دي» من غير تحديد في العارض ⇒ النص نفسه هو التركيز.
-    const focus = cmd.deictic ? text.trim() : cmd.focus;
-    setPending({
-      force: true,
-      source: "lesson",
-      lectureId: "",
-      fileId: "",
-      text: "",
-      voiceRequest: (focus || text).trim().slice(0, 300),
-    });
-    setChatOpen(false);
-    return true; // اتاخد الأمر — متبعتش للشات
-  }, []);
+  /* ── 💬 شات جوه السبورة — الهاندلر بيتعرف بعد جسر النوتة (P2/P4) ── */
 
   /** سياق الدرس للشات — الفصول والنصوص كاملة عشان Magic يجاوب من الدرس. */
   const boardChatLesson = useMemo(() => {
@@ -279,6 +263,219 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     },
     []
   );
+
+  /* ── 💬 شات السبورة — كل الأوامر بتتاخد محليًا (صفر انتظار للسيرفر):
+     📓 نوتة (P2) · 🎛️ تكيفي «مش فاهم ⇒ أبسط» (P4) · 🎨 أمر رسم على اللوحة.
+     ⚠️ beforeSend لازم يرجع booleanync — أي شغل async بيتم في الخلفية. ── */
+  /** 💬 P6 — إجابة سؤال عن الرسم نفسه (بصيرة البورد) بتظهر كارت جوه الشات. */
+  const [boardAnswer, setBoardAnswer] = useState<{ question: string; answer: string } | null>(null);
+  const [askingBoard, setAskingBoard] = useState(false);
+  const SIMPLE_RE = /مش فاهم|مش واضحه|مش واضح|أبسط|ابسط|بسهل|بطيئ|بطيئة|بالأولي/;
+  /** أسئلة بتشير للرسم نفسه ⇒ محتاج الموديل **يشوف** البورد (P6). */
+  const BOARD_REF_RE = /الرسمه دي|الرسم ده|الشكل ده|الصورة دي|اللوحه دي|اللوحة دي|المنحني ده|المعادله دي|المعادلة دي|الخط ده/;
+  /** P5 — طلب صورة توضيحية متولدة بـ AI ⇒ توليد + إدراج فصل صورة على البورد. */
+  const IMAGE_RE = /صورة توضيحية|صوره توضيحية|ارسم صوره|ارسم صورة|دياگرام|داگرام|صورة عن|صوره عن/;
+  const boardChatBeforeSend = useCallback(
+    (text: string): boolean => {
+      // 📓 P2 — أمر نوتة: صورة البورد + خلاصة الشرح بتروح للنوتة (async في الخلفية).
+      if (matchNotebookCommand(text)) {
+        void buildBoardNoteDraft().then((draft) => {
+          if (draft) queueNotebookDraft(draft);
+        });
+        setChatOpen(false);
+        return true;
+      }
+      // 🎛️ P4 — الطالب مش فاهم ⇒ إعادة توليد الشرح بأسلوب أبسط مع تركيز طلبه.
+      if (SIMPLE_RE.test(text)) {
+        setPending({
+          force: true,
+          source: "lesson",
+          lectureId: "",
+          fileId: "",
+          text: "",
+          voiceRequest: `اشرح أبسط وبخطوات أسهل: ${text.trim().slice(0, 240)}`,
+        });
+        setChatOpen(false);
+        return true;
+      }
+      // 👁 P6 — سؤال عن الرسم نفسه ⇒ ابعت صورة البورد للموديل (vision).
+      if (BOARD_REF_RE.test(text)) {
+        const current = saveLessonRef.current;
+        void (async () => {
+          setAskingBoard(true);
+          try {
+            const boardImage = current ? await whiteboardPngDataUrl(current) : undefined;
+            const res = await fetch("/api/lesson/whiteboard/ask", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                question: text.trim().slice(0, 1000),
+                boardImage,
+                topic: current?.topic,
+                chapterTitles: current?.chapters.map((c) => c.title).slice(0, 12),
+              }),
+            });
+            const data = (await res.json().catch(() => null)) as
+              | { answer?: string; error?: { message?: string } }
+              | null;
+            setBoardAnswer({
+              question: text.trim(),
+              answer: data?.answer ?? data?.error?.message ?? "الموديل رجع بدون إجابة — جرّب تاني.",
+            });
+          } catch {
+            setBoardAnswer({ question: text.trim(), answer: "تعذر الاتصال — جرّب تاني." });
+          } finally {
+            setAskingBoard(false);
+          }
+        })();
+        return true;
+      }
+      // 🖼️ P5 — طلب صورة توضيحية AI ⇒ توليد + إدراج فصل صورة على البورد.
+      if (IMAGE_RE.test(text)) {
+        const current = saveLessonRef.current;
+        if (!current) return false;
+        const focus = text.trim().slice(0, 200);
+        setNotice({ text: "🎨 Magic بيولّد الصورة التوضيحية… (5 كريدت)", tone: "warn" });
+        void (async () => {
+          try {
+            const res = await fetch("/api/lesson/whiteboard/ai-image", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                topic: focus,
+                chapterTitle: current.chapters[current.chapters.length - 1]?.title,
+                subject: current.topic,
+              }),
+            });
+            const data = (await res.json().catch(() => null)) as
+              | { path?: string; error?: { message?: string } }
+              | null;
+            if (!res.ok || !data?.path) {
+              setNotice({ text: data?.error?.message ?? "توليد الصورة فشل — جرّب تاني.", tone: "warn" });
+              return;
+            }
+            const imgDraw: ImageDraw = {
+              kind: "image",
+              page: 1,
+              x: 340,
+              y: 180,
+              w: 320,
+              h: 240,
+              src: `/api/lesson/whiteboard/ai-image?path=${encodeURIComponent(data.path)}`,
+            };
+            const next: WhiteboardLesson = {
+              ...current,
+              chapters: [
+                ...current.chapters,
+                {
+                  title: "🖼️ صورة توضيحية",
+                  segments: [{ narration: `صورة توضيحية: ${focus}`, draws: [imgDraw] }],
+                },
+              ],
+            };
+            handleUpdateLesson(next);
+            setState({ kind: "ready", lesson: layoutWhiteboardLesson(next) });
+            setNotice({ text: "✅ الصورة التوضيحية اترسمت على السبورة — اتحسب 5 كريدت.", tone: "ok" });
+          } catch {
+            setNotice({ text: "تعذر توليد الصورة — جرّب تاني.", tone: "warn" });
+          }
+        })();
+        setChatOpen(false);
+        return true;
+      }
+      // 🎨 أمر رسم على السبورة.
+      const cmd = matchWhiteboardCommand(text);
+      if (!cmd) return false; // سؤال عادي — يكمل للشات
+      // «الجزئية دي» من غير تحديد في العارض ⇒ النص نفسه هو التركيز.
+      const focus = cmd.deictic ? text.trim() : cmd.focus;
+      setPending({
+        force: true,
+        source: "lesson",
+        lectureId: "",
+        fileId: "",
+        text: "",
+        voiceRequest: (focus || text).trim().slice(0, 300),
+      });
+      setChatOpen(false);
+      return true; // اتاخد الأمر — متبعتش للشات
+    },
+    [buildBoardNoteDraft, queueNotebookDraft, handleUpdateLesson]
+  );
+
+  /* ── 🕘 P3 — سجل إصدارات السبورة: حفظ تلقائي بعد كل توليد + استعادة/حذف ── */
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [versions, setVersions] = useState<WhiteboardVersionSummary[] | null>(null);
+
+  const loadVersions = useCallback(async () => {
+    if (!dayId) return;
+    try {
+      const res = await fetch(`/api/lesson/whiteboard/versions?dayId=${encodeURIComponent(dayId)}`);
+      const data = (await res.json().catch(() => null)) as { versions?: WhiteboardVersionSummary[] } | null;
+      setVersions(data?.versions ?? []);
+    } catch {
+      setVersions([]);
+    }
+  }, [dayId]);
+
+  /** حفظ snapshot من البورد الحالي — best-effort (اختياري ما يوقفش حاجة). */
+  const saveVersionSnapshot = useCallback(
+    async (label: string) => {
+      const current = saveLessonRef.current;
+      if (!current || !dayId) return;
+      try {
+        await fetch("/api/lesson/whiteboard/versions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ dayId, label, lesson: current }),
+        });
+        void loadVersions();
+      } catch {
+        /* النسخة اختياري */
+      }
+    },
+    [dayId, loadVersions]
+  );
+
+  const restoreVersion = useCallback(
+    async (id: string) => {
+      try {
+        const res = await fetch(
+          `/api/lesson/whiteboard/versions?dayId=${encodeURIComponent(dayId)}&id=${encodeURIComponent(id)}`
+        );
+        const data = (await res.json().catch(() => null)) as { version?: { lesson?: unknown } } | null;
+        const lesson = readWhiteboardLesson(data?.version?.lesson);
+        if (!lesson) return;
+        const next = layoutWhiteboardLesson(lesson);
+        handleUpdateLesson(next);
+        setState({ kind: "ready", lesson: next });
+        setVersionsOpen(false);
+        setNotice({ text: "✅ الإصدار اترجع على السبورة.", tone: "ok" });
+      } catch {
+        setNotice({ text: "استعادة الإصدار فشلت — جرّب تاني.", tone: "warn" });
+      }
+    },
+    [dayId, handleUpdateLesson]
+  );
+
+  const deleteVersion = useCallback(
+    async (id: string) => {
+      try {
+        await fetch("/api/lesson/whiteboard/versions", {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+      } finally {
+        void loadVersions();
+      }
+    },
+    [loadVersions]
+  );
+
+  useEffect(() => {
+    if (versionsOpen) void loadVersions();
+  }, [versionsOpen, loadVersions]);
+
 
   // جلب المحاضرات عند الطلب (lazy) — من GET الدرس نفسه (lectures + otherLectures).
   useEffect(() => {
@@ -703,6 +900,10 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             (failedTitles.length > 0 ? " — دوس «♻️ أعد الرسم» لتوليد الأجزاء الناقصة." : ""),
           tone: savedAll && !anyDegraded && failedTitles.length === 0 ? "ok" : "warn",
         });
+        // 🕘 P3 — snapshot تلقائي بعد كل توليد ناجح (تاريخ اللوحات).
+        if (merged) {
+          void saveVersionSnapshot(`توليد ${new Date().toISOString().slice(0, 16).replace("T", " ")}`);
+        }
       } catch {
         setState({ kind: "error", message: "حصل خطأ في الاتصال — جرّب تاني." });
       } finally {
@@ -711,7 +912,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         setStageProgress(null);
       }
     },
-    [dayId, generating, steer, reviewEnabled]
+    [dayId, generating, steer, reviewEnabled, saveVersionSnapshot]
   );
 
   /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
@@ -847,6 +1048,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </button>
               <button
                 type="button"
+                onClick={() => setVersionsOpen((v) => !v)}
+                aria-pressed={versionsOpen}
+                className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+                title="سجل إصدارات السبورة — كل توليد بيتحفظ تلقائيًا، تقدر ترجع لأي نسخة"
+              >
+                {versionsOpen ? "🕘 قفل السجل" : "🕘 الإصدارات"}
+              </button>
+              <button
+                type="button"
                 onClick={() => setChatOpen((v) => !v)}
                 aria-pressed={chatOpen}
                 className="btn btn-quiet text-[11px] px-2.5 py-1.5"
@@ -877,14 +1087,98 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         </div>
       </div>
 
+      {versionsOpen && lesson && (
+        <div
+          dir="rtl"
+          className="mt-3 rounded-xl border border-[var(--rule)] p-3"
+          aria-label="سجل إصدارات السبورة"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[12.5px] font-bold text-ink">🕘 إصدارات السبورة</p>
+            <button
+              type="button"
+              onClick={() =>
+                void saveVersionSnapshot(`نسخة يدوية ${new Date().toISOString().slice(0, 16).replace("T", " ")}`)
+              }
+              className="btn btn-quiet text-[11px] px-2 py-1"
+            >
+              💾 احفظ النسخة الحالية
+            </button>
+          </div>
+          {versions === null ? (
+            <p className="mt-2 text-[12px] text-ink-soft">بيحمّل…</p>
+          ) : versions.length === 0 ? (
+            <p className="mt-2 text-[12px] text-ink-soft">مفيش إصدارات محفوظة لسه — كل توليد جديد بيتحفظ تلقائيًا.</p>
+          ) : (
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {versions.map((v) => (
+                <li
+                  key={v.id}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--rule)] px-2.5 py-1.5"
+                >
+                  <span className="text-[12px] text-ink">
+                    {v.label ?? "نسخة"} · {v.chapterCount} فصول ·{" "}
+                    {new Date(v.created_at).toLocaleString("ar-EG")}
+                  </span>
+                  <span className="ms-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void restoreVersion(v.id)}
+                      className="btn btn-quiet text-[11px] px-2 py-1"
+                    >
+                      ↩️ استعادة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteVersion(v.id)}
+                      className="btn btn-quiet text-[11px] px-2 py-1"
+                      aria-label="حذف الإصدار"
+                    >
+                      🗑️
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {chatOpen && lesson && (
-        <div className="mt-3 h-96 overflow-hidden rounded-xl border border-[var(--rule)]" aria-label="شات السبورة — اسأل Magic">
-          <UnifiedChat
-            compact
-            lesson={boardChatLesson}
-            beforeSend={boardChatBeforeSend}
-            inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
-          />
+        <div className="mt-3 flex h-96 flex-col gap-2">
+          {/* 👁 P6 — إجابة سؤال عن الرسم نفسه (الموديل شاف البورد) */}
+          {(askingBoard || boardAnswer) && (
+            <div
+              dir="rtl"
+              className="max-h-40 shrink-0 overflow-y-auto rounded-xl border border-[var(--rule)] bg-muted/30 p-3"
+              aria-live="polite"
+              aria-label="إجابة عن الرسم"
+            >
+              {askingBoard ? (
+                <p className="text-[12px] text-ink-soft">👁 Magic بيبص على الرسم دلوقتي…</p>
+              ) : boardAnswer ? (
+                <>
+                  <p className="text-[11px] font-bold text-ink-soft">❓ {boardAnswer.question}</p>
+                  <p className="mt-1 text-[12.5px] text-ink">{boardAnswer.answer}</p>
+                  <button
+                    type="button"
+                    onClick={() => setBoardAnswer(null)}
+                    className="mt-1 text-[11px] text-ink-soft underline"
+                  >
+                    قفل
+                  </button>
+                </>
+              ) : null}
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--rule)]" aria-label="شات السبورة — اسأل Magic">
+            <UnifiedChat
+              compact
+              lesson={boardChatLesson}
+              beforeSend={boardChatBeforeSend}
+              inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
+            />
+          </div>
         </div>
       )}
 

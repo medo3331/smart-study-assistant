@@ -67,7 +67,10 @@ async function preloadImages(
   for (const ch of lesson.chapters) {
     for (const seg of ch.segments) {
       for (const d of seg.draws) {
-        if (d.kind === "image" && lesson.imageFileId) keys.add(`${lesson.imageFileId}:${d.page}`);
+        if (d.kind !== "image") continue;
+        // P5 — صور AI برابط تطبيق دائم؛ صور الملفات بالكتالوج.
+        if (d.src) keys.add(`src:${d.src}`);
+        else if (lesson.imageFileId) keys.add(`${lesson.imageFileId}:${d.page}`);
       }
     }
   }
@@ -78,7 +81,6 @@ async function preloadImages(
     list.map(
       (key) =>
         new Promise<void>((resolve) => {
-          const [fileId, page] = key.split(":");
           const img = new Image();
           img.onload = () => {
             out.set(key, img);
@@ -89,7 +91,10 @@ async function preloadImages(
             onProgress(++done / Math.max(1, list.length));
             resolve();
           };
-          img.src = `/api/files/${fileId}/pages/${page}/image`;
+          // P5 — src images برابط التطبيق نفسه (same-origin ⇒ مفيش canvas taint).
+          img.src = key.startsWith("src:")
+            ? key.slice(4)
+            : `/api/files/${key.replace(":", "/pages/")}/image`;
         })
     )
   );
@@ -162,7 +167,11 @@ function drawFrame(
     ctx.save();
     ctx.translate(td.offsetX, 0);
     if (draw.kind === "image") {
-      const img = imageFileId ? images.get(`${imageFileId}:${draw.page}`) : undefined;
+      const img = draw.src
+        ? images.get(`src:${draw.src}`)
+        : imageFileId
+          ? images.get(`${imageFileId}:${draw.page}`)
+          : undefined;
       if (img) ctx.drawImage(img, draw.x, draw.y, draw.w, draw.h);
       else {
         ctx.strokeStyle = PRINT_SCHEME.ink;

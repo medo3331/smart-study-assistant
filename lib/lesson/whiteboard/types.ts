@@ -72,7 +72,20 @@ export type IconDraw = DrawBase & { kind: "icon"; icon: IconName; x: number; y: 
  * /api/files/[id]/pages/[page]/image (الملف معرّف على lesson.imageFileId).
  * الموديل بيختار الصفحة من كتالوج الصور اللي بيتبعث في البرومبت.
  */
-export type ImageDraw = DrawBase & { kind: "image"; page: number; x: number; y: number; w: number; h: number };
+/**
+ * صورة على البورد — من صفحات ملف الطالب (page + lesson.imageFileId) أو
+ * صورة AI متولدة (src = رابط تطبيق دائم /api/lesson/whiteboard/ai-image?path=…).
+ */
+export type ImageDraw = DrawBase & {
+  kind: "image";
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** P5 — صورة AI: رابط تطبيق دائم (بيتوقّع من السيرفر عند كل تحميل). */
+  src?: string;
+};
 
 export type DrawElement =
   | RectDraw
@@ -203,6 +216,11 @@ function parseDraw(value: unknown): DrawElement | null {
         y: boundedNumber(raw.y, 0, WHITEBOARD_H - 120, 100),
         w: boundedNumber(raw.w, 120, 700, 320),
         h: boundedNumber(raw.h, 90, 560, 240),
+        // P5 — src images لازم تكون من راوت التطبيق نفسه (ممنوع javascript:/external)
+        src:
+          typeof raw.src === "string" && raw.src.startsWith("/api/lesson/whiteboard/ai-image")
+            ? raw.src.slice(0, 500)
+            : undefined,
         ...base,
       };
   }

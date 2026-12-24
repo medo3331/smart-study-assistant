@@ -137,3 +137,24 @@ export async function POST(req: Request) {
     );
   }
 }
+
+/**
+ * GET ?path=… — رابط دائم لصور AI المتولدة.
+ * الـ signedUrl بيتجدد في السيرفر عند كل تحميل، فالرابط اللي متخزن جوه
+ * draw.src يفضل شغال حتى بعد انتهاء صلاحية الرابط الأصلي.
+ * الأمان: المسار لازم يكون جوه مجلد صاحب الطلب بس.
+ */
+export async function GET(req: Request) {
+  const { user, response: authError } = await requireUser("message");
+  if (authError || !user) return authError;
+  const path = new URL(req.url).searchParams.get("path") ?? "";
+  if (!path.startsWith(`whiteboard/ai-images/${user.id}/`)) {
+    return NextResponse.json({ error: { message: "مسار غير مسموح.", code: "FORBIDDEN" } }, { status: 403 });
+  }
+  try {
+    const url = await readFileUrl(path);
+    return NextResponse.redirect(url);
+  } catch {
+    return NextResponse.json({ error: { message: "الصورة مش موجودة.", code: "NOT_FOUND" } }, { status: 404 });
+  }
+}

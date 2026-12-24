@@ -53,6 +53,27 @@ export async function GET(req: Request) {
     const dayId = clampText(url.searchParams.get("dayId") ?? "", 64).trim();
     if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
 
+    // ?id= ⇒ تفاصيل إصدار واحد بالـ lesson الكامل (للاستعادة).
+    const versionId = clampText(url.searchParams.get("id") ?? "", 64).trim();
+    if (versionId) {
+      const { data: row, error } = await supabase
+        .from("whiteboard_versions")
+        .select("id, user_id, day_id, label, lesson, created_at")
+        .eq("id", versionId)
+        .eq("user_id", user.id)
+        .eq("day_id", dayId)
+        .maybeSingle();
+      if (error) {
+        console.error("whiteboard-versions GET detail error:", error);
+        return NextResponse.json({ error: { message: "مقدرش أجيب الإصدار دلوقتي.", code: "FETCH_FAILED" } }, { status: 500 });
+      }
+      const detail = row ? rowToDetail(row as WhiteboardVersionRow) : null;
+      if (!detail) {
+        return NextResponse.json({ error: { message: "الإصدار غير موجود.", code: "NOT_FOUND" } }, { status: 404 });
+      }
+      return NextResponse.json({ ok: true, version: detail });
+    }
+
     // نتأكد إن الدرس ملك المستخدم قبل أي حاجة.
     const day = await loadDay(supabase, user.id, dayId);
     if (!day) {

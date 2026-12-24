@@ -45,6 +45,7 @@ import {
 } from "@/lib/lesson/whiteboard/timeline";
 import { CSS_SCHEME, labelPosition, roughPathsFor } from "@/lib/lesson/whiteboard/rough-paths";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
+import { whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -528,6 +529,14 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
       setTutorBusy(true);
       setTutorMessage(null);
       try {
+        // 🧐 P1 — صورة البورد كاملة (برسوماته وكتابة الطالب) عشان الموديل
+        // **يشوف** خط الطالب BYVision ويصححه بصريًا — مش نقاط خام بس.
+        let boardImage: string | undefined;
+        try {
+          boardImage = await whiteboardPngDataUrl(effectiveLesson);
+        } catch {
+          boardImage = undefined; // الصورة فشلت ⇒ path النصي القديم يكمّل
+        }
         const res = await fetch("/api/lesson/whiteboard/feedback", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -536,6 +545,7 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
             mode,
             question: feedbackQuestion.trim() || undefined,
             annotations,
+            boardImage,
             topic: effectiveLesson.topic,
             chapterTitles: effectiveLesson.chapters.map((c) => c.title).slice(0, 12),
             // 🧠 تدريس تكيفي — نقاط ضعف الجلسات السابقة بترجع للمدرّس.
@@ -1772,8 +1782,9 @@ function WhiteboardElement({
      فشل التحميل ⇒ بلايسهولدر بدل صورة مكسورة. */
   const [imageFailed, setImageFailed] = useState(false);
   const imageUrl =
-    draw.kind === "image" && imageFileId
-      ? `/api/files/${imageFileId}/pages/${draw.page}/image`
+    draw.kind === "image"
+      ? draw.src ??
+        (imageFileId ? `/api/files/${imageFileId}/pages/${draw.page}/image` : null)
       : null;
 
   const handleClick = onClick ? () => onClick(draw) : undefined;
