@@ -67,4 +67,13 @@ describe("مكونات واجهة الشات", () => {
     const source = read("components/FloatingAssistant.tsx");
     expect(source).toContain("<MessageContent content={msg.content}>");
   });
+
+  it("ترتيب hooks في الفقاعة ثابت قبل إخفائها في صفحة الشات", () => {
+    const source = read("components/FloatingAssistant.tsx");
+    const hideOnChat = source.indexOf('if (pathname === "/chat") return null;');
+    const ttsHook = source.indexOf("useTtsConfirm()");
+    expect(hideOnChat).toBeGreaterThanOrEqual(0);
+    expect(ttsHook).toBeGreaterThanOrEqual(0);
+    expect(ttsHook).toBeLessThan(hideOnChat);
+  });
 });
