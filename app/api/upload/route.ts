@@ -38,13 +38,7 @@ export async function uploadFile(formData: FormData) {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user || user.is_anonymous) return { ok: false, message: "غير مسجل", error: "unauthenticated" };
 
-    const actor = await resolveActor(supabase, user.id, user.email ?? null);
-    const quota = await checkSubscriptionQuota(user.id, "upload", actor.isOwner);
-    if (!quota.allowed) {
-      return { ok: false, message: quota.reasonAr ?? "تم تجاوز حد الخدمة", error: "QUOTA_EXCEEDED" };
-    }
-
-    // 1) File from form
+    // 1) File from form — التحقق من الملف والنوع والحجم قبل استهلاك كوتة الرفع.
     const file = formData.get("file") as File;
     if (!file) return { ok: false, message: "لا يوجد ملف", error: "missing_file" };
 
@@ -76,12 +70,19 @@ export async function uploadFile(formData: FormData) {
       return { ok: false, message: `حجم الملف يتجاوز الحد (${cfg.fileSizeMB}MB)`, error: "file_too_large" };
     }
 
+    const actor = await resolveActor(supabase, user.id, user.email ?? null);
+    const quota = await checkSubscriptionQuota(user.id, "upload", actor.isOwner);
+    if (!quota.allowed) {
+      return { ok: false, message: quota.reasonAr ?? "تم تجاوز حد الخدمة", error: "QUOTA_EXCEEDED" };
+    }
+
     // 3) الرفع الفعلي للتخزين — ده اللي كان ناقص
     await ensureFileBucket();
     const storagePath = buildFilePath(user.id, file.name);
     try {
       await uploadObject(storagePath, file);
     } catch (error) {
+      await refundSubscriptionQuota(user.id, "upload", quota.idempotencyKey);
       const message = error instanceof Error ? error.message : "فشل رفع الملف للتخزين";
       return { ok: false, message, error: "storage_upload_failed" };
     }
