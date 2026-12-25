@@ -141,9 +141,9 @@ export default function DocumentSelfQuiz({
 
       <p className="text-xs text-ink-soft">
         {answeredCount}
-          ? answeredCount >= (questions?.length ?? 0)
+          ? answeredCount >= questions?.length
             ? "جرب الفلاش كارد من القائمة العلوية"
-            : `جاوبت على ${answeredCount} من ${questions?.length ?? 0}`
+            : `جاوبت على ${answeredCount} من ${questions?.length}`
           : `ولّد امتحانًا من محاضرك — كل سؤال مرتبط بصفحة مصدره`
       </p>
 
@@ -201,36 +201,36 @@ export default function DocumentSelfQuiz({
                               answers[qi] === oi
                                 ? "border-emerald-500 bg-emerald-500/5"
                                 : "border-rule bg-paper"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name={`q-${q.id}`}
-                            checked={answers[qi] === oi}
-                            onChange={() => setAnswer(qi, oi)}
-                            className="accent-emerald-600"
-                          />
-                          <span className="text-ink">{opt}</span>
-                        </label>
-                      ))
-                    : (
-                      <div className="flex gap-2">
-                        {[0, 1].map((v) => (
-                          <button
-                            key={v}
-                            onClick={() => setAnswer(qi, v)}
-                            className={`btn text-xs transition-colors ${
-                              answers[qi] === v ? "btn-marker" : "btn-quiet"
                             }`}
                           >
-                            {v === 0 ? "صح ✓" : "خطأ ✗"}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                            <input
+                              type="radio"
+                              name={`q-${q.id}`}
+                              checked={answers[qi] === oi}
+                              onChange={() => setAnswer(qi, oi)}
+                              className="accent-emerald-600"
+                            />
+                            <span className="text-ink">{opt}</span>
+                          </label>
+                        ))
+                      : (
+                        <div className="flex gap-2">
+                          {[0, 1].map((v) => (
+                            <button
+                              key={v}
+                              onClick={() => setAnswer(qi, v)}
+                              className={`btn text-xs transition-colors ${
+                                answers[qi] === v ? "btn-marker" : "btn-quiet"
+                              }`}
+                            >
+                              {v === 0 ? "صح ✓" : "خطأ ✗"}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  </div>
                 </div>
-              </li>
-            ))}
+              ))}
             </ol>
           )}
 
@@ -323,7 +323,7 @@ export default function DocumentSelfQuiz({
                 {emoji} {verdict}
               </p>
             );
-          })()}}
+          })()}
 
           {graded.reviewPages.length > 0 && (
             <div
