@@ -1,24 +1,29 @@
 "use client";
 
 /**
- * 📝 P5 — امتحان ذاتي من المستند داخل مستكشف الصفحات.
+ * 📝 P5 — امتحان ذاتي / فلاش كارد من المستند داخل مستكشف الصفحات.
  *
- * «اختبر نفسك»: ولّد أسئلة من صفحات مستندك (كل سؤال بصفحة مصدر)،
- * جاوب، وصحّح فورًا — والإجابات الخاطئة تربطك بصفحة المراجعة نفسها.
+ * «اختبر نفسك»: ولّد أسئلة من صفحات مستندك (كل سؤال بصفحة source)،
+ * جاوب، وصحّح فورًا — والإجابات الخاطئة تربطك بصفحة المراجعة.
+ *
+ * الميزة الجديدة: فلاش كارد (Flashcard Mode) —Shown question on front، answer on back
+ * بتصميم كبير وشكل مميز وأدوات واضحة.
  *
  * العقد:
  *   - التوليد من /api/documents/[id]/exam (كريدت واحد — نفس Credits الموحد).
- *   - التصحيح دالة نقية محليًا (gradeExamAnswers) — بلا AI ولا Credits.
+ *   - التصحيح دالة نقية محلياً (gradeExamAnswers) — بلا AI ولا Credits.
  *   - صفحات المراجعة تقفز لمكانها في المستكشف عبر onJumpToPage.
  *   - RTL بالكامل.
+ *   - فلاش كارد جديد: Question front / Answer back، بتصميم بطاقات كبير.
  */
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 
 import {
   gradeExamAnswers,
   type ExamQuestion,
   type GradedQuestion,
+  type FlashcardAnswer,
 } from "@/lib/ai/ingest/exam-from-document";
 
 type ExamResponse = {
@@ -29,12 +34,13 @@ type ExamResponse = {
 
 const COUNT_OPTIONS = [5, 10, 15] as const;
 
+type QuizMode = "mcq" | "flashcards";
+
 export default function DocumentSelfQuiz({
   documentId,
   onJumpToPage,
 }: {
   documentId: string;
-  /** قفز لصفحة مراجعة في المستكشف الأب. */
   onJumpToPage: (page: number) => void;
 }) {
   const [count, setCount] = useState<number>(10);
@@ -48,6 +54,10 @@ export default function DocumentSelfQuiz({
   } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Flashcard mode state
+  const [mode, setMode] = useState<"mcq" | "flashcards">("mcq");
+  const [currentFlashcardIndex, setCurrentFlashcardIndex] = useState(0);
+  const [showAnswer, setShowAnswer] = useState(false);
 
   async function handleGenerate() {
     if (isGenerating) return;
@@ -67,13 +77,18 @@ export default function DocumentSelfQuiz({
         setError(
           data && "error" in data && data.error?.message
             ? data.error.message
-            : "تعذّر توليد الامتحان حاليًا.",
+            : "تعذّر توليد الامتحان Currently.",
         );
         return;
       }
       setQuestions(data.questions);
       setAnswers(new Array(data.questions.length).fill(null));
       setGraded(null);
+      // Reset flashcard mode to first card
+      setCurrentFlashcardIndex(0);
+      setShowAnswer(false);
+      // Reset mode to MCQ by default
+      setMode("mcq");
     } catch {
       setError("تعذّر الاتصال. جرّب تاني.");
     } finally {
@@ -101,6 +116,36 @@ export default function DocumentSelfQuiz({
   return (
     <div className="space-y-3 rounded-[var(--r-sm)] border border-rule bg-paper p-4">
       <p className="eyebrow eyebrow-flush">اختبر نفسك — من صفحات مستندك</p>
+
+      {/* Mode toggle */}
+      <div className="flex items-center gap-2 flex-wrap mb-2">
+        <button
+          onClick={() => setMode("mcq")}
+          className={`btn text-xs transition-colors ${
+            mode === "mcq" ? "btn-marker" : "btn-quiet"
+          }`}
+          title="وضع الأسئلة المتعددة"
+        >
+          MCQ
+        </button>
+        <button
+          onClick={() => setMode("flashcards")}
+          className={`btn text-xs transition-colors ${
+            mode === "flashcards" ? "btn-marker" : "btn-quiet"
+          }`}
+          title="وضع الفلاش كارد"
+        >
+          Flash
+        </button>
+      </div>
+
+      <p className="text-xs text-ink-soft">
+        {answeredCount}
+          ? answeredCount >= (questions?.length ?? 0)
+            ? "جرب الفلاش كارد من القائمة العلوية"
+            : `جاوبت على ${answeredCount} من ${questions?.length ?? 0}`
+          : `ولّد امتحانًا من محاضرك — كل سؤال مرتبط بصفحة مصدره`
+      </p>
 
       {!questions && (
         <>
@@ -131,40 +176,31 @@ export default function DocumentSelfQuiz({
 
       {error && <p className="text-xs text-redpen">{error}</p>}
 
-      {questions && answers && !graded && (
+      {questions && !graded && (
         <>
-          <p className="text-xs text-ink-soft">
-            جاوب على الأسئلة — ممكن تراجع قبل التسليم.
-          </p>
-          <ol className="space-y-4">
-            {questions.map((q, qi) => (
-              <li key={q.id} className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-sm font-semibold text-ink leading-7">
-                    <span className="ltr-num">{qi + 1}</span>. {q.text}
+          {mode === "mcq" && (
+            <ol className="space-y-4">
+              {questions.map((q, qi) => (
+                <li key={q.id} className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-semibold text-ink leading-7">
+                      <span className="ltr-num">{qi + 1}</span>. {q.text}
+                    </p>
                     {q.origin === "extracted" && (
                       <span className="tag mr-2 align-middle text-emerald-600 dark:text-emerald-400">
                         من المحاضرة
                       </span>
                     )}
-                  </p>
-                  <button
-                    onClick={() => onJumpToPage(q.sourcePages[0])}
-                    className="btn btn-quiet text-xs px-2 py-1 shrink-0"
-                    title="اذهب لصفحة المصدر"
-                  >
-                    صفحة <span className="ltr-num">{q.sourcePages[0]}</span>
-                  </button>
-                </div>
-                <div className="space-y-1.5">
-                  {q.type === "mcq" && q.options
-                    ? q.options.map((opt, oi) => (
-                        <label
-                          key={oi}
-                          className={`flex items-center gap-2 rounded-[var(--r-sm)] border p-2 text-sm cursor-pointer transition-colors ${
-                            answers[qi] === oi
-                              ? "border-emerald-500 bg-emerald-500/5"
-                              : "border-rule bg-paper"
+                  </div>
+                  <div className="space-y-1.5">
+                    {q.type === "mcq" && q.options
+                      ? q.options.map((opt, oi) => (
+                          <label
+                            key={oi}
+                            className={`flex items-center gap-2 rounded-[var(--r-sm)] border p-2 text-sm cursor-pointer transition-colors ${
+                              answers[qi] === oi
+                                ? "border-emerald-500 bg-emerald-500/5"
+                                : "border-rule bg-paper"
                           }`}
                         >
                           <input
@@ -195,21 +231,54 @@ export default function DocumentSelfQuiz({
                 </div>
               </li>
             ))}
-          </ol>
-          <div className="flex items-center gap-3 flex-wrap border-t border-rule pt-3">
-            <button
-              onClick={handleSubmit}
-              disabled={answeredCount === 0}
-              className="btn btn-marker text-sm disabled:opacity-40"
-            >
-              سلّم وصحّح
-            </button>
-            <span className="text-xs text-ink-soft">
-              جاوبت على <span className="ltr-num">{answeredCount}</span> من{" "}
-              <span className="ltr-num">{questions.length}</span>
-            </span>
-          </div>
+            </ol>
+          )}
+
+          {mode === "flashcards" && (
+            <FlashcardMode
+              questions={questions}
+              currentIndex={currentFlashcardIndex}
+              setCurrentIndex={setCurrentFlashcardIndex}
+              showAnswer={showAnswer}
+              setShowAnswer={setShowAnswer}
+              onJumpToPage={onJumpToPage}
+            />
+          )}
+
+          {answeredCount > 0 && mode === "mcq" && (
+            <div className="flex items-center gap-3 flex-wrap border-t border-rule pt-3">
+              <button
+                onClick={handleSubmit}
+                disabled={answeredCount === 0}
+                className="btn btn-marker text-sm disabled:opacity-40"
+              >
+                سلّم وصحّح
+              </button>
+              <span className="text-xs text-ink-soft">
+                جاوبت على <span className="ltr-num">{answeredCount}</span> من{" "}{" "}
+                <span className="ltr-num">{questions.length}</span>
+              </span>
+            </div>
+          )}
         </>
+      )}
+
+      {answeredCount > 0 && mode === "flashcards" && (
+        <div className="flex items-center gap-3 flex-wrap border-t border-rule pt-3">
+          <button
+            onClick={() => {
+              setGraded(
+                gradeExamAnswers(questions!, answers ?? new Array(questions?.length).fill(0))
+              );
+              setMode("mcq");
+              setCurrentFlashcardIndex(0);
+              setShowAnswer(false);
+            }}
+            className="btn btn-marker text-sm disabled:opacity-40"
+          >
+            سلّم وصحّح
+          </button>
+        </div>
       )}
 
       {graded && questions && (
@@ -230,13 +299,17 @@ export default function DocumentSelfQuiz({
                 setQuestions(null);
                 setAnswers(null);
                 setGraded(null);
+                setMode("mcq");
+                setCurrentFlashcardIndex(0);
+                setShowAnswer(false);
               }}
               className="btn btn-quiet text-xs"
             >
               امتحان جديد
             </button>
           </div>
-          {/* 🎯 تحليل الأداء — رسالة حسب النسبة مش مجرد رقم */}
+
+          {/* Performance verdict */}
           {(() => {
             const pct = Math.round((graded.score / Math.max(1, graded.total)) * 100);
             const [emoji, verdict] =
@@ -250,10 +323,12 @@ export default function DocumentSelfQuiz({
                 {emoji} {verdict}
               </p>
             );
-          })()}
+          })()}}
 
           {graded.reviewPages.length > 0 && (
-            <div className="rounded-[var(--r-sm)] border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40">
+            <div
+              className="rounded-[var(--r-sm)] border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40"
+            >
               <p className="text-xs font-semibold text-amber-700 dark:text-amber-400 mb-1">
                 راجع الصفحات دي قبل ما تعيد المحاولة:
               </p>
@@ -266,7 +341,7 @@ export default function DocumentSelfQuiz({
                   >
                     صفحة {p}
                   </button>
-                ))}
+                ))
               </div>
             </div>
           )}
@@ -297,7 +372,7 @@ export default function DocumentSelfQuiz({
                           ? "صح"
                           : r.givenAnswer === 1
                             ? "خطأ"
-                            : "بلا إجابة"}{" "}
+                            : "بلا إجابة"}
                       — الصحيح:{" "}
                       {q.type === "mcq" && q.options
                         ? q.options[r.correctAnswer]
@@ -305,13 +380,132 @@ export default function DocumentSelfQuiz({
                           ? "صح"
                           : "خطأ"}
                     </p>
-                  )}
-                </li>
+                  </li>
+                )
               );
             })}
           </ol>
         </>
       )}
+    </div>
+  );
+}
+
+function FlashcardMode({
+  questions,
+  currentIndex,
+  setCurrentIndex,
+  showAnswer,
+  setShowAnswer,
+  onJumpToPage,
+}: {
+  questions: ExamQuestion[];
+  currentIndex: number;
+  setCurrentIndex: (current: number) => void;
+  showAnswer: boolean;
+  setShowAnswer: (show: boolean) => void;
+  onJumpToPage: (page: number) => void;
+}) {
+  const currentQuestion =
+    questions[currentIndex] ?? null;
+  const isLast = currentIndex === questions.length - 1;
+
+  return (
+    <div
+      className="relative w-full max-w-2xl mx-auto rounded-[var(--r-sm)] border border-rule bg-paper p-6 dark:bg-paper-950 shadow-lg transform transition-transform duration-500 ${
+        showAnswer ? "rotate-y-180" : "rotate-y-0"
+      }"
+      aria-label={showAnswer ? "ظهر الإجابة" : "แสดง السؤال"}
+      onClick={() => setShowAnswer(!showAnswer)}
+    >
+      {/* Front side: Question */}
+      <div className="absolute front side z-10 h-full flex flex-col justify-between p-4">
+        <p className="text-lg font-semibold text-ink leading-relaxed">
+          {currentQuestion?.text}
+        </p>
+        {currentQuestion?.type === "mcq" && currentQuestion?.options && (
+          <div className="mt-3 space-y-2">
+            {currentQuestion.options.map((opt, oi) => (
+              <label
+                key={oi}
+                className="btn btn-quiet text-sm w-full px-3 py-1.5 rounded-[var(--r-sm)] border border-rule transition-colors cursor-pointer"
+                style={{
+                  background:
+                    currentQuestion.correctAnswer === oi
+                      ? "bg-emerald-100"
+                      : "transparent",
+                  borderColor:
+                    currentQuestion.correctAnswer === oi
+                      ? "emerald-400"
+                      : "var(--border-rule)",
+                }}
+              >
+                <input
+                  type="radio"
+                  name={`fc-${currentQuestion.id}`}
+                  checked={false}
+                  className="hidden"
+                />
+                <span className="text-ink">{opt}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Navigation hints */}
+        <div className="absolute bottom-3 left-0 right-0 flex justify-between px-2">
+          {currentIndex > 0 && (
+            <button
+              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              className="btn btn-quiet text-xs px-2 py-1"
+              aria-label="البطاقة السابقة"
+            >
+              ‹
+            </button>
+          )}
+          {isLast ? null : (
+            <button
+              onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
+              className="btn btn-quiet text-xs px-2 py-1"
+              aria-label="البطاقة التالية"
+            >
+              ›
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Back side: Answer */}
+      <div
+        className="absolute back side z-10 h-full flex flex-col justify-between p-4 opacity-0 ${
+          showAnswer ? "opacity-100" : "opacity-0"
+        } transition-opacity duration-300"
+      >
+        <p className="text-lg font-medium text-emerald-600 leading-relaxed">
+          {currentQuestion?.type === "mcq" && currentQuestion.options
+            ? `الإجابة الصحيحة: ${currentQuestion.options[currentQuestion.correctAnswer]}`
+            : "صح"}
+        </p>
+        <p className="text-sm text-ink-soft mt-2">{currentQuestion?.text}</p>
+        {currentIndex > 0 && (
+          <button
+            onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+            className="btn btn-quiet text-xs mt-2"
+            aria-label="البطاقة السابقة"
+          >
+            ‹
+          </button>
+        )}
+        {isLast ? null : (
+          <button
+            onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
+            className="btn btn-quiet text-xs mt-2"
+            aria-label="البطاقة التالية"
+          >
+            ›
+          </button>
+        )}
+      </div>
     </div>
   );
 }
