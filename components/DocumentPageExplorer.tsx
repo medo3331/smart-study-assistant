@@ -81,6 +81,10 @@ export default function DocumentPageExplorer({
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explainedPage, setExplainedPage] = useState<number | null>(null);
   const [claims, setClaims] = useState<ExplainClaim[] | null>(null);
+  const [explainHistory, setExplainHistory] = useState<
+    Array<{ page: number; explanation: string; date: string }>
+  >>([]);
+  const [explainCount, setExplainCount] = useState(0);
   const [isExplaining, setIsExplaining] = useState(false);
   const [explainError, setExplainError] = useState<string | null>(null);
 
@@ -144,6 +148,10 @@ export default function DocumentPageExplorer({
     [pageCount],
   );
 
+  // وضع التعديل السريع للصفحة على الجوال (رقم الصفحة يظهر في الأسفل)
+  const [mobilePageInput, setMobilePageInput] = useState("");
+  const [isMobileEditMode, setIsMobileEditMode] = useState(false);
+
   async function handleExplain() {
     if (!currentRow || currentUnread || isExplaining) return;
     setIsExplaining(true);
@@ -166,6 +174,24 @@ export default function DocumentPageExplorer({
         setExplainError(message);
         return;
       }
+      // احفظ في التاريخ قبل تحديث الحالة الحالية
+      const entry = {
+        page: current,
+        explanation: data.explanation,
+        date: new Date().toLocaleDateString("ar-EG", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        }),
+      };
+      setExplainHistory((prev) => {
+        // احتفظ بأحدث 5 سجلات فقط
+        const updated = [entry, ...prev].filter(
+          (item, index) => index < 5,
+        );
+        setExplainCount(updated.length);
+        return updated;
+      });
       setExplanation(data.explanation);
       setExplainedPage(data.page);
       setClaims(data.claims ?? null);
@@ -515,6 +541,65 @@ export default function DocumentPageExplorer({
                 </div>
               )}
             </div>
+
+            {/* قسم تاريخ الشرح */}
+            {explainHistory.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-rule/60 text-xs text-ink-soft">
+                <span className="font-semibold">سجل الشرح:</span>
+                {explainHistory.map((h, idx) => (
+                  <div key={idx} className="cursor-pointer hover:text-ink transition-colors">
+                    صفحه {h.page} — {h.date}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* قسم التنقل السريع على الجوال */}
+            {pageCount > 1 && window.innerWidth < 768 && (
+              <div className="mt-3 p-2 border-t border-rule/60 bg-paper text-ink-soft">
+                <span className="font-semibold text-xs">صفحة {current} من {pageCount}</span>
+                <input
+                  value={mobilePageInput}
+                  onChange={(e) => setMobilePageInput(e.target.value.replace(/[^\d]/g, ""))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && mobilePageInput && Number(mobilePageInput) >= 1 && Number(mobilePageInput) <= pageCount) {
+                      setCurrent(Number(mobilePageInput));
+                      setMobilePageInput("");
+                      setIsMobileEditMode(false);
+                    }
+                  }}
+                  onBlur={() => setIsMobileEditMode(false)}
+                  placeholder="انتقل لصفحة"
+                  className="w-full rounded-[var(var(--r-sm)) border border-rule bg-paper p-2 text-sm outline-none text-ink mt-1"
+                  aria-label="انتقل لصفحة محددة"
+                  type="number"
+                  min="1"
+                  max={pageCount}
+                />
+                <button
+                  onClick={() => setIsMobileEditMode(!isMobileEditMode)}
+                  className="btn btn-quiet text-xs absolute right-2 hidden sm:block"
+                  aria-label="إغلاق 입력 모드"
+                >
+                  ✕
+                </button>
+                {isMobileEditMode && (
+                  <button
+                    onClick={() => {
+                      if (mobilePageInput && Number(mobilePageInput) >= 1 && Number(mobilePageInput) <= pageCount) {
+                        setCurrent(Number(mobilePageInput));
+                        setMobilePageInput("");
+                        setIsMobileEditMode(false);
+                      }
+                    }}
+                    className="btn btn-marker text-xs mt-2"
+                    aria-label="الذهاب للصفحة"
+                  >
+                    اذهب
+                  </button>
+                )}
+              </div>
+            )}
           )}
 
           {/* ---- 📝 امتحان ذاتي من الصفحات (P5) ---- */}
