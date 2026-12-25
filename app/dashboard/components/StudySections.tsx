@@ -155,7 +155,7 @@ export function StudySections({
 
           <div className="flex items-center gap-2">
             {isEmergencyMode && (
-              <span className="tag tag-box bg-red-950 text-red-400">وضع الطوارئ</span>
+              <span className="tag tag-box bg-red-950 text-red-400">وضع التركيز</span>
             )}
             <button onClick={onEditSubject} className={QUIET_BTN}>
               تعديل الاسم

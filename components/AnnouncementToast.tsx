@@ -32,7 +32,7 @@ export default function AnnouncementToast() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const { data: reads } = await supabase.from("announcement_reads").select("announcement_id").eq("user_id", user.id);
-    readIdsRef.current = new Set((reads ?? []).map((row: any) => row.announcement_id));
+    readIdsRef.current = new Set((reads ?? []).map((row: { announcement_id: string }) => row.announcement_id));
   }, []);
 
   const loadAnnouncements = useCallback(async () => {
@@ -82,6 +82,7 @@ export default function AnnouncementToast() {
 
   useEffect(() => {
     if (!current && queue.length > 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- queue-to-current handoff: deliberate sequential toast state machine (dequeue happens exactly once per toast)
       setCurrent(queue[0]);
       setQueue((prev) => prev.slice(1));
       setExpanded(false);

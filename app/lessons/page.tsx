@@ -90,7 +90,7 @@ export default function LessonsEntryPage() {
               </button>
               <button
                 type="button"
-                onClick={() => router.push("/assessment")}
+                onClick={() => router.push("/onboarding?step=assess")}
                 className="btn btn-marker text-sm"
               >
                 مادة جديدة

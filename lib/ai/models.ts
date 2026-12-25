@@ -69,30 +69,31 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
   },
   {
     /**
-     * 🔥 **Llama 3.3 70B** — مرشّح ممتاز لتوليد الـJSON الطويل (سريع جدًا
-     * على Groq ومتاح على النقطة المجانية).
+     * 🔥 **Qwen 3.8 27B** — موديل رابع سريع على Groq.
      *
-     * ⚠️ **ليه `enabled: false`**: ما قدرناش نتحقق حيًا إن الحساب الحالي
-     *    مفعّل له الموديل (فحص `/v1/models` محتاج تشغيل
-     *    `node scripts/test-ai-providers.mjs groq:models`). **ممنوع نفعّله
-     *    قبل الفحص** — لو مش موجود عند المزوّد كل نداء هيرجع 404 وهيحرق
-     *    وقت التوليد. بعد الفحص: بدّل `enabled` لـ true يدويًا.
-     *
-     * ⚠️ **ليه مش هو الأساسي**: خط التوليد الأساسي ما بيتغيّرش — التوليد شغال
-     *    على `openai/gpt-oss-20b` (متحقَّق منه في المشروع) لحد ما يتأكد.
+     * ✅ **مفعّل (2026-12-18)**: اتأكدنا حيًا إنه موجود في `/v1/models`
+     *    للحساب الحالي (فحص live بعد تدوير المفاتيح).
      */
-    id: "llama-3.3-70b-versatile",
+    id: "qwen/qwen3.8-27b",
     provider: "groq",
-    displayName: "Llama 3.3 70B Versatile (Groq)",
+    displayName: "Qwen 3.8 27B (Groq)",
     capabilities: ["text", "streaming"],
     contextWindow: 131_072,
     priority: 4,
     tier: "free",
     fallbackPriority: 4,
     freeEndpoint: true,
-    enabled: false,
+    enabled: true,
   },
   {
+    /**
+     * ⛔ **متوقّف (2026-12-18)**: الموديل اتشال من Groq — مش موجود في
+     *    `/v1/models` للحساب الحالي (نداء حي بيرجع 404). الرؤية عندنا
+     *    بقت على Gemini (`gemini-3.6-flash` — متحقَّق منها حيًا).
+     *
+     * ⚠️ `enabled: false` إلزامي — لو فضلت true بترجع مرشّح رؤية من Groq
+     *    في `routeCandidates` (مع hasImage) وكل نداء عليها 404 مضمون.
+     */
     id: "llama-3.2-11b-vision-preview",
     provider: "groq",
     displayName: "Llama 3.2 11B Vision (Groq)",
@@ -102,17 +103,18 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 3,
     freeEndpoint: true,
-    enabled: true,
+    enabled: false, // ⛔ متقاعد من Groq — الرؤية على Gemini (B4-ROUTER 2026-12-18)
   },
 
   /* ------------------------------------------------------------------ */
   /* NVIDIA Free Endpoint — مُتحقَّق منها حيًا (2026-08-26)               */
   /* ------------------------------------------------------------------ */
   /* التحقق عبر scripts/verify-nvidia-models.mjs ضد الحساب الفعلي:        */
-  /* /v1/models → 95 موديل. النتائج:                                     */
-  /*   nemotron-3.5-lightning ✓ · nemotron-3-embed-1b ✓ (dim=2048)       */
-  /*   nemotron-3-super-120b ✓ · nemotron-3-ultra-550b ✓                 */
-  /*   deepseek-v4-flash-0731 → 404 (مدرج في الكتالوج وغير مفعّل للحساب) */
+  /* 2026-11-06 → /v1/models = 30 موديل. النتائج:                                     */
+  /*   nemotron-3.5-lightning ✓ · nemotron-3-ultra-550b ✓ (بروب VALID)  */
+  /*   nemotron-3-super-120b ✗ اختفى · nemotron-3-embed-1b ✗ اختفى         */
+  /*   deepseek-v4-flash-0731 ✗ — والحساب فيه جيل embeds جديد:            */
+  /*   nemotron-3.5-embed-1b/8b + super-vl-120b + bolt-e4b (محتاجين بروب)  */
   /* ------------------------------------------------------------------ */
   {
     // chat/tutor/agent الأساسي عند NVIDIA — تم التحقق بطلب حي ناجح.
@@ -127,7 +129,8 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: true,
   },
   {
-    // PLANNING الأول حسب مصفوفة 3A (Super) — تم التحقق بطلب حي ناجح (~3.6s).
+    // تأكيد 2026-11-06: مش موجود في قائمة حساب NVIDIA (اختفت من /v1/models)
+    // — معطّل لحين رجوعه. البديل المتحقّق منه: nemotron-3-ultra-550b تحت.
     id: "nvidia/nemotron-3-super-120b-a12b",
     provider: "nvidia",
     displayName: "Nemotron 3 Super 120B A12B",
@@ -136,7 +139,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "unknown",
     fallbackPriority: 2,
     freeEndpoint: true,
-    enabled: true,
+    enabled: false,
   },
   {
     // احتياطي ثقيل للمهام المعقدة — تم التحقق بطلب حي ناجح (~9.3s، أبطأ).
@@ -153,6 +156,8 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
   {
     // مدرج في كتالوج الحساب لكنه يردّ 404 فعليًا (غير مفعّل للحساب حاليًا).
     // ممنوع تفعيله قبل إعادة التحقق — الراوتر يتخطاه ديناميكيًا وهو disabled.
+    // اتشال كمان من كل مصفوفات TASK_MODEL_PREFERENCE — التفضيلات للموديلات
+    // المفعّلة فقط (بعد إعادة التحقق يترجّع للمصفوفات يدويًا لو لزم).
     id: "deepseek-ai/deepseek-v4-flash-0731",
     provider: "nvidia",
     displayName: "DeepSeek V4 Flash (عبر NVIDIA)",
@@ -164,7 +169,8 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: false, // ← تحقق مرتين: HTTP 404 على هذا الحساب
   },
   {
-    // موديل الـ embeddings لأساس الـ RAG — تم التحقق بطلب حي ناجح (dim=2048).
+    // تأكيد 2026-11-06: مش موجود في قائمة الحساب (اختفت من /v1/models)
+    // — معطّل؛ استُبدل بالجيل nemotron-3.5-embed تحت.
     id: "nvidia/nemotron-3-embed-1b",
     provider: "nvidia",
     displayName: "Nemotron 3 Embed 1B",
@@ -173,7 +179,33 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "unknown",
     fallbackPriority: -1, // مش بديل لأي مهمة نصية أبدًا
     freeEndpoint: true,
+    enabled: false,
+  },
+  {
+    // الجيل الجديد من embeds.
+    // ✅ **مفعّل (2026-12-18)**: بروب حي ناجح على /v1/embeddings — HTTP 200
+    //    بأبعاد 2048 (بعد إضافة `input_type` المطلوبة للموديلات غير المتماثلة).
+    id: "nvidia/nemotron-3.5-embed-1b",
+    provider: "nvidia",
+    displayName: "Nemotron 3.5 Embed 1B",
+    capabilities: ["embeddings"],
+    priority: 1,
+    tier: "unknown",
+    fallbackPriority: -1, // مش بديل لأي مهمة نصية أبدًا
+    freeEndpoint: true,
     enabled: true,
+  },
+  {
+    // نفس الجيل الجديد بأبعاد أعلى (4096) — لنفس شرط البروب.
+    id: "nvidia/nemotron-3.5-embed-8b",
+    provider: "nvidia",
+    displayName: "Nemotron 3.5 Embed 8B",
+    capabilities: ["embeddings"],
+    priority: 2,
+    tier: "unknown",
+    fallbackPriority: -1,
+    freeEndpoint: true,
+    enabled: false,
   },
 
   /* ------------------------------------------------------------------ */
@@ -197,7 +229,8 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     enabled: true,
   },
   {
-    // مجاني مؤكد + رؤية (text+image input) — بديل الرؤية بدون Gemini.
+    // ⛔ **متوقّف (2026-12-18)**: اتشال من OpenRouter — نداء حي بيرجع 404
+    //    («This model is unavailable»). الرؤية على Gemini و nemotron-super-vl.
     id: "dots-studio/dots-3-note-preview:free",
     provider: "openrouter",
     displayName: "Dots 3 Note Preview (OpenRouter Free)",
@@ -206,7 +239,7 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     tier: "free",
     fallbackPriority: 3,
     freeEndpoint: true,
-    enabled: true,
+    enabled: false,
   },
   {
     // B4.0.2g-e: اتشال من كتالوج OpenRouter الفعلي (تحقق 2026-11-06 عبر
@@ -237,9 +270,16 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
 
   /* ---------------- Gemini (ثانوي متخصص — تحليل ووسائط) ---------------- */
   {
-    id: "gemini-3.6-flash",
+    /**
+     * ⚡ **موديل Gemini النصي الأساسي (2026-12-18)** — قياس حي على مفتاح الإنتاج:
+     *    `gemini-3.1-flash-lite` = **1.1s** للرد على طلب بسيط، مقابل
+     *    `gemini-3.6-flash` = **57 ثانية** حتى بتفكير مقفول (thinkingBudget:0
+     *    مش بيتطبق عليها) — ده اللي كان بيخلي كل نداء Gemini في الإنتاج
+     *    يعلّق لحد مهلة الراوت ⇒ «All AI candidates failed» (إيرور 09:02).
+     */
+    id: "gemini-3.1-flash-lite",
     provider: "gemini",
-    displayName: "Gemini 3.6 Flash",
+    displayName: "Gemini 3.1 Flash Lite",
     capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
     contextWindow: 1_048_576,
     priority: 1,
@@ -247,6 +287,39 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     fallbackPriority: 1,
     freeEndpoint: true, // الطبقة المجانية لمفتاح Gemini الحالي
     enabled: true,
+  },
+  {
+    // الثاني السريع — قياس حي: 1.14s (زي 3.1-flash-lite). موديل preview
+    // فالكوتة قد تكون أقل — بيتسما بعد الأساسي.
+    id: "gemini-3-flash-preview",
+    provider: "gemini",
+    displayName: "Gemini 3 Flash (Preview)",
+    capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
+    contextWindow: 1_048_576,
+    priority: 2,
+    tier: "unknown",
+    fallbackPriority: 2,
+    freeEndpoint: true,
+    enabled: true,
+  },
+  {
+    /**
+     * ⛔ **موقوف (2026-12-18 — قياس حي على مفتاح الإنتاج)**: الرد بياخد
+     *    **57 ثانية** حتى لجملة واحدة، وبتفكير مقفول كمان — و
+     *    `gemini-3.5-flash` و `3.7` و `3.8` و `flash-latest` كلهم
+     *    بيتايموتوا >45-60s. أي نداء عليهم = تعليق الراوت كله.
+     *    البدائل السريعة المتحقَّق منها فوق (3.1-flash-lite و3-flash-preview).
+     */
+    id: "gemini-3.6-flash",
+    provider: "gemini",
+    displayName: "Gemini 3.6 Flash (⛔ بطيء — موقوف)",
+    capabilities: ["text", "vision", "file_analysis", "structured_output", "reasoning", "streaming"],
+    contextWindow: 1_048_576,
+    priority: 9,
+    tier: "unknown",
+    fallbackPriority: 9,
+    freeEndpoint: true,
+    enabled: false,
   },
   {
     // الموديل الوحيد اللي بيدعم Image Generation فعليًا في الحساب الحالي —
@@ -290,6 +363,63 @@ export const MODEL_REGISTRY: readonly ModelDefinition[] = [
     fallbackPriority: 1,
     freeEndpoint: true,
     enabled: false, // ← مش موجود في الكتالوج الحي (2026-11-06)
+  },
+  {
+    // مرشّح لمهام الاستدلال الثقيلة (الخطط/الشرح الطويل/المراجع) — 280B MoE / 14B active
+    // وسياق 1.02M مع structured_outputs. لسه محتاج بروب حي قبل التفعيل:
+    // شغّل scripts/verify-openrouter-models.mjs بعد إضافته للائحة البروب.
+    id: "baidu/ernie-5.5-flash-preview:free",
+    provider: "openrouter",
+    displayName: "ERNIE 5.5 Flash Preview (OpenRouter, Free)",
+    capabilities: ["text", "reasoning", "structured_output", "streaming"],
+    contextWindow: 1_024_000,
+    priority: 3,
+    tier: "free",
+    fallbackPriority: 4,
+    freeEndpoint: true,
+    enabled: false, // ← ممنوع التفعيل قبل التحقق الحي (D-REAL-008)
+  },
+  {
+    // مرشّح للسياق الضخم + الرؤية — hybrid reasoning وحدّ 200 صورة/طلب.
+    // الـ contextWindow بالرقم مش مؤكد → اتساب فاضي لحد ما البروب الحي يأكده.
+    id: "inclusionai/ling-3.2-flash:free",
+    provider: "openrouter",
+    displayName: "Ling 3.2 Flash (OpenRouter, Free)",
+    capabilities: ["text", "vision", "reasoning", "streaming"],
+    priority: 3,
+    tier: "free",
+    fallbackPriority: 4,
+    freeEndpoint: true,
+    enabled: false, // ← ممنوع التفعيل قبل التحقق الحي (D-REAL-008)
+  },
+  {
+    // مرشّح للكود Agentic — مبني على DeepSeek V4.1 Flash. متحقّق بروب حي ناجح
+    // (VALID ✓ 2026-11-06) بعد إزالة قيد max_tokens (commit 31f11d6).
+    // ⛔ **متوقّف (2026-12-18)**: اتشال من OpenRouter — نداء حي بيرجع 404
+    //    («This model is unavailable for free»). كان بروب ناجح في 2026-11-06
+    //    بس اتشال من الكتالوج من ساعتها.
+    id: "particle-ai/particle-1:free",
+    provider: "openrouter",
+    displayName: "Particle 1 (OpenRouter, Free)",
+    capabilities: ["text", "coding", "streaming"],
+    priority: 3,
+    tier: "free",
+    fallbackPriority: 4,
+    freeEndpoint: true,
+    enabled: false,
+  },
+  {
+    // متحقّق بروب حي ناجح (VALID ✓ 2026-11-06) — موديل استدلال؛ سجّلنا بس
+    // القدرات اللي اتأكدنا منها (text/reasoning). مش في مصفوفات تفضيل حاليًا.
+    id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    provider: "openrouter",
+    displayName: "Nemotron 3 Nano Omni 30B A3B Reasoning (OpenRouter, Free)",
+    capabilities: ["text", "reasoning"],
+    priority: 3,
+    tier: "free",
+    fallbackPriority: 4,
+    freeEndpoint: true,
+    enabled: true,
   },
 ];
 

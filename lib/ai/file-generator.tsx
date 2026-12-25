@@ -30,6 +30,7 @@ import {
 } from "docx";
 import * as XLSX from "xlsx";
 import { ensurePdfFont as registerPdfFont } from "@/lib/lectures/pdf-font";
+import { cleanMarkdownInline, parseMarkdownBlocks, type MarkdownBlock } from "@/lib/ai/markdown-blocks";
 
 export type FileType = "pdf" | "docx" | "xlsx" | "pptx";
 export type FileContent =
@@ -122,22 +123,52 @@ const ensurePdfFont = registerPdfFont;
 function buildPdfStyles(fontFamily: string) {
   return StyleSheet.create({
     page: { padding: 40, fontFamily, direction: "rtl" },
+    banner: {
+      backgroundColor: "#7C3AED",
+      padding: 18,
+      borderRadius: 10,
+      marginBottom: 20,
+      alignItems: "center",
+    },
+    bannerTitle: { fontSize: 22, fontWeight: "bold", color: "#FFFFFF", textAlign: "center" },
+    bannerSubtitle: { fontSize: 11, color: "#E9D5FF", textAlign: "center", marginTop: 4 },
     title: { fontSize: 22, fontWeight: "bold", marginBottom: 20, color: "#6B21A8", textAlign: "right" },
     subtitle: { fontSize: 14, color: "#64748B", marginBottom: 15, textAlign: "right" },
-    section: { marginBottom: 15 },
-    heading: { fontSize: 16, fontWeight: "bold", color: "#1E293B", marginBottom: 8, textAlign: "right" },
+    section: {
+      marginBottom: 15,
+      backgroundColor: "#FAF5FF",
+      borderLeftWidth: 4,
+      borderLeftColor: "#7C3AED",
+      padding: 10,
+      borderRadius: 6,
+    },
+    heading: {
+      fontSize: 16,
+      fontWeight: "bold",
+      color: "#6D28D9",
+      marginBottom: 8,
+      textAlign: "right",
+      backgroundColor: "#EDE9FE",
+      padding: 6,
+      borderRadius: 4,
+    },
     text: { fontSize: 12, lineHeight: 1.8, color: "#334155", textAlign: "right" },
     bullet: { fontSize: 12, lineHeight: 1.8, color: "#334155", marginRight: 10, textAlign: "right" },
     table: { width: "100%", borderStyle: "solid", borderWidth: 1, borderColor: "#E2E8F0", marginBottom: 12 },
     tableRow: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: "#E2E8F0" },
+    tableRowRtl: { flexDirection: "row-reverse" },
     tableCell: { flex: 1, padding: 8, fontSize: 11, textAlign: "right" },
     header: { backgroundColor: "#F1F5F9", fontWeight: "bold" },
     footer: { position: "absolute", bottom: 30, left: 40, right: 40, fontSize: 9, color: "#94A3B8", textAlign: "center" },
   });
 }
 
-function PdfFooter() {
-  return <Text style={pdfStylesStatic.footer}>تم التوليد بواسطة ماجيكلي — magiclly.com</Text>;
+function PdfFooter({ fontFamily }: { fontFamily?: string }) {
+  return (
+    <Text style={[pdfStylesStatic.footer, fontFamily ? { fontFamily } : undefined]}>
+      تم التوليد بواسطة ماجيكلي — magiclly.com
+    </Text>
+  );
 }
 
 // أنماط ثابتة للفوتر (تتبني بخط افتراضي آمن)
@@ -153,7 +184,50 @@ type PdfProps = {
   styles: ReturnType<typeof buildPdfStyles>;
 };
 
-function SummaryPDF({ data, title, studentName, styles }: PdfProps) {
+/** عرض أقسام Markdown داخل PDF كعناوين وقوائم وجداول منسقة. */
+function MarkdownBlocks({ blocks, styles }: { blocks: MarkdownBlock[]; styles: ReturnType<typeof buildPdfStyles> }) {
+  return (
+    <>
+      {blocks.map((block, index) => {
+        if (block.type === "table") {
+          return (
+            <View key={index} style={styles.table}>
+              <View style={[styles.tableRow, styles.header, styles.tableRowRtl]}>
+                {block.headers.map((cell, cellIndex) => (
+                  <Text key={cellIndex} style={styles.tableCell}>{cell}</Text>
+                ))}
+              </View>
+              {block.rows.map((row, rowIndex) => (
+                <View key={rowIndex} style={[styles.tableRow, styles.tableRowRtl]}>
+                  {block.headers.map((_, cellIndex) => (
+                    <Text key={cellIndex} style={styles.tableCell}>{row[cellIndex] ?? ""}</Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          );
+        }
+        if (block.type === "heading") {
+          return (
+            <Text key={index} style={[styles.text, { fontWeight: "bold", marginTop: 8 }]}>
+              {block.text}
+            </Text>
+          );
+        }
+        if (block.type === "bullet") {
+          return (
+            <Text key={index} style={styles.bullet}>
+              {block.number ? `${block.number}. ` : "• "}{block.text}
+            </Text>
+          );
+        }
+        return <Text key={index} style={styles.text}>{block.text}</Text>;
+      })}
+    </>
+  );
+}
+
+function SummaryPDF({ data, title, studentName, subject, styles }: PdfProps) {
   const keyPoints = asStringArray(data.key_points);
   const concepts = asRecordArray(data.concepts);
   const sections = asRecordArray(data.sections);
@@ -161,35 +235,40 @@ function SummaryPDF({ data, title, studentName, styles }: PdfProps) {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
-        <Text style={styles.title}>{title}</Text>
-        {studentName && (
-          <Text style={styles.subtitle}>إعداد: {studentName} | ماجيكلي 🧙‍♂️</Text>
-        )}
+        {/* 🎨 بانر علوي ملون */}
+        <View style={styles.banner}>
+          <Text style={styles.bannerTitle}>{title}</Text>
+          <Text style={styles.bannerSubtitle}>
+            {[subject ? `المادة: ${subject}` : "", studentName ? `إعداد: ${studentName}` : "", "Magic Agent 🤖 — magiclly.com"]
+              .filter(Boolean)
+              .join("  •  ")}
+          </Text>
+        </View>
 
         {keyPoints.length > 0 && (
           <View style={styles.section}>
             <Text style={styles.heading}>النقاط الرئيسية</Text>
             {keyPoints.map((point, i) => (
-              <Text key={i} style={styles.bullet}>• {point}</Text>
+              <Text key={i} style={styles.bullet}>• {cleanMarkdownInline(point)}</Text>
             ))}
           </View>
         )}
 
         {concepts.map((concept, i) => (
           <View key={i} style={styles.section}>
-            <Text style={styles.heading}>{String(concept.term ?? "")}</Text>
-            <Text style={styles.text}>{String(concept.definition ?? "")}</Text>
+            <Text style={styles.heading}>{cleanMarkdownInline(concept.term ?? "")}</Text>
+            <MarkdownBlocks blocks={parseMarkdownBlocks(concept.definition ?? "")} styles={styles} />
           </View>
         ))}
 
         {sections.map((section, i) => (
           <View key={i} style={styles.section}>
-            <Text style={styles.heading}>{String(section.heading ?? section.title ?? "")}</Text>
-            <Text style={styles.text}>{String(section.body ?? section.content ?? "")}</Text>
+            <Text style={styles.heading}>{cleanMarkdownInline(section.heading ?? section.title ?? "")}</Text>
+            <MarkdownBlocks blocks={parseMarkdownBlocks(section.body ?? section.content ?? "")} styles={styles} />
           </View>
         ))}
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -235,7 +314,7 @@ function QuizPDF({ data, title, styles }: PdfProps) {
           </View>
         </View>
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -247,29 +326,29 @@ function StudyPlanPDF({ data, title, styles }: PdfProps) {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title}>{cleanMarkdownInline(title)}</Text>
 
         {schedule.map((day, i) => {
           const tasks = asRecordArray(day.tasks);
           return (
             <View key={i} style={styles.section}>
-              <Text style={styles.heading}>{String(day.day ?? `اليوم ${i + 1}`)}</Text>
+              <Text style={styles.heading}>{cleanMarkdownInline(day.day ?? `اليوم ${i + 1}`)}</Text>
               <View style={styles.table}>
-                <View style={[styles.tableRow, styles.header]}>
+                <View style={[styles.tableRow, styles.header, styles.tableRowRtl]}>
                   <Text style={styles.tableCell}>المادة</Text>
                   <Text style={styles.tableCell}>الموضوع</Text>
                   <Text style={[styles.tableCell, { flex: 0.4 }]}>المدة</Text>
                   <Text style={[styles.tableCell, { flex: 0.4 }]}>الأولوية</Text>
                 </View>
                 {tasks.map((task, j) => (
-                  <View key={j} style={styles.tableRow}>
-                    <Text style={styles.tableCell}>{String(task.subject ?? "")}</Text>
-                    <Text style={styles.tableCell}>{String(task.topic ?? "")}</Text>
+                  <View key={j} style={[styles.tableRow, styles.tableRowRtl]}>
+                    <Text style={styles.tableCell}>{cleanMarkdownInline(task.subject ?? "")}</Text>
+                    <Text style={styles.tableCell}>{cleanMarkdownInline(task.topic ?? "")}</Text>
                     <Text style={[styles.tableCell, { flex: 0.4 }]}>
-                      {String(task.duration_minutes ?? "")} د
+                      {cleanMarkdownInline(task.duration_minutes ?? "")} د
                     </Text>
                     <Text style={[styles.tableCell, { flex: 0.4 }]}>
-                      {String(task.priority ?? "")}
+                      {cleanMarkdownInline(task.priority ?? "")}
                     </Text>
                   </View>
                 ))}
@@ -278,7 +357,7 @@ function StudyPlanPDF({ data, title, styles }: PdfProps) {
           );
         })}
 
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -297,7 +376,7 @@ function FlashcardsPDF({ data, title, styles }: PdfProps) {
             <Text style={styles.text}>{String(card.back ?? card.answer ?? "")}</Text>
           </View>
         ))}
-        <PdfFooter />
+        <PdfFooter fontFamily={styles.page.fontFamily} />
       </Page>
     </Document>
   );
@@ -536,20 +615,32 @@ async function generatePPTX(options: GenerateFileOptions): Promise<FileResult> {
   const PptxGenJS = (await import("pptxgenjs")).default;
   const { title, data, studentName, subject } = options;
 
+  // 🎨 ثيمات الألوان — بيختارها Magic Agent بسؤال من الطالب (data.theme).
+  const PPTX_PALETTES: Record<string, { bg: string; accent: string; accentSoft: string; title: string; text: string; dark: boolean }> = {
+    royal: { bg: "0F172A", accent: "7C3AED", accentSoft: "C4B5FD", title: "F8FAFC", text: "E2E8F0", dark: true },
+    ocean: { bg: "0B1E3A", accent: "0EA5E9", accentSoft: "7DD3FC", title: "F8FAFC", text: "E0F2FE", dark: true },
+    emerald: { bg: "052E22", accent: "10B981", accentSoft: "6EE7B7", title: "F0FDF4", text: "D1FAE5", dark: true },
+    sunset: { bg: "2B120D", accent: "F97316", accentSoft: "FDBA74", title: "FFF7ED", text: "FFEDD5", dark: true },
+    rose: { bg: "2A0A18", accent: "EC4899", accentSoft: "F9A8D4", title: "FDF2F8", text: "FCE7F3", dark: true },
+    classic: { bg: "FFFFFF", accent: "4F46E5", accentSoft: "C7D2FE", title: "1E293B", text: "334155", dark: false },
+  };
+  const themeId = typeof data.theme === "string" && PPTX_PALETTES[data.theme] ? data.theme : "royal";
+  const palette = PPTX_PALETTES[themeId];
+
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
   pptx.rtlMode = true;
   pptx.title = title;
 
-  const DARK_BG = "0F172A";
-  const ACCENT = "7C3AED";
+  const { bg: DARK_BG, accent: ACCENT, accentSoft: ACCENT_SOFT, title: TITLE_COLOR, text: BODY_COLOR, dark: IS_DARK } = palette;
 
   // شريحة العنوان
   const titleSlide = pptx.addSlide();
   titleSlide.background = { color: DARK_BG };
+  titleSlide.addShape("rect", { x: 0, y: 3.9, w: 13.33, h: 0.12, fill: { color: ACCENT } });
   titleSlide.addText(title, {
-    x: 0.5, y: 2.2, w: 12.3, h: 1.6,
-    fontSize: 36, bold: true, color: "F8FAFC", align: "center",
+    x: 0.5, y: 2.0, w: 12.3, h: 1.6,
+    fontSize: 36, bold: true, color: TITLE_COLOR, align: "center",
     rtlMode: true, fontFace: "Arial",
   });
   titleSlide.addText(
@@ -557,28 +648,39 @@ async function generatePPTX(options: GenerateFileOptions): Promise<FileResult> {
       .filter(Boolean)
       .join("  •  "),
     {
-      x: 0.5, y: 4.0, w: 12.3, h: 0.8,
-      fontSize: 16, color: "C4B5FD", align: "center", rtlMode: true, fontFace: "Arial",
+      x: 0.5, y: 4.2, w: 12.3, h: 0.8,
+      fontSize: 16, color: ACCENT_SOFT, align: "center", rtlMode: true, fontFace: "Arial",
     }
   );
 
+  // 🔢 عدّاد الشرائح لأرقام الصفحات
+  let slideNumber = 1;
+
   const addBulletSlide = (heading: string, bullets: string[]) => {
     if (!bullets.length) return;
+    slideNumber += 1;
     const slide = pptx.addSlide();
     slide.background = { color: DARK_BG };
-    slide.addShape("rect", { x: 0, y: 0, w: 13.33, h: 1.1, fill: { color: ACCENT } });
+    slide.addShape("rect", { x: 0, y: 0, w: 13.33, h: 1.0, fill: { color: ACCENT } });
     slide.addText(heading, {
-      x: 0.4, y: 0.15, w: 12.5, h: 0.8,
-      fontSize: 24, bold: true, color: "FFFFFF", align: "right", rtlMode: true, fontFace: "Arial",
+      x: 0.4, y: 0.1, w: 12.5, h: 0.8,
+      fontSize: 23, bold: true, color: "FFFFFF", align: "right", rtlMode: true, fontFace: "Arial",
     });
     slide.addText(
-      bullets.map((b) => ({ text: b, options: { bullet: { code: "25CF" }, paraSpaceAfter: 12, rtlMode: true } })),
+      bullets.map((b) => ({ text: b, options: { bullet: { code: "25CF" }, paraSpaceAfter: 7, rtlMode: true } })),
       {
-        x: 0.6, y: 1.4, w: 12.1, h: 5.6,
-        fontSize: 18, color: "E2E8F0", align: "right", rtlMode: true, fontFace: "Arial",
+        x: 0.55, y: 1.25, w: 12.2, h: 5.6,
+        fontSize: 15, color: BODY_COLOR, align: "right", rtlMode: true, fontFace: "Arial",
         valign: "top",
+        lineSpacingMultiple: 1.15,
       }
     );
+    // 🔢 رقم الشريحة + شريط سفلي رفيع
+    slide.addShape("rect", { x: 0, y: 7.2, w: 13.33, h: 0.08, fill: { color: ACCENT } });
+    slide.addText(`${slideNumber}`, {
+      x: 0.25, y: 6.85, w: 0.9, h: 0.35,
+      fontSize: 11, bold: true, color: IS_DARK ? ACCENT_SOFT : ACCENT, align: "left", fontFace: "Arial",
+    });
   };
 
   const keyPoints = asStringArray(data.key_points);
@@ -595,7 +697,21 @@ async function generatePPTX(options: GenerateFileOptions): Promise<FileResult> {
   const sections = asRecordArray(data.sections);
   sections.forEach((section) => {
     const body = String(section.body ?? section.content ?? "");
-    addBulletSlide(String(section.heading ?? section.title ?? "قسم"), [body]);
+    const heading = String(section.heading ?? section.title ?? "قسم");
+    // تقسيم النص لنقاط شرائح — سطر لكل نقطة، والتقسيم الطويل يتكمل على شرائح إضافية.
+    const bullets = body
+      .split(/\r?\n+/)
+      .map((s) => s.trim().replace(/^[-•*]\s*/, ""))
+      .filter(Boolean);
+    const MAX_BULLETS = 9;
+    if (bullets.length === 0) {
+      addBulletSlide(heading, [body]);
+      return;
+    }
+    for (let i = 0, part = 0; i < bullets.length; i += MAX_BULLETS, part += 1) {
+      const chunk = bullets.slice(i, i + MAX_BULLETS);
+      addBulletSlide(part === 0 ? heading : `${heading} (تكملة ${part + 1})`, chunk);
+    }
   });
 
   const questions = asRecordArray(data.questions);

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { supabaseFetch } from "./lib/supabase/retry";
 
 /**
  * 🛡️ طبقة الحماية على مستوى الخادم (Next 16: اسم الملف proxy بدل middleware).
@@ -33,6 +34,11 @@ function isAdminPath(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
+/** مسار Owner Command Center — نفس معاملة /admin: الدخول هنا، والتصريح في اللإayout. */
+function isOwnerPath(pathname: string): boolean {
+  return pathname === "/owner" || pathname.startsWith("/owner/");
+}
+
 /** وجهة الدور — نفس خريطة lib/auth-roles.ts (منسوخة عمدًا، شوف التعليق فوق). */
 function roleHome(role: unknown): string {
   if (role === "student") return "/dashboard/student";
@@ -50,7 +56,7 @@ export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   // مفيش شغلانة هنا؟ عدّي على طول — الباقي من التطبيق مش متأثر أبدًا.
-  if (!isProtected(pathname) && !isAccountPath(pathname) && !isAdminPath(pathname)) return NextResponse.next();
+  if (!isProtected(pathname) && !isAccountPath(pathname) && !isAdminPath(pathname) && !isOwnerPath(pathname)) return NextResponse.next();
 
   let supabaseResponse = NextResponse.next({ request });
 
@@ -58,6 +64,7 @@ export async function proxy(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { fetch: supabaseFetch },
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -90,7 +97,7 @@ export async function proxy(request: NextRequest) {
   // بقى server-side في app/admin/layout.tsx + كل صفحة (requireAdminPermission)
   // لأن الدور الحقيقي محتاج قراءة site_admins من الداتابيز، وapp/admin/layout
   // بيشتغل على كل مسار /admin/* — يعني الوصول المباشر بالرابط مرفوض برضه.
-  if (isAdminPath(pathname)) {
+  if (isAdminPath(pathname) || isOwnerPath(pathname)) {
     if (!user || user.is_anonymous) {
       const url = request.nextUrl.clone();
       url.pathname = "/login";
@@ -145,11 +152,37 @@ export async function proxy(request: NextRequest) {
 
   /* ---- ٣) حساب حقيقي: اقرا الاسترشاد من metadata ---- */
   const meta = user.user_metadata as { role?: unknown; onboarded_at?: unknown };
-  const onboardedHint = Boolean(meta?.onboarded_at);
+  let onboardedHint = Boolean(meta?.onboarded_at);
+
+  /* metadata ممكن يكون قديم أو اتكتب بدري في إصدار سابق. قبل أي redirect
+     متعلق بالأونبوردنج أو داشبورد الدور، نتحقق من profile نفسه حتى لا
+     يتكرّر /onboarding ↔ /dashboard/student إلى ما لا نهاية. */
+  const needsProfileVerification = pathname === "/onboarding" || /^\/dashboard\/(student|graduate|freelancer)(\/|$)/.test(pathname);
+  if (onboardedHint && needsProfileVerification) {
+    const { data: profile, error } = await supabase
+      .from("profiles")
+      .select("onboarded_at")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (!error) {
+      onboardedHint = Boolean(profile?.onboarded_at);
+    } else {
+      // لا نستخدم metadata غير المتحقق منه لعمل redirect وقت فشل قراءة البروفايل.
+      // ده يمنع حلقة /onboarding ↔ /dashboard/<role> ويخلي الصفحة تعرض حالتها الحقيقية.
+      console.error("proxy profile verification failed:", error);
+      onboardedHint = false;
+    }
+  }
 
   if (pathname === "/onboarding" && onboardedHint) {
     // خلّص خلاص؟ على طول لدوره — الصفحة نفسها هتتحقق من الداتابيز كمان.
-    return redirectWith(roleHome(meta.role), request);
+    // الاستثناءات: ?step=assess — إعادة تحديد المستوى من الداشبورد (نفس الصفحة الموحدة)،
+    // و ?edit=1 — تغيير النظام من الإعدادات (خطوة المسار ببياناته المحفوظة).
+    const sp = request.nextUrl.searchParams;
+    if (sp.get("step") !== "assess" && sp.get("edit") !== "1") {
+      return redirectWith(roleHome(meta.role), request);
+    }
+    return supabaseResponse;
   }
 
   if (pathname !== "/onboarding" && onboardedHint) {
@@ -164,5 +197,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard", "/dashboard/:path*", "/welcome", "/login", "/login/mag", "/register", "/onboarding", "/admin", "/admin/:path*"],
+  matcher: ["/dashboard", "/dashboard/:path*", "/welcome", "/login", "/login/mag", "/register", "/onboarding", "/admin", "/admin/:path*", "/owner", "/owner/:path*"],
 };

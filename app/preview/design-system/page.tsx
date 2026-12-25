@@ -23,9 +23,23 @@ export default function DesignSystemPreview() {
   const [ltr, setLtr] = useState(false);
 
   useEffect(() => {
-    const prev = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", theme);
-    return () => { if (prev) document.documentElement.setAttribute("data-theme", prev); };
+    // نظام الثيمات الموحد: الثيم القديم بيتحول لمحورين (mode + accent)
+    // عبر نفس الجسر بتاع ThemeProvider — الـ preview مش بيكتب تخزين.
+    const prevMode = document.documentElement.getAttribute("data-mode");
+    const prevAccent = document.documentElement.getAttribute("data-accent");
+    const axes: Record<string, [string, string]> = {
+      colorful: ["dark", "ember"], "warm-dark": ["dark", "ember"],
+      crimson: ["dark", "crimson"], azure: ["dark", "azure"],
+      slate: ["dark", "slate"], "deep-green": ["dark", "green"],
+      "indigo-light": ["light", "indigo"], mono: ["light", "mono"],
+    };
+    const [m, a] = axes[theme] ?? ["dark", "ember"];
+    document.documentElement.setAttribute("data-mode", m);
+    document.documentElement.setAttribute("data-accent", a);
+    return () => {
+      if (prevMode) document.documentElement.setAttribute("data-mode", prevMode);
+      if (prevAccent) document.documentElement.setAttribute("data-accent", prevAccent);
+    };
   }, [theme]);
 
   useEffect(() => {

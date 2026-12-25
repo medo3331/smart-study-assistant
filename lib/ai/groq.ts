@@ -18,6 +18,9 @@ export type { WithRetryOptions };
 
 const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 
+/** ميزانية الطلب الكامل (برومبت + رد) — هامش أمان 500 تحت سقف 8000 TPM. */
+export const GROQ_TPM_BUDGET = 7_500;
+
 /** مهلة كل طلب Groq — بعدها بنعتبره TIMEOUT (504) فيسمح بالـ fallback للراوتر. */
 export const GROQ_TIMEOUT_MS = 20_000;
 
@@ -100,6 +103,76 @@ let cachedKeys: string[] = [];
 let preferredIndex = 0;
 const blockedUntil = new Map<string, number>();
 
+/* ------------------------------------------------------------------ */
+/* 📊 Rate Limit Manager — تدوير استباقي من هيدرات x-ratelimit        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * ضغط كل مفتاح — بنقرأه من هيدرات رد Groq بعد كل نداء ناجح:
+ *   x-ratelimit-remaining-tokens / x-ratelimit-limit-tokens /
+ *   x-ratelimit-reset-tokens (مدة لحد إعادة الضبط، مثل "14.085s").
+ *
+ * **الليه استباقي**: التدوير القديم كان بيستنى 429 الأول (المستخدم يحس
+ * بالتأخير). دلوقتي: لو التوكنات المتبقية نزلت تحت 15% ⇒ المفتاح بيتحط
+ * في cooldown لحد إعادة الضبط، والدوران بيكمل على المفتاح التاني من غير
+ * ولا 429 يوصل للمستخدم.
+ */
+const QUOTA_COOLDOWN_THRESHOLD = 0.15;
+const QUOTA_COOLDOWN_MIN_MS = 5_000;
+const QUOTA_COOLDOWN_MAX_MS = 60_000;
+
+type GroqKeyPressure = { tokensRemaining: number; tokensLimit: number; cooldownUntil: number };
+const keyPressure = new Map<string, GroqKeyPressure>();
+
+/** "14.085s" | "1m" | "850ms" → ms. غير معروف = null. */
+function parseGroqDurationMs(value: string | null): number | null {
+  if (!value) return null;
+  const match = value.trim().match(/^([\d.]+)(ms|s|m|h)?$/i);
+  if (!match) return null;
+  const amount = parseFloat(match[1]);
+  if (!Number.isFinite(amount)) return null;
+  const unit = (match[2] ?? "s").toLowerCase();
+  const mult = unit === "ms" ? 1 : unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 1_000;
+  return amount * mult;
+}
+
+/**
+ * يسجّل كوتة المفتاح من هيدرات الرد — ولو نزلت تحت العتبة يبلوكم
+ * استباقيًا لحد الـreset. بتتنادى بعد كل نداء ناجح.
+ */
+export function reportGroqQuota(apiKey: string, headers: Headers): void {
+  try {
+    const remaining = Number(headers.get("x-ratelimit-remaining-tokens"));
+    const limit = Number(headers.get("x-ratelimit-limit-tokens"));
+    if (!Number.isFinite(remaining) || !Number.isFinite(limit) || limit <= 0) return;
+
+    const pressure = keyPressure.get(apiKey) ?? { tokensRemaining: remaining, tokensLimit: limit, cooldownUntil: 0 };
+    pressure.tokensRemaining = remaining;
+    pressure.tokensLimit = limit;
+
+    if (remaining / limit < QUOTA_COOLDOWN_THRESHOLD) {
+      const resetMs = parseGroqDurationMs(headers.get("x-ratelimit-reset-tokens")) ?? 20_000;
+      const clamped = Math.min(Math.max(resetMs, QUOTA_COOLDOWN_MIN_MS), QUOTA_COOLDOWN_MAX_MS);
+      pressure.cooldownUntil = Math.max(pressure.cooldownUntil, Date.now() + clamped);
+    } else {
+      pressure.cooldownUntil = 0;
+    }
+    keyPressure.set(apiKey, pressure);
+  } catch {
+    // الهيدرات ناقصة/غريبة — نتجاهل، الـ429 التفاعلي لسه شغال كصمام أمان.
+  }
+}
+
+/** ضغط مفتاح معيّن — للمراقبة (لوحة صحة المزوّدين). */
+export function groqKeyPressureSnapshot(): Array<{ keyMask: string; tokensRemaining: number; tokensLimit: number; inCooldown: boolean }> {
+  return [...keyPressure.entries()].map(([key, p]) => ({
+    keyMask: key.length > 6 ? `…${key.slice(-6)}` : "…",
+    tokensRemaining: p.tokensRemaining,
+    tokensLimit: p.tokensLimit,
+    inCooldown: p.cooldownUntil > Date.now(),
+  }));
+}
+
 function configuredKeys(): string[] {
   const raw = [
     process.env.GROQ_API_KEY_1,
@@ -121,11 +194,13 @@ function syncKeyCache(): string[] {
   return keys;
 }
 
-/** المفاتيح مرتبة للتجربة: المفضّل الحالي أولًا، والمفتاح المبلوك مؤقتًا في الآخر. */
+/** المفاتيح مرتبة للتجربة: المفضّل الحالي أولًا، والمفتاح المبلوك مؤقتًا (429/401/403 أو كوتة ناقصة) في الآخر. */
 export function orderedGroqKeys(now = Date.now()): string[] {
   const keys = syncKeyCache();
   if (keys.length === 0) return [];
-  const usable = keys.filter((key) => (blockedUntil.get(key) ?? 0) <= now);
+  const usable = keys.filter(
+    (key) => (blockedUntil.get(key) ?? 0) <= now && (keyPressure.get(key)?.cooldownUntil ?? 0) <= now,
+  );
   const list = usable.length > 0 ? usable : keys; // لو الكل مبلوك: جرّب برضه بالترتيب.
   const preferred = cachedKeys[Math.min(preferredIndex, cachedKeys.length - 1)];
   const start = Math.max(0, list.indexOf(preferred));
@@ -183,9 +258,29 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
   readonly name = "groq" as const;
 
   async completeChat(input: AiChatRequest): Promise<AiChatResponse> {
+    // 💰 ميزانية TPM عامة — Groq المجاني ليه سقف 8000 توكن/دقيقة والحساب
+    //    بيشمل (البرومبت + سقف الرد). برومبت تقيل + max_tokens كبير ⇒ HTTP 413
+    //    يقتل النداء (413 مش fallback-eligible). بنضغط سقف الرد هنا **مركزيًا**
+    //    عشان كل الميزات (unified-ai، التشخيص، السبورة...) تتحمي من مكان واحد.
+    const promptChars = input.messages.reduce((sum, m) => {
+      const content = typeof m.content === "string" ? m.content : "";
+      return sum + content.length;
+    }, 0);
+    const promptTokens = Math.ceil(promptChars / 2.8);
+    if (input.maxTokens !== undefined && promptTokens + input.maxTokens > GROQ_TPM_BUDGET) {
+      input = {
+        ...input,
+        maxTokens: Math.max(1_500, GROQ_TPM_BUDGET - promptTokens),
+      };
+    }
+
     const model = input.model ?? GROQ_MODELS.advanced;
     // ⏱️ مهلة الطلب: الافتراضية (20s) إلا لو الطلب طلب أطول (توليد امتحان).
     const timeoutMs = resolveGroqTimeoutMs(input.timeoutMs);
+    // الراوتر بيطلب عدم إعادة محاولة 429 جوه نفس النداء: تدوير كل المفاتيح
+    // بيحصل جوه callGroqWithKeys، وبعدها لازم الراوتر ينتقل للبديل فورًا
+    // بدل ما ينتظر retry-after ويستهلك مهلة دالة Vercel.
+    const retryOnRateLimit = input.retryOnRateLimit !== false;
 
     // 🔁 إعادة المحاولة بتلفّ **نفس الطلب** اللي فيه تدوير المفاتيح:
     //    429 على مفتاح ⇒ جرب المفتاح اللي بعده (نفس الطلب)؛ ولو كلهم
@@ -196,7 +291,11 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
         // ⚠️ أساس التباعد من البيئة (`GROQ_RETRY_BASE_MS`) — بيخلّي
         //    الاختبارات سريعة وأي تشغيل بإعدادات مختلفة شغال.
         baseDelayMs: groqRetryBaseMs(),
-        isRetryable: (error) => isRetryableGroqError(error),
+        isRetryable: (error) => {
+          const status = (error as { status?: unknown } | null)?.status;
+          if (!retryOnRateLimit && status === 429) return false;
+          return isRetryableGroqError(error);
+        },
         onRetry: ({ attempt: nextAttempt, delayMs, error }) => {
           console.warn("[ai/groq] retrying after transient failure", {
             attempt: nextAttempt,
@@ -278,6 +377,8 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
       }
 
       reportGroqKeyOutcome(apiKey, { ok: true });
+      // 📊 قراءة الكوتة المتبقية من الهيدرات — التدوير الاستباقي قبل الـ429.
+      reportGroqQuota(apiKey, response.headers);
 
       const payload = await response.json().catch(() => null);
       if (!isPayload(payload)) {
@@ -350,6 +451,7 @@ export class GroqProvider implements AiTextProvider, AiMediaProvider {
         throw new AiProviderError("Groq returned an error", response.status, this.name);
       }
       reportGroqKeyOutcome(apiKey, { ok: true });
+      reportGroqQuota(apiKey, response.headers);
       const payload = await response.json().catch(() => null);
       const content = payload?.choices?.[0]?.message?.content;
       if (typeof content !== "string" || !content.trim()) {

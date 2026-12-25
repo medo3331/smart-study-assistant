@@ -17,10 +17,10 @@
    عشان الباكدج بتاعها يفضل نظيف في الكلاينت.
    ========================================================================== */
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { ArrowUpLeft, Check, Copy, X } from "lucide-react";
+import { ArrowUpLeft, Check, Copy, Play, X } from "lucide-react";
 import type { LessonCitedClaim, LessonCitedExplanation } from "@/lib/lesson/citations";
 
 /** تنسيق التوقيت `mm:ss` (محلي — متجيبش حاجة من مكتبات خارجية). */
@@ -45,11 +45,14 @@ function useIsMobile(breakpoint = 768): boolean {
 function CitationMark({
   mark,
   start,
+  unitLabel,
   open,
   onToggle,
 }: {
   mark: number;
   start: number | null;
+  /** وسم مصدر بديل للتوقيت (مادة مرفوعة: «صفحة ٤»). */
+  unitLabel?: string;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -57,7 +60,7 @@ function CitationMark({
     <button
       type="button"
       onClick={onToggle}
-      title={start != null ? `المقطع ${mark} · ${formatTime(start)}` : `المقطع ${mark}`}
+      title={unitLabel ? `المصدر: ${unitLabel}` : start != null ? `المقطع ${mark} · ${formatTime(start)}` : `المقطع ${mark}`}
       aria-label={`مرجع رقم ${mark} — يفتح الاقتباس`}
       aria-expanded={open}
       className={`citation-mark${open ? " active" : ""}`}
@@ -75,13 +78,20 @@ function CitationPeek({
   start,
   quote,
   lectureId,
+  unitLabel,
   onClose,
+  onSeek,
 }: {
   seg: number;
   start: number | null;
   quote: string;
-  lectureId: string;
+  /** موجود فقط لمصدر محاضرة — مادة الدرس المرفوعة مالهاش صفحة محاضرة. */
+  lectureId?: string | null;
+  /** وسم المصدر البديل للتوقيت (مادة مرفوعة: «صفحة ٤»). */
+  unitLabel?: string;
   onClose: () => void;
+  /** لو فيه مشغّل صوت مسجّل — «استمع من هنا» تشغّل التسجيل من اللحظة دي. */
+  onSeek?: (seconds: number) => void;
 }) {
   const router = useRouter();
   const [copied, setCopied] = useState(false);
@@ -113,24 +123,43 @@ function CitationPeek({
         <X size={14} />
       </button>
       <p className="eyebrow eyebrow-flush mb-1.5">
-        المصدر · المقطع{" "}
-        <span className="ltr-num">
-          {seg}
-          {start != null ? ` · ${formatTime(start)}` : ""}
-        </span>
+        المصدر ·{" "}
+        {unitLabel ? (
+          <span className="ltr-num">{unitLabel}</span>
+        ) : (
+          <>
+            المقطع{" "}
+            <span className="ltr-num">
+              {seg}
+              {start != null ? ` · ${formatTime(start)}` : ""}
+            </span>
+          </>
+        )}
       </p>
       <blockquote className="text-[12.5px] text-ink leading-relaxed border-s-2 border-rule ps-2.5">
         {quote}
       </blockquote>
       <div className="flex items-center justify-between gap-2 mt-2.5 pt-2.5 border-t border-rule">
-        <button
-          type="button"
-          onClick={() => router.push(`/lectures/${lectureId}`)}
-          className="mono inline-flex items-center gap-1.5 text-xs text-ink hover:text-redpen transition"
-        >
-          <ArrowUpLeft size={13} aria-hidden />
-          اذهب للمصدر
-        </button>
+        {onSeek && start != null && (
+          <button
+            type="button"
+            onClick={() => onSeek(start)}
+            className="mono inline-flex items-center gap-1.5 text-xs text-ink hover:text-redpen transition"
+          >
+            <Play size={13} aria-hidden />
+            استمع من هنا
+          </button>
+        )}
+        {lectureId && (
+          <button
+            type="button"
+            onClick={() => router.push(`/lectures/${lectureId}`)}
+            className="mono inline-flex items-center gap-1.5 text-xs text-ink hover:text-redpen transition"
+          >
+            <ArrowUpLeft size={13} aria-hidden />
+            اذهب للمصدر
+          </button>
+        )}
         <button
           type="button"
           onClick={copyQuote}
@@ -182,12 +211,14 @@ function ClaimItem({
   lectureId,
   openUid,
   setOpenUid,
+  onSeek,
 }: {
   uid: string;
   claim: LessonCitedClaim;
-  lectureId: string;
+  lectureId?: string | null;
   openUid: string | null;
   setOpenUid: (value: string | null) => void;
+  onSeek?: (seconds: number) => void;
 }) {
   const isOpen = openUid === uid;
   const hasSource = claim.seg !== null && claim.seg !== undefined;
@@ -205,6 +236,7 @@ function ClaimItem({
             <CitationMark
               mark={claim.seg!}
               start={claim.start}
+              unitLabel={claim.unitLabel}
               open={isOpen}
               onToggle={() => setOpenUid(isOpen ? null : uid)}
             />
@@ -217,7 +249,9 @@ function ClaimItem({
           start={claim.start}
           quote={claim.quote ?? ""}
           lectureId={lectureId}
+          unitLabel={claim.unitLabel}
           onClose={() => setOpenUid(null)}
+          onSeek={onSeek}
         />
       )}
     </li>
@@ -235,10 +269,20 @@ export function LessonCitedExplanationView({
   cited,
   lectureId,
   summary,
+  onSeek,
+  renderAfterSection,
 }: {
   cited: LessonCitedExplanation;
-  lectureId: string;
+  /** موجود فقط لمصدر محاضرة — مادة الدرس المرفوعة مالهاش صفحة محاضرة (المرجع وسم وحدة). */
+  lectureId?: string | null;
   summary?: string | null;
+  /** اختياري — بييجي من LectureCitationProvider لما التسجيل مربوط جوّه الدرس. */
+  onSeek?: (seconds: number) => void;
+  /**
+   * اختياري — محتوى يتحقن **بعد كل قسم** (Checkpoints: سؤال تحقق اختياري
+   * بعد القسم — مش بوابة إكمال).
+   */
+  renderAfterSection?: (sectionIndex: number, heading: string) => ReactNode;
 }) {
   const [openUid, setOpenUid] = useState<string | null>(null);
 
@@ -256,9 +300,11 @@ export function LessonCitedExplanationView({
                 lectureId={lectureId}
                 openUid={openUid}
                 setOpenUid={setOpenUid}
+                onSeek={onSeek}
               />
             ))}
           </ul>
+          {renderAfterSection?.(sectionIndex, section.heading)}
         </div>
       ))}
 

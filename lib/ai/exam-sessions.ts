@@ -66,7 +66,9 @@ export interface ItemState {
   lease_expires_at: string | null;
   is_claimed: boolean;
   is_ready: boolean;
-  result_json: Record<string, unknown> | null;
+  // 🔒 **لا `result_json` هنا**: الـRPC (db/169) لم يعد يُعيد النتيجة —
+  //    الورقة بمفاتيحها سيرفري فقط، والعميل يقرأ النسخة الآمنة من مسار
+  //    الإسقاط (`GET …/paper`).
 }
 
 export interface UsageIncrement {

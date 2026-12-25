@@ -134,7 +134,7 @@ export default function CoursesPage() {
   const effectiveActiveId = activeId && courses.some((c) => c.id === activeId) ? activeId : courses[0]?.id ?? null;
 
   const newCourseButton = (
-    <Button variant="primary" onClick={() => router.push("/assessment")}>
+    <Button variant="primary" onClick={() => router.push("/onboarding?step=assess")}>
       تراك جديد
     </Button>
   );

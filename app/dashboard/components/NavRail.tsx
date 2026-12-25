@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { BrandGlyph } from "@/components/BrandLogo";
 import { SITE_NAME, SITE_NAME_EN } from "@/lib/seo";
@@ -15,11 +15,14 @@ import {
   NAV_GROUPS,
   activeNavId,
   railAccountFromUser,
+  setNavIntent,
   type NavItemDef,
   type NavSignal,
   type RailAccount,
 } from "./nav-config";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { NAV_ICONS } from "./nav-icons";
+import { HubNavDirectory } from "./HubNavDirectory";
 
 /* --------------------------------------------------------------------------
    أيقونات الأقسام والبنود
@@ -28,8 +31,8 @@ import { NAV_ICONS } from "./nav-icons";
       (`SiteNavbar`) بيستخدمها كمان من غير ما يسحب `framer-motion`.
    -------------------------------------------------------------------------- */
 
-/** كل الأقسام مفتوحة أول مرة — المستخدم يشوف كل حاجة قبل ما يقرر يقفل. */
-const DEFAULT_OPEN_GROUPS: string[] = NAV_GROUPS.map((group) => group.id);
+/** نبدأ بالمجموعة الأساسية فقط؛ باقي المزايا محفوظة في أقسام قابلة للفتح. */
+const DEFAULT_OPEN_GROUPS: string[] = ["main"];
 
 /* ==========================================================================
    قايمة التنقل — فهرس الملزمة
@@ -122,8 +125,7 @@ export function NavRail({
   const [clickedId, setClickedId] = useState<string | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
-  // 🗂️ الأقسام المفتوحة. الحالة هنا (مش جوه كل قسم) عشان لو قفلت قسم
-  // وفتحت التاني، الأول يفضل مقفول — كل مجموعة مستقلة عن التانية.
+  // 🗂️ الأقسام المفتوحة بالضغط فقط؛ الحالة تبقى ثابتة بعد فتح القسم.
   const [openGroups, setOpenGroups] = useState<string[]>(DEFAULT_OPEN_GROUPS);
 
   const selfAccount = useSelfAccount(account === undefined);
@@ -140,6 +142,13 @@ export function NavRail({
 
   const drawerRef = useRef<HTMLElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+
+  // شريط التنقل السفلي (موبايل) بيطلب فتح الدرج بالحدث ده بدل ما نرفع الحالة لـ layout.
+  useEffect(() => {
+    const openDrawer = () => setIsMenuOpen(true);
+    window.addEventListener("magicly:open-nav", openDrawer);
+    return () => window.removeEventListener("magicly:open-nav", openDrawer);
+  }, []);
 
   // درج الموبايل مودال حقيقي (aria-modal)، فلازم يتصرف كده: Escape بيقفله،
   // الصفحة ورا الدرج ماتسكرولش، والـ Tab مايخرجش منه. الشريط الثابت على
@@ -216,7 +225,9 @@ export function NavRail({
 
   async function handleSignOut(): Promise<void> {
     await createClient().auth.signOut();
-    // بعد الخروج: شاشة الترحيب هي البداية الطبيعية للتدفّق الجديد.
+    // بعد الخروج: مسح كاش صفحات المستخدم قبل مغادرة الشاشة.
+    await clearCachedPages();
+    // شاشة الترحيب هي البداية الطبيعية للتدفّق الجديد.
     router.push("/welcome");
   }
 
@@ -287,7 +298,7 @@ export function NavRail({
           ) : (
             <span
               className={`mono text-[0.62rem] shrink-0 hidden xl:inline ${
-                isOn ? "text-ondanger/70" : "text-ink-soft/70"
+                isOn ? "text-ondanger" : "text-ink-soft/70"
               }`}
             >
               {item.latin}
@@ -304,6 +315,27 @@ export function NavRail({
      (زي مؤشر الصوت) ما تتفكّش مع القفل والفتح. */
   const renderNavBody = (scope: "rail" | "drawer") => (
     <div className="p-3 space-y-1.5">
+      {/* 🔍 بحث سريع — بيبعت حدث يفتح الـ Command Palette (Ctrl+K / ⌘K).
+          الزرار هنا مش بند قايمة عادي لأنه مش تنقّل — مجرد مشغّل للـ Palette.
+          من صفحة فرعية بنكتب نية "palette" وننقل للداشبورد — هي بتشغّله. */}
+      <button
+        type="button"
+        onClick={() => {
+          if (pathname === "/dashboard") {
+            window.dispatchEvent(new CustomEvent("magic-palette:open"));
+          } else {
+            setNavIntent({ kind: "modal", target: "palette" });
+            router.push("/dashboard");
+          }
+        }}
+        className="w-full flex items-center gap-2.5 px-3 py-2 min-h-[40px] rounded-[var(--r-sm)] border border-dashed border-rule text-ink-soft hover:text-ink hover:bg-paper-3 transition-colors text-right"
+      >
+        <Search size={15} strokeWidth={1.8} className="shrink-0" aria-hidden />
+        <span className="flex-1 min-w-0 text-xs font-bold">بحث سريع</span>
+        <kbd className="mono text-[0.6rem] font-semibold text-ink-soft border border-rule rounded px-1 py-0.5 hidden xl:inline">
+          Ctrl K
+        </kbd>
+      </button>
       {NAV_GROUPS.map((group) => {
         // لوحة الأدمن ownerOnly — بتتشال من القايمة قبل ما تترسم.
         const items = group.items.filter((item) => !item.ownerOnly || isOwner);
@@ -315,7 +347,10 @@ export function NavRail({
         const panelId = `nav-group-${scope}-${group.id}`;
 
         return (
-          <div key={group.id} className="rounded-[var(--r-sm)]">
+          <div
+            key={group.id}
+            className="rounded-[var(--r-sm)]"
+          >
             <button
               type="button"
               onClick={() => toggleGroup(group.id)}
@@ -339,7 +374,7 @@ export function NavRail({
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${themeStyles.accentBg}`}
                 />
               )}
-              <span className="mono text-[0.58rem] text-ink-soft/60 hidden xl:inline truncate max-w-[5.5rem]">
+              <span className="mono text-[0.6rem] font-semibold text-ink-soft hidden xl:inline truncate max-w-[5.5rem]">
                 {group.latin}
               </span>
               <ChevronDown
@@ -352,9 +387,13 @@ export function NavRail({
             </button>
 
             <div id={panelId} hidden={!open} className="pt-0.5 pb-1">
-              <ul aria-label={group.title} className="space-y-0.5 list-none m-0 p-0">
-                {items.map(renderItem)}
-              </ul>
+              {group.id === "hub" ? (
+                <HubNavDirectory onNavigate={() => setIsMenuOpen(false)} />
+              ) : (
+                <ul aria-label={group.title} className="space-y-0.5 list-none m-0 p-0">
+                  {items.map(renderItem)}
+                </ul>
+              )}
             </div>
           </div>
         );
@@ -479,7 +518,7 @@ export function NavRail({
         <BrandGlyph className="h-6 w-auto shrink-0 aspect-[56.87/45] text-[var(--hl-yellow-ink)]" />
         <span>
           <p className="font-display font-extrabold text-base text-ink leading-tight">{SITE_NAME}</p>
-          <p className="mono text-ink-soft/70 mt-0.5">{SITE_NAME_EN}</p>
+          <p className="mono text-ink-soft mt-0.5">{SITE_NAME_EN}</p>
         </span>
       </div>
     </div>
@@ -537,7 +576,7 @@ export function NavRail({
                 aria-hidden
                 className={`w-2 h-2 rounded-full ${emergencyOn ? "bg-red-500" : "bg-emerald-500"}`}
               />
-              <span className="sr-only">{emergencyOn ? "وضع الطوارئ شغّال" : "فيه صوت شغّال"}</span>
+              <span className="sr-only">{emergencyOn ? "وضع التركيز شغّال" : "فيه صوت شغّال"}</span>
             </>
           )}
         </button>

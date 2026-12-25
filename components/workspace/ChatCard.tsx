@@ -12,7 +12,7 @@ export function ChatCard({ chat }: { chat: ChatCardType }) {
       dir="rtl"
     >
       <div className="flex items-start justify-between gap-2">
-        <h3 className="font-bold text-white truncate">
+        <h3 className="font-bold text-[var(--white)] truncate">
           {chat.title || "محادثة بدون عنوان"}
         </h3>
         <span className="text-xs text-slate-500 whitespace-nowrap">{timeAgo}</span>

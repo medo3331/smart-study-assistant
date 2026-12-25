@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpen, Bot, ClipboardCheck, FileUp, LoaderCircle, Send, Sparkles, Target } from "lucide-react";
 import { MicButton } from "@/components/MicButton";
+import { mapChatError } from "@/lib/chat-errors";
 
 type ChatMessage = {
   role: "user" | "assistant";
@@ -23,6 +24,15 @@ type ChatContext = {
 };
 
 const WELCOME = "أهلاً! أنا هنا عشان نكمّل خطتك أو نفهم أي نقطة واقفة معاك.";
+
+/** عدّاد تنازلي مبني على توقيت السيرفر (`resetAt`) — مش عدّاد محلي. */
+function formatCountdown(ms: number): string {
+  if (ms <= 0) return "لحظات";
+  const totalMinutes = Math.ceil(ms / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return hours > 0 ? `${hours} س ${minutes} د` : `${minutes} د`;
+}
 
 export function ChatWorkspace() {
   const router = useRouter();
@@ -47,6 +57,43 @@ export function ChatWorkspace() {
       .catch(() => active && setContextError(true));
     return () => { active = false; };
   }, []);
+
+  // 💬 عدّادات الاستخدام من السيرفر — نافذة 5 ساعات + اليوم + المحفظة.
+  //    العدّاد التنازلي مبني على توقيت السيرفر فيبقى صحيحًا بعد أي تحديث.
+  const [chatUsage, setChatUsage] = useState<{
+    rolling: { remaining: number; limit: number; resetAt: string | null; windowHours: number };
+    daily: { messages: number; creditsConsumed: number };
+    creditsBalance: number;
+  } | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetch("/api/chat/usage")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.rolling) setChatUsage(d);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  // توقيت الآن — بيتحدّث كل ثانية فقط وقت التقييد عشان العدّاد يشتغل.
+  const [now, setNow] = useState<number | null>(null);
+  const rateLimited = !!chatUsage && chatUsage.rolling.remaining <= 0 && !!chatUsage.rolling.resetAt;
+  useEffect(() => {
+    if (!rateLimited) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [rateLimited]);
+
+  function fetchChatUsage() {
+    fetch("/api/chat/usage")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.rolling) setChatUsage(d);
+      })
+      .catch(() => {});
+  }
 
   const actions = useMemo(() => [
     context?.lesson && {
@@ -97,14 +144,8 @@ export function ChatWorkspace() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const msg =
-          (data?.reasonAr as string | undefined) ||
-          (data?.message as string | undefined) ||
-          (data?.error?.message as string | undefined) ||
-          (response.status === 429
-            ? "وصلت للحد الأقصى للرسائل المسموح بها في خطتك الحالية. يرجى الانتظار أو ترقية خطتك."
-            : "حصلت مشكلة في إرسال الرسالة.");
-        throw new Error(msg);
+        // 🔎 السبب الحقيقي من السيرفر — لا ترجمة إلى «رقّي خطتك» (خريطة lib/chat-errors).
+        throw new Error(mapChatError(response.status, data).message);
       }
       const reply = data?.choices?.[0]?.message?.content;
       if (!reply) throw new Error("الرد وصل ناقص. جرّب تاني.");
@@ -117,6 +158,7 @@ export function ChatWorkspace() {
       setMessages((previous) => [...previous, { role: "assistant", content: error instanceof Error ? error.message : "حصلت مشكلة. جرّب تاني." }]);
     } finally {
       setLoading(false);
+      fetchChatUsage();
     }
   }
 
@@ -206,6 +248,17 @@ export function ChatWorkspace() {
 
             {contextError && <p className="notice notice-error max-w-2xl mx-auto text-sm">سجّل دخولك عشان المساعد يقدر يربط السؤال بخطتك. <Link href="/login?next=/chat" className="underline font-bold">تسجيل الدخول</Link></p>}
             {context?.subject && <p className="mx-auto max-w-2xl text-center text-xs text-ink-soft">{context.subject} · {context.progress.completed}/{context.progress.total} دروس مكتملة</p>}
+
+            {chatUsage && (
+              <p className="mx-auto max-w-2xl text-center text-xs text-ink-soft" aria-live="polite">
+                متاح: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} رسالة (نافذة {chatUsage.rolling.windowHours} ساعات)
+                {" · "}النهارده: {chatUsage.daily.messages} رسالة
+                {" · "}المحفظة: {chatUsage.creditsBalance} كريدت
+                {rateLimited && now !== null && chatUsage.rolling.resetAt && (
+                  <>{" · "}وصلت الحد المؤقت للرسائل — جرّب تاني بعد {formatCountdown(new Date(chatUsage.rolling.resetAt).getTime() - now)}</>
+                )}
+              </p>
+            )}
 
             {messages.length === 1 && (
               <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-3">

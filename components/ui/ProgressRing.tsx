@@ -8,7 +8,7 @@ interface ProgressRingProps {
   pct: number;
   size?: number;
   stroke?: number;
-  /** Ring color (arbitrary Tailwind value or raw hex). */
+  /** Ring color — أي لون CSS صالح بما فيه var(--token) (arbitrary Tailwind value or raw hex). */
   color?: string;
   /** Center label rendered in mono (e.g. the percentage). */
   centerLabel?: string;
@@ -24,7 +24,7 @@ export function ProgressRing({
   pct,
   size = 168,
   stroke = 12,
-  color = "#7C5CFF",
+  color = "var(--accent)",
   centerLabel,
   className,
 }: ProgressRingProps) {
@@ -54,7 +54,7 @@ export function ProgressRing({
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.08)"
+          stroke="var(--line)"
           strokeWidth={stroke}
         />
         {/* progress */}
@@ -70,15 +70,15 @@ export function ProgressRing({
           initial={{ strokeDashoffset: circumference }}
           animate={{ strokeDashoffset: offset }}
           transition={{ duration: 1.2, ease: "easeOut" }}
-          style={{ filter: `drop-shadow(0 0 6px ${color}66)` }}
+          style={{ filter: `drop-shadow(0 0 6px color-mix(in srgb, ${color} 40%, transparent))` }}
         />
       </svg>
       {centerLabel && (
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="font-mono text-3xl font-bold text-white" dir="ltr">
+          <span className="font-mono text-3xl font-bold text-[var(--white)]" dir="ltr">
             {centerLabel}
           </span>
-          <span className="mt-1 text-xs text-[#9AA0C0]">مكتمل</span>
+          <span className="mt-1 text-xs text-[var(--muted)]">مكتمل</span>
         </div>
       )}
     </div>

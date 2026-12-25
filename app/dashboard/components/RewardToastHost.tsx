@@ -49,6 +49,7 @@ export default function RewardToastHost() {
     if (current) return;
     if (queue.length === 0) return;
     const next = queue[0];
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- queue-to-current handoff: deliberate sequential toast state machine (dequeue happens exactly once per toast)
     setCurrent(next);
     setQueue((q) => q.slice(1));
     const t = setTimeout(() => setCurrent(null), 10000);
@@ -119,7 +120,7 @@ export default function RewardToastHost() {
   if (!current) {
     // Still need to keep AnimatePresence for exit animation, but return placeholder
     return (
-      <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 lg:bottom-6 z-50 flex justify-center px-4">
         <AnimatePresence>
           {null}
         </AnimatePresence>
@@ -133,7 +134,7 @@ export default function RewardToastHost() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-24 lg:bottom-6 z-50 flex justify-center px-4"
       role="status"
       aria-live="polite"
     >

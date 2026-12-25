@@ -18,6 +18,8 @@ export const NAV_SIGNALS = [
   "parentReport",
   "leaderboard",
   "xpShop",
+  "tour",
+  "palette",
 ] as const;
 
 export type NavSignal = (typeof NAV_SIGNALS)[number];
@@ -36,6 +38,7 @@ export type NavIconName =
   | "lectures"
   | "files"
   | "exams"
+  | "finalSurvival"
   | "slides"
   | "aiMentor"
   | "agents"
@@ -50,6 +53,7 @@ export type NavIconName =
   | "quran"
   | "worship"
   | "break"
+  | "arcade"
   | "escape"
   | "progress"
   | "achievements"
@@ -69,6 +73,8 @@ export type NavIconName =
   | "career"
   | "report"
   | "support"
+  | "tour"
+  | "messages"
   | "admin";
 
 export interface NavItemDef {
@@ -99,129 +105,84 @@ export interface NavGroupDef {
 // اتشالت، بس اتوزّعت على المجموعات التسعة.
 //
 // 🗓️ ٨ أغسطس: الشريط العلوي في الداشبورد اتشال بالكامل (طلب المستخدم:
-// «قايمة واحدة بس اللي على الشمال فيها كل حاجة»). بنوده اتوزّعوا هنا —
+// «قايمة واحدة بس اللي على الشمال فيها كل حاجة»). بنونه اتوزّعوا هنا —
 // الطوارئ في «التخطيط»، والمتصدرين واصرف نقاطك في «التقدّم»، وتقرير
 // المتابعة في «الحساب».
 export const NAV_GROUPS: NavGroupDef[] = [
   {
     id: "main",
-    title: "الرئيسية",
-    latin: "Main",
+    title: "ابدأ من هنا",
+    latin: "Start here",
     icon: "dashboard",
     items: [
       { id: "home", icon: "dashboard", label: "لوحة التحكم", latin: "Dashboard", href: "/dashboard" },
-    ],
-  },
-  {
-    id: "learning",
-    title: "التعلّم",
-    latin: "Learning",
-    icon: "subjects",
-    items: [
-      // «المواد» هي صفحة الكورسات الحالية — نفس المحتوى اللي المستخدم
-      // بيدخل منه مادته. مسار /dashboard/subjects المختصر هيتبني لاحقاً.
-      { id: "courses", icon: "subjects", label: "المواد", latin: "Subjects", href: "/dashboard/courses" },
-      { id: "lessons", icon: "lessons", label: "الدروس", latin: "Lessons", href: "/lessons" },
       { id: "workspace", icon: "workspace", label: "مساحة العمل", latin: "Workspace", href: "/dashboard/workspace" },
-      // ⚠️ **التسمية مقصودة**: «التسجيلات الصوتية» مش «محاضراتي» — لأن
-      //    «المحاضرات» كانت بتستخدم لكل حاجة (صوتيات وملفات) وبتخلّي
-      //    الطالب ميتلخبط: فين أرفع الصوت وفين أرفع الـPDF؟
-      { id: "lectures", icon: "lectures", label: "التسجيلات الصوتية", latin: "Audio Lectures", href: "/lectures" },
-      // 📁 ملفات الطالب — رفع مباشر للتخزين + عارض داخل الصفحة.
-      { id: "files", icon: "files", label: "ملفاتي", latin: "My Files", href: "/files" },
-      { id: "exams", icon: "exams", label: "بنك الامتحانات", latin: "Past Exams", href: "/exams" },
-      { id: "slides", icon: "slides", label: "العروض", latin: "Slides", href: "/dashboard/slides" },
-    ],
-  },
-  {
-    id: "ai",
-    title: "مساحة الذكاء",
-    latin: "AI Space",
-    icon: "aiMentor",
-    items: [
-      { id: "ai_chat", icon: "aiMentor", label: "المعلم الشخصي", latin: "AI Mentor", href: "/chat" },
-      { id: "agents", icon: "agents", label: "وكلاء الذكاء", latin: "AI Agents", href: "/dashboard/agents" },
-      { id: "ai", icon: "assistant", label: "المساعد الذكي", latin: "AI Assistant", signal: "ai" },
-      { id: "create", icon: "create", label: "إنشاء خطة", latin: "Create", href: "/dashboard/create" },
-    ],
-  },
-  {
-    id: "planning",
-    title: "التخطيط والتنظيم",
-    latin: "Planning",
-    icon: "planner",
-    items: [
       { id: "planner", icon: "planner", label: "المخطط", latin: "Planner", href: "/dashboard/planner" },
-      { id: "calendar", icon: "calendar", label: "التقويم", latin: "Calendar", href: "/dashboard/calendar" },
-      { id: "missions", icon: "missions", label: "المهام اليومية", latin: "Daily Missions", href: "/missions" },
-      { id: "notes", icon: "notes", label: "الملاحظات", latin: "Notes", scrollTo: "notes" },
-      // 📓 دفتر الملاحظات — صفحة كاملة (/notes)، مش قسم في الداشبورد.
-      // الاتنين مقصودين: «الملاحظات» بتوديك لكارت الملاحظات المختصر جوه
-      // الداشبورد، و«دفتر الملاحظات» بتفتح المحرر نفسه بخط اليد.
-      { id: "notebook", icon: "notes", label: "دفتر الملاحظات", latin: "Notebook", href: "/notes" },
-      // الطوارئ مفتاح مش صفحة: بيقلب شكل قايمة الأيام لخطة امتحان قريب.
-      { id: "emergency", icon: "emergency", label: "وضع الطوارئ", latin: "Emergency", signal: "emergency", tone: "danger" },
-      // 🗓️ ١٢ أغسطس: القرآن كان مدفون جوه درج الإعدادات — البند ده بينزّل
-      // على كارت القرآن في الداشبورد، والكارت فيه زرار للمكتبة الكاملة.
-      // 🎧 التريكز: المكتبة الصوتية (موسيقى + صوتيات المستخدم) + مؤقّت
-      // المذاكرة — طلعوا من درج الإعدادات لمكان خاص بيهم. القرآن فاضل
-      // في بنده لوحده لأنه بقى في صفحة العبادات.
-      { id: "tracks", icon: "tracks", label: "التريكز", latin: "Tracks", href: "/dashboard/tracks" },
-      { id: "quran", icon: "quran", label: "القرآن الكريم", latin: "Quran", scrollTo: "quran" },
-      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship Center", href: "/worship" },
-      { id: "break", icon: "break", label: "استراحة", latin: "Break Zone", href: "/break" },
-      { id: "escape", icon: "escape", label: "غرفة الهروب", latin: "Escape Room", href: "/escape-room" },
+      { id: "progress", icon: "progress", label: "تقدمي", latin: "Progress", href: "/dashboard/progress" },
     ],
   },
   {
-    id: "progress",
-    title: "تقدمي وإنجازاتي",
-    latin: "Progress",
-    icon: "progress",
+    // 🏛️ المركز التعليمي الموحد — صفحات الدراسة التعليمية في صفحة واحدة
+    // بتابات وفلتر تصنيف حسب الخدمة (/dashboard/hub).
+    // المواد والدروس لينكات مباشرة — أسرع طريق للطالب لدروسه من غير ما يفتح المركز.
+    id: "hub",
+    title: "المركز التعليمي الموحد",
+    latin: "Education Hub",
+    icon: "dashboard",
     items: [
-      { id: "progress", icon: "progress", label: "التقدم", latin: "Progress", href: "/dashboard/progress" },
-      { id: "achievements", icon: "achievements", label: "الإنجازات", latin: "Achievements", href: "/dashboard/achievements" },
-      { id: "analytics", icon: "analytics", label: "التحليلات", latin: "Analytics", scrollTo: "analytics" },
-      { id: "leaderboard", icon: "leaderboard", label: "لوحة المتصدرين", latin: "Leaderboard", signal: "leaderboard" },
-      // ⚠️ ده مش المتجر. المتجر بيصرف كوينز، وده بيصرف XP على تجميد
-      // السلسلة وفتح اليوم اللي بعده بدري. عملتين مختلفتين خالص.
-      { id: "xpShop", icon: "xpShop", label: "اصرف نقاطك", latin: "XP Rewards", signal: "xpShop" },
-      { id: "inventory", icon: "inventory", label: "المخزن", latin: "Inventory", href: "/inventory" },
+      { id: "hub", icon: "dashboard", label: "المركز التعليمي الموحد", latin: "Education Hub", href: "/dashboard/hub" },
+      { id: "subjects", icon: "subjects", label: "المواد", latin: "Subjects", href: "/dashboard/hub?g=learning&t=courses" },
+      { id: "lessons", icon: "lessons", label: "الدروس", latin: "Lessons", href: "/dashboard/hub?g=learning&t=lessons" },
     ],
   },
   {
-    id: "community",
-    title: "المجتمع والمكافآت",
-    latin: "Community",
+    // 🎮 المجتمع والترفيه — مفصول عن المركز الموحد: تاباته في
+    // /dashboard/lounge (مجتمع، رسائل، إحالات، ألعاب، مكافآت، متجر).
+    id: "lounge",
+    title: "المجتمع والترفيه",
+    latin: "Community & Fun",
     icon: "community",
     items: [
-      { id: "community", icon: "community", label: "المجتمع", latin: "Community", href: "/community" },
+      { id: "lounge", icon: "community", label: "المجتمع والترفيه", latin: "Lounge", href: "/dashboard/lounge" },
       { id: "referrals", icon: "referrals", label: "الإحالات", latin: "Referrals", href: "/dashboard/referrals" },
-      { id: "shop", icon: "shop", label: "المتجر", latin: "Shop", href: "/shop" },
-      { id: "rewards", icon: "rewards", label: "المكافآت", latin: "Rewards", href: "/rewards" },
     ],
   },
   {
-    id: "balance",
+    // 💎 الباقة والرصيد — جزء مستقل: لينكات مباشرة من غير تابات.
+    id: "billing",
     title: "الباقة والرصيد",
     latin: "Balance",
     icon: "balance",
     items: [
-      { id: "plan_current", icon: "pricing", label: "الخطة الحالية", latin: "Current Plan", href: "/pricing" },
-      { id: "balance", icon: "balance", label: "الرصيد", latin: "Balance", href: "/dashboard/balance" },
-      { id: "plans", icon: "plans", label: "الخطط", latin: "Plans", href: "/plans" },
+      { id: "balance", icon: "balance", label: "الرصيد والكريدت", latin: "Balance", href: "/dashboard/balance" },
+      { id: "usage", icon: "progress", label: "استهلاك الكريديت", latin: "Usage", href: "/dashboard/usage" },
+      { id: "pricing", icon: "pricing", label: "الباقات والاشتراكات", latin: "Pricing", href: "/pricing" },
+      { id: "plans", icon: "plans", label: "خطط التذاكر", latin: "Exam Plans", href: "/plans" },
     ],
   },
   {
+    // 👤 حسابي وعباداتي — مفصولة عن المركز الموحد (المركز بقى تعليمي بس):
+    // الحساب والإعدادات والمسار المهني والعبادات بلينكات مباشرة.
     id: "account",
-    title: "حسابي وإعداداتي",
+    title: "حسابي وعباداتي",
     latin: "Account",
     icon: "profile",
     items: [
-      { id: "profile", icon: "profile", label: "الملف الشخصي", latin: "Profile", href: "/dashboard/profile" },
-      // ⚙️ الإعدادات بقت صفحة كاملة مستقلة بدل درج الإعدادات الجانبي.
+      { id: "profile", icon: "profile", label: "الحساب الشخصي", latin: "Profile", href: "/dashboard/profile" },
       { id: "settings", icon: "settings", label: "الإعدادات", latin: "Settings", href: "/dashboard/settings" },
-      { id: "career", icon: "career", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "career", icon: "report", label: "المسار المهني", latin: "Career", href: "/dashboard/career" },
+      { id: "worship", icon: "worship", label: "عباداتي", latin: "Worship", href: "/worship" },
+    ],
+  },
+  {
+    // بنود الإشارات — بتشغّل مودالات الداشبورد (مش صفحات) فمكانها الطبيعي القايمة.
+    id: "tools",
+    title: "أدوات سريعة",
+    latin: "Tools",
+    icon: "missions",
+    items: [
+      { id: "emergency", icon: "emergency", label: "وضع التركيز", latin: "Focus Mode", tone: "danger" },
+      { id: "tour", icon: "tour", label: "جولة مع ماجيك", latin: "Guided Tour", signal: "tour" },
       { id: "parentReport", icon: "report", label: "تقرير المتابعة", latin: "Report", signal: "parentReport" },
     ],
   },
@@ -231,7 +192,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     latin: "Support & Admin",
     icon: "support",
     items: [
-      { id: "support", icon: "support", label: "الدعم الفني", latin: "Support", href: "/dashboard/support" },
+      { id: "support", icon: "support", label: "الدعم الفني", latin: "Support", href: "/inbox?category=support" },
       // يظهر للـ Owner بس — الفلترة في NavRail عبر isOwner.
       { id: "admin", icon: "admin", label: "لوحة الأدمن", latin: "Admin", href: "/admin", ownerOnly: true },
     ],
@@ -250,26 +211,23 @@ export const NAV_ITEMS: NavItemDef[] = NAV_GROUPS.flatMap((g) => g.items);
    ⚠️ مجموعات الشريط العلوي مش نسخة جديدة من البيانات — هي **تحديد**
    للمجموعات الموجودة فوق. أي بند جديد بيتزاد في `NAV_GROUPS` بيظهر
    تلقائي: في الشريط لو مجموعته من `NAVBAR_GROUP_IDS`، أو في «المزيد» لو لا.
-
-   ⚠️ بند الأدمن (`ownerOnly`) بيختفي لغير صاحب المنصة. الفلترة نفسها
-   اللي في `NavRail` — مفيش fetch جديد، في `useIsOwner` واحدة مشتركة.
    -------------------------------------------------------------------------- */
 
 /** المجموعات اللي بتظهر كقوائم منسدلة جنب بعض في الشريط العلوي. */
 export const NAVBAR_GROUP_IDS = [
-  "learning",
-  "ai",
-  "planning",
-  "progress",
-  "community",
+  "hub",
+  "lounge",
+  "billing",
   "account",
+  "tools",
+  "support",
 ] as const;
 
 export const NAVBAR_GROUPS: NavGroupDef[] = NAV_GROUPS.filter((g) =>
   (NAVBAR_GROUP_IDS as readonly string[]).includes(g.id),
 );
 
-/**
+/** 
  * المجموعات اللي مش بتظهر في الشريط العلوي مباشرة — بتتجمّع في قائمة
  * «المزيد». أي مجموعة مش في `NAVBAR_GROUP_IDS` بتروح هنا.
  */
@@ -277,7 +235,7 @@ export const NAVBAR_MORE_GROUPS: NavGroupDef[] = NAV_GROUPS.filter(
   (g) => !(NAVBAR_GROUP_IDS as readonly string[]).includes(g.id) && g.id !== "main",
 );
 
-/**
+/** 
  * مسار البند لو كان صفحة كاملة — أو `null` لو مودال أو قسم.
  *
  * ليها دالة أصلاً؟ لأن `<Link>` بيتعامل مع المسار بس، والبند اللي
@@ -297,7 +255,7 @@ export function resolveNavHref(item: NavItemDef): string | null {
 
    الحل: نكتب النية في sessionStorage، ننقل، والداشبورد بتقراها بعد ما
    بياناتها تخلص تحميل. sessionStorage مش localStorage عن قصد — دي نية
-   لحظية، ماينفعش تفضل مستنية لبكرة.
+   لحظية، ماينفعش ت_feedback مستنية لبكرة.
    -------------------------------------------------------------------------- */
 
 export type NavIntent =
@@ -394,8 +352,8 @@ export function takeAiSeed(): AiSeed | null {
 /* --------------------------------------------------------------------------
    بذرة العرض التقديمي
 
-   من صفحة الدرس، «اعمل عرض من الشرح ده» لازم تفتح مولّد العروض والموضوع
-   والمحتوى محطوطين جواه. نفس منطق بذرة المحادثة بالظبط: تنقّل صفحة كامل
+   من صفحة الدرس، «اعمل عرض من الشرح ده» يجب أن تفتح مولّد العروض والموضوع
+   والمحتوى محطوطين جawah. نفس منطق بذرة المحادثة بالظبط: تنقّل صفحة كامل
    بين الاتنين، فالـ state مش بينفع و sessionStorage هو الحل.
 
    ليه نبعت الشرح مش الموضوع بس؟ عشان الشرائح تطلع من اللي الدرس قاله
@@ -469,15 +427,24 @@ export interface RailAccount {
   displayName: string;
   displayEmail: string;
   avatarInitial: string;
+  avatarUrl: string | null;
   isGuest: boolean;
 }
 
-/** الشكل اللي محتاجينه من مستخدم سوپابيز — مكتوب بإيدينا عشان الملف ده
+/** الشكل اللي محتاجينه من مستخدم سوپابيز — مكتوب بإيدنا عشان الملف ده
     يفضل من غير أي import، فيقدر يتقري من السيرفر والكلاينت على السوا. */
 interface AuthUserLike {
   email?: string | null;
   is_anonymous?: boolean;
-  user_metadata?: { full_name?: unknown } | null;
+  user_metadata?: { full_name?: unknown; avatar_url?: unknown; picture?: unknown } | null;
+}
+
+function accountAvatarUrl(user: AuthUserLike): string | null {
+  const candidates = [user.user_metadata?.avatar_url, user.user_metadata?.picture];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim().startsWith("http")) return c.trim();
+  }
+  return null;
 }
 
 export function railAccountFromUser(user: AuthUserLike | null | undefined): RailAccount | null {
@@ -489,6 +456,7 @@ export function railAccountFromUser(user: AuthUserLike | null | undefined): Rail
     displayName,
     displayEmail: user.email || (isGuest ? "حساب زائر (غير مسجل)" : ""),
     avatarInitial: displayName.trim().charAt(0).toUpperCase() || "؟",
+    avatarUrl: accountAvatarUrl(user),
     isGuest,
   };
 }

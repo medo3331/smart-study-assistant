@@ -6,30 +6,25 @@
  * conditions without requiring a real browser IndexedDB environment.
  */
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { PageSession } from "../page-session";
-
-// Helper: create a deferred (resolvable) Promise pair
-function createDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: any) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import type { NoteStorage } from "../types";
 
 // Helper: wait for a Promise to settle, with timeout
-async function waitSettled(promise: Promise<any>, timeout = 5000) {
-  return Promise.race([promise, new Promise((_res, rej) => setTimeout(rej, timeout, "timeout"))]);
+async function waitSettled<T>(promise: Promise<T>, timeout = 5000): Promise<T | undefined> {
+  return Promise.race([
+    promise,
+    new Promise<undefined>((_res, rej) => setTimeout(rej, timeout, "timeout")),
+  ]);
 }
 
 describe("PageSession Lifecycle (Phase 1B.2)", () => {
   let session: PageSession;
 
   beforeEach(() => {
-    session = new PageSession("test-owner", {} as any);
+    // The lifecycle tests never call into storage; the constructor only requires
+    // a NoteStorage, so an empty object widened through unknown suffices here.
+    session = new PageSession("test-owner", {} as unknown as NoteStorage);
     // `state` and `saveQueue` are ECMAScript-private on PageSession. The test
     // deliberately inspects them to build a realistic in-flight state, so the
     // access goes through one explicit local widening rather than casts inline.

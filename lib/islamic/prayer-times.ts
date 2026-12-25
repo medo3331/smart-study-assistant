@@ -2,8 +2,9 @@ import type { PrayerTimesData, PrayerTime } from "./types";
 import type { PrayerTimes } from "./types";
 
 export { 
-  getPrayerTimes, 
-  getTodayPrayerTimes, 
+  getPrayerTimes,
+  getTodayPrayerTimes,
+  getPrayerTimesForDate,
   clearExpiredCache, 
   getCacheStats, 
   preloadPrayerTimes 
@@ -17,6 +18,16 @@ export {
   getDayProgress, 
   isPrayerTime 
 } from "./prayer-times/next-prayer";
+
+// أدوات التحديث الحيّ (تقريب الإحداثيات + عتبة تغيّر الموقع + تعويض drift)
+export {
+  COORDINATE_QUANTUM,
+  LOCATION_CHANGE_THRESHOLD_DEGREES,
+  roundCoordinate,
+  hasLocationChangedSignificantly,
+  computeRemainingMs,
+  isCountdownExpired,
+} from "./prayer-times/live";
 
 // Re-export types for convenience
 export type { PrayerTimes } from "./types";
@@ -173,6 +184,7 @@ export function convertToLegacyFormat(prayerTimes: PrayerTimes): PrayerTimesData
 
   return {
     date: prayerTimes.date,
+    timezone: prayerTimes.timezone,
     hijriDate: prayerTimes.hijriDate,
     location: prayerTimes.location.displayName,
     calculationMethod: prayerTimes.calculationMethod.name,

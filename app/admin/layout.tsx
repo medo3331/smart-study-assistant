@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Shield } from "lucide-react";
 import { getAdminContext } from "@/lib/admin/auth-check";
 import { hasPermission } from "@/lib/auth-roles";
-import { ADMIN_NAV, getAllowedNavItems } from "@/lib/admin/nav";
+import { getAllowedNavItems } from "@/lib/admin/nav";
 import AdminNav from "@/components/admin/AdminNav";
 
 /**
@@ -22,12 +22,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     check: (key) => hasPermission(supabase, user.id, user.email ?? null, key),
   });
 
-  const links = [
-    { href: "/admin", label: "الرئيسية" },
-    ...allowedItems.map((item) => ({ href: item.href, label: item.label })),
-  ];
+  const roleLabel = isOwner ? "المالك (Owner)" : role === "admin" ? "أدمن (Admin)" : role === "support" ? "الدعم (Support)" : role === "moderator" ? "مشرف مجتمع (Moderator)" : "غير مصرّح";
 
-  const roleLabel = isOwner ? "المالك (Owner)" : role === "admin" ? "أدمن (Admin)" : role === "support" ? "الدعم (Support)" : "غير مصرّح";
+  // رابط Command Center — للمالك فقط (المسار نفسه محمي بـsite.owner في /owner/layout)
+  const ownerLink = isOwner
+    ? [{ href: "/owner", label: "👑 Owner Command Center" }]
+    : [];
+  const mobileLinks = [...ownerLink, { href: "/admin", label: "الرئيسية" }, ...allowedItems.map((item) => ({ href: item.href, label: item.label }))];
+  const sideLinks = [...ownerLink, { href: "/admin", label: "الرئيسية" }, ...allowedItems.map((item) => ({ href: item.href, label: item.label }))];
 
   return (
     <div className="min-h-screen bg-[var(--app-bg,#090d16)] text-white" dir="rtl">
@@ -46,7 +48,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             </Link>
           </div>
         </div>
-        <AdminNav links={links} />
+        <AdminNav links={mobileLinks} />
       </nav>
 
       <div className="flex min-h-screen">
@@ -62,7 +64,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             </div>
           </div>
           <div className="px-3 py-4">
-            <AdminNav links={links} />
+            <AdminNav links={sideLinks} />
           </div>
         </aside>
 

@@ -26,23 +26,28 @@ export async function GET() {
 
   if (isAnonymous) {
     const guest = await checkGuestRateLimit(supabase, user.id);
+    // degraded: تعذر التحقق من العدّاد — الأرقام غير موثوقة، لا تُعرض كأرقام
+    // حقيقية ولا كتجاوز للحد.
+    const isDegraded = !guest.allowed && "degraded" in guest;
+    const exceeded = !guest.allowed && !isDegraded ? guest : null;
     return NextResponse.json({
       ok: true,
       isAnonymous: true,
       isPremium: false,
+      ...(isDegraded ? { degraded: true } : {}),
       guest: {
         limit: guest.limit,
         used: guest.used,
         remaining: guest.remaining,
         windowHours: guest.windowHours,
-        ...(!guest.allowed ? { retryAfter: guest.retryAfter, oldestAt: guest.oldestAt } : {}),
+        ...(exceeded ? { retryAfter: exceeded.retryAfter, oldestAt: exceeded.oldestAt } : {}),
       },
       text: {
         limit: guest.limit,
         used: guest.used,
         remaining: guest.remaining,
         windowHours: guest.windowHours,
-        ...(!guest.allowed ? { retryAfter: guest.retryAfter } : {}),
+        ...(exceeded ? { retryAfter: exceeded.retryAfter } : {}),
       },
       vision: {
         limit: 0,
@@ -60,23 +65,33 @@ export async function GET() {
     checkAiRateLimit(supabase, user.id, { isVisionOrFile: true }),
   ]);
 
+  // degraded: تعذر التحقق من العدّاد — الأرقام غير موثوقة، لا تُعرض كتجاوز.
+  const isDegraded = (r: typeof textRate | typeof visionRate) => !r.allowed && "degraded" in r;
+  const exceeded = <T extends typeof textRate | typeof visionRate>(r: T) =>
+    (!r.allowed && !isDegraded(r) ? (r as Extract<T, { allowed: false; degraded?: false }>) : null);
+
+  const textExceeded = exceeded(textRate);
+  const visionExceeded = exceeded(visionRate);
+  const degraded = isDegraded(textRate) || isDegraded(visionRate);
+
   return NextResponse.json({
     ok: true,
     isAnonymous: false,
     isPremium,
+    ...(degraded ? { degraded: true } : {}),
     text: {
       limit: textRate.limit,
       used: textRate.used,
       remaining: textRate.remaining,
       windowHours: textRate.windowHours,
-      ...(textRate.allowed ? {} : { retryAfter: (textRate as Extract<typeof textRate, { allowed: false }>).retryAfter, oldestAt: (textRate as Extract<typeof textRate, { allowed: false }>).oldestAt }),
+      ...(textExceeded ? { retryAfter: textExceeded.retryAfter, oldestAt: textExceeded.oldestAt } : {}),
     },
     vision: {
       limit: visionRate.limit,
       used: visionRate.used,
       remaining: visionRate.remaining,
       windowHours: visionRate.windowHours,
-      ...(visionRate.allowed ? {} : { retryAfter: (visionRate as Extract<typeof visionRate, { allowed: false }>).retryAfter, oldestAt: (visionRate as Extract<typeof visionRate, { allowed: false }>).oldestAt }),
+      ...(visionExceeded ? { retryAfter: visionExceeded.retryAfter, oldestAt: visionExceeded.oldestAt } : {}),
     },
   });
 }

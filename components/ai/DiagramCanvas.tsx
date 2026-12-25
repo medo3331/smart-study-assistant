@@ -6,6 +6,11 @@
  * (للعرض داخل الشات بنستخدم MermaidViewer بدل المكوّن ده.)
  */
 import React, { useEffect, useRef, useState } from "react";
+// 🛡️ Phase 4.2 — دفاع متعدد الطبقات (مواءمة MermaidViewer):
+//   1) securityLevel: "strict" — منع HTML/روابط/JS داخل المخطط (كان غائبًا هنا).
+//   2) DOMPurify على الـSVG قبل innerHTML — طبقة ثانية حتى مع strict
+//      (كود المخطط جاي من ناتج AI/مستخدم = مصدر غير موثوق).
+import DOMPurify from "dompurify";
 
 interface DiagramCanvasProps {
   code: string;
@@ -29,6 +34,9 @@ export function DiagramCanvas({ code, type, title }: DiagramCanvasProps) {
         mermaid.initialize({
           startOnLoad: false,
           theme: "dark",
+          // 🛡️ Phase 4.2 — كانت الافتراضي بدون تحديد؛ strict يمنع HTML/onclick/روابط
+          //    داخل المخطط (XSS من كود Mermaid غير موثوق).
+          securityLevel: "strict",
           themeVariables: {
             primaryColor: "#7C3AED",
             primaryTextColor: "#F8FAFC",
@@ -46,7 +54,14 @@ export function DiagramCanvas({ code, type, title }: DiagramCanvasProps) {
         const { svg } = await mermaid.render(id, code);
         if (cancelled) return;
         if (containerRef.current) {
-          containerRef.current.innerHTML = svg;
+          // 🛡️ Phase 4.2 — نفس إعدادات MermaidViewer (defense in depth): الـSVG
+          //    يمر على DOMPurify قبل innerHTML.
+          const safeSvg = DOMPurify.sanitize(svg, {
+            USE_PROFILES: { svg: true, svgFilters: true },
+            ADD_TAGS: ["foreignObject"],
+            ADD_ATTR: ["xmlns", "xmlns:xlink"],
+          });
+          containerRef.current.innerHTML = safeSvg;
         }
         setError(null);
       } catch (err) {

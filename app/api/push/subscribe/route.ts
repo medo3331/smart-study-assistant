@@ -44,9 +44,21 @@ export async function POST(req: NextRequest) {
     }
 
     // ✅ يحفظ أو يحدّث الاشتراك بتاع المستخدم ده (upsert على user_id)
+    // + settings: نسخة من إعدادات التنبيهات (prayer_notifications/adhan_enabled/…)
+    //   عشان cron تذكير الصلاة يقدر يقراها من السيرفر — الإعدادات دي محلية
+    //   (localStorage) ومش موجودة على البروفايل.
     const { error } = await supabase
       .from("push_subscriptions")
-      .upsert({ user_id: user.id, subscription }, { onConflict: "user_id" });
+      .upsert(
+        {
+          user_id: user.id,
+          subscription,
+          ...(body?.settings && typeof body.settings === "object"
+            ? { settings: body.settings }
+            : {}),
+        },
+        { onConflict: "user_id" },
+      );
 
     if (error) {
       console.error("Failed to save push subscription:", error);
@@ -56,6 +68,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error("push/subscribe error:", err);
+    return NextResponse.json({ error: "خطأ غير متوقع" }, { status: 500 });
+  }
+}
+
+/**
+ * PATCH /api/push/subscribe — تحديث إعدادات التنبيهات فقط من غير إنشاء
+ * اشتراك جديد (بيتنادى من العميل لما المستخدم يغيّر الإعدادات وهو مشترك).
+ */
+export async function PATCH(req: NextRequest) {
+  try {
+    const { user, supabase, response: authError } = await requireUser("flat");
+    if (authError) return authError;
+
+    const body = await req.json().catch(() => null);
+    if (!body?.settings || typeof body.settings !== "object") {
+      return NextResponse.json({ error: "بيانات ناقصة" }, { status: 400 });
+    }
+
+    const { error } = await supabase
+      .from("push_subscriptions")
+      .update({ settings: body.settings })
+      .eq("user_id", user.id);
+    if (error) {
+      console.error("Failed to update push settings:", error);
+      return NextResponse.json({ error: "فشل تحديث الإعدادات" }, { status: 500 });
+    }
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error("push/settings error:", err);
     return NextResponse.json({ error: "خطأ غير متوقع" }, { status: 500 });
   }
 }

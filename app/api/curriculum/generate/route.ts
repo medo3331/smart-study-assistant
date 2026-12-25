@@ -19,6 +19,7 @@ import { GROQ_MODELS } from "@/lib/ai-config";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { generateCurriculum } from "@/lib/curriculum/service";
 import { buildEducationalContext } from "@/lib/curriculum/prompts";
+import { weakFocusTopicsFromRows } from "@/lib/curriculum/weak-focus";
 import {
   CURRICULUM_LEVELS,
   CURRICULUM_MAX_FOCUS_TOPIC_CHARS,
@@ -178,6 +179,31 @@ export async function POST(req: Request) {
         .filter(Boolean)
         .join(" ")
         .slice(0, CURRICULUM_MAX_PERSONA_CONTEXT_CHARS);
+    }
+
+    // Phase 3 — تغذّي الموضوعات الضعيفة المكتشفة في مدخل focusTopics الموجود
+    // (مفيش نظام منهج موازٍ). الشرط: الكلينت ميبعتش قائمة أصلاً — القائمة
+    // Explicit من المستخدم ليها الأولوية كاملة. المصدر user_weaknesses بعميل
+    // المستخدم (RLS = ملكية)، فـ user id يأتي من requireUser فقط، ولا جسم الطلب.
+    // planner_goals جدول يومي مش دليل إتقان — مش بنقرأه هنا. best-effort: فشل
+    // الكشف لا يوقف التوليد.
+    if (input.focusTopics.length === 0) {
+      try {
+        const { data: weakRows, error: weakError } = await db
+          .from("user_weaknesses")
+          .select("topic_name, mastery_level")
+          .eq("user_id", userId)
+          .order("mastery_level", { ascending: true })
+          .limit(50);
+        if (!weakError) {
+          const detected = weakFocusTopicsFromRows(
+            (weakRows ?? []) as Array<{ topic_name?: unknown; mastery_level?: unknown }>,
+          );
+          if (detected.length > 0) input.focusTopics = detected;
+        }
+      } catch (weakDetectError) {
+        console.warn("curriculum/generate: weak-topic detection failed (non-blocking):", weakDetectError);
+      }
     }
 
     // السيرفر هو مصدر التكلفة: كريدت لكل 10 دروس.

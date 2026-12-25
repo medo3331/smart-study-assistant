@@ -47,21 +47,22 @@ describe("splitQuestionQuota — تقسيم الحصّة لمجموعات", () =
 });
 
 describe("تقدير الميزانية بعد التقسيم", () => {
+  // 🔍 +1 منطقي دائم: نداء تحقق الدعم G3/G4 (واحد لكل عنصر مهما كان عدد الأسئلة).
   it("سقف الأسئلة بيتحسب من عدد الأسئلة المطلوب", () => {
-    // قطعة واحدة + 20 سؤال ⇒ 1 ملخص + 4 نداءات أسئلة.
+    // قطعة واحدة + 20 سؤال ⇒ 1 ملخص + 4 نداءات أسئلة + 1 تحقق.
     expect(estimateQuestionCalls(1, 20)).toBe(4);
-    expect(estimateItemBudget(1, 20)).toEqual({ logical: 5, attempts: 15 });
+    expect(estimateItemBudget(1, 20)).toEqual({ logical: 6, attempts: 18 });
   });
 
-  it("3 قطع + 20 سؤال ⇒ 4 أسئلة(summary+merge) + 6 نداءات أسئلة", () => {
+  it("3 قطع + 20 سؤال ⇒ 4 أسئلة(summary+merge) + 6 نداءات أسئلة + 1 تحقق", () => {
     expect(estimateQuestionCalls(3, 20)).toBe(6);
-    expect(estimateItemBudget(3, 20)).toEqual({ logical: 10, attempts: 30 });
+    expect(estimateItemBudget(3, 20)).toEqual({ logical: 11, attempts: 33 });
   });
 
-  it("الافتراضي (بدون count) زي قبل ⇒ 1/2/3 قطع = 2/5/7", () => {
-    expect(estimateItemBudget(1)).toEqual({ logical: 2, attempts: 6 });
-    expect(estimateItemBudget(2)).toEqual({ logical: 5, attempts: 15 });
-    expect(estimateItemBudget(3)).toEqual({ logical: 7, attempts: 21 });
+  it("الافتراضي (بدون count) ⇒ 1/2/3 قطع = 3/6/8 (شامل نداء التحقق)", () => {
+    expect(estimateItemBudget(1)).toEqual({ logical: 3, attempts: 9 });
+    expect(estimateItemBudget(2)).toEqual({ logical: 6, attempts: 18 });
+    expect(estimateItemBudget(3)).toEqual({ logical: 8, attempts: 24 });
   });
 });
 
@@ -91,6 +92,8 @@ describe("generateExamReview — مافيش نداء يطلب أكتر من 5 أ
       options: ["أ", "ب", "ج", "د"],
       correctAnswer: index % 4,
       explanation: "لأن المحاضرة ذكرت ذلك صراحة.",
+      // موجود حرفياً في نص القطعة ⇒ يجتاز Gate G2.
+      source_quote: "نص المحاضرة القصيرة",
     };
   }
 

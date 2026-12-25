@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { checkDailyBudget, checkRateLimit, clampText } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { sttCreditCost } from "@/lib/ai/credit-pricing";
 import { saveLectureForCurrentUser } from "@/lib/ai/lecture-store";
 import { transcribeLectureFromUrl } from "@/lib/ai/transcription";
 import {
@@ -9,7 +11,6 @@ import {
 } from "@/lib/ai/transcription-shared";
 import {
   createSignedReadUrl,
-  deleteObject,
   isStorageConfigured,
   verifyUploadedObject,
 } from "@/lib/ai/transcription-storage";
@@ -57,7 +58,8 @@ import { createClient } from "@/lib/supabase/server";
      4. `consumeTicket` — التذكرة اتعملت، النص وصل.
      5. `saveLectureForCurrentUser` — حفظ التفريغ في `public.lectures`
         لصاحب الجلسة. **بيفشل بهدوء** — والتفريغ برجع عادي.
-     6. `deleteObject` — **بعد نجاح الحفظ بس**.
+     6. الملف **بيفضل** في الباكيت — عشان استوديو المحاضرة يقدر يشغّله
+        (التنظيف مهمته الـ lifecycle job).
 
    ═══ inputs ═══
    POST JSON { path, filename, ticketId, secret? }
@@ -78,13 +80,16 @@ const DAILY_BUDGET = 40;
 /**
  * أقصى مدة تنفيذ على المنصّة (ثواني).
  *
- * ⚠️ ده **حد الفانكشن** مش حد الخدمة. محاضرة 3 ساعات ممكن تفريغها
- * تستغرق أكتر من 5 دقايق، وعندها الطلب هيتقطع. الحل الصح للملفات
- * الطويلة جداً هو ElevenLabs async/webhook + جدول حالة — المرحلة ٣.
+ * ⚠️ 60 ثانية كانت بتقتل تفريغ المحاضرة الطويلة في نصها (الطلب بيتقطع
+ *    والطالب يشوف نص مقصوص أو خطأ) — نفس حد الراوت القديم (`/api/
+ *    lecture-transcription` = 300). الفانكشن بتستنى لحد 5 دقايق من
+ *    المزوّد (`STT_TIMEOUT_MS`) فالحدين متسقين.
+ * الحل الصح للملفات الأطول من كده هو ElevenLabs async/webhook + جدول
+ * حالة — مرحلة قادمة.
  * (الـ lease بتاع التذكرة 12 دقيقة بيسمح لطلب جديد يستحوذ لو الفانكشن
  * ماتت في النص — شوف lib/ai/tickets.ts.)
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** هوية صاحب الطلب من الجلسة — null لو زائر بلا جلسة. */
 async function resolveSessionUserId(): Promise<string | null> {
@@ -175,16 +180,67 @@ export async function POST(request: NextRequest) {
     // ١) الحقيقة من Supabase: الحجم الحقيقي + وجود الملف.
     const realSize = await verifyUploadedObject(path, Number(body.size) || 0);
 
+    /* ١.٥) 💳 محاسبة مركزية — حجز Credits قبل النداء المدفوع.
+     * ⚠️ مع Groq كأساسي (القرار الجديد): التفريغ بيبقى مجاني، فبنسيب
+     *    الحجز المسبق **لوGroQ مت configured** عشان حد الرصيد ما يمنعش
+     *    طالب من تفريغ مجاني. الحجز بيتم بعد النجاح بس لو طلع على
+     *    ElevenLabs المدفوع (أسفل). لوGroQ مش موجود ⇒ ElevenLabs أساسي
+     *    والحجز المسبق عادي. */
+    const groqPrimary = Boolean(process.env.GROQ_API_KEY);
+    let guardRefId: string | null = null;
+    if (claimant.userId && !groqPrimary) {
+      const userSupabase = await createClient();
+      const guard = await guardAiAccessAndReserve(userSupabase, claimant.userId, "eleven_multilingual_v2", {
+        isAnonymous: false,
+        cost: sttCreditCost(realSize),
+        refId: `stt:${claimant.userId}:${claimId}`,
+      });
+      if (!guard.ok) {
+        await releaseTicket(createServiceClient(), { claimId }).catch(() => {});
+        return guard.response;
+      }
+      guardRefId = guard.refId;
+    }
+
     // ٢) رابط موقّع مؤقت — ElevenLabs هو بيسحب الملف، مش إحنا.
     const signedUrl = await createSignedReadUrl(path);
 
     // ٣) التفريغ. أي فشل هنا = فك الاستحواذ (بشرط claim_id بتاعنا).
+    // 🧾 Shadow metering (Phase A): هوية الطلب المنطقي = التذكرة نفسها —
+    //   مفتاح ثابت لكل محاولات المزوّدين، و attemptNo بيميّز fallback.
+    //   قياس فقط: لا حجز ولا خصم ولا تغيير رصيد.
     let transcript;
     try {
-      transcript = await transcribeLectureFromUrl(signedUrl);
+      transcript = await transcribeLectureFromUrl(signedUrl, {
+        userId: claimant.userId,
+        operationId: claimId,
+        idempotencyKey: `stt:${claimId}`,
+      });
     } catch (error) {
+      if (guardRefId && claimant.userId) {
+        await refundAiCreditIfNeeded(await createClient(), claimant.userId, guardRefId);
+      }
       await releaseTicket(createServiceClient(), { claimId }).catch(() => {});
       throw error;
+    }
+
+    /* 💳 لو التفريغ نجح على **Groq Whisper المجاني** ⇒ مفيش حجز أصلًا
+     * (Groq primary)، أو نرجّعه لو اتحجز قبلين (حالة قديمة).
+     * ولو طلع على **ElevenLabs المدفوع** وGroq كان أساسي ⇒ بنحاول نحاسب
+     * بعده(best-effort: لو الرصيد مش كافي بنسيب التفريغ مجاني بدل ما
+     * نحرمه من خدمة خلصها). */
+    if (claimant.userId) {
+      const userSupabase = await createClient();
+      if (transcript.provider === "groq" && guardRefId) {
+        await refundAiCreditIfNeeded(userSupabase, claimant.userId, guardRefId).catch(() => {});
+        guardRefId = null;
+      } else if (transcript.provider === "elevenlabs" && groqPrimary && !guardRefId) {
+        await guardAiAccessAndReserve(userSupabase, claimant.userId, "eleven_multilingual_v2", {
+          isAnonymous: false,
+          cost: sttCreditCost(realSize),
+          refId: `stt:${claimant.userId}:${claimId}`,
+        }).catch(() => {});
+      }
     }
 
     /* ٤) التذكرة اتعملت — **قبل** الحفظ وبنجاح التفريغ نفسه.
@@ -222,16 +278,15 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    /* ٦) التنظيف — **بعد نجاح الحفظ بس**.
-     *   - حفظ نجح  → الملف بقى مش محتاج، نحذفه.
-     *   - زائر      → المسؤولية على الـ lifecycle job (٢٤ ساعة).
-     *   - فشل حفظ   → بنسيب الملف عمداً — بس التذكرة مستهلكة، فأي
-     *                  «حاول تاني» على المسار ده بيرفض (404) وبيقول
-     *                  للطالب يرفع من جديد. مفيش تفريغة تانية ببلاش.
+    /* ٦) التنظيف — الملف بيفضل محفوظ في الباكيت حتى بعد الحفظ.
+     *   ⚠️ **ممنوع نحذفه بعد نجاح الحفظ**: عمود `storage_path` في
+     *   `public.lectures` بيشاور عليه، ومشغّل الاستوديو
+     *   (`/api/lectures/[id]/audio`) بيولّد رابط موقّع من نفس المسار.
+     *   الحذف هنا كان بيخلي «استوديو المحاضرة» مشغّل واقف — رابط
+     *   موقّع على كائن متمسوح = صوت مش بيشتغل خالص.
+     *   التنظيف لاحقًا مهمته الـ lifecycle job بتاع الباكيت
+     *   (انظر `db/13-lecture-uploads-bucket.sql`) — زي حالة الزائر بالظبط.
      */
-    if (saveResult.ok) {
-      await deleteObject(path);
-    }
 
     /* ٧) الرد. `saved` بيوصف **الحفظ** بس. الحالتين ٢٠٠ لأن التفريغ
      * نجح في الحالتين. */

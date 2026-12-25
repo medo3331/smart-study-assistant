@@ -6,13 +6,15 @@ import { ThemeProvider } from '../theme/ThemeProvider';
 import { LanguageProvider } from '../lib/i18n/LanguageProvider';
 import { AudioProvider } from '@/components/audio/AudioProvider';
 import { QuranAudioProvider } from '@/hooks/useQuranAudio';
-import { SupportWidget } from '@/components/SupportWidget';
-import NotificationBell from '@/components/NotificationBell';
-import AnnouncementToast from '@/components/AnnouncementToast';
+/* code-split: المشغّل + framer-motion خارج حزمة first-load — شوف
+   QuranAudioPlayerDeferred. */
+import { QuranAudioPlayerDeferred } from '@/components/worship/QuranAudioPlayerDeferred';
+import { DeferredOverlays } from '@/components/layout/DeferredOverlays';
+import { MagiclySplash } from '@/components/MagiclySplash';
 import { ReferralBootstrap } from "@/components/ReferralBootstrap";
-import { FloatingAssistant } from '@/components/FloatingAssistant';
 import { UnifiedNavbar } from '@/components/UnifiedNavbar';
 import { ServiceWorkerRegister } from '@/components/ServiceWorkerRegister';
+import { WorshipReminders } from '@/components/worship/WorshipReminders';
 import { JsonLd } from '@/components/JsonLd';
 
 import {
@@ -72,7 +74,8 @@ export const metadata: Metadata = {
   authors: [{ name: SITE_NAME }],
   creator: SITE_NAME,
   publisher: SITE_NAME,
-  manifest: '/manifest.json',
+  /* الـ manifest بيتولّد من app/manifest.ts على /manifest.webmanifest
+     وبيتلينك أوتوماتيك — مفيش صراحة هنا عشان مايتضاعفش مع public/manifest.json. */
   category: 'education',
 
   /* الأيقونات على مصدرين، والتقسيمة مقصودة:
@@ -162,9 +165,13 @@ export const viewport: Viewport = {
 };
 
 /* بيتنفّذ قبل أول رسم للصفحة عشان يمنع فلاشة الثيم الغلط.
-   من غيره الـ HTML بيتبعت من غير data-theme، فالباليت الفاتحة (الافتراضية)
-   بترسم الأول وبعدين الـ useEffect بيقلبها لغامق — يعني ومضة بيضا كل تحميل.
-   الاتنين لازم يفضلوا متطابقين مع منطق ThemeProvider.
+   من غيره الـ HTML بيتبعت من غير data-mode/data-accent، فالمود الغامق
+   (الافتراضي على :root) بيرسم الأول وبعدين الـ useEffect بيقلبه —
+   يعني ومضة غلط كل تحميل. لازم يفضل متطابق مع منطق ThemeProvider.
+
+   بيقرا المحورين (theme-mode/theme-accent) بس — قيمة 'theme' القديمة
+   (من عجلة الثيمات القديمة) مش بتتقري عشان الحسابات القديمة تاخد
+   النظام الجديد من أول تحميل.
 
    وبيحطّ كمان باليتة المتجر (data-pack) من نفس السبب بالظبط: الباليتة
    الملبوسة بتيجي من Supabase، فمن غير السطرين دول المستخدم بيشوف الورق
@@ -173,24 +180,27 @@ export const viewport: Viewport = {
    (شوف PACK_KEY في lib/shop/shop-data.ts — الاسم لازم يتطابق.) */
 const noFlashTheme = `
 (function(){try{
-  var VALID=['colorful','crimson','azure','mono','indigo-light','warm-dark','slate','deep-green'];
-  var LEGACY={light:'indigo-light',dark:'warm-dark'};
-  var s=localStorage.getItem('theme');
-  var t=null;
-  if(s && VALID.indexOf(s)!==-1) t=s;
-  else if(s && LEGACY[s]) { t=LEGACY[s]; try{localStorage.setItem('theme',t);}catch(e){} }
-  else if(!s) {
-    t=(window.matchMedia('(prefers-color-scheme: light)').matches?'indigo-light':'colorful');
-    try{localStorage.setItem('theme',t);}catch(e){}
-  }
-  if(!t || VALID.indexOf(t)===-1) t='colorful';
-  document.documentElement.setAttribute('data-theme',t);
+  var ACCENTS=['ember','crimson','azure','indigo','slate','green','gold','mono'];
+  var m=localStorage.getItem('theme-mode');
+  var a=localStorage.getItem('theme-accent');
+  if(!m){m=(window.matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');}
+  if(!a||ACCENTS.indexOf(a)===-1){a='ember';}
+  if(m!=='light'&&m!=='dark'){m='dark';}
+  var d=document.documentElement;
+  d.setAttribute('data-mode',m);
+  d.setAttribute('data-accent',a);
+  var OLDID={ember:(m==='light'?'indigo-light':'colorful'),crimson:'crimson',azure:'azure',slate:(m==='light'?'indigo-light':'slate'),green:'deep-green',gold:(m==='light'?'indigo-light':'colorful'),mono:(m==='light'?'mono':'colorful'),indigo:(m==='light'?'indigo-light':'warm-dark')};
+  d.setAttribute('data-theme',OLDID[a]||'colorful');
+  try{localStorage.setItem('theme-mode',m);localStorage.setItem('theme-accent',a);}catch(e){}
   var p=localStorage.getItem('shop_pack');
-  if(p){document.documentElement.setAttribute('data-pack',p);}
+  if(p){d.setAttribute('data-pack',p);}
+  /* شاشة البداية: لو المستخدم شافها قبل كده تبقى ومضة سريعة بدل الأنيميشن
+     الكامل. بيتحدد هنا قبل أول رسم عشان مفيش فلاشة الوضع الغلط —
+     MagiclySplash بيكتب المفتاح ده بعد أول تشغيل كامل. */
+  if(localStorage.getItem('magicly-splash-seen')){d.setAttribute('data-splash','quick');}
   var l=localStorage.getItem('locale');
-  if(l==='en'){document.documentElement.lang='en';document.documentElement.dir='ltr';}
-}catch(e){try{document.documentElement.setAttribute('data-theme','warm-dark');}catch(_){}}})();
-`;
+  if(l==='en'){d.lang='en';d.dir='ltr';}
+}catch(e){try{document.documentElement.setAttribute('data-mode','dark');document.documentElement.setAttribute('data-accent','ember');}catch(_){}}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -208,6 +218,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: noFlashTheme }} />
       </head>
       <body>
+        {/* شاشة البداية Dark Ember: overlay ثابت بـ pointer-events:none —
+            الصفحة بترندر وتشتغل تحته من أول لحظة ومفيش انتظار للأنيميشن.
+            كامل أول فتح، ومضة سريعة جدًا في الفتحات التالية. */}
+        <MagiclySplash />
+
         {/* البيانات المنظّمة على مستوى الموقع: الكيان (EducationalOrganization)
             والموقع (WebSite). الاتنين هنا مش في صفحة معيّنة لأنهم بيوصفوا
             الموقع كله، وباقي الصفحات بتشاور عليهم بـ @id بدل ما تكرّرهم. */}
@@ -223,13 +238,30 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <QuranAudioProvider>
             <UnifiedNavbar />
             {children}
+            {/* 🕌 مشغّل التلاوة على مستوى التطبيق كلها — كان بيتركّب جوّه
+                WorshipChrome (صفحات العبادات بس)، فلو المستخدم شغّل التلاوة
+                وخرج بره الصفحة، الصوت بيفضل شغّال بس مفيش أي كنترولز.
+                تركيبه هنا جوّه QuranAudioProvider بيخليه ظاهر في كل صفحة.
+
+                ⚠️ تعارض المشغّلين العائمين: فيه مشغّل تاني للمكتبة الصوتية
+                (FloatingAudioPlayer من AudioProvider، fixed bottom-4 z-40).
+                لو الاتنين ليهم تراك شغّال هيتغطوا على بعض — الحل: بدل ما
+                نعدّل AudioProvider (أب QuranAudioProvider فمش بيقدر يقرا
+                كونتكست التلاوة)، QuranAudioPlayer بيقرا useAudio() وبيتزحزح
+                لفوق (bottom-24) بس لما يكون فيه تراك مكتبة شغّال.
+                شوف components/worship/QuranAudioPlayer.tsx. */}
+            <QuranAudioPlayerDeferred />
           </QuranAudioProvider>
-              <SupportWidget />
-<NotificationBell />
-<AnnouncementToast />
+              {/* ودجتس عائمة (دعم/إشعارات/إعلانات/مساعد) — chunks منفصلة
+                  بتتحمّل بعد الترطيب بدل ما تدخل الحزمة المشتركة لكل الصفحات. */}
+              <DeferredOverlays />
+              {/* 🕌 مجدول تذكيرات الصلاة والأذان — على مستوى التطبيق كلها
+                  (كان جوه WorshipChrome: صفحات العبادات بس). التذكير بيظهر
+                  كتوست ظاهر في الداشبورد وأي صفحة + أذان صوتي قابل للكتم
+                  + إشعار متصفح وجرس المنصة. بيرندر null لو مفيش تنبيه. */}
+              <WorshipReminders />
               {/* لاقط تتبع الإحالات: ?ref= → localStorage → تسجيل أول دخول. null UI. */}
               <ReferralBootstrap />
-              <FloatingAssistant />
             </AudioProvider>
           </LanguageProvider>
         </ThemeProvider>

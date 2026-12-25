@@ -29,14 +29,14 @@ type ThemeColor = "amber" | "emerald" | "coral" | "cyan";
 const THEME_BAR: Record<ThemeColor, string> = {
   amber: "bg-amber-500",
   emerald: "bg-emerald-500",
-  coral: "bg-[#DC4C4C]",
+  coral: "bg-[var(--accent)]",
   cyan: "bg-cyan-500",
 };
 
 const THEME_TEXT: Record<ThemeColor, string> = {
   amber: "text-amber-400",
   emerald: "text-emerald-400",
-  coral: "text-[#F2745C]",
+  coral: "text-[var(--accent-highlight)]",
   cyan: "text-cyan-400",
 };
 

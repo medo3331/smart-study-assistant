@@ -211,4 +211,35 @@ describe("GroqProvider — التدوير + إعادة المحاولة جوه �
     expect(thrown).toBeInstanceOf(ProviderError);
     expect((thrown as InstanceType<typeof ProviderError>).status).toBe(429);
   });
+
+  it("retryOnRateLimit=false ⇒ كل المفاتيح مرة واحدة والراوتر ينتقل للبديل فورًا", async () => {
+    process.env.GROQ_API_KEY_1 = "key-one";
+    process.env.GROQ_API_KEY_2 = "key-two";
+
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls += 1;
+      return new Response("rate limited", { status: 429 });
+    }) as unknown as typeof fetch;
+
+    vi.resetModules();
+    const { GroqProvider } = await import("../groq");
+    const { AiProviderError: ProviderError } = await import("../types");
+    const provider = new GroqProvider();
+
+    let thrown: unknown = null;
+    try {
+      await provider.completeChat({
+        messages: [{ role: "user", content: "امتحان" }],
+        retryOnRateLimit: false,
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).toBeInstanceOf(ProviderError);
+    expect((thrown as InstanceType<typeof ProviderError>).status).toBe(429);
+    // مفتاح واحد لكل مفتاح configured، من غير جولة ثانية بعد retry-after.
+    expect(calls).toBe(2);
+  });
 });

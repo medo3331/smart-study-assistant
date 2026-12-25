@@ -142,6 +142,7 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
   readonly name = "openrouter" as const;
 
   async completeChat(input: AiChatRequest & { imageDataUrl?: string }): Promise<AiChatResponse> {
+    const retryOnRateLimit = input.retryOnRateLimit !== false;
     const apiKey = openrouterApiKey();
     if (!apiKey) {
       console.error("ai/openrouter: OPENROUTER_API_KEY غير معرف");
@@ -156,6 +157,7 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
       {
         isRetryable: (error) => {
           const status = (error as { status?: unknown } | null)?.status;
+          if (!retryOnRateLimit && status === 429) return false;
           return typeof status === "number" && isRetryableProviderStatus(status);
         },
         onRetry: ({ attempt: nextAttempt, delayMs, error }) => {

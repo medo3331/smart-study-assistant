@@ -13,8 +13,9 @@ function getAction(req: Request): AdminAction {
 
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params: paramsPromise }: { params: Promise<{ id: string }> }
 ) {
+  const params = await paramsPromise;
   try {
     const serverClient = await (await import("@/lib/supabase/server")).createClient();
     const { data: { user }, error: authError } = await serverClient.auth.getUser();
@@ -23,7 +24,6 @@ export async function POST(
     }
 
     const action = getAction(req);
-    const { id } = { id: params.id }; // will be injected below
 
     // Verify conversation exists
     const { data: conversation, error: convError } = await serverClient
@@ -53,7 +53,6 @@ export async function POST(
     }
 
     let result;
-    let message: string;
 
     switch (action) {
       case "archive": {

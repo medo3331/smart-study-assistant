@@ -15,12 +15,16 @@ const PLANS: PublicPlan[] = [
 ];
 
 describe("nextUpgrade", () => {
-  it("free → Pro", () => {
-    expect(nextUpgrade("free")).toEqual({ targetKey: "pro", label: "ترقية إلى Pro" });
+  it("free → Basic", () => {
+    expect(nextUpgrade("free")).toEqual({ targetKey: "basic", label: "خطة أساسية Basic" });
+  });
+
+  it("basic → Pro", () => {
+    expect(nextUpgrade("basic")).toEqual({ targetKey: "pro", label: "خطة Pro" });
   });
 
   it("pro → Ultra", () => {
-    expect(nextUpgrade("pro")).toEqual({ targetKey: "ultra", label: "ترقية إلى Ultra" });
+    expect(nextUpgrade("pro")).toEqual({ targetKey: "ultra", label: "خطة Ultra" });
   });
 
   it("premium (ميراث) تُعامَل كـ pro", () => {
@@ -31,10 +35,13 @@ describe("nextUpgrade", () => {
     expect(nextUpgrade("ultra")).toBeNull();
   });
 
-  it("قيمة فارغة أو مجهولة تُعتبر free", () => {
-    expect(nextUpgrade("")?.targetKey).toBe("pro");
-    expect(nextUpgrade(null)?.targetKey).toBe("pro");
-    expect(nextUpgrade(undefined)?.targetKey).toBe("pro");
+  it("قيمة فارغة أو مفقودة تُعتبر free، والمفتاح المجهول يُخفي الزر", () => {
+    // القيمة المفقودة (null/undefined/فارغة) ⇒ تُعامَل كـ free ⇒ الترقية إلى basic.
+    expect(nextUpgrade("")?.targetKey).toBe("basic");
+    expect(nextUpgrade(null)?.targetKey).toBe("basic");
+    expect(nextUpgrade(undefined)?.targetKey).toBe("basic");
+    // مفتاح باقة غير معروف ⇒ بلا ترقية (الزر يُخفى) — نفس سلوك ما قبل خطة Basic.
+    expect(nextUpgrade("enterprise")).toBeNull();
   });
 });
 

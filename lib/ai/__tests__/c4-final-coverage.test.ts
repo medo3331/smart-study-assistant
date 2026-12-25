@@ -21,8 +21,7 @@ vi.mock("../usage-scheduler", () => ({
 import { streamWithFallback, __setStreamingAdapterLookupForTests } from "../streaming-fallback";
 import { AiProviderError } from "../types";
 import type { AiStreamingProvider } from "../streaming";
-import type { AiChatRequest, AiProviderName } from "../types";
-import type { AiChatResponse } from "../types";
+import type { AiChatRequest } from "../types";
 import type { AiUsageContext } from "../usage-context";
 
 const input: AiChatRequest = { messages: [{ role: "user", content: "hi" }] };

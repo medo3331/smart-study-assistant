@@ -13,6 +13,7 @@ export type RuntimeErrorRow = {
   traceId: string | null;
   message: string | null;
   userId: string | null;
+  userEmail: string | null;
 };
 
 export type RuntimeErrorReport = {
@@ -29,7 +30,24 @@ function isMissingTableError(err: unknown): boolean {
   return /relation .* does not exist|42P01|runtime_error_events/i.test(msg) && /does not exist|42P01/i.test(msg);
 }
 
-export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: string; route?: string; category?: string; limit?: number } = {}): Promise<RuntimeErrorReport> {
+/** صف خام من runtime_error_events كما ترجعه pgQuery. */
+type RuntimeErrorRawRow = {
+  id: unknown;
+  created_at: string;
+  route: unknown;
+  feature: string | null;
+  error_type: unknown;
+  category: unknown;
+  outcome: string | null;
+  provider: string | null;
+  model: string | null;
+  trace_id: string | null;
+  message_sanitized: string | null;
+  user_id: string | null;
+  user_email: string | null;
+};
+
+export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: string; route?: string; category?: string; user?: string; limit?: number } = {}): Promise<RuntimeErrorReport> {
   if (!isPgConfigured()) {
     return { available: false, reason: "db_not_configured", message: "DATABASE_URL is not configured.", rows: [], summary: { total: 0, byCategory: [], byRoute: [] }, generatedAt: new Date().toISOString() };
   }
@@ -42,11 +60,22 @@ export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: st
   const params: unknown[] = [safeFrom.toISOString(), safeTo.toISOString()];
   if (filters.route?.trim()) { params.push(filters.route.trim()); where.push(`route = $${params.length}`); }
   if (filters.category?.trim()) { params.push(filters.category.trim()); where.push(`category = $${params.length}`); }
+  // فلتر المستخدم: يقبل user_id كامل أو جزء من الإيميل (ILIKE).
+  if (filters.user?.trim()) {
+    const value = filters.user.trim();
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+      params.push(value);
+      where.push(`r.user_id = $${params.length}`);
+    } else {
+      params.push(`%${value}%`);
+      where.push(`au.email ILIKE $${params.length}`);
+    }
+  }
   const whereSql = where.join(" AND ");
   try {
-    const rows = await pgQuery<any>(`SELECT id::text, created_at::text, route, feature, error_type, category, outcome, provider, model, trace_id, message_sanitized, user_id::text FROM public.runtime_error_events WHERE ${whereSql} ORDER BY created_at DESC LIMIT ${limit}`, params);
-    const byCategory = await pgQuery<{ category: string; count: number }>(`SELECT category, count(*)::int AS count FROM public.runtime_error_events WHERE ${whereSql} GROUP BY category ORDER BY count DESC`, params);
-    const byRoute = await pgQuery<{ route: string; count: number }>(`SELECT route, count(*)::int AS count FROM public.runtime_error_events WHERE ${whereSql} GROUP BY route ORDER BY count DESC LIMIT 20`, params);
+    const rows = await pgQuery<RuntimeErrorRawRow>(`SELECT r.id::text, r.created_at::text, r.route, r.feature, r.error_type, r.category, r.outcome, r.provider, r.model, r.trace_id, r.message_sanitized, r.user_id::text, au.email AS user_email FROM public.runtime_error_events r LEFT JOIN auth.users au ON au.id = r.user_id WHERE ${whereSql} ORDER BY r.created_at DESC LIMIT ${limit}`, params);
+    const byCategory = await pgQuery<{ category: string; count: number }>(`SELECT category, count(*)::int AS count FROM public.runtime_error_events r LEFT JOIN auth.users au ON au.id = r.user_id WHERE ${whereSql} GROUP BY category ORDER BY count DESC`, params);
+    const byRoute = await pgQuery<{ route: string; count: number }>(`SELECT route, count(*)::int AS count FROM public.runtime_error_events r LEFT JOIN auth.users au ON au.id = r.user_id WHERE ${whereSql} GROUP BY route ORDER BY count DESC LIMIT 20`, params);
     return {
       available: true,
       reason: "ok",
@@ -64,6 +93,7 @@ export async function fetchRuntimeErrorsReport(filters: { from?: string; to?: st
         traceId: r.trace_id ?? null,
         message: r.message_sanitized ?? null,
         userId: r.user_id ?? null,
+        userEmail: r.user_email ?? null,
       })),
       summary: {
         total: rows.length,

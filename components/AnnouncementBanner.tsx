@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bell, Info, Sparkles, AlertCircle } from "lucide-react";
+import { Info, Sparkles, AlertCircle } from "lucide-react";
 import { listMyNotifications } from "@/app/dashboard/actions/support";
 
 type Notif = { id: string; title: string; message: string; type: string };
@@ -18,6 +18,7 @@ export default function AnnouncementBanner() {
 
   useEffect(() => {
     const d = localStorage.getItem("dismissed_banner");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrating dismissed flag from localStorage after mount — intentional external-store sync (SSR-safe)
     if (d) setDismissed(true);
     listMyNotifications().then((res) => {
       const found = (res.data as Notif[]).find((n) => n.type === "warning" || n.type === "feature" || n.type === "info");

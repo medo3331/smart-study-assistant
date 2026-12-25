@@ -11,7 +11,14 @@ import {
   useState,
 } from "react";
 import type { SoundTrack } from "@/app/dashboard/components/audio-library";
-import { FloatingAudioPlayer } from "./FloatingAudioPlayer";
+/* code-split: framer-motion والمشغّل العائم خارج حزمة first-load المشتركة —
+   بيتحمّل بعد الترطيب (الصوت مش بيتشغّل من غير لمسة مستخدم أصلًا). */
+import dynamic from "next/dynamic";
+
+const FloatingAudioPlayer = dynamic(
+  () => import("./FloatingAudioPlayer").then((m) => m.FloatingAudioPlayer),
+  { ssr: false, loading: () => null }
+);
 
 /* ==========================================================================
    مزوّد الصوت — على مستوى الموقع كله

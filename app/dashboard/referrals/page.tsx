@@ -110,7 +110,7 @@ export default function ReferralsPage() {
 
   if (loading) {
     return (
-      <PageShell eyebrow="// الدعوات" title="ادعو أصحابك" lede="شارك رابطك واكسب مكافآت على كل صديق يسجّل.">
+      <PageShell eyebrow="// الدعوات" title="ادعو صديقك واكسب 10 كريديت 🎁" lede="شارك رابطك — لما صديقك يسجّل ويشحن أول كريدت هتاخد 10 كريدت هدية.">
         <LoadingSheets count={3} />
       </PageShell>
     );
@@ -118,7 +118,7 @@ export default function ReferralsPage() {
 
   if (dataError && !code) {
     return (
-      <PageShell eyebrow="// الدعوات" title="ادعو أصحابك" lede="شارك رابطك واكسب مكافآت على كل صديق يسجّل.">
+      <PageShell eyebrow="// الدعوات" title="ادعو صديقك واكسب 10 كريديت 🎁" lede="شارك رابطك — لما صديقك يسجّل ويشحن أول كريدت هتاخد 10 كريدت هدية.">
         <DataNotice message={dataError} />
       </PageShell>
     );
@@ -131,8 +131,8 @@ export default function ReferralsPage() {
   return (
     <PageShell
       eyebrow="// الدعوات"
-      title="ادعو أصحابك"
-      lede="شارك رابطك واكسب مكافآت على كل صديق يسجّل."
+      title="ادعو صديقك واكسب 10 كريديت 🎁"
+      lede="شارك رابطك — لما صديقك يسجّل ويشحن أول كريدت هتاخد 10 كريدت هدية."
       feedbackPage="dashboard"
       feedbackLabel="صفحة الدعوات"
     >
@@ -178,8 +178,8 @@ export default function ReferralsPage() {
           <p className="mt-1 text-xs text-ink-soft">إجمالي الدعوات</p>
         </div>
         <div className="sheet-card p-4 text-center">
-          <p className="font-mono text-2xl font-bold text-accent tabular-nums">{rewardedCount} <span className="text-xs">كريدت</span></p>
-          <p className="mt-1 text-xs text-ink-soft">تمت مكافأتها</p>
+          <p className="font-mono text-2xl font-bold text-accent tabular-nums">{rewardedCount * 10} <span className="text-xs">كريدت</span></p>
+          <p className="mt-1 text-xs text-ink-soft">مكافآت الدعوات (10 كريدت للدعوة)</p>
         </div>
       </section>
 

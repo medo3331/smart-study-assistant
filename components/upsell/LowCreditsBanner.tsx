@@ -21,6 +21,7 @@ export function LowCreditsBanner() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag + sessionStorage dismiss window — hydration-safe external-store sync (see comment above)
     setMounted(true);
     try {
       const until = Number(sessionStorage.getItem(DISMISS_KEY) ?? "0");
@@ -62,12 +63,12 @@ export function LowCreditsBanner() {
             باقي {status.credits_remaining} كريدت فقط ({status.credits_percent}%)
           </p>
           <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            ترقّي إلى {status.next_plan.toUpperCase()} ورصيد شهري أكبر.
+            ترقّي إلى {status.next_plan.toUpperCase()} ورصيد أكبر.
           </p>
         </div>
         <Link
           href={status.checkout_url ?? "/pricing"}
-          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold text-black ${
+          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-bold text-onmarker ${
             isCritical ? "bg-rose-400 hover:bg-rose-300" : "bg-amber-400 hover:bg-amber-300"
           }`}
         >

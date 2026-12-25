@@ -37,7 +37,7 @@ export function SecondaryAssistantCard({ context, displayName = "صديقي", gr
       <div className="relative p-5 sm:p-6">
         <div className="flex items-center gap-4">
           <div
-            className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-rule bg-gradient-to-br from-slate-900 to-slate-700 text-white"
+            className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-rule bg-gradient-to-br from-slate-900 to-slate-700 text-ink"
             style={{ boxShadow: "0 4px 12px rgba(0,0,0,0.08)" }}
             role="img"
             aria-label="مساعدك الأكاديمي"
@@ -49,7 +49,7 @@ export function SecondaryAssistantCard({ context, displayName = "صديقي", gr
               {briefing.greeting}
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-white">
+              <span className="inline-flex items-center rounded-full bg-ink px-2.5 py-1 text-[11px] font-bold text-paper">
                 {briefing.timePeriod === "morning" ? "تركيز صباحي" : "مراجعة مسائية"}
               </span>
               {gradeName && <span className="tag">{gradeName}</span>}

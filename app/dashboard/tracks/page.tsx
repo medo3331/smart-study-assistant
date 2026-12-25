@@ -92,7 +92,7 @@ export default function TracksPage() {
 
   return (
     <main className="min-h-screen bg-paper" dir="rtl">
-      <div className="mx-auto max-w-2xl px-4 py-6 sm:py-8 space-y-5">
+      <div className="mx-auto max-w-2xl px-4 pt-6 pb-24 sm:pt-8 lg:pb-8 space-y-5">
         {/* ---- الترويسة ---- */}
         <header className="flex items-center justify-between gap-3">
           <div>

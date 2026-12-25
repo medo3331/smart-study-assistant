@@ -49,7 +49,12 @@ function promptQuota(messages: AiChatMessage[]): number {
   return match ? Number(match[1]) : 2;
 }
 
-function questionItem(type: ExamQuestionType, index: number) {
+/** اقتباس موجود حرفياً في نص القطعة (transcript من 'ا') — يجتاز Gate G2. */
+const CHUNK_QUOTE_ALEF = 'ا'.repeat(12);
+/** اقتباس موجود حرفياً في الملخّص — مصدر نداء الإصلاح في Gate G2. */
+const SUMMARY_QUOTE = 'مثال من المحاضرة';
+
+function questionItem(type: ExamQuestionType, index: number, quote = CHUNK_QUOTE_ALEF) {
   if (type === 'mcq') {
     return {
       type: 'mcq',
@@ -57,6 +62,7 @@ function questionItem(type: ExamQuestionType, index: number) {
       options: ['أ', 'ب', 'ج', 'د'],
       correctAnswer: index % 4,
       explanation: 'لأن المحاضرة ذكرت ذلك صراحة.',
+      source_quote: quote,
     };
   }
   if (type === 'true_false') {
@@ -65,6 +71,7 @@ function questionItem(type: ExamQuestionType, index: number) {
       question: `صح أم خطأ ${index}؟`,
       correct: index % 2 === 0,
       explanation: 'لأن التفريغ أكده مباشرة.',
+      source_quote: quote,
     };
   }
   return {
@@ -73,15 +80,28 @@ function questionItem(type: ExamQuestionType, index: number) {
     modelAnswer: 'إجابة نموذجية مستمدة حرفيًا من تفريغ المحاضرة كما وردت هناك.',
     rubric: ['ذكر التعريف من التفريغ', 'ذكر المثال الوارد', 'ربط الفقرات ببعضها'],
     maxScore: 5,
+    source_quote: quote,
   };
 }
 
-function questionsJson(count: number, types: ExamQuestionType[], base = 0): string {
+function questionsJson(count: number, types: ExamQuestionType[], base = 0, quote?: string): string {
   return JSON.stringify({
     questions: Array.from({ length: count }, (_, i) =>
-      questionItem(types[i % types.length], base + i + 1)
+      questionItem(types[i % types.length], base + i + 1, quote)
     ),
   });
+}
+
+/** ردّ مدقّق G3/G4: كل الأسئلة المُرسلة سليمة (حكم ok لكل i). */
+function verifyOkJson(messages: AiChatMessage[]): string {
+  const user = String(messages.find((m) => m.role === 'user')?.content ?? '{}');
+  let entries: Array<{ i: number }> = [];
+  try {
+    entries = (JSON.parse(user) as { questions?: Array<{ i: number }> }).questions ?? [];
+  } catch {
+    entries = [];
+  }
+  return JSON.stringify({ results: entries.map((entry) => ({ i: entry.i, ok: true })) });
 }
 
 /**
@@ -96,7 +116,12 @@ function createDefaultResponder() {
       questionsCall += 1;
       const quota = promptQuota(messages);
       // نوع واحد بس مطلوب في المسارات الافتراضية (mcq).
-      return questionsJson(quota, ['mcq'], questionsCall * 100);
+      // اقتباس الإصلاح لازم يكون في الملخّص (مصدر النداء) مش في القطعة.
+      const quote = aiTask === 'questions_repair' ? SUMMARY_QUOTE : CHUNK_QUOTE_ALEF;
+      return questionsJson(quota, ['mcq'], questionsCall * 100, quote);
+    }
+    if (aiTask === 'questions_verify') {
+      return verifyOkJson(messages);
     }
     return '## الفصل الأول\n- تعريف مهم\n- مثال من المحاضرة\n\n## الفصل الثاني\n- نتيجة';
   };
@@ -143,16 +168,16 @@ describe('chunking (reuse of chunkTranscript)', () => {
 });
 
 describe('estimateItemBudget', () => {
-  it('1 chunk →2 logical,6 attempts', () => {
-    expect(estimateItemBudget(1)).toEqual({ logical: 2, attempts: 6 });
+  it('1 chunk →3 logical,9 attempts', () => {
+    expect(estimateItemBudget(1)).toEqual({ logical: 3, attempts: 9 });
   });
 
-  it('2 chunks →5 logical,15 attempts', () => {
-    expect(estimateItemBudget(2)).toEqual({ logical: 5, attempts: 15 });
+  it('2 chunks →6 logical,18 attempts', () => {
+    expect(estimateItemBudget(2)).toEqual({ logical: 6, attempts: 18 });
   });
 
-  it('3 chunks →7 logical,21 attempts', () => {
-    expect(estimateItemBudget(3)).toEqual({ logical: 7, attempts: 21 });
+  it('3 chunks →8 logical,24 attempts', () => {
+    expect(estimateItemBudget(3)).toEqual({ logical: 8, attempts: 24 });
   });
 });
 
@@ -224,23 +249,24 @@ describe('normalizeExamSpec (lenient — لقراءة metadata)', () => {
 });
 
 describe('generateExamReview — الالتزام بـspec', () => {
-  it('1 chunk → summary + questions =2 logical calls', async () => {
+  it('1 chunk → summary + questions + verify =3 logical calls', async () => {
     const { deps, seen } = makeDeps();
     const result = await generateExamReview({ transcript: 'ا'.repeat(9_000), deps });
     expect(result.chunks).toBe(1);
-    expect(result.logicalCalls).toBe(2);
-    expect(seen).toEqual(['summary', 'questions']);
+    expect(result.logicalCalls).toBe(3);
+    expect(seen).toEqual(['summary', 'questions', 'questions_verify']);
     expect(result.review.questions).toHaveLength(DEFAULT_EXAM_SPEC.count);
   });
 
-  it('2 chunks →2 summaries + merge +2 questions =5 logical calls', async () => {
+  it('2 chunks →2 summaries + merge +2 questions + verify =6 logical calls', async () => {
     const { deps, seen } = makeDeps();
     const result = await generateExamReview({ transcript: 'ا'.repeat(22_000), deps });
     expect(result.chunks).toBe(2);
-    expect(result.logicalCalls).toBe(5);
+    expect(result.logicalCalls).toBe(6);
     expect(seen.filter((t) => t === 'summary')).toHaveLength(2);
     expect(seen.filter((t) => t === 'summary_merge')).toHaveLength(1);
     expect(seen.filter((t) => t === 'questions')).toHaveLength(2);
+    expect(seen.filter((t) => t === 'questions_verify')).toHaveLength(1);
     expect(result.review.questions).toHaveLength(DEFAULT_EXAM_SPEC.count);
   });
 
@@ -254,7 +280,12 @@ describe('generateExamReview — الالتزام بـspec', () => {
   it('puts types + difficulty + group quota in the prompt', async () => {
     const { deps, runTask } = makeDeps(undefined, (aiTask, messages) => {
       if (aiTask === 'questions' || aiTask === 'questions_repair') {
-        return questionsJson(promptQuota(messages), ['essay']);
+        return questionsJson(
+          promptQuota(messages),
+          ['essay'],
+          0,
+          aiTask === 'questions_repair' ? SUMMARY_QUOTE : CHUNK_QUOTE_ALEF
+        );
       }
       return SUMMARY_MD;
     });
@@ -284,7 +315,12 @@ describe('generateExamReview — الالتزام بـspec', () => {
   it('generates only the requested type', async () => {
     const { deps } = makeDeps(undefined, (aiTask, messages) => {
       if (aiTask === 'questions' || aiTask === 'questions_repair') {
-        return questionsJson(promptQuota(messages), ['true_false']);
+        return questionsJson(
+          promptQuota(messages),
+          ['true_false'],
+          0,
+          aiTask === 'questions_repair' ? SUMMARY_QUOTE : CHUNK_QUOTE_ALEF
+        );
       }
       return SUMMARY_MD;
     });
@@ -301,7 +337,12 @@ describe('generateExamReview — الالتزام بـspec', () => {
     const { deps } = makeDeps(undefined, (aiTask, messages) => {
       if (aiTask === 'questions' || aiTask === 'questions_repair') {
         // الموديل بيلخبط: بينزّل mcq جنب المقالي — الغلط يتقص والصحيح يفضل.
-        return questionsJson(promptQuota(messages), ['essay', 'mcq']);
+        return questionsJson(
+          promptQuota(messages),
+          ['essay', 'mcq'],
+          0,
+          aiTask === 'questions_repair' ? SUMMARY_QUOTE : CHUNK_QUOTE_ALEF
+        );
       }
       return SUMMARY_MD;
     });
@@ -316,10 +357,11 @@ describe('generateExamReview — الالتزام بـspec', () => {
   it('calls questions_repair once when a selected type is missing', async () => {
     const { deps, seen } = makeDeps(undefined, (aiTask, messages) => {
       if (aiTask === 'questions') {
-        return questionsJson(promptQuota(messages), ['mcq']); // ناسي المقالي
+        // النص من 'a' اللاتينية ⇒ الاقتباس لازم يكون منها (G2 ضد القطعة).
+        return questionsJson(promptQuota(messages), ['mcq'], 0, 'a'.repeat(12)); // ناسي المقالي
       }
       if (aiTask === 'questions_repair') {
-        return questionsJson(promptQuota(messages), ['essay']);
+        return questionsJson(promptQuota(messages), ['essay'], 0, SUMMARY_QUOTE);
       }
       return SUMMARY_MD;
     });
@@ -333,14 +375,17 @@ describe('generateExamReview — الالتزام بـspec', () => {
     expect(types.has('mcq')).toBe(true);
     expect(types.has('essay')).toBe(true);
     expect(result.review.questions).toHaveLength(6);
-    // ⚠️ 4 نداءات منطقية: ملخص + مجموعتين أسئلة (6 ⇒ 5/1) + نداء إصلاح.
-    expect(result.logicalCalls).toBe(4);
+    // ⚠️ 5 نداءات منطقية: ملخص + مجموعتا أسئلة (6 ⇒ 5/1) + تحقق G3/G4 + إصلاح.
+    expect(result.logicalCalls).toBe(5);
   });
 
   it('throws SPEC_UNFULFILLED when repair still misses a requested type', async () => {
     const { deps } = makeDeps(undefined, (aiTask, messages) => {
-      if (aiTask === 'questions' || aiTask === 'questions_repair') {
-        return questionsJson(promptQuota(messages), ['mcq']); // الإصلاح كمان ناسي المقالي
+      if (aiTask === 'questions') {
+        return questionsJson(promptQuota(messages), ['mcq'], 0, 'a'.repeat(12)); // ناسي المقالي
+      }
+      if (aiTask === 'questions_repair') {
+        return questionsJson(promptQuota(messages), ['mcq'], 0, SUMMARY_QUOTE); // الإصلاح كمان ناسي المقالي
       }
       return SUMMARY_MD;
     });
@@ -362,7 +407,7 @@ describe('generateExamReview — الالتزام بـspec', () => {
         exam_session_id: SESSION_ID,
         lecture_id: LECTURE_ID,
       });
-      expect(['summary', 'summary_merge', 'questions', 'questions_repair']).toContain(
+      expect(['summary', 'summary_merge', 'questions', 'questions_repair', 'questions_verify']).toContain(
         String(usage.diagnostics?.ai_task)
       );
       expect(usage.idempotencyKey.length).toBeGreaterThan(0);
@@ -372,15 +417,15 @@ describe('generateExamReview — الالتزام بـspec', () => {
   it('renewal hook is called once per logical call', async () => {
     const { deps, afterCall } = makeDeps();
     const result = await generateExamReview({ transcript: 'ا'.repeat(22_000), deps });
-    expect(result.logicalCalls).toBe(5);
-    expect(afterCall).toHaveBeenCalledTimes(5);
+    expect(result.logicalCalls).toBe(6);
+    expect(afterCall).toHaveBeenCalledTimes(6);
   });
 
   it('returns key_points derived locally (no extra AI call)', async () => {
     const { deps, seen } = makeDeps();
     const result = await generateExamReview({ transcript: 'ا'.repeat(9_000), deps });
     expect(result.review.key_points.length).toBeGreaterThan(0);
-    expect(seen).toHaveLength(2); // لم يُضَف أي نداء للنقاط
+    expect(seen).toHaveLength(3); // summary + questions + verify — لم يُضَف أي نداء للنقاط
   });
 
   it('throws EMPTY_TRANSCRIPT on blank input', async () => {

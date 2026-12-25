@@ -1,14 +1,19 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { authCallbackUrl, resolveNext as resolveNextPath, resolveSignupNext, signUpOrUpgrade } from "@/lib/auth/signup-flow";
+import { clearCachedPages } from "@/lib/pwa-cache";
+import { useResendCooldown } from "@/lib/auth/use-resend-cooldown";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { TopControls } from "@/components/TopControls";
 import { BrandLock } from "@/components/BrandLogo";
 import { ProviderRow } from "@/components/AuthProviders";
-import { openSupport } from "@/components/SupportWidget";
+import { openSupport } from "@/lib/support/open-support";
+import { trackEvent } from "@/lib/growth/track";
+import { readLastAccount, saveLastAccount } from "@/lib/auth/last-account";
 
 type PasswordFlow = "signin" | "signup" | "forgot" | "reset";
 
@@ -16,16 +21,8 @@ type PasswordFlow = "signin" | "signup" | "forgot" | "reset";
  * الوجهة بعد الدخول. بتيجي من `?next=` عشان مختار الشخصية في اللاندينج
  * يقدر يبعت المستخدم لـ /assessment بدل الداشبورد.
  *
- * ⚠️ الفلترة مش تفصيلة: `next` جاي من الـ URL، فلو مشيناه زي ما هو حد يقدر
- * يبعت لينك فيه `next=https://...` ويستخدم صفحة الدخول بتاعتنا كمنصة تحويل
- * (open redirect). فمسموح المسارات الداخلية بس — و`//host` مرفوض كذلك
- * لأن المتصفح بيقراه دومين خارجي.
+ * ⚠️ الفلترة (safeNext) في lib/auth/signup-flow — دي اللي بتمنع الـ open redirect.
  */
-function safeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return "/dashboard";
-  return raw;
-}
-
 /**
  * الوجهة بتتقرا وقت الضغط، مش وقت الرسم — **عن قصد**.
  *
@@ -35,20 +32,11 @@ function safeNext(raw: string | null): string {
  * نص على الشاشة. فقراءته من `window.location` جوه الـ handler بتشيل
  * المشكلة من أصلها بدل ما تلفّها.
  *
- * ⚠️ الفلترة بـ `safeNext` لازم تفضل هنا — دي اللي بتمنع الـ open redirect.
+ * ⚠️ الفلترة بـ `safeNext` في lib/auth/signup-flow لازم تفضل شغالة — دي
+ * اللي بتمنع الـ open redirect.
  */
 function resolveNext(): string {
-  if (typeof window === "undefined") return "/dashboard";
-  return safeNext(new URLSearchParams(window.location.search).get("next"));
-}
-
-/** رابط واحد لكل رسائل Supabase (تأكيد التسجيل واسترجاع كلمة السر).
- * لازم يطابق Redirect URLs في Supabase؛ متغير الإنتاج يمنع رابط localhost
- * من التسرب إلى الرسائل عند بناء الموقع على Vercel. */
-function authCallbackUrl(next: string): string {
-  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
-  const appUrl = configuredSiteUrl || window.location.origin;
-  return `${appUrl}/auth/callback?next=${encodeURIComponent(next)}`;
+  return resolveNextPath("/dashboard");
 }
 
 function LoginForm() {
@@ -63,12 +51,13 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [guestLoading, setGuestLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
-  // بيظهر بعد ترقية حساب الزائر: جلسته لسه شغّالة فينفع يكمّل من غير دخول تاني
-  const [canContinue, setCanContinue] = useState(false);
+  // بيظهر بعد ترقية حساب الزائر وجلسته لسه شغّالة — فينفع يكمّل من غير دخول تاني
   const [ignoreResetLink, setIgnoreResetLink] = useState(false);
-  /** كود الـ OTP المعلّق: recovery (نسيت الباسورد) أو signup (تأكيد التسجيل). */
-  const [pendingVerify, setPendingVerify] = useState<"recovery" | "signup" | null>(null);
+  /** كود الـ OTP المعلّق: recovery (نسيت الباسورد) أو signup / email_change (تأكيد التسجيل أو ترقية الزائر). */
+  const [pendingVerify, setPendingVerify] = useState<"recovery" | "signup" | "email_change" | null>(null);
   const [otpCode, setOtpCode] = useState("");
+  /** تهدئة زرار «إعادة إرسال الكود» — Supabase بيرفض العناد، والـHook بيكلّف رسالة فعلية. */
+  const { remaining: resendRemaining, canResend: canResendCode, start: startResendCooldown } = useResendCooldown(60);
   /** مودال الإرشادات — خطوات التسجيل والدخول بالكود. */
   const [showHelp, setShowHelp] = useState(false);
   const arrivedFromResetLink = useSyncExternalStore(
@@ -76,7 +65,23 @@ function LoginForm() {
     () => new URLSearchParams(window.location.search).get("reset") === "1",
     () => false,
   );
+  /* آخر حساب اتحفظ على الجهاز — أساس «الدخول السريع» في شاشة اللوجين. */
+  const remembered = useSyncExternalStore(
+    () => () => {},
+    readLastAccount,
+    () => null,
+  );
   const activeFlow = arrivedFromResetLink && !ignoreResetLink ? "reset" : flow;
+
+  /* فشل رابط تأكيد التسجيل في /auth/callback بيرجّع المستخدم هنا — نشرحه بدل ما يدخل في حلقة صامتة. */
+  const arrivedFromAuthError = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).get("error") === "auth_failed",
+    () => false,
+  );
+  const displayMessage = arrivedFromAuthError
+    ? { type: "error" as const, text: t.login_err_auth_failed }
+    : message;
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,63 +115,51 @@ function LoginForm() {
       if (error) {
         setMessage({ type: "error", text: t.login_err_credentials });
       } else {
+        saveLastAccount({ email });
+        // تبديل حساب: صفحات الحساب القديم في الكاش لازم تمسح.
+        await clearCachedPages();
         router.push(resolveNext());
         router.refresh();
       }
     } else {
-      // نتأكد الأول: هل ده guest عايز "يرقّي" حسابه لحساب حقيقي؟
-      const {
-        data: { user: currentUser },
-      } = await supabase.auth.getUser();
-
-      if (currentUser?.is_anonymous) {
-        const { error } = await supabase.auth.updateUser({
-          email,
-          password,
-          data: { full_name: fullName },
-        }, { emailRedirectTo: authCallbackUrl(resolveNext()) });
-        if (error) {
-          setMessage({
-            type: "error",
-            text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup,
-          });
-        } else {
-          // الزائر بقى حساب حقيقي وجلسته لسه شغّالة، فينفع يكمّل على طول.
-          // بس لازم يعرف إنه محتاج يأكّد الإيميل، فالرسالة تفضل ومعاها زرار
-          // إكمال — أحسن من مؤقّت بيوديه قبل ما يقرا.
-          setMessage({ type: "success", text: t.login_ok_linked });
-          setCanContinue(true);
-        }
+      // تسجيل جديد أو ترقية حساب زائر — المنطق موحّد في lib/auth/signup-flow
+      // (نفسه المستخدم في /register) عشان المسارين ما يتفكّوش تاني.
+      const outcome = await signUpOrUpgrade(supabase, {
+        email,
+        password,
+        fullName,
+        next: resolveSignupNext(),
+        errorText: { sendEmail: t.login_err_send_email, exists: t.login_err_exists, signup: t.login_err_signup },
+      });
+      if (outcome.kind === "error") {
+        setMessage({ type: "error", text: outcome.message });
+      } else if (outcome.kind === "session") {
+        // الحساب جاهز فورًا — نفس سلوك الدخول الناجح.
+        saveLastAccount({ email });
+        await clearCachedPages();
+        window.location.href = resolveSignupNext();
       } else {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { full_name: fullName },
-            emailRedirectTo: authCallbackUrl(resolveNext()),
-          },
+        // محتاج تأكيد إيميل — شاشة الكود تظهر لكل الأنواع (signup/email_change).
+        // كان الناقص هنا: ترقية الزائر كانت بترجع رسالة «كمّل» من غير شاشة
+        // تحقق ولا الرابط بس — لو الرابط فشل المستخدم يقعد في حلقة مفتوحة.
+        // ملحوظة: لو قالب الإيميل فيه {{ .Token }} يقدر يأكد بكود 6 أرقام
+        // هنا مباشرة بدل ما يفتح الرابط (أقل احتكاك).
+        setMessage({
+          type: "success",
+          text: outcome.kind === "verify_email_change" ? t.login_ok_linked : t.login_otp_sent,
         });
-        if (error) {
-          setMessage({
-            type: "error",
-            text: error.message.includes("already") ? t.login_err_exists : t.login_err_signup,
-          });
-        } else if (data.session) {
-          // تأكيد الإيميل مقفول في الإعدادات، فالجلسة جاهزة والاختيار المعلّق
-          // مستنيه في الـ assessment
-          router.push(resolveNext());
-          router.refresh();
-        } else {
-          // محتاج يأكّد الإيميل — مفيش جلسة. لو قالب الإيميل فيه {{ .Token }}
-          // يقدر يأكد بكود 6 أرقام هنا مباشرة بدل ما يفتح الرابط (أقل احتكاك).
-          setMessage({ type: "success", text: t.login_otp_sent });
-          setPendingVerify("signup");
-          setOtpCode("");
-        }
+        setPendingVerify(outcome.kind === "verify_email_change" ? "email_change" : "signup");
+        setOtpCode("");
       }
     }
     setLoading(false);
   };
+
+  /** العدّاد يبدأ أول ما شاشة الكود تظهر — مش عند أول ضغطة بس. */
+  useEffect(() => {
+    if (!pendingVerify) return;
+    startResendCooldown();
+  }, [pendingVerify, startResendCooldown]);
 
   const handleGuestLogin = async () => {
     setGuestLoading(true);
@@ -180,6 +173,8 @@ function LoginForm() {
       return;
     }
 
+    // دخول زائر جديد: صفحات الجلسة اللي قبله (لو حصلت) تمسح.
+    await clearCachedPages();
     router.push(resolveNext());
     router.refresh();
     setGuestLoading(false);
@@ -205,17 +200,21 @@ function LoginForm() {
       setOtpCode("");
       setFlow("reset");
     } else {
-      router.push(resolveNext());
-      router.refresh();
+      // signup و email_change (ترقية الزائر) — الاثنين بيدخلوا على طول بعد التأكيد.
+      trackEvent("signup_completed");
+      saveLastAccount({ email });
+      await clearCachedPages();
+      window.location.href = resolveSignupNext();
     }
     setLoading(false);
   };
 
   /** إعادة إرسال الكود لنوع التدفق المعلّق نفسه. */
   const handleResendCode = async () => {
-    if (!pendingVerify || loading) return;
+    if (!pendingVerify || loading || !canResendCode) return;
     setLoading(true);
     setMessage(null);
+    startResendCooldown();
 
     const { error } =
       pendingVerify === "recovery"
@@ -223,9 +222,9 @@ function LoginForm() {
             redirectTo: authCallbackUrl("/login?reset=1"),
           })
         : await supabase.auth.resend({
-            type: "signup",
+            type: pendingVerify,
             email,
-            options: { emailRedirectTo: authCallbackUrl(resolveNext()) },
+            options: { emailRedirectTo: authCallbackUrl(resolveSignupNext()) },
           });
 
     setLoading(false);
@@ -267,16 +266,16 @@ function LoginForm() {
           الدخول باستخدام MAG ID
         </Link>
 
-        {message && (
+        {displayMessage && (
           <div
-            className={`notice ${message.type === "error" ? "notice-error" : "notice-ok"}`}
-            role={message.type === "error" ? "alert" : "status"}
+            className={`notice ${displayMessage.type === "error" ? "notice-error" : "notice-ok"}`}
+            role={displayMessage.type === "error" ? "alert" : "status"}
           >
-            {message.text}
-            {message.type === "error" && (
+            {displayMessage.text}
+            {displayMessage.type === "error" && (
               <button
                 type="button"
-                onClick={() => openSupport(message.text)}
+                onClick={() => openSupport(displayMessage.text)}
                 style={{
                   display: "block",
                   marginTop: "8px",
@@ -291,25 +290,6 @@ function LoginForm() {
                 }}
               >
                 🛟 {t.login_need_help}
-              </button>
-            )}
-            {canContinue && (
-              <button
-                type="button"
-                onClick={() => { router.push(resolveNext()); router.refresh(); }}
-                style={{
-                  display: "block",
-                  marginTop: "10px",
-                  background: "none",
-                  border: 0,
-                  padding: 0,
-                  font: "inherit",
-                  fontWeight: 600,
-                  textDecoration: "underline",
-                  cursor: "pointer",
-                }}
-              >
-                {t.picker_cta} →
               </button>
             )}
           </div>
@@ -346,11 +326,11 @@ function LoginForm() {
               <button
                 type="button"
                 onClick={handleResendCode}
-                disabled={loading}
+                disabled={loading || !canResendCode}
                 className="small muted"
                 style={{ background: "none", border: 0, padding: 0, font: "inherit", textDecoration: "underline", cursor: "pointer" }}
               >
-                {t.login_otp_resend}
+                {t.login_otp_resend}{resendRemaining > 0 ? ` (${resendRemaining}s)` : ""}
               </button>
               <button
                 type="button"
@@ -397,6 +377,16 @@ function LoginForm() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t.login_email_placeholder}
             />
+            {activeFlow === "signin" && !email && remembered && (
+              <button
+                type="button"
+                onClick={() => setEmail(remembered.email)}
+                className="small muted"
+                style={{ background: "none", border: 0, padding: "8px 0 0", font: "inherit", textDecoration: "underline", cursor: "pointer", textAlign: "start" }}
+              >
+                ⚡ {t.login_quick_use} {remembered.name || remembered.email}
+              </button>
+            )}
           </div>}
 
           {showPassword && <div>

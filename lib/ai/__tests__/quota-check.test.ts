@@ -16,6 +16,11 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 vi.mock("@/lib/supabase/admin");
+// 🎁 الفترة التجريبية مقفولة افتراضياً في الاختبارات — إلا في اختبارها المخصصة.
+vi.mock("@/lib/ai/trial", () => ({
+  isAiOpenTrialActive: vi.fn(() => false),
+  aiOpenTrialEnd: vi.fn(() => "2026-12-21T00:00:00+02:00"),
+}));
 
 /** Fake in-memory Supabase client للـ RPC. */
 class FakeRpcClient {
@@ -164,6 +169,67 @@ describe("checkSubscriptionQuota (quota-check.ts)", () => {
     process.env.QUOTA_FAIL_OPEN = original;
   });
 
+  it("RPC يرجع allowed=true في مصفوفة (سلوك PostgREST الفعلي لـ RETURNS TABLE)", async () => {
+    setRpcResponse(rpcClient, [
+      {
+        allowed: true,
+        used: 1,
+        limit: 5,
+        reset_at: "2026-12-26T00:00:00Z",
+        already_consumed: false,
+      },
+    ]);
+    const result = await checkSubscriptionQuota("user-123", "upload");
+    expect(result.allowed).toBe(true);
+    expect(result.used).toBe(1);
+    expect(result.limit).toBe(5);
+    expect(result.resetAt).toBe("2026-12-26T00:00:00Z");
+  });
+
+  it("RPC يرجع allowed=false في مصفوفة → يرفض مع الحد الحقيقي وليس undefined", async () => {
+    setRpcResponse(rpcClient, [
+      {
+        allowed: false,
+        used: 5,
+        limit: 5,
+        reset_at: "2026-12-26T00:00:00Z",
+        already_consumed: false,
+      },
+    ]);
+    const result = await checkSubscriptionQuota("user-123", "upload");
+    expect(result.allowed).toBe(false);
+    expect(result.used).toBe(5);
+    expect(result.limit).toBe(5);
+    expect(result.reasonAr).toContain("5 ملفات");
+    expect(result.reasonAr).not.toContain("undefined");
+  });
+
+  it("RPC يرجع مصفوفة فاضية → يقع في fail-closed", async () => {
+    const original = process.env.QUOTA_FAIL_OPEN;
+    delete process.env.QUOTA_FAIL_OPEN;
+    setRpcResponse(rpcClient, []);
+    const result = await checkSubscriptionQuota("user-123", "upload");
+    expect(result.allowed).toBe(false);
+    expect(result.reasonAr).toContain("نظام الكوتة");
+    process.env.QUOTA_FAIL_OPEN = original;
+  });
+
+  it("RPC يرجع limit_ (توافق مع نسخة SQL القديمة)", async () => {
+    setRpcResponse(rpcClient, [
+      {
+        allowed: false,
+        used: 5,
+        limit_: 5,
+        reset_at: null,
+        already_consumed: false,
+      },
+    ]);
+    const result = await checkSubscriptionQuota("user-123", "upload");
+    expect(result.allowed).toBe(false);
+    expect(result.limit).toBe(5);
+    expect(result.reasonAr).toContain("5 ملفات");
+  });
+
   it("يستخدم مفتاح عنفة (idempotency key) في استدعاء RPC", async () => {
     setRpcResponse(rpcClient, {
       allowed: true,
@@ -179,5 +245,27 @@ describe("checkSubscriptionQuota (quota-check.ts)", () => {
     const key = rpcClient.rpcCalls[0].params.p_idempotency_key as string;
     expect(key).toMatch(/^quota:user-123:message:/);
     expect(key.split(":").length).toBe(4);
+  });
+});
+
+describe("الفترة التجريبية المفتوحة (trial)", () => {
+  it("كل أنواع الكوتة مفتوحة بلا استدعاء RPC أثناء التجربة", async () => {
+    const { isAiOpenTrialActive } = await import("@/lib/ai/trial");
+    const mocked = vi.mocked(isAiOpenTrialActive);
+    mocked.mockReturnValue(true);
+    try {
+      const rpcClient = new FakeRpcClient();
+      (createServiceClient as ReturnType<typeof vi.fn>).mockReturnValue(rpcClient);
+      for (const kind of ["message", "upload", "page"] as const) {
+        const result = await checkSubscriptionQuota("user-123", kind);
+        expect(result.allowed).toBe(true);
+        expect(result.limit).toBe(-1);
+        expect(result.planKey).toBe("trial");
+      }
+      // مفيش أي استهلاك فعلًا.
+      expect(rpcClient.rpcCalls).toHaveLength(0);
+    } finally {
+      mocked.mockReturnValue(false);
+    }
   });
 });

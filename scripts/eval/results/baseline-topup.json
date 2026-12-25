@@ -1,0 +1,72 @@
+{
+  "label": "baseline-topup",
+  "model": "openai/gpt-oss-20b",
+  "maxTokens": 2048,
+  "ranAt": "2026-12-04T13:52:00.084Z",
+  "results": [
+    {
+      "case": "practical-example",
+      "name": "مثال عملي",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3302,
+      "completionTokens": 836,
+      "latencyMs": 1729,
+      "finishReason": "stop",
+      "answer": "**مثال عملي على DNS**\n\n1. **الخطوة الأولى – إدخال اسم النطاق**  \n   انت بتكتب في المتصفح: `www.example.com`.\n\n2. **الخطوة الثانية – طلب DNS من خادم الـ resolver**  \n   جهازك (أو الـ router) يبعث طلب DNS إلى خادم الـ resolver اللي معمول عند مزود الإنترنت أو عند الـ ISP.  \n   الطلب: *\"أريد IP لـ www.example.com\"*.\n\n3. **الخطوة الثالثة – البحث في الكاش**  \n   - لو الـ resolver عنده الـ IP في الكاش (قد حصل قبل كده)، بيرجع النتيجة فوراً.  \n   - لو مش موجود، ييجي يطلب من خوادم DNS العليا.\n\n4. **الخطوة الرابعة – الاستفسار من خوادم الجذر (Root servers)**  \n   الـ resolver يبعث طلب للـ root servers (مثلاً `.com`).  \n   الجذر بيرد بـ: *\"أرسل طلبك إلى خوادم TLD الخاصة بـ .com\"*.\n\n5. **الخطوة الخامسة – الاستفسار من خوادم TLD**  \n   الـ resolver يبعث طلب لخوادم TLD الخاصة بـ `.com`.  \n   الخادم الـ TLD بيرد بـ: *\"أرسل طلبك إلى خادم الـ authoritative الخاص بـ example.com\"*.\n\n6. **الخطوة السادسة – الاستفسار من خادم الـ authoritative**  \n   الـ resolver يبعث طلب إلى خادم الـ authoritative للـ domain `example.com`.  \n   الخادم الـ authoritative بيرجع الـ IP: `93.184.216.34` (مثال).\n\n7. **الخطوة السابعة – إرجاع النتيجة**  \n   الـ resolver يرسل الـ IP لجهتك، وتبدأ المتصفح بالاتصال بالـ server على `93.184.216.34`.\n\n---\n\n### مثال عملي على إعداد سجل DNS\n\nلنفترض إنك عندك موقع على `mywebsite.com` وتريد توجيه `www.mywebsite.com` للـ IP `203.0.113.45`:\n\n| نوع السجل | الاسم | القيمة | TTL |\n|-----------|-------|--------|-----|\n| A         | www   | 203.0.113.45 | 3600 |\n\nأنت بتضيف السجل ده في لوحة تحكم الـ DNS عند مزود النطاق (مثلاً GoDaddy أو Cloudflare). بعد ما تحفظ، يستغرق عادة من دقائق إلى ساعة لتنتشر التغييرات.\n\n---\n\n### سؤال للتحقق\n\nبعد ما فهمت الخطوات، جرب تعمل طلب DNS على جهازك باستخدام الأمر `nslookup www.example.com`. هل ظهر الـ IP؟ إذا لا، أي خطوة ممكن تكون غير واضحة؟",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 289
+      }
+    },
+    {
+      "case": "re-explain",
+      "name": "لم يفهم الشرح السابق (إعادة شرح بطريقة مختلفة)",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3378,
+      "completionTokens": 374,
+      "latencyMs": 1386,
+      "finishReason": "stop",
+      "answer": "### الفكرة البسيطة  \nالـ **Subnet Mask** هو “قناع” بيقولك على أي جزء من عنوان الـ IP هو “الشبكة” وأي جزء هو “الأجهزة” داخل الشبكة.\n\n---\n\n### المثال العملي  \nتخيل إن عنوان الـ IP هو عنوان بيتك:  \n`192.168.1.45`  \n\n- **192.168.1** → هو المنطقة (الشبكة).  \n- **45** → هو رقم البيت (المضيف).\n\nالـ Subnet Mask يحدد طول “المنطقة” بالبتات.  \nمثلاً لو كان القناع: `255.255.255.0`  \n- 255 = 11111111 (8 بت)  \n- 255 = 11111111 (8 بت)  \n- 255 = 11111111 (8 بت)  \n- 0   = 00000000 (8 بت)\n\nيعني أول 24 بت (192.168.1) هي الشبكة، والباقي (45) هو المضيف.\n\n---\n\n### لماذا نحتاجه؟  \nلما نرسم شبكة كبيرة، نحتاج نقسمها لأجزاء أصغر (subnets) عشان نتحكم في عدد الأجهزة ونمنع التداخل. الـ Subnet Mask هو اللي بيحدد حجم كل جزء.\n\n---\n\n#### سؤال التحقق  \nفي عنوان IP `10.0.5.12` مع Subnet Mask `255.255.254.0`، كم بت من الـ IP تكون جزء الشبكة؟  \n(أكتب إجابتك في سطر واحد)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 151
+      }
+    }
+  ]
+}

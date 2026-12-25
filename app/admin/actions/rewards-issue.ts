@@ -205,7 +205,7 @@ export async function issueReward(
         return { ok: false, message: "فشل تسجيل التفعيل: " + activationError.message, error: activationError.message, subscriptionActivationUsed: true };
       }
 
-      activationId = (activationData as any)?.id || null;
+      activationId = (activationData as { id: string } | null)?.id || null;
       subscriptionActivationUsed = true;
 
       // Sync entitlements + quota so the granted plan/limits take effect immediately.
@@ -264,7 +264,7 @@ export async function issueReward(
       return { ok: false, message: "فشل تسجيل المكافأة: " + rewardError.message, error: rewardError.message, subscriptionActivationUsed };
     }
 
-    const rewardId = (rewardData as any)?.id || null;
+    const rewardId = (rewardData as { id: string } | null)?.id || null;
 
     // ── Audit PASS — ALWAYS rewards.manage (NEVER subscriptions.manage)
     // Details clearly distinguish subscription reuse when applicable.
@@ -296,11 +296,11 @@ export async function issueReward(
       auditId: auditResult.id,
       subscriptionActivationUsed,
     };
-  } catch (e: any) {
+  } catch (e: unknown) {
     return {
       ok: false,
       message: "خطأ غير متوقع أثناء إصدار المكافأة",
-      error: e?.message || String(e),
+      error: e instanceof Error ? e.message || String(e) : String(e),
       rewardId: null,
       auditId: null,
     };

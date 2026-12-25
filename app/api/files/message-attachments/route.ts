@@ -3,26 +3,11 @@
 // ===========================================================================
 
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { v4 as uuidv4 } from "uuid";
 import { existsSync, mkdirSync, writeFileSync, chmodSync } from "fs";
 import { join } from "path";
 
 const UPLOAD_DIR = join(process.cwd(), "public", "uploads", "messages");
-
-// Limit: 10 MB per file
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const ALLOWED_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "application/pdf",
-  "text/plain",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "video/mp4",
-];
 
 export async function POST(req: NextRequest) {
   try {
@@ -37,7 +22,6 @@ export async function POST(req: NextRequest) {
     const file = formData.get("file") as File | null;
     const conversationId = formData.get("conversation_id") as string | null;
     const parentMessageId = formData.get("parent_id") as string | null;
-    const messageId = formData.get("message_id") as string | null;
 
     if (!file) {
       return NextResponse.json({ success: false, error: "No file uploaded." }, { status: 400 });

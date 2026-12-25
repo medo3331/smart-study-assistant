@@ -10,7 +10,7 @@ export function MaterialCard({ material, onOpen }: {
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4" dir="rtl">
       <div className="flex items-start justify-between gap-2">
-        <h3 className="font-bold text-white truncate">{material.title}</h3>
+        <h3 className="font-bold text-[var(--white)] truncate">{material.title}</h3>
         <span className="text-xs text-slate-500">{material.fileType || "file"}</span>
       </div>
       <p className="text-xs text-slate-500 mt-1">
@@ -28,7 +28,7 @@ export function MaterialCard({ material, onOpen }: {
       <div className="flex gap-2 mt-3">
         <button
           onClick={onOpen}
-          className="text-xs rounded bg-slate-800 px-3 py-1.5 text-white hover:bg-slate-700"
+          className="text-xs rounded bg-[var(--surface-2)] px-3 py-1.5 text-[var(--white)] hover:bg-[var(--line-strong)]"
         >
           افتح
         </button>

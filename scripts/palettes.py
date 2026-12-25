@@ -400,39 +400,28 @@ def check_all() -> bool:
 
 
 def css_block() -> str:
+    """نسخة «أكسنت بس»: بعد توحيد الثيمات (فاتح/غامق + accent) الباليتة
+    مبقتش تعيد تعريف الطقم كامل — بتغيّر لون الهوية (accent) والتظليلات
+    (hl-*) بس. الخلفيات والأسطح بترجع لـ data-mode في globals.css."""
     out: list[str] = []
     out.append(BEGIN_MARK)
     out.append("/* ══════════════════════════════════════════════════════════════")
-    out.append("   باليتات المتجر — مولّدة من scripts/palettes.py")
+    out.append("   باليتات المتجر — مولّدة من scripts/palettes.py (نسخة «أكسنت بس»)")
     out.append("   ⚠️ متتكتبش بالإيد. عدّل السكربت وشغّل:")
     out.append("      python scripts/palettes.py --check   (لازم يعدّي)")
     out.append("      python scripts/palettes.py --css")
-    out.append("   كل باليت بتعيد تعريف الطقم كامل — التوكنز الدلالية")
-    out.append("   والفسفوري مش بيتورّثوا من :root عشان مايبقاش فيه نص")
-    out.append("   غامق على خلفية غامقة.")
+    out.append("   الباليتة بتغيّر لون الهوية (accent) والتظليلات (hl-*) بس —")
+    out.append("   الخلفيات والأسطح والنصوص بترجع لـ data-mode (فاتح/غامق).")
     out.append("   ══════════════════════════════════════════════════════════ */")
     out.append("")
     for pid, name, hue, mood, accent_hue, desc in PALETTES:
         p = build_palette(pid, name, hue, mood, accent_hue, desc)
         out.append(f"/* {name} — {desc} */")
         out.append(f':root[data-pack="{pid}"] {{')
-        out.append(f'  color-scheme: {"dark" if p["dark"] else "light"};')
-        out.append(f'  --paper: {p["page"]};')
-        out.append(f'  --paper-2: {p["card"]};')
-        out.append(f'  --paper-3: {p["paper3"]};')
-        out.append(f"  --rule: {p['rule']};")
-        out.append("  --rule-strong: color-mix(in srgb, var(--paper-2) 60%, var(--ink) 40%);")
-        out.append(f'  --ink: {p["ink"]};')
-        out.append(f'  --ink-soft: {p["soft"]};')
-        out.append(f'  --marker: {p["marker"]};')
-        out.append(f'  --marker-deep: {p["marker_deep"]};')
+        out.append(f'  --accent: {p["marker"]};')
+        out.append(f'  --accent-deep: {p["marker_deep"]};')
+        out.append("  --accent-highlight: color-mix(in srgb, var(--accent) 72%, var(--text) 28%);")
         out.append(f'  --on-marker: {p["on_marker"]};')
-        out.append(f'  --redpen: {p["red"]};')
-        out.append(f'  --redpen-soft: color-mix(in srgb, {p["red"]} 34%, transparent);')
-        shade = "0, 0, 0" if p["dark"] else "35, 45, 73"
-        out.append(f'  --shade: rgba({shade}, {0.28 if p["dark"] else 0.08});')
-        out.append(f'  --shade-lift: rgba({shade}, {0.42 if p["dark"] else 0.12});')
-        out.append(f'  --on-danger: {"#0E1322" if p["dark"] else "#FFFFFF"};')
         out.append("  /* الطقم الدلالي — الدرجة ثابتة والسطوع محلول على كارت الباليت */")
         out.append(f'  --hl-yellow-fill: {p["marker"]};')
         out.append(f'  --hl-yellow-deep: {p["marker_deep"]};')

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { toArabicNum } from "@/lib/exam-plans";
 import { DiagnosticResultCard } from "./DiagnosticResultCard";
 import { PlanChangeNotice } from "./PlanChangeNotice";

@@ -429,9 +429,12 @@ describe("CONTRACT: the API never writes answers directly", () => {
     const writes = submitCode.match(/\.(?:insert|upsert|update)\s*\(/g) ?? [];
     expect(writes.length).toBeGreaterThan(0);
   });
-  it("the API writes the session and the recommendations, and calls both RPCs", () => {
+  it("the API writes the session, records evidence, and calls the unified mastery writer (Phase 9)", () => {
     expect(submitCode).toMatch(/rpc\(\s*"submit_diagnostic_answers"/);
-    expect(submitCode).toMatch(/rpc\(\s*"refresh_topic_mastery"/);
+    // Phase 9 — refresh_topic_mastery استُبدل عمدًا بالكاتب الموحد:
+    // أدلة سيرفر + rebuild تراكمي evidence-weighted لـ user_weaknesses.
+    expect(submitCode).toMatch(/rpc\(\s*"record_skill_evidence"/);
+    expect(submitCode).toMatch(/rpc\(\s*"refresh_user_skill_mastery"/);
   });
 
   it("no route ships the raw bank rows to the client", () => {
@@ -1059,8 +1062,10 @@ describe("PHASE 4.4-G: nothing live reads diagnostic_question_bank", () => {
   it("the diagnostic page drops the retired source-type allowlist", () => {
     // source_type only existed on the old table. Carrying the list forward
     // would be a rule about a column that no longer exists.
+    // يُمنع النص المقتبس «official» فقط (قيمة source_type القديمة) — أسماء
+    // المعرفات زي `officialRows` ليها علاقة بالجدول القديم ولا علاقة لها.
     expect(diagnosticPageCode).not.toContain("source_type");
-    expect(diagnosticPageCode).not.toContain("official");
+    expect(diagnosticPageCode).not.toMatch(/["']official["']/);
   });
 
   it("the legacy uniqueness guard is still in place", () => {

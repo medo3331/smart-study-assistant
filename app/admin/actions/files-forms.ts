@@ -43,6 +43,6 @@ export async function filesFormAction(formData: FormData): Promise<void> {
     const v = String(formData.get(`back_${key}`) || "");
     if (v) u.set(key, v);
   }
-  const base = u.toString() ? `/admin/files?${u.toString()}` : "/admin/files";
+  const base = u.toString() ? `/admin/subscriptions?tab=files&${u.toString()}` : "/admin/subscriptions?tab=files";
   redirect(`${base}${base.includes("?") ? "&" : "?"}${r.ok ? "success" : "error"}=${encodeURIComponent(r.message)}`);
 }

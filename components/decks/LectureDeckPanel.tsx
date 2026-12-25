@@ -229,7 +229,7 @@ export function LectureDeckPanel({
           {part && part.status === "ready" ? (
             <DeckSlides slides={part.slides} unit="segment" />
           ) : (
-            <p className="rounded-xl border border-rule bg-black/[0.02] p-3 text-xs leading-relaxed text-ink-soft dark:bg-white/[0.02]">
+            <p className="rounded-xl border border-rule bg-[var(--panel-tint)] p-3 text-xs leading-relaxed text-ink-soft">
               {busy
                 ? "جاري توليد الجزء ده…"
                 : "اضغط على صيغة من تحت عشان نولّد أول جزء من العرض."}

@@ -2,7 +2,6 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 
 import {
   isAuthorizedCronRequest,
-  isMonthlyGraceWindow,
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
 
@@ -17,6 +16,34 @@ const fromMock = vi.fn((table: string) =>
 
 vi.mock("@/lib/supabase/admin", () => ({
   createServiceClient: () => ({ rpc: rpcMock, from: fromMock }),
+}));
+
+// ⚠️ الراوت أُضيفت له خطوة ثالثة: تنظيف ملفات الرفع اليتيمة. نحاكي الوحدة
+//    كلها (وليس عميل Supabase) لأن التنظيف يستخدم `supabase.storage` الذي
+//    لا يوفره المحاكي أعلاه — وأي فشل فيها يجعل الراوت يعيد `partial` بتصميمه.
+const cleanupOrphanLectureUploadsMock = vi.fn(async () => ({
+  scanned: 0,
+  deleted: 0,
+  errors: [] as string[],
+}));
+
+vi.mock("@/lib/ai/upload-cleanup", () => ({
+  cleanupOrphanLectureUploads: (...args: unknown[]) => cleanupOrphanLectureUploadsMock(...(args as [])),
+}));
+
+// ⚠️ Phase 0.5c — مرفقات الشات: نحاكي الوحدة كلها لأن الماسح يعتمد على
+//    استعلامات وطوابع توقيع حقيقية غير متاحة في بيئة الاختبار.
+const sweepChatAttachmentsMock = vi.fn(async () => ({
+  linksDeleted: 0,
+  filesDeleted: 0,
+  redispatched: 0,
+  stuckMarkedFailed: 0,
+  storageFailures: 0,
+  errors: [] as string[],
+}));
+
+vi.mock("@/lib/chat/attachment-sweep", () => ({
+  sweepChatAttachments: (...args: unknown[]) => sweepChatAttachmentsMock(...(args as [])),
 }));
 
 beforeEach(() => {
@@ -65,22 +92,6 @@ describe("isAuthorizedCronRequest", () => {
   });
 });
 
-describe("isMonthlyGraceWindow", () => {
-  it("يقبل الأيام 1 و3", () => {
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 1))).toBe(true);
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 3))).toBe(true);
-  });
-
-  it("يرفض اليوم 4 وما بعده", () => {
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 4))).toBe(false);
-    expect(isMonthlyGraceWindow(new Date(2026, 10, 28))).toBe(false);
-  });
-
-  it("يرفض تاريخًا غير صالح", () => {
-    expect(isMonthlyGraceWindow(new Date("nope"))).toBe(false);
-  });
-});
-
 describe("nextPageRange", () => {
   it("يحسب النطاقات", () => {
     expect(nextPageRange(0, 500)).toEqual([0, 499]);
@@ -123,6 +134,9 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(body.monthly_grants.scanned).toBe(2);
     expect(rpcMock).toHaveBeenCalledWith("expire_old_grants");
     expect(rpcMock).toHaveBeenCalledWith("grant_monthly_credits", { p_user_id: "u1" });
+    // الخطوة الثالثة: تنظيف ملفات الرفع اليتيمة بنجاح (بلا أخطاء ⇒ success).
+    expect(cleanupOrphanLectureUploadsMock).toHaveBeenCalledTimes(1);
+    expect(body.orphan_uploads).toEqual({ scanned: 0, deleted: 0 });
     expect(insertMock).toHaveBeenCalledTimes(1);
     const payload = insertMock.mock.calls[0][0];
     expect(payload.job_name).toBe("daily-maintenance");
@@ -130,9 +144,9 @@ describe("GET /api/cron/daily-maintenance", () => {
     expect(typeof payload.duration_ms).toBe("number");
   });
 
-  it("يتخطى المنح الشهري خارج النافذة", async () => {
+  it("يشغّل المنح كل يوم خارج نافذة الشهر (idempotent بمرجع الفترة)", async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 10, 15, 3, 0, 0)); // 15 نوفمبر
+    vi.setSystemTime(new Date(2026, 10, 15, 3, 0, 0)); // 15 نوفمبر — خارج 1..3
 
     const { GET } = await import("@/app/api/cron/daily-maintenance/route");
     const res = await GET(
@@ -143,8 +157,8 @@ describe("GET /api/cron/daily-maintenance", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body.monthly_grants.skipped).toContain("outside grace window");
-    expect(rpcMock).not.toHaveBeenCalledWith("grant_monthly_credits", expect.anything());
+    // الباقات أسبوعية ⇒ المنح تُفحص يوميًا (المرجع الفريد يمنع التكرار).
+    expect(rpcMock).toHaveBeenCalledWith("grant_monthly_credits", { p_user_id: "u1" });
   });
 
   it("يعيد partial عند فشل expire مع نجاح باقي الخطوات", async () => {

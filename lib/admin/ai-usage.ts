@@ -169,3 +169,132 @@ function emptyReport(filters: ReturnType<typeof normalizeAiUsageFilters>, reason
   };
 }
 
+/* ═══════════════════════════════════════════════════════════════════
+ * 🧾 Shadow Metering Cost Summary (Phase A — قراءة فقط)
+ *
+ * يجمع أحداث القياس المظلي (metadata->>'shadow' = 'true') من
+ * `ai_usage_events` ويجمع تكلفة الظل المسجّلة وقت التنفيذ
+ * (`cost_usd_est`). الأسعار المجهولة/المُدعّمة تظهر كعدّاد منفصل —
+ * **لا تُحسب صفرًا** أبدًا.
+ * ═══════════════════════════════════════════════════════════════════ */
+
+export interface ShadowCostRow {
+  feature: string;
+  provider: string;
+  events: number;
+  completed: number;
+  failed: number;
+  units: number;
+  /** أحداث بتقدير تكلفة (وحدات مقاسة + سعر رسمي). */
+  costEstimated: number;
+  /** أحداث بوحدات مقاسة لكن سعر المزوّد مجهول/مُدعّم — ليست صفرًا. */
+  costUnknown: number;
+  /** محاولات فاشلة/بلا قياس — لا دليل على أي تكلفة. */
+  costNoEvidence: number;
+  /** مجموع تكلفة الظل المقدَّرة بالدولار (الأحداث estimated فقط). */
+  costUsdKnown: number;
+  /**
+   * مجموع تكلفة المزوّد الفعلية بالدولار (usage.cost من المزوّد) —
+   * **منفصلة تمامًا عن Estimated**: تُجمع فقط للأحداث التي تحمل دليلًا
+   * فعليًا (`cost_usd_actual` موجود)، ولا تُخلط مع التقدير أبدًا.
+   */
+  costUsdActual: number;
+}
+
+export interface ShadowCostSummary {
+  available: boolean;
+  reason: "ok" | "db_not_configured" | "schema_missing" | "read_error";
+  message: string | null;
+  from: string;
+  to: string;
+  rows: ShadowCostRow[];
+  totals: { events: number; completed: number; failed: number; costUsdKnown: number; costUsdActual: number; costUnknown: number; costNoEvidence: number };
+  generatedAt: string;
+}
+
+export async function fetchShadowCostSummary(
+  input: { from?: string; to?: string } = {},
+): Promise<ShadowCostSummary> {
+  const { from, to } = normalizeAiUsageFilters({ from: input.from, to: input.to });
+  const fromIso = toIso(from);
+  const toIsoStr = toIso(to);
+  const empty = (reason: ShadowCostSummary["reason"], message: string | null): ShadowCostSummary => ({
+    available: false, reason, message, from: fromIso, to: toIsoStr, rows: [],
+    totals: { events: 0, completed: 0, failed: 0, costUsdKnown: 0, costUsdActual: 0, costUnknown: 0, costNoEvidence: 0 },
+    generatedAt: new Date().toISOString(),
+  });
+  if (!isPgConfigured()) return empty("db_not_configured", "DATABASE_URL غير متاح — تقرير تكلفة الظل غير قابل للتحقق.");
+  try {
+    const reg = await pgQuery<{ reg: string | null }>("SELECT to_regclass('public.ai_usage_events')::text AS reg");
+    if (!reg[0]?.reg) return empty("schema_missing", "جدول ai_usage_events غير موجود — القياس المظلي غير مفعّل.");
+    // تصنيف التكلفة: cost_status الجديد (A.1)؛ للأحداث الأقدم منه نستنتج
+    // من وجود cost_usd_est (موجود = estimated، غائب = unknown).
+    const costStatusExpr = `COALESCE(metadata->>'cost_status', CASE WHEN metadata->>'cost_usd_est' IS NULL THEN 'unknown' ELSE 'estimated' END)`;
+    const rows = await pgQuery<{
+      feature: string | null;
+      provider: string | null;
+      events: number;
+      completed: number;
+      failed: number;
+      units: number;
+      cost_estimated: number;
+      cost_unknown: number;
+      cost_no_evidence: number;
+      cost_known: number;
+      cost_actual: number;
+    }>(
+      `SELECT feature, COALESCE(provider, '(غير محدد)') AS provider,
+        count(*)::int AS events,
+        count(*) FILTER (WHERE status = 'completed')::int AS completed,
+        count(*) FILTER (WHERE status IN ('failed_no_response','failed_after_response','error'))::int AS failed,
+        coalesce(sum(units), 0)::int AS units,
+        count(*) FILTER (WHERE ${costStatusExpr} = 'estimated')::int AS cost_estimated,
+        count(*) FILTER (WHERE ${costStatusExpr} = 'unknown')::int AS cost_unknown,
+        count(*) FILTER (WHERE ${costStatusExpr} = 'no-evidence')::int AS cost_no_evidence,
+        coalesce(sum((metadata->>'cost_usd_est')::numeric) FILTER (WHERE ${costStatusExpr} = 'estimated'), 0)::float8 AS cost_known,
+        -- Actual (تكلفة المزوّد الفعلية): يُجمع فقط حيث يوجد دليل فعلي
+        -- (المفتاح موجود) — منفصل عن Estimated، والمجهول لا يُحتسب صفرًا.
+        coalesce(sum((metadata->>'cost_usd_actual')::numeric) FILTER (WHERE metadata->>'cost_usd_actual' IS NOT NULL), 0)::float8 AS cost_actual
+      FROM public.ai_usage_events
+      WHERE created_at >= $1 AND created_at <= $2
+        AND metadata->>'shadow' = 'true'
+      GROUP BY feature, provider
+      ORDER BY cost_known DESC, events DESC
+      LIMIT 200`,
+      [fromIso, toIsoStr],
+    );
+    const mapped = rows.map((r) => ({
+      feature: r.feature ?? "(غير محدد)",
+      provider: r.provider ?? "(غير محدد)",
+      events: num(r.events),
+      completed: num(r.completed),
+      failed: num(r.failed),
+      units: num(r.units),
+      costEstimated: num(r.cost_estimated),
+      costUnknown: num(r.cost_unknown),
+      costNoEvidence: num(r.cost_no_evidence),
+      costUsdKnown: Number((num(r.cost_known)).toFixed(6)),
+      costUsdActual: Number((num(r.cost_actual)).toFixed(6)),
+    }));
+    return {
+      available: true,
+      reason: "ok",
+      message: null,
+      from: fromIso,
+      to: toIsoStr,
+      rows: mapped,
+      totals: {
+        events: mapped.reduce((s, r) => s + r.events, 0),
+        completed: mapped.reduce((s, r) => s + r.completed, 0),
+        failed: mapped.reduce((s, r) => s + r.failed, 0),
+        costUsdKnown: Number(mapped.reduce((s, r) => s + r.costUsdKnown, 0).toFixed(6)),
+        costUsdActual: Number(mapped.reduce((s, r) => s + r.costUsdActual, 0).toFixed(6)),
+        costUnknown: mapped.reduce((s, r) => s + r.costUnknown, 0),
+        costNoEvidence: mapped.reduce((s, r) => s + r.costNoEvidence, 0),
+      },
+      generatedAt: new Date().toISOString(),
+    };
+  } catch (e) {
+    return empty("read_error", (e as { message?: string })?.message || "تعذر قراءة أحداث القياس المظلي.");
+  }
+}

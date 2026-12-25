@@ -16,7 +16,8 @@ const h = vi.hoisted(() => ({
   outputLadder: null as number[] | null,
 }));
 
-vi.mock("@ffmpeg/ffmpeg", () => ({
+// نسخة vendored: المسار الجديد بعد إزالة الاستيراد الديناميكي المتوافق مع Turbopack
+vi.mock("../vendor/ffmpeg/index.js", () => ({
   FFmpeg: class {
     on() {}
     async load() {
@@ -213,8 +214,8 @@ describe("الضغط â€” المحرّك", () => {
 
 describe("getDeviceLimit â€” حدود الجهاز", () => {
   afterEach(() => {
-    delete (navigator as any).deviceMemory;
-    delete (navigator as any).userAgent;
+    delete (navigator as { deviceMemory?: unknown }).deviceMemory;
+    delete (navigator as { userAgent?: unknown }).userAgent;
   });
 
   it("RAM â‰¤ 2GB â†’ 40MB", () => {
@@ -238,19 +239,19 @@ describe("getDeviceLimit â€” حدود الجهاز", () => {
   });
 
   it("no deviceMemory + iOS UA â†’ 60MB", () => {
-    delete (navigator as any).deviceMemory;
+    delete (navigator as { deviceMemory?: unknown }).deviceMemory;
     mockUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)");
     expect(getDeviceLimit()).toBe(60 * 1024 * 1024);
   });
 
   it("no deviceMemory + Android UA â†’ 80MB", () => {
-    delete (navigator as any).deviceMemory;
+    delete (navigator as { deviceMemory?: unknown }).deviceMemory;
     mockUserAgent("Mozilla/5.0 (Linux; Android 10; SM-G973F)");
     expect(getDeviceLimit()).toBe(80 * 1024 * 1024);
   });
 
   it("no deviceMemory + desktop UA â†’ 120MB", () => {
-    delete (navigator as any).deviceMemory;
+    delete (navigator as { deviceMemory?: unknown }).deviceMemory;
     mockUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     expect(getDeviceLimit()).toBe(120 * 1024 * 1024);
   });
@@ -258,8 +259,8 @@ describe("getDeviceLimit â€” حدود الجهاز", () => {
 
 describe("needsCompression مع حدود الجهاز", () => {
   afterEach(() => {
-    delete (navigator as any).deviceMemory;
-    delete (navigator as any).userAgent;
+    delete (navigator as { deviceMemory?: unknown }).deviceMemory;
+    delete (navigator as { userAgent?: unknown }).userAgent;
   });
 
   it("ملف أكبر من حد الجهاز لا يحتاج ضغط (سيظهر خطأ في الواجهة)", () => {

@@ -4,11 +4,21 @@ import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/compo
 
 export default async function AdminAlertsPage() {
   await requireAdminPermission("users.read");
-  let alerts: any[] = [];
+  /** Row shape of admin_alerts as rendered below. */
+  type AlertRow = {
+    id: string;
+    title: string;
+    category: string;
+    severity: string;
+    provider: string | null;
+    status: string;
+    last_seen_at: string;
+  };
+  let alerts: AlertRow[] = [];
   try {
     const service = createServiceClient();
     const { data } = await service.from("admin_alerts").select("*").order("last_seen_at", { ascending: false }).limit(100);
-    alerts = data || [];
+    alerts = (data || []) as AlertRow[];
   } catch {}
   return (
     <div className="space-y-6">

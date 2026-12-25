@@ -14,20 +14,29 @@ import {
   type PlannerGoal,
 } from "@/lib/pages-data";
 import { awardCoins } from "@/lib/shop/shop-data";
+import { PlannerMagicSuggestions } from "@/components/magic/PlannerMagicSuggestions";
+import { PlannerCalendar } from "./PlannerCalendar";
+import { MagicOrganize } from "./MagicOrganize";
 
 /* ==========================================================================
-   المخطط — أهدافك
+   المخطط — أهدافك + تقويمك
 
    الداشبورد بتقول لك «ذاكر إيه النهاردة». الصفحة دي بتقول لك «إيه اللي
    ناوي تخلّصه». الفرق مقصود: الخطة بتتولّد، والأهداف دي بتكتبها بنفسك —
    تسليم مشروع، مراجعة قبل امتحان، حاجة مالهاش علاقة بتراك أصلاً.
 
-   الترتيب بالوقت مش بالإضافة: اللي فات فوق بالأحمر، بعده النهاردة، وهكذا.
-   السبب إن السؤال اللي بتفتح الصفحة عشانه هو «فيه حاجة متأخرة؟» مش
-   «إيه آخر حاجة كتبتها».
+   عرضين لنفس الأهداف — قايمة بالوقت أو تقويم شهري (كان صفحة مستقلة
+   /dashboard/calendar واتدمجت هنا). والترتيب بالوقت مش بالإضافة: اللي فات
+   فوق بالأحمر، بعده النهاردة، وهكذا.
+
+   وماجيك بيرتب: اكتب كل حاجة على دماغك وهو بيستخرج منها مهام منظمة —
+   المقترحات مش بتتضاف لوحدها.
 
    ⚠️ محتاج جدول planner_goals — db/pages.sql.
    ========================================================================== */
+
+/** العرض الحالي: قايمة أهداف أو تقويم الشهر. */
+type PlannerView = "list" | "calendar";
 
 /** مجموعات العرض. الترتيب هنا هو ترتيب الظهور. */
 type Bucket = "overdue" | "today" | "week" | "later" | "someday";
@@ -211,6 +220,9 @@ export default function PlannerPage() {
 
   // نوري الخالص ولا نخبّيه
   const [showDone, setShowDone] = useState(false);
+
+  // العرض: قايمة أو تقويم — نفس الأهداف بشكلين
+  const [view, setView] = useState<PlannerView>("list");
 
   /* ---- مفاتيح النهاردة وآخر الأسبوع ----
      بتتحسب مرة واحدة في التحميل. لو الصفحة فضلت مفتوحة عبر منتصف الليل
@@ -421,6 +433,40 @@ export default function PlannerPage() {
     >
       {notice && <DataNotice message={notice} />}
 
+      {/* ---- مبدّل العرض: قايمة أو تقويم ---- */}
+      <div className="flex gap-2" role="tablist" aria-label="عرض الأهداف">
+        <button
+          role="tab"
+          aria-selected={view === "list"}
+          onClick={() => setView("list")}
+          className={`btn text-sm ${view === "list" ? "btn-marker" : "btn-quiet"}`}
+        >
+          📋 القايمة
+        </button>
+        <button
+          role="tab"
+          aria-selected={view === "calendar"}
+          onClick={() => setView("calendar")}
+          className={`btn text-sm ${view === "calendar" ? "btn-marker" : "btn-quiet"}`}
+        >
+          📅 التقويم
+        </button>
+      </div>
+
+      {/* 🪄 اكتب كل حاجة — ماجيك يستخرج منها مهام منظمة.
+          مشترك في العرضين: اللي بتتضاف بتاريخ بتظهر في القايمة وعلى التقويم. */}
+      {session.status === "ready" && (
+        <MagicOrganize
+          supabase={supabase}
+          userId={session.user.id}
+          onAdded={(goal) => setGoals((prev) => [goal, ...prev])}
+        />
+      )}
+
+      {view === "calendar" ? (
+        <PlannerCalendar onEditGoals={() => setView("list")} />
+      ) : (
+        <>
       {/* ---- فورم الإضافة: مفتوح على طول، مش وراء زرار ----
           إضافة هدف هي الحاجة الأساسية في الصفحة، وخبّيها وراء ضغطة
           معناها ضغطة زيادة كل مرة. */}
@@ -477,6 +523,9 @@ export default function PlannerPage() {
           </button>
         </div>
       </form>
+
+      {/* 🪄 Magic يقترح — مهام على مقاس الخطة النشطة والمهام المفتوحة */}
+      <PlannerMagicSuggestions />
 
       {isLoading ? (
         <LoadingSheets count={2} />
@@ -564,6 +613,8 @@ export default function PlannerPage() {
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </PageShell>
   );

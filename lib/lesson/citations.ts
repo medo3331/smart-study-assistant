@@ -48,6 +48,11 @@ export type LessonCitedClaim = {
   start: number | null;
   /** الاقتباس الحرفي من المقطع — موجود فقط مع مرجع متحقَّق منه. */
   quote: string;
+  /**
+   * وسم مصدر بديل للتوقيت — للمصادر اللي مالهاش ثواني (مادة مرفوعة:
+   * «صفحة ٤» / «شريحة ٢» / «فقرة ٧»). لو موجود بيُعرض بدل `formatTime(start)`.
+   */
+  unitLabel?: string;
 };
 
 export type LessonCitedSection = {
@@ -101,6 +106,17 @@ export const CITED_SCHEMA = `{
   ]
 }`;
 
+/**
+ * قواعد الالتزام بالمصدر — مشتركة بين الشرح المبني على التفريغ والشرح
+ * المبني على مادة الطالب المرفوعة (نفس عقد الاقتباس المتحقَّق منه).
+ */
+export const CITED_CITATION_RULES = [
+  "⚠️ قواعد المرجع (دي اللي بتفرق — التزم بيها):",
+  "• كل جملة لازم يكون ليها `seg`: **رقم المقطع** اللي الجملة اتاخدت منه — الرقم اللي مكتوب قبل النص، انقله زي ما هو بالظبط.",
+  "• كل جملة لازم يكون ليها `quote`: **اقتباس حرفي** من المقطع المشار إليه (من ٨ لـ ٢٠ كلمة)، من غير أي تعديل ولا إعادة صياغة.",
+  "• لو مش متأكد من رقم المقطع، متكذبش — استخدم `seg: 0` و `quote: \"\"` (والتحقق بيرفض المرجع ويسيب الجملة بدونه).",
+];
+
 const CITED_SYSTEM = [
   "أنت «ماجيكلي»، مدرّس جامعي. مهمتك تشرح درس لطالب باستخدام **تفريغ محاضرة مرفوعة** — كل جملة بتقولها لازم يكون ليها **مصدر** في التفريغ نفسه.",
   "",
@@ -110,10 +126,7 @@ const CITED_SYSTEM = [
   "• استخدم الأمثلة والأرقام اللي في التفريغ فعلاً — متملاش من عندك.",
   "• `summary` = ملخص الدرس كله في سطرين (للاسترجاع السريع).",
   "",
-  "⚠️ قواعد المرجع (دي اللي بتفرق — التزم بيها):",
-  "• كل جملة لازم يكون ليها `seg`: **رقم المقطع** اللي الجملة اتاخدت منه — الرقم اللي مكتوب قبل النص بحرف S، انقله زي ما هو بالظبط.",
-  "• كل جملة لازم يكون ليها `quote`: **اقتباس حرفي** من المقطع المشار إليه (من ٨ لـ ٢٠ كلمة)، من غير أي تعديل ولا إعادة صياغة.",
-  "• لو مش متأكد من رقم المقطع، متكذبش — استخدم `seg: 0` و `quote: \"\"` (والتحقق بيرفض المرجع ويسيب الجملة بدونه).",
+  ...CITED_CITATION_RULES,
   "",
   GROUNDING_RULES,
   "",
@@ -140,15 +153,93 @@ export function capSegmentsForPrompt(segments: TimedSegment[]): TimedSegment[] {
   return picked;
 }
 
-/** بنبني رسائل التوليد (نظام + مستخدم) من التفريغ والموضوع. */
+/** تلميح وضع الشرح فوق التفريغ — يُضاف للبرومبت (الأوضاع الثلاثة فوق التفريغ). */
+export const CITED_MODE_HINTS: Record<"general" | "detailed", string> = {
+  general:
+    "الوضع المطلوب: **شرح عام** — فهم أساسي مختصر يجاوب «الموضوع ده إيه وليه مهم» في نقاط قليلة واضحة (من ٣ لـ ٥ أقسام صغيرة)، من غير استرسال ولا تفاصيل جانبية. الالتزام بقواعد المرجع زي ما هي.",
+  detailed:
+    "الوضع المطلوب: **شرح تفصيلي كامل بعمق** — قسّم الشرح لأقسام أكثر، عرّف كل مفهوم بدقة، اشرح ليه وفكّر خطوة بخطوة، واذكر الأمثلة والأرقام اللي في التفريغ. الالتزام بقواعد المرجع زي ما هي.",
+};
+
+/* ═════════════════ تقسيم التفريغ الطويل (chunks) ═════════════════
+
+   التفريغ الطويل في نداء واحد بيعدي حد TPM للمزوّدات المجانية (Groq
+   8k tokens/دقيقة) ⇒ 429. الحل: التقسيم لأجزاء صغيرة متتابعة — كل جزء
+   نداء مستقل داخل الحد، والعميل بيعرض الأجزاء بالترتيب مع progress. */
+
+/** فوق الحد ده (حرف) التفريغ يتقسّم لأجزاء. */
+export const CITED_CHUNK_THRESHOLD = 6_000;
+/** حد أحرف تفريغ الجزء الواحد — البرومبت الكلي داخل حد TPM بأمان. */
+export const CITED_CHUNK_MAX_CHARS = 4_200;
+
+/** خطة تقسيم التفريغ لأجزاء — مقاطع كاملة (مش نص نص) بالترتيب. */
+export function planCitedChunks(segments: TimedSegment[]): TimedSegment[][] {
+  if (segments.length === 0) return [];
+  const totalChars = segments.reduce((sum, s) => sum + s.text.length, 0);
+  if (totalChars <= CITED_CHUNK_THRESHOLD) return [segments];
+
+  const chunks: TimedSegment[][] = [];
+  let current: TimedSegment[] = [];
+  let chars = 0;
+  for (const segment of segments) {
+    current.push(segment);
+    chars += segment.text.length;
+    if (chars >= CITED_CHUNK_MAX_CHARS) {
+      chunks.push(current);
+      current = [];
+      chars = 0;
+    }
+  }
+  if (current.length > 0) {
+    const tailChars = current.reduce((sum, s) => sum + s.text.length, 0);
+    // ذيل صغير ⇒ يتدمج في آخر جزء بدل جزء قزقزي إضافي.
+    if (chunks.length > 0 && tailChars < CITED_CHUNK_MAX_CHARS * 0.35) {
+      chunks[chunks.length - 1].push(...current);
+    } else {
+      chunks.push(current);
+    }
+  }
+  return chunks;
+}
+
+/** تلميح الجزء للموديل — يوضّح إن ده جزء من تفريغ أطول بنفس الأسلوب. */
+export function citedChunkHint(chunkIndex: number, totalChunks: number): string {
+  if (totalChunks <= 1) return "";
+  const position =
+    chunkIndex === 0
+      ? "ده **الجزء الأول** من تفريغ محاضرة طويلة."
+      : chunkIndex === totalChunks - 1
+        ? `ده **الجزء الأخير** (${chunkIndex + 1} من ${totalChunks}) من تفريغ محاضرة طويلة.`
+        : `ده **الجزء ${chunkIndex + 1} من ${totalChunks}** من تفريغ محاضرة طويلة.`;
+  return [
+    position,
+    "اشرح **الأجزاء المعروضة قدامك بس** — متمتدش لأفكار بره النص ده.",
+    "الأرقام S<رقم> دي أرقام عامة في المحاضرة — استخدمها زي ما هي.",
+    chunkIndex === totalChunks - 1
+      ? "في الـ summary لخّص الدرس كله (كل الأجزاء اللي اتشرحت) في سطرين."
+      : "الـ summary اختياري هنا — لو كتبته خليه عن الجزء ده بس.",
+  ].join(" ");
+}
+
+/** بنبني رسائل التوليد (نظام + مستخدم) من التفريغ والموضوع.
+ *  `languageHint` — تعليمة لغة صريحة (مطلب «الشرح واعي بلغة المادة»):
+ *  المادة إنجليزي ⇒ الشرح كله بالإنجليزي، والاقتباس حرفي من التفريغ زي ما هو. */
 export function buildCitedMessages(input: {
   topic: string;
   subject: string;
   /** وصف الدرس من study_days — سياق إضافي للـ AI (اختياري). */
   description?: string;
   segments: TimedSegment[];
+  /** تلميح وضع الشرح (شرح عام/تفصيلي فوق التفريغ — P2) — اختياري. */
+  modeHint?: string;
+  /** تعليمة لغة الشرح (explanationLanguageInstruction) — اختياري. */
+  languageHint?: string;
+  /** تعليمات التدريس المخصصة (teachingSystemPrompt — Adaptive Teaching Engine) — اختياري. */
+  teachingHint?: string | null;
+  /** تلميح إضافي (تقسيم الأجزاء — citedChunkHint) — اختياري. */
+  extraHint?: string;
 }): AiChatMessage[] {
-  const { topic, subject, description } = input;
+  const { topic, subject, description, modeHint, languageHint, teachingHint, extraHint } = input;
   const segments = capSegmentsForPrompt(input.segments);
 
   const lines = segments.map((segment) => `[S${segment.index}] ${segment.text}`);
@@ -156,6 +247,10 @@ export function buildCitedMessages(input: {
   const header = [
     `الدرس: "${topic}"${subject ? ` — مادة ${subject}` : ""}.`,
     description ? `وصف الدرس: ${description.slice(0, 500)}` : "",
+    modeHint ?? "",
+    extraHint ?? "",
+    languageHint ?? "",
+    teachingHint ?? "",
     "هذا تفريغ المحاضرة (كل سطر: رقم المقطع S<رقم> ثم النص):",
     "استخدم الأرقام دي بالظبط في `seg`.",
   ]

@@ -70,7 +70,8 @@ function makeSupabase(): {
       if (typeof args?.p_ref_id === "string") state.refs.push(args.p_ref_id);
       if (state.error) return { error: state.error, data: null };
       void name;
-      return { error: null, data: [] };
+      // الشكل الحي لـ reserve_ai_credit (RETURNS TABLE(success, already_existed, balance))
+      return { error: null, data: [{ success: true, already_existed: false, balance: 100 }] };
     },
     from: (table: string) =>
       table === "entitlements"

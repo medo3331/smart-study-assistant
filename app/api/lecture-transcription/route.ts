@@ -78,7 +78,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const formData = await request.formData();
+    // body فاضي أو مش multipart ⇒ formData() بيرمي — بنرجّعه 400 واضح
+    // بدل 500 غامضة من الـ catch الخارجي.
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json(
+        { error: { code: "NO_FILE", message: "مفيش ملف اتبعت. اختر تسجيل المحاضرة الأول." } },
+        { status: 400 },
+      );
+    }
     const file = formData.get("file");
 
     if (!(file instanceof File)) {
@@ -88,7 +98,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const transcript = await transcribeLecture(file);
+    const transcript = await transcribeLecture(file, {
+      // 🧾 Shadow metering (Phase A): المسار ده للزوار (بلا جلسة) — القياس
+      //   بيوثّق التكلفة الفعلية للمزوّد، والهوية = UUID لكل طلب (حدّ الطلب
+      //   المنطقي هو المسؤول عن توليده وفق عقد usage-accounting).
+      //   قياس فقط: لا حجز ولا خصم ولا تغيير رصيد.
+      userId: null,
+      operationId: null,
+      idempotencyKey: `stt-direct:${crypto.randomUUID()}`,
+    });
 
     return NextResponse.json({ transcript });
   } catch (error) {

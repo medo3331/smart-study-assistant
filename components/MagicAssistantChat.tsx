@@ -1,5 +1,4 @@
 import React, { useState } from "react";
-import { buildAssistantPrompt } from "@/lib/magic-assistant/prompt";
 
 interface MagicAssistantChatProps {
   isOpen: boolean;
@@ -9,7 +8,7 @@ interface MagicAssistantChatProps {
 export function MagicAssistantChat({ isOpen, onClose }: MagicAssistantChatProps) {
   const [messages, setMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [input, setInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [, setIsLoading] = useState(false);
 
   const sendMessage = async () => {
     const trimmed = input.trim();
@@ -94,7 +93,7 @@ export function MagicAssistantChat({ isOpen, onClose }: MagicAssistantChatProps)
         <button
           onClick={sendMessage}
           disabled={!input.trim()}
-          className="px-4 py-2 bg-emerald-600 text-white rounded-[var(--r-sm)] hover:bg-emerald-700 transition"
+          className="px-4 py-2 bg-emerald-600 text-[var(--on-accent)] rounded-[var(--r-sm)] hover:bg-emerald-700 transition"
           aria-label="إرسال"
         >
           أرسل

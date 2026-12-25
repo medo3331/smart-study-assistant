@@ -3,6 +3,7 @@
 import { createServiceClient } from "@/lib/supabase/admin";
 import { recordAuditLog } from "@/lib/admin/audit-log-record";
 import { requireAdminActor, ActionAuthError } from "@/lib/admin/action-guard";
+import { revalidatePath } from "next/cache";
 
 export interface BanResult {
   ok: boolean;
@@ -10,6 +11,10 @@ export interface BanResult {
   auditId?: string | null;
   error?: string | null;
 }
+
+/** استخراج رسالة الخطأ مع الحفاظ على السلوك الأصلي (e?.message || String(e)). */
+const errorMessage = (e: unknown): string =>
+  (e instanceof Error ? e.message : (e as { message?: string } | null | undefined)?.message) || String(e);
 
 /**
  * حظر / فك حظر مستخدم — Phase 4.4.
@@ -85,9 +90,10 @@ export async function banUser(
       details: { user_id: userId, user_code: userCode, reason: reason, status: "banned" },
       result: "PASS",
     });
+    revalidatePath("/admin/subscriptions");
     return { ok: true, message: "تم حظر المستخدم بنجاح (Audit: PASS)", auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "فشل في الحظر: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e) {
+    return { ok: false, message: "فشل في الحظر: " + errorMessage(e), error: String(e), auditId: null };
   }
 }
 
@@ -143,8 +149,9 @@ export async function unbanUser(
       details: { user_id: userId, user_code: userCode, status: "unbanned" },
       result: "PASS",
     });
+    revalidatePath("/admin/subscriptions");
     return { ok: true, message: "تم فك حظر المستخدم (Audit: PASS)", auditId: auditRes.id || null };
-  } catch (e: any) {
-    return { ok: false, message: "فشل في فك الحظر: " + (e?.message || String(e)), error: String(e), auditId: null };
+  } catch (e) {
+    return { ok: false, message: "فشل في فك الحظر: " + errorMessage(e), error: String(e), auditId: null };
   }
 }

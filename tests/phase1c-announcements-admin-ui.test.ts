@@ -11,7 +11,9 @@ const component = read("components/admin/AnnouncementsAdmin.tsx");
 
 describe("Phase 1C admin announcements UI", () => {
   it("adds announcements nav item with announcements.manage", () => {
-    expect(nav).toContain('/admin/announcements');
+    // صفحة الإعلانات اندمجت في مركز الاتصالات (/admin/communications) بتابات —
+    // والصلاحية نفسها (announcements.manage) هي حارس المدخلين.
+    expect(nav).toContain('/admin/communications');
     expect(nav).toContain('permission: "announcements.manage"');
   });
 

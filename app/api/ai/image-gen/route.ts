@@ -42,10 +42,12 @@ export async function POST(req: Request) {
     }
 
     // Phase H: 1 credit gate for image generation (free model — no entitlement, but credit required)
+    // P0-2: isAnonymous يُمرَّر للبوابة ⇒ الزائر (anonymous) يدخل Guest Limit (5/24h) بدل نافذة المسجّلين.
     const guard = await guardAiAccessAndReserve(
       supabase,
       user.id,
       OPENROUTER_IMAGE_MODELS["flux-2-pro"],
+      { isAnonymous: Boolean(user.is_anonymous), agentId: "image_generator" },
     );
     if (!guard.ok) return guard.response;
     try {
@@ -55,9 +57,21 @@ export async function POST(req: Request) {
         size: "1024x1024",
         style: "educational",
         language: "ar",
+        // 🧾 Shadow metering (Phase A): مفتاح الحجز نفسه = هوية الطلب
+        //   المنطقي للقياس. محاولات السلسلة (flux→pollinations→...) تُسجَّل
+        //   كلها بـ attemptNo متزايد. قياس فقط: لا خصم إضافي ولا refund هنا.
+        //   ⚠️ operationId: null — العمود uuid في قاعدة البيانات وrefId نصي
+        //   ("ai_req:<uuid>")؛ قيمة غير-uuid تُسقط الحدث بصمت (22P02 داخل
+        //   recordAiUsage fire-safe). الهوية النصية تعيش في idempotencyKey
+        //   (نفس عقد TTS/STT/Image Studio).
+        metering: {
+          userId: user.id,
+          operationId: null,
+          idempotencyKey: guard.refId,
+        },
       });
       const provider = imageProviderFor(image.model);
-      void recordAiOperation(supabase, { userId: user.id, provider, model: image.model, taskType: "image_generation", status: "completed" });
+      await recordAiOperation(supabase, { userId: user.id, provider, model: image.model, taskType: "image_generation", status: "completed" });
       return NextResponse.json({
         image: image.url,
         provider,
@@ -66,7 +80,7 @@ export async function POST(req: Request) {
       });
     } catch (error) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      void recordAiOperation(supabase, { userId: user.id, provider: "openrouter", model: "flux.2-pro", taskType: "image_generation", status: "failed" });
+      await recordAiOperation(supabase, { userId: user.id, provider: "openrouter", model: "flux.2-pro", taskType: "image_generation", status: "failed" });
       const status = (error as { status?: number })?.status;
       const message =
         status === 429 ? "توليد الصور مشغول حاليًا. حاول تاني بعد شوية."

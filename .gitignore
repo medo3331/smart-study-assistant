@@ -83,3 +83,28 @@ dev.log
 
 backups/
 *.dump
+
+# artifacts ملفات تشغيل/اختبار لمرة واحدة — خارج Git
+chunks.json
+insert-chunks.sql
+stages_resp.json
+test-insert-first*.sql
+test-insert-first*.json
+*.bak
+.worktrees/
+.tmp/
+tmp/
+
+# scratch / سكريبتات تجارب محلية
+.scratch/
+.scratch-*.cjs
+.vibe-scratch/
+
+# ملفات صوت تجريبية
+tts_ar.mp3
+
+# Supabase CLI metadata (login state, latest version)
+supabase/.temp/
+
+# Eval live results (generated artifacts)
+scripts/evals/results/

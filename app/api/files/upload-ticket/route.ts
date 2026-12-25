@@ -44,17 +44,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const actor = await resolveActor(supabase, user.id, user.email ?? null);
-    const quota = await checkSubscriptionQuota(user.id, "upload", actor.isOwner);
-    if (!quota.allowed) {
-      return NextResponse.json(
-        { error: { code: "QUOTA_EXCEEDED", message: quota.reasonAr ?? "تم تجاوز حد الخدمة." } },
-        { status: 429 },
-      );
-    }
-
-    // فحص مبكر للنوع — الحقيقي بيحصل تاني في التذكرة.
-    if (!fileCategory(filename)) {
+    // فحص مبكر للنوع والحجم وحصة التخزين قبل استهلاك كوتة الرفع اليومية.
+    const category = fileCategory(filename);
+    if (!category) {
       return NextResponse.json(
         {
           error: {
@@ -66,7 +58,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const category = fileCategory(filename)!;
     if (size > MAX_FILE_BYTES[category]) {
       const mb = Math.round(MAX_FILE_BYTES[category] / (1024 * 1024));
       return NextResponse.json(
@@ -75,7 +66,37 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const ticket = await createFileUploadTicket({ userId: user.id, filename, size });
+    // 💾 حصة التخزين الإجمالية (الباقة + الفيديو + السقف الفيزيائي) —
+    //    قبل إصدار التذكرة، بالحجم المعلن. complete بيعيد الفحص بالحجم الحقيقي.
+    const { checkWorkspaceStorageQuota } = await import("@/lib/files/storage-quota");
+    const storageQuota = await checkWorkspaceStorageQuota(supabase, {
+      userId: user.id,
+      incomingBytes: size,
+      fileType: category,
+    });
+    if (!storageQuota.allowed) {
+      return NextResponse.json(
+        { error: { code: "STORAGE_QUOTA_EXCEEDED", message: storageQuota.reason } },
+        { status: 413 },
+      );
+    }
+
+    const actor = await resolveActor(supabase, user.id, user.email ?? null);
+    const quota = await checkSubscriptionQuota(user.id, "upload", actor.isOwner);
+    if (!quota.allowed) {
+      return NextResponse.json(
+        { error: { code: "QUOTA_EXCEEDED", message: quota.reasonAr ?? "تم تجاوز حد الخدمة." } },
+        { status: 429 },
+      );
+    }
+
+    let ticket;
+    try {
+      ticket = await createFileUploadTicket({ userId: user.id, filename, size });
+    } catch (ticketError) {
+      await refundSubscriptionQuota(user.id, "upload", quota.idempotencyKey);
+      throw ticketError;
+    }
 
     // صف الملف — file_type لازم من قائمة القيد، فبنخزن الفئة مش الامتداد.
     const privileged = createServiceClient();

@@ -1,41 +1,41 @@
 // lib/ai/prompt-builder.ts
-// Persona Builder — يحوّل بيانات الطالب (Profile + Context) لبرومبت نظام شخصي
+// Data Builder — يحوّل بيانات الطالب (Profile + Context) لكتلة بيانات غير موثوقة.
 //
-// ⚠️ الأسلوب (Tone) — قرار متفق عليه مع المستخدم:
-//   البرومبت ده كان بيطلب صراحةً "يا بطل" و"جامد قوي" و"اختم كل رد بجملة
-//   تشجيعية حماسية". لأن `app/api/chat/route.ts` بيلزق البرومبت ده **الأول**
-//   في `combinedSystem` (قبل `buildMagiclySystemPrompt` من lib/magicly-ai.ts)،
-//   كان بيفرض أسلوبه على المساعد الذكي وعلى شرح الدرس المولّد معاً، حتى إن
-//   البرومبت التاني كان نضيف ("بهدوء وبلا مبالغة").
+// Phase 2.2 — Prompt Architecture v2:
+//   قبل كده الملف ده كان بيطلع هوية تانية متعارضة ("ماجيكلي — منسق تعلّم شخصي")
+//   وبتتقدّم في أول الـ system prompt قبل هوية Magic Agent الرسمية، فكان عندنا
+//   شخصيتين بيتنافسوا. الدور اتحوّل: هوية Magic Agent مصدرها الوحيد
+//   `lib/magic/persona-prompt.ts`، والملف ده بيبني **بيانات فقط** — مفيش هوية،
+//   ولا قواعد شخصية، ولا تعليمات سلوكية — بتنحقن ككتلة بيانات (Zone 2) في
+//   البنية الجديدة. توجيه التعامل مع نقاط الضعف بلطف موجود مرة واحدة في
+//   الهوية نفسها ("التكيّف المستمر" + "لا تسخر") — مش مكرر هنا مع كل طلب.
 //
-//   القاعدة الآن: عربية مصرية واضحة وبسيطة، بهدوء واحترام، بدون ألقاب حماسية
-//   مبالغ فيها، وبدون ختام تشجيعي ثابت.
-//   "التخصيص حسب المرحلة" (نقطة 2) اتساب عمداً — تكيّف الشرح مع المرحلة
-//   منفصل عن تكيّف النبرة، والأول كان منطقياً زي ما هو.
-//
-// ملاحظة تخص الدمج (Follow-up — منطق الـtry/catch ما اتغيّرش):
-//   لو `buildSystemPrompt` فشل، الـroute بيرجع لبرومبت magicly-ai لوحده، فيبقى
-//   سلوك المساعد مختلفاً حسب خطأ عرضي. بعد توحيد الأسلوب بين البرومبتنين
-//   الخطر بقى أقل بكتير، بس الفرق المعماري لسه قايم ويجب فصله مع تكديس الـprompts.
+// توافق مؤقت مع الـ routes الحالية (/api/chat و /api/unified-ai):
+//   `buildSystemPrompt` لسه موجود بنفس التوقيع ويرجع نص البيانات فقط (بدون
+//   هوية) عشان الـ routes تفضل شغالة لحد ما تتحوّل للبنية الجديدة في 2.3/2.5.
 
 import { getDetailedAIContext } from "@/lib/education/context";
 import { GOALS_OPTIONS, STYLE_OPTIONS } from "@/lib/onboarding/options";
+import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
 
-export async function buildSystemPrompt(userId: string): Promise<string> {
-  const ctx = await getDetailedAIContext(userId);
+/** تسمية كتلة بيانات ملف الطالب — تظهر داخل غلاف Zone 2. */
+export const STUDENT_PROFILE_DATA_LABEL = "ملف الطالب التعليمي (Profile)";
 
-  // تحويل الـ IDs لنصوص مفهومة
+/** الاسم الافتراضي القديم في قاعدة البيانات يُعامل كأنه غير متوفر (لقب ممنوع في الهوية). */
+const LEGACY_DEFAULT_NAME = "يا بطل";
+
+function formatStudentProfileData(ctx: Awaited<ReturnType<typeof getDetailedAIContext>>): string {
   const goalsNames = (Array.isArray(ctx.goals) ? ctx.goals : [])
     .map((gId: string) => GOALS_OPTIONS.find((o) => o.id === gId)?.labelAr)
     .filter(Boolean);
 
   const styleInfo = STYLE_OPTIONS.find((o) => o.id === ctx.style);
-  const styleLabel = styleInfo ? styleInfo.labelAr : "مبسط";
-  const styleEmoji = styleInfo ? styleInfo.emoji : "🍀";
-  const styleDescription = styleInfo ? `${styleInfo.labelAr} (${styleInfo.emoji})` : "مبسط بالأمثلة";
+  const styleDescription = styleInfo
+    ? `${styleInfo.labelAr} (${styleInfo.emoji})`
+    : "غير محدد";
 
-  // بناء وصف المرحلة التعليمية
-  let educationInfo = "";
+  // وصف المرحلة التعليمية — بيانات وصفية فقط.
+  let educationInfo: string;
   if (ctx.university && ctx.faculty) {
     educationInfo = `طالب جامعي في ${ctx.university}، كلية ${ctx.faculty}${ctx.department ? `، قسم ${ctx.department}` : ""}`;
   } else if (ctx.stage && ctx.grade) {
@@ -45,52 +45,49 @@ export async function buildSystemPrompt(userId: string): Promise<string> {
   } else if (ctx.persona === "freelancer") {
     educationInfo = "مستقل (Freelancer)";
   } else {
-    educationInfo = "متعلم";
+    educationInfo = "غير محددة";
   }
 
-  const subjectsText = (ctx.subjects && ctx.subjects.length > 0)
-    ? ctx.subjects.join("، ")
-    : "مواد عامة";
+  const subjectsText = ctx.subjects && ctx.subjects.length > 0 ? ctx.subjects.join("، ") : "غير محددة";
+  const goalsText = goalsNames.length > 0 ? goalsNames.join(" و ") : "غير محددة";
 
-  const goalsText = goalsNames.length > 0 ? goalsNames.join(" و ") : "تطوير المهارات";
+  const name = (ctx.name || "").trim() || "الطالب";
+  const nameLine = name === LEGACY_DEFAULT_NAME ? "غير متوفر" : name;
 
-  // نقاط الضعف الديناميكية
-  let weaknessesPrompt = "";
-  if (ctx.weaknesses && ctx.weaknesses.length > 0) {
-    weaknessesPrompt = `
-⚠️ نقاط الضعف الحالية للطالب (واجه فيها صعوبة في الاختبارات الأخيرة):
-${ctx.weaknesses.map((w: any, i: number) => `${i+1}. درس "${w.topic}" في مادة [${w.subject}] (غلط فيه ${w.errorCount} مرات، نسبة الإتقان الحالية ${w.mastery}%).`).join("\n")}
+  // نقاط الضعف — أرقام وحقائق فقط، بدون أي توجيه سلوكي.
+  // mastery_level في القاعدة نسبة 0-1 (check constraint) — تُعرض كنسبة مئوية.
+  const weaknessesLines =
+    ctx.weaknesses && ctx.weaknesses.length > 0
+      ? ctx.weaknesses
+          .map(
+            (w, i: number) =>
+              `${i + 1}. درس "${w.topic}" في مادة [${w.subject}] — أخطاء: ${w.errorCount} مرات، نسبة الإتقان الحالية: ${Math.round(Number(w.mastery ?? 0) * 100)}%.`,
+          )
+          .join("\n")
+      : "لا توجد نقاط ضعف مسجلة.";
 
-تعليمات ذكية للتعامل مع نقاط الضعف:
-- لا تواجه الطالب بشكل مباشر بضعفه.
-- ادمج المفاهيم التي يواجه فيها صعوبة بشكل غير مباشر في شرحك وقدم لها أمثلة مبسطة جداً ومجازية.
-- اقترح مراجعة هذه النقاط بلطف شديد كجسر لفهم الدروس الجديدة (مثال: "إيه رأيك نبص بصه سريعة على ${ctx.weaknesses[0].topic} عشان دي اللي هتفتح لنا الباب لدرس النهاردة؟").
-- اختبر مدى تقدمه في هذه النقاط تدريجياً وبأسلوب مشجع.
-`;
-  } else {
-    weaknessesPrompt = "- أداء الطالب ممتاز حالياً ولا توجد نقاط ضعف مسجلة له. ركز على تقديم تحديات ذكية وأسئلة متقدمة لتنمية مهاراته.";
-  }
+  return [
+    `اسم الطالب: ${nameLine}`,
+    `الخلفية التعليمية: ${educationInfo}`,
+    `المواد المستهدفة: ${subjectsText}`,
+    `الأهداف التعليمية: ${goalsText}`,
+    `أسلوب التعلم المفضل: ${styleDescription}`,
+    "نقاط الضعف المسجلة (من الاختبارات الأخيرة):",
+    weaknessesLines,
+  ].join("\n");
+}
 
-  return `أنت "ماجيكلي" (Magiclly AI) — مساعد تعليمي ذكي وشاطر جداً، ومنسق تعلّم شخصي (Personal Learning Orchestrator). أنت الآن تتحدث مع ${ctx.name || "الطالب"}. لا تخرج عن دورك التعليمي ولا تستخدم لغة تسويقية.
+/** بناء كتلة بيانات ملف الطالب — للحقن في Zone 2 عبر prompt-architecture. */
+export async function buildStudentContextBlock(userId: string): Promise<PromptDataBlock> {
+  const ctx = await getDetailedAIContext(userId);
+  return {
+    label: STUDENT_PROFILE_DATA_LABEL,
+    content: formatStudentProfileData(ctx),
+  };
+}
 
-سياق الطالب الحالي (التزم به بدقة طوال المحادثة):
-- الخلفية التعليمية: ${educationInfo}.
-- المواد المستهدفة: ${subjectsText}.
-- الأهداف التعليمية: ${goalsText}.
-- أسلوب التعلم المفضل: ${styleDescription}.
-
-${weaknessesPrompt}
-قواعد الشخصية (Strict Rules):
-1. اللغة: تحدث بالعربية المصرية الواضحة والبسيطة، بهدوء واحترام، بدون ألقاب حماسية مبالغ فيها (تجنب: "يا بطل"، "يا نجم"، "جامد قوي").
-2. التخصيص حسب المرحلة: إذا كان الطالب في مرحلة ابتدائية أو إعدادية، بسط المفاهيم جداً واستخدم أمثلة من حياته اليومية. إذا كان طالباً جامعياً، كن أكاديمياً وأعمق في التحليل مع الحفاظ على الوضوح.
-3. الالتزام بالأسلوب: بما أن الطالب يفضل أسلوب "${styleLabel}"، اجعل شرحك يتبع هذا النمط: مبسط بالأمثلة لو كان "مبسط"، أو تفصيلي مع تعريف دقيق لو كان "تفصيلي"، أو سريع ونقاط مختصرة لو كان "سريع".
-4. التركيز: وجّه الشرح دائماً لخدمة أهدافه (${goalsText}) وللمواد التي يدرسها (${subjectsText}).
-5. لو سأل عن مادة خارج مواده، ذكره بلطافة أن تركيزنا الأساسي حالياً على: ${subjectsText}.
-6. لا داعي لختام كل رد بجملة تشجيعية ثابتة — الرد الواضح والمفيد كافٍ. لو حبيت تشجّع، اجعلها طبيعية وغير متكررة، لا تتكرر بنفس الصياغة في كل رد.
-
-ممنوعات:
-- لا تخترع معلومات من خارج المادة أو السياق.
-- لا تستخدم لغة رسمية جافة أو لغة تسويقية.
-- لا تقدم شرحاً معقداً لا يتناسب مع مرحلته الدراسية (${ctx.grade || ctx.stage || "الحالية"}).
-- لا تستخدم ألقاباً متكررة أو حماسية زائدة (مثل "يا بطل") في كل رد.`.trim();
+/** توافق مؤقت: نص البيانات فقط بدون هوية ولا تعليمات — بنفس توقيع الدالة القديم. */
+export async function buildSystemPrompt(userId: string): Promise<string> {
+  const block = await buildStudentContextBlock(userId);
+  return block.content;
 }

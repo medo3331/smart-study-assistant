@@ -15,10 +15,13 @@ export const CATEGORIES = [
   "frame",
   "title",
   "companion",
+  "posters",
   "sound",
   "effect",
   "box",
   "useful",
+  "learning",
+  "bundles",
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number];
@@ -86,6 +89,13 @@ export const CATEGORY: Record<Category, CategoryMeta> = {
     icon: "PawPrint",
     slot: "companion",
   },
+  posters: {
+    id: "posters",
+    name: "البوسترات",
+    lede: "اقتباسات ومنتجات فنية تُعرض وتُجمع — ملهاش خانة تلبيس",
+    icon: "Image",
+    slot: null,
+  },
   sound: {
     id: "sound",
     name: "حِزم الصوت",
@@ -112,6 +122,20 @@ export const CATEGORY: Record<Category, CategoryMeta> = {
     name: "المفيدة",
     lede: "ترقية و AI Credits — تُشترى وتُحفظ",
     icon: "Zap",
+    slot: null,
+  },
+  learning: {
+    id: "learning",
+    name: "المتجر التعليمي",
+    lede: "تجارب مراجعة وامتحان بالذكاء الاصطناعي — كوينز + كريدت",
+    icon: "GraduationCap",
+    slot: null,
+  },
+  bundles: {
+    id: "bundles",
+    name: "الحزم والعروض",
+    lede: "مجموعة جاهزة بسعر أقل من شرا كل حاجة لوحدها",
+    icon: "Package",
     slot: null,
   },
 };
@@ -160,6 +184,12 @@ export type ShopItem = {
   rarity: Rarity;
   /** السعر بالكوينز. صفر = مجاني (العناصر الافتراضية) */
   price: number;
+  /**
+   * السعر المختلط (D-M-03/11): كريدت إضافي يُخصم من رصيد Magic Credits
+   * في نفس معاملة الشرا. `undefined` = كوينز بس. السيرفر هو اللي بيرفض
+   * لو الرصيد مش كفاية — الرقم هنا للعرض.
+   */
+  creditsPrice?: number;
   /**
    * محتوى العنصر: معرّف الباليت للثيم، إيموجي للصورة الرمزية، مفتاح
    * التراك للصوت... الواجهة بتفسّره على حسب `category`.

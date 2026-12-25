@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { personaToRole, roleHome, safeNext } from "@/lib/auth-roles";
+import { personaToRole, safeNext } from "@/lib/auth-roles";
 
 /** الأدوار المعروفة فقط — أي segment تاني تحت /dashboard يرجع 404
     زي ما كان قبل وجود المسار الديناميكي ده (بدون regression). */
@@ -37,20 +37,34 @@ export default async function DashboardRolePage({
 
   if (!user || user.is_anonymous) redirect("/welcome");
 
-  const { data: profile } = await supabase
+  const { data: profile, error: profileError } = await supabase
     .from("profiles")
     .select("persona, onboarded_at")
     .eq("id", user.id)
     .maybeSingle();
 
-  const actualRole = personaToRole(profile?.persona);
-
   const nextParam = typeof sp.next === "string" ? safeNext(sp.next, "") : "";
 
-  if (!profile?.onboarded_at) redirect(nextParam ? `/onboarding?next=${encodeURIComponent(nextParam)}` : "/onboarding");
+  // A failed read is not proof that onboarding is incomplete. Fall back to the
+  // general dashboard instead of creating a /dashboard/<role> ↔ /onboarding loop.
+  if (profileError) {
+    console.error("dashboard role profile read failed:", profileError);
+    redirect(nextParam ? `/dashboard?next=${encodeURIComponent(nextParam)}` : "/dashboard");
+  }
 
-  if (actualRole && actualRole !== roleParam) redirect(roleHome(actualRole));
-  if (!actualRole && roleParam !== "student") redirect("/dashboard");
+  const actualRole = personaToRole(profile?.persona);
 
-  redirect(nextParam || roleHome(actualRole ?? "student"));
+  if (!profile?.onboarded_at) {
+    // metadata قد يكون مكتملًا حتى لو قراءة الصف رجعت فاضية مؤقتًا؛ لا نرجّعه
+    // للأونبوردينج ونعمل حلقة مع الصفحة العامة.
+    if (user.user_metadata?.onboarded_at) redirect("/dashboard");
+    redirect(nextParam ? `/onboarding?next=${encodeURIComponent(nextParam)}` : "/onboarding");
+  }
+
+  /* الداشبورد الفعلي (/dashboard) بيتعامل مع كل الأدوار بناءً على profiles.persona.
+     roleHome() بيرجّع /dashboard/<role> — نفس الراوت ده — فتحويل ليه كان بيعمل
+     حلقة redirect لا نهائية ("This page couldn't load"). وجهة واحدة آمنة: /dashboard. */
+  if (!actualRole) redirect("/dashboard");
+
+  redirect(nextParam ? `/dashboard?next=${encodeURIComponent(nextParam)}` : "/dashboard");
 }

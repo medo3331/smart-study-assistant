@@ -22,7 +22,23 @@ export const DIAGRAM_GUIDELINES = `
 - احرص دايمًا إن النصوص داخل العقد (Nodes) تكون قصيرة ومباشرة بالعربي (3-5 كلمات) بدون علامات تنصيص معقدة تتلف الـ Syntax.
 - بلوك الـ mermaid لازم يحتوي على الكود فقط — بدون شرح داخل البلوك، وأي تعليق للطالب يكون خارج البلوك.
 - لو الرسم غير مناسب للطلب (سؤال سريع أو حساب بسيط) لا ترسم مخططًا بدون داعٍ.
+- أي مخطط لمحتوى طبي أو علمي وصفي يُقدَّم كتوضيح تعليمي فقط وليس مرجعًا معتمدًا، وإن وُجد مصدر معتمد مرفق في السياق فأشر إليه صراحة.
 `.trim();
+
+/**
+ * Phase 7 (V3) — شعار قاعدة الدقة: يُعرض فوق المرئي الطبي/العلمي الوصفي.
+ * نص واحد موحد — يستعمله MermaidViewer (شرطيًا بالـ prop) وأي عرض لاحق.
+ */
+export const VISUAL_EDUCATIONAL_DISCLAIMER =
+  "⚠️ توضيحي تعليمي — ليس مرجعًا طبيًا أو علميًا معتمدًا.";
+
+/**
+ * Phase 7 (V3) — نص الشعار شرطيًا فقط: null ⇒ لا شعار (لا تغيير في العرض القائم).
+ * نقي وقابل للاختبار بلا DOM.
+ */
+export function visualDisclaimerFor(requireDisclaimer?: boolean): string | null {
+  return requireDisclaimer === true ? VISUAL_EDUCATIONAL_DISCLAIMER : null;
+}
 
 /** إلحاق إرشادات المخططات بأي system prompt قائم. */
 export function withDiagramGuidelines(systemPrompt: string): string {

@@ -4,6 +4,9 @@
 
 import { NextResponse } from "next/server";
 
+/** صف جدول notifications كما يُرجعه select("*") */
+type NotificationRow = { is_read: boolean; [key: string]: unknown };
+
 /**
  * GET /api/inbox
  *
@@ -30,7 +33,7 @@ export async function GET(req: Request) {
     const category = url.searchParams.get("category") || "all";
 
     // --- Inbox messages (unread) ---
-    const { data: inboxMessages, error: msgError } = await serverClient
+    const { data: inboxMessages } = await serverClient
       .from("messages")
       .select(`
         id, body, sender_id, created_at,
@@ -42,7 +45,7 @@ export async function GET(req: Request) {
       .limit(50);
 
     // --- Conversations (unread) ---
-    const { data: conversations, error: convError } = await serverClient
+    const { data: conversations } = await serverClient
       .from("conversations")
       .select(`
         id, title, updated_at,
@@ -55,7 +58,7 @@ export async function GET(req: Request) {
     // TODO: refine with message_state table when available
 
     // --- Notifications (in-app) ---
-    const { data: notifications, error: notifError } = await serverClient
+    const { data: notifications } = await serverClient
       .from("notifications")
       .select("*")
       .eq("recipient_id", user.id)
@@ -68,7 +71,7 @@ export async function GET(req: Request) {
       inbox: inboxMessages ?? [],
       conversations: conversations ?? [],
       notifications: notifications ?? [],
-      unread_count: (notifications ?? []).filter((n: any) => !n.is_read).length,
+      unread_count: ((notifications ?? []) as NotificationRow[]).filter((n) => !n.is_read).length,
     });
   } catch (error) {
     console.error("[inbox] GET", error);

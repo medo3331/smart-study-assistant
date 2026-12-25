@@ -12,7 +12,7 @@ export const GROQ_MODELS = {
  * output, but does not generate images, so it is not an image model.
  */
 export const GEMINI_MODELS = {
-  analysis: "gemini-3.6-flash",
+  analysis: "gemini-3.1-flash-lite",
   /** الموديل الوحيد اللي بيدعم Image Generation فعليًا في الحساب الحالي. */
   image: "gemini-3.1-flash-image",
 } as const;

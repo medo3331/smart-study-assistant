@@ -1,23 +1,52 @@
 "use client";
 import React, { useEffect, useState, useRef } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import Link from "next/link";
 import { LectureTranscriber } from "@/components/lecture-transcription/LectureTranscriber";
 
+/** الحد الأدنى من أعمدة university_subjects اللي الصفحة بتعرضها. */
+interface UniSubjectRow {
+  id: string;
+  name?: string | null;
+  name_en?: string | null;
+  code?: string | null;
+  type?: string | null;
+  source_url?: string | null;
+}
+/** صف من university_resources. */
+interface UniResourceRow {
+  id: string;
+  title?: string | null;
+  description?: string | null;
+  resource_type?: string | null;
+  language?: string | null;
+  source_type?: string | null;
+  url?: string | null;
+  storage_path?: string | null;
+  source_url?: string | null;
+  updated_at: string;
+}
+/** صف من lectures — المحاضرات المرتبطة بالمادة. */
+interface UniLectureRow {
+  id: string;
+  title?: string | null;
+  original_filename?: string | null;
+  status?: string | null;
+  created_at: string;
+}
+
 export default function UniversitySubjectPage({ params }: { params: Promise<{ subjectId: string }> }) {
   // Next 15+: params بقى Promise — في Client Component بنفكّه بـ React.use
   const { subjectId } = React.use(params);
-  const router = useRouter();
   const { locale } = useLanguage();
-  const [subject, setSubject] = useState<any>(null);
+  const [subject, setSubject] = useState<UniSubjectRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [resources, setResources] = useState<any[]>([]);
+  const [resources, setResources] = useState<UniResourceRow[]>([]);
   const [resourcesLoading, setResourcesLoading] = useState(false);
   const [resourcesError, setResourcesError] = useState<string | null>(null);
-  const [lectures, setLectures] = useState<any[]>([]);
+  const [lectures, setLectures] = useState<UniLectureRow[]>([]);
   const [lecturesLoading, setLecturesLoading] = useState(false);
   const [lecturesError, setLecturesError] = useState<string | null>(null);
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
@@ -133,7 +162,7 @@ export default function UniversitySubjectPage({ params }: { params: Promise<{ su
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {resources.map((r: any) => (
+                      {resources.map((r) => (
                         <article key={r.id} className="rounded-xl border border-rule bg-paper-2 p-4 space-y-1.5">
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
@@ -154,7 +183,7 @@ export default function UniversitySubjectPage({ params }: { params: Promise<{ su
                           <div className="flex items-center gap-2 pt-1">
                             {(r.url || r.storage_path) ? (
                               <a
-                                href={r.url || r.storage_path}
+                                href={r.url ?? r.storage_path ?? undefined}
                                 target={r.url ? "_blank" : "_self"}
                                 rel={r.url ? "noopener noreferrer" : undefined}
                                 className="inline-flex items-center gap-1.5 text-xs font-medium underline hover:text-ink"
@@ -193,7 +222,7 @@ export default function UniversitySubjectPage({ params }: { params: Promise<{ su
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {lectures.map((l: any) => (
+                      {lectures.map((l) => (
                         <div key={l.id} className="rounded-xl border border-rule bg-paper-2 p-3 text-sm">
                           <div className="font-semibold truncate">{l.title || l.original_filename || t("محاضرة", "Lecture")}</div>
                           <div className="text-xs text-ink-soft mono mt-1">

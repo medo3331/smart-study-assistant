@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { requireUser } from "@/lib/api-guard";
+import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
+import { consumeServiceQuota } from "@/lib/ai/service-registry";
 import { aiRouter } from "@/lib/ai/router";
-import { AiProviderError } from "@/lib/ai/types";
 
 // هذا المسار مخصص لـ Magic Assistant (مرشد المنصة)
 // مصمم لا يستهلك من كوتة AI Credits الطالب
@@ -10,14 +10,29 @@ import { AiProviderError } from "@/lib/ai/types";
 
 export async function POST(req: Request) {
   try {
-    const { user, response: authError } = await requireUser("message");
+    const { user, supabase, response: authError } = await requireUser("message");
     if (authError) return authError;
 
+    // الراوت مش بياخد كريدت من الطالب — فحد الاستخدام هو الحماية الوحيدة
+    // من استنزاف فاتورة المزوّد (10 طلبات/دقيقة لكل مستخدم).
+    const limited = await checkRateLimit(`magic-assist:${user.id}`, 10, 60_000, "message");
+    if (limited) return limited;
+
+    // 💳 الحد اليومي من الخادم (SERVICE_REGISTRY.magic_assistant — مشمول
+    // في الاشتراك بلا خصم Credits، حد 50/يوم من الكاتالوج، free ممنوع).
+    // ذري عبر consume_service_quota — لا يتجاوز بالتزامن بين الـinstances.
+    const quota = await consumeServiceQuota(supabase, user.id, "magic_assistant");
+    if (!quota.allowed) {
+      return NextResponse.json(
+        { ok: false, response: { text: quota.reasonAr, source: "assistant" }, code: "QUOTA_EXCEEDED" },
+        { status: 402 }
+      );
+    }
+
     const body = await req.json();
-    const userMessage = body?.text || body?.content || "";
+    const userMessage = clampText(body?.text ?? body?.content ?? "", 2000);
 
     // === تحقق من أن المستخدم سأل سؤالاً دراسياً (ليه ناعتذر) ===
-    const studyKeywords = ["فيزياء", "رياضيات", "كيمياء", "معادلة", "تفاضل", "تكامل", "حل"];
     const studyRegex = /(?:فيزياء|رياضيات|كيمياء|معادلة|تفاضل|تكامل|الحل|السؤال|تمرين)/i;
 
     if (studyRegex.test(userMessage)) {
@@ -80,8 +95,8 @@ export async function POST(req: Request) {
 }
 
 // GET for health check or simple queries
-export async function GET(req: Request) {
-  const { search } = await req.json() || {};
+export async function GET() {
+  /* GET مالوش body — req.json() هنا كان بيكسر الطلب كل مرة (500 فاضي) */
   return NextResponse.json({
     name: "Magic Assistant",
     version: "2.0 AI-powered",

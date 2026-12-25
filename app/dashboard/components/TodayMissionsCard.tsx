@@ -64,6 +64,7 @@ export function TodayMissionsCard({ streak, className }: TodayMissionsCardProps)
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with claimAll refresh; setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 

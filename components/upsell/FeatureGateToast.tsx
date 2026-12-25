@@ -40,7 +40,7 @@ export function FeatureGateToast({
         </p>
         <Link
           href={checkoutUrl ?? "/pricing"}
-          className="shrink-0 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-black transition hover:bg-amber-400"
+          className="shrink-0 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-onmarker transition hover:bg-amber-400"
         >
           ترقّي
         </Link>
@@ -48,7 +48,7 @@ export function FeatureGateToast({
           type="button"
           onClick={onClose}
           aria-label="إغلاق"
-          className="shrink-0 text-slate-500 transition hover:text-white"
+          className="shrink-0 text-slate-500 transition hover:text-[var(--white)]"
         >
           <X size={16} />
         </button>

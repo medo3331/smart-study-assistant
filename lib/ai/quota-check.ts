@@ -15,6 +15,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { isAiOpenTrialActive } from "@/lib/ai/trial";
 
 export type QuotaKind = "message" | "upload" | "page";
 
@@ -75,10 +76,6 @@ function logQuotaFailOpen(userId: string, kind: QuotaKind, error: unknown): void
   );
 }
 
-/** Fallbacks لو subscription_plans مش متاحة — نفس seeds db/epic2-admin-rbac-audit-schema.sql:157-161. */
-const FALLBACK_MESSAGES_PER_2H: Record<string, number> = { free: 20, pro: 100, ultra: 500 };
-const FALLBACK_UPLOADS_DAILY: Record<string, number> = { free: 5, pro: 30, ultra: 60 };
-
 /**
  * فحص + استهلاك كوتة في خطوة واحدة ذرّية عبر RPC.
  * لو مسموح بيستهلك 1 من الكوتا فورًا، ويرجع نتيجة موحّدة.
@@ -105,6 +102,20 @@ export async function checkSubscriptionQuota(
     };
   }
 
+  // 🎁 الفترة التجريبية المفتوحة (شهر): مفيش أي استهلاك أو حد — كل أنواع
+  // الكوتة مفتوحة (نوته + AI + رفع). بعد التجربة يرجع الحد الطبيعي.
+  if (isAiOpenTrialActive()) {
+    return {
+      allowed: true,
+      kind,
+      planKey: "trial",
+      used: 0,
+      limit: -1,
+      resetAt: null,
+      reasonAr: "الفترة التجريبية المفتوحة — بلا حدود",
+    };
+  }
+
   try {
     const privileged = createServiceClient();
     const idempotencyKey = quotaIdempotencyKey(userId, kind);
@@ -118,7 +129,17 @@ export async function checkSubscriptionQuota(
 
     if (error) throw error;
 
-    const result = data as { allowed: boolean; used: number; limit: number; reset_at: string | null; already_consumed: boolean } | null;
+    type RpcQuotaRow = {
+      allowed: boolean;
+      used: number;
+      limit?: number;
+      limit_?: number;
+      reset_at: string | null;
+      already_consumed: boolean;
+    };
+    // Postgres RETURNS TABLE(...) returns an array through PostgREST/Supabase RPC.
+    const raw = Array.isArray(data) ? data[0] : data;
+    const result = raw as RpcQuotaRow | null | undefined;
     if (!result) {
       throw new Error("consume_subscription_quota returned no data");
     }
@@ -139,8 +160,12 @@ export async function checkSubscriptionQuota(
       // plan stays "free" on error
     }
 
-    const limit = result.limit;
-    const used = result.used;
+    const limit = typeof result.limit === "number"
+      ? result.limit
+      : typeof result.limit_ === "number"
+        ? result.limit_
+        : -1;
+    const used = typeof result.used === "number" ? result.used : 0;
     const resetAt = result.reset_at ?? null;
 
     if (!result.allowed) {
@@ -152,10 +177,10 @@ export async function checkSubscriptionQuota(
         limit,
         resetAt,
         reasonAr: kind === "message"
-          ? `وصلت لحد رسايل باقتك (${limit} رسالة/يوم). الكوتا بتتجدد كل 24 ساعة، أو رقّي باقتك لحد أعلى.`
+          ? `خلصت حد رسايل النهارده (${limit} رسالة). بيتجدد كل 24 ساعة — ولو محتاج أكتر، شوف الباقات.`
           : kind === "page"
-            ? `وصلت لحد صفحات اليوم (${limit} صفحة). الكوتا بتتجدد كل 24 ساعة، أو رقّي باقتك لحد أعلى.`
-            : `وصلت لحد الرفع اليومي لباقتك (${limit} ملفات).`,
+            ? `خلصت حد صفحات النهارده (${limit} صفحة). بيتجدد كل 24 ساعة — ولو محتاج أكتر، شوف الباقات.`
+            : `خلصت حد الرفع اليومي (${limit} ملفات). بيتجدد كل 24 ساعة — ولو محتاج أكتر، شوف الباقات.`,
       };
     }
 
@@ -209,6 +234,9 @@ export async function refundSubscriptionQuota(
   kind: QuotaKind,
   idempotencyKey?: string | null
 ): Promise<void> {
+  // 🎁 في التجربة المفتوحة مفيش استهلاك أصلاً — والـ refund ممكن ينقص
+  // عدّادات لم تُستهلك، فبنوقفه.
+  if (isAiOpenTrialActive()) return;
   if (!idempotencyKey) return;
   try {
     const privileged = createServiceClient();

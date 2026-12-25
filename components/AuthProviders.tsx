@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { authCallbackUrl } from "@/lib/auth/signup-flow";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 
 /**
@@ -14,12 +15,7 @@ import { useLanguage } from "@/lib/i18n/LanguageProvider";
  * - Phone: معطّل بقرار المرحلة دي (محتاج مزود SMS مدفوع) — بيظهر بحالة «قريبًا».
  */
 
-/** رابط واحد لكل رسائل Supabase — نفس منطق authCallbackUrl في صفحة اللوجين. */
-function authCallbackUrl(next: string): string {
-  const configuredSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
-  const appUrl = configuredSiteUrl || window.location.origin;
-  return `${appUrl}/auth/callback?next=${encodeURIComponent(next)}`;
-}
+/** رابط رسائل Supabase موحّد من lib/auth/signup-flow — نفسه المستخدم في /login و /register. */
 
 function GoogleIcon() {
   return (

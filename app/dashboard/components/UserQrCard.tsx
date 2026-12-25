@@ -6,7 +6,7 @@
  * وإذا لم يوجد كود لأي سبب يعرض رسالة تواصل مع الدعم بدلاً من الإختفاء التام.
  */
 import { useEffect, useState } from "react";
-import { LoaderCircle, QrCode, AlertCircle, Info, CheckCircle2 } from "lucide-react";
+import { LoaderCircle, QrCode, AlertCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://magiclly.com";

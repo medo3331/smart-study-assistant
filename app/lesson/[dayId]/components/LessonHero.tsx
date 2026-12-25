@@ -2,6 +2,7 @@
 
 import React from "react";
 import { motion } from "framer-motion";
+import { useState } from "react";
 import {
   Play,
   Clock,
@@ -11,12 +12,16 @@ import {
   Heart,
   Share2,
   ClipboardCheck,
+  Pencil,
 } from "lucide-react";
 import { GlassCard } from "./LessonChrome";
 
 /* ==========================================================================
    هيرو الدرس: المادة + العنوان + الوصف الحقيقيين + شارات ميتا + CTA ديناميكي
    + إجراءات ثانوية (حفظ/مفضلة/مشاركة) + رسم الخلية التجريدي المعتمد.
+   ✏️ إعادة تسمية الدرس (مطلب 3): زر قلم بجانب العنوان — تعديل inline،
+   Enter/الخروج من الحقل بيحفظ، Esc بيلغي. الملكية: study_days per-user
+   (user_id + RLS) — التحديث مباشر على title/topic بدون migration.
    ========================================================================== */
 
 interface LessonHeroProps {
@@ -38,6 +43,8 @@ interface LessonHeroProps {
   onShare: () => void;
   /** رابط اختبار سريع للدرس — يظهر كزر دائمًا لو موجود (الخطوة3). */
   examHref?: string;
+  /** ✏️ إعادة تسمية الدرس — لو موجودة، زر القلم بيظهر جنب العنوان. */
+  onRename?: (newTitle: string) => Promise<boolean>;
 }
 
 export function LessonHero({
@@ -53,9 +60,37 @@ export function LessonHero({
   onToggleFavorite,
   onShare,
   examHref,
+  onRename,
 }: LessonHeroProps) {
   const ctaLabel =
     state === "review" ? "راجع الدرس" : state === "continue" ? "تابع الدرس" : "ابدأ الدرس";
+
+  // ✏️ التعديل inline للعنوان — الحقل بيستبدل العنوان وقت الضغط على القلم.
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(title);
+  const [renaming, setRenaming] = useState(false);
+
+  const startEditing = () => {
+    setTitleDraft(title);
+    setEditingTitle(true);
+  };
+
+  const cancelEditing = () => {
+    setEditingTitle(false);
+    setTitleDraft(title);
+  };
+
+  const commitRename = async () => {
+    const next = titleDraft.trim().slice(0, 200);
+    if (!onRename || !next || next === title) {
+      cancelEditing();
+      return;
+    }
+    setRenaming(true);
+    const ok = await onRename(next);
+    setRenaming(false);
+    if (ok) setEditingTitle(false);
+  };
 
   return (
     <GlassCard glow className="p-5 sm:p-7">
@@ -69,9 +104,59 @@ export function LessonHero({
             </span>
           )}
 
-          <h1 className="mt-3 text-[24px] font-bold leading-[1.6] text-white sm:text-[27px]">
-            {title}
-          </h1>
+          {editingTitle && onRename ? (
+            /* ✏️ تعديل inline — Enter/الخروج بيحفظ، Esc بيلغي */
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="text"
+                value={titleDraft}
+                autoFocus
+                maxLength={200}
+                disabled={renaming}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void commitRename();
+                  if (e.key === "Escape") cancelEditing();
+                }}
+                onBlur={() => void commitRename()}
+                aria-label="اسم الدرس الجديد"
+                className="flex-1 max-w-[32rem] rounded-[13px] border border-[rgba(245,222,114,0.4)] bg-white/[0.06] px-4 py-2.5 text-[16px] font-bold text-white outline-none focus:border-[rgba(245,222,114,0.7)] disabled:opacity-50"
+              />
+              <button
+                type="button"
+                onClick={() => void commitRename()}
+                disabled={renaming || !titleDraft.trim()}
+                className="inline-flex h-[38px] items-center rounded-[13px] border border-[rgba(245,222,114,0.35)] bg-[rgba(245,222,114,0.12)] px-3 text-[12.5px] font-bold text-[#F5A25C] transition-colors hover:bg-[rgba(245,222,114,0.2)] disabled:opacity-40"
+              >
+                {renaming ? "بيحفظ…" : "حفظ"}
+              </button>
+              <button
+                type="button"
+                onClick={cancelEditing}
+                disabled={renaming}
+                className="inline-flex h-[38px] items-center rounded-[13px] border border-white/[0.1] px-3 text-[12.5px] text-[#9AA0C0] transition-colors hover:text-white disabled:opacity-40"
+              >
+                إلغاء
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 flex items-center gap-2">
+              <h1 className="text-[24px] font-bold leading-[1.6] text-white sm:text-[27px]">
+                {title}
+              </h1>
+              {onRename && (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  aria-label="تعديل اسم الدرس"
+                  title="تعديل اسم الدرس"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.1] text-[#9AA0C0] transition-colors hover:border-[rgba(245,222,114,0.4)] hover:text-[#F5A25C]"
+                >
+                  <Pencil size={13} aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
 
           {description && (
             <p className="mt-2 max-w-[52ch] text-[14px] leading-[1.95] text-[#9AA0C0]">

@@ -33,7 +33,6 @@ type Action = "deck" | "summary" | "ask";
 export function DocumentActionSheet({
   materialId,
   title,
-  content,
   fileType,
   onDeck,
   onClose,
@@ -51,22 +50,22 @@ export function DocumentActionSheet({
   const [summary, setSummary] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  /** تلخيص — نداء مباشر على `/api/ai/file-analysis`. */
+  /** تلخيص — نفس endpoint النوت بوك الموحد. */
   const runSummary = useCallback(async () => {
     setBusy("summary");
     setError(null);
     try {
-      const res = await fetch("/api/ai/file-analysis", {
+      const res = await fetch("/api/workspace/notebook", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ materialId, action: "summarize" }),
+        body: JSON.stringify({ action: "summary", sourceIds: [materialId] }),
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok) {
+      if (!res.ok || !body?.ok) {
         setError(body?.error?.message ?? "مقدرناش نلخّص الملف.");
         return;
       }
-      setSummary(body?.result ?? "");
+      setSummary(body?.text ?? "");
     } catch {
       setError("مقدرناش نلخّص الملف.");
     } finally {
@@ -76,12 +75,11 @@ export function DocumentActionSheet({
 
   /** «اسأل» — نزرع المصدر في المساعد ونوديه. */
   const runAsk = useCallback(() => {
-    setAiSeed(title, content);
+    setAiSeed(title, "");
     const params = new URLSearchParams();
-    params.set("subject", title);
-    params.set("content", content.slice(0, 4000));
+    params.set("fileId", materialId);
     router.push(`/chat?${params.toString()}`);
-  }, [title, content, router]);
+  }, [title, materialId, router]);
 
   const tiles: Array<{
     action: Action;

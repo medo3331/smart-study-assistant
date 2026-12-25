@@ -32,6 +32,8 @@ const h = vi.hoisted(() => {
     eq(col: string, val: unknown): FakeBuilder;
     is(col: string, val: unknown): FakeBuilder;
     order(...args: unknown[]): FakeBuilder;
+    /** Phase 0.3 — استعلام الملخص بيستخدم .limit(200). */
+    limit(count: number): FakeBuilder;
     update(payload: Record<string, unknown>): FakeBuilder;
     insert(rows: unknown): FakeBuilder;
     maybeSingle(): Promise<FakeResult>;
@@ -102,6 +104,9 @@ const h = vi.hoisted(() => {
       order() {
         return q;
       },
+      limit() {
+        return q;
+      },
       update(payload) {
         q._updatePayload = payload;
         q._updateRecord = { table, payload, casMode: null, casValue: undefined, complete: false };
@@ -151,6 +156,18 @@ const h = vi.hoisted(() => {
       auth: { getUser: async () => ({ data: { user: state.user } }) },
       rpc: async (name: string) => {
         log.rpcs.push(name);
+        // الشكل الحي لدالة reserve_ai_credit (RETURNS TABLE) — data=null يعني فشلًا لدى المفسّر
+        if (name === "reserve_ai_credit") {
+          return { data: [{ success: true, already_existed: false, balance: 100 }], error: null };
+        }
+        // Phase 2 — عدّاد النافذة المنزلقة: هذا الملف يختبر جدولة الملخصات،
+        // فالعدّاد يُثبَّت على «مسموح» (له اختباراته في chat-usage/chat-policy).
+        if (name === "consume_chat_message_slot") {
+          return { data: [{ allowed: true, used: 1, limit_count: 100, remaining: 99, reset_at: "2026-11-18T12:00:00Z", message_id: "slot-sum-1", already_consumed: false }], error: null };
+        }
+        if (name === "refund_chat_message_slot" || name === "bump_chat_daily_usage") {
+          return { data: null, error: null };
+        }
         return { data: null, error: null };
       },
       from: (table: string) => makeBuilder(table),
@@ -185,6 +202,7 @@ vi.mock("@/lib/ai/router", () => ({
 }));
 vi.mock("@/lib/ai/routing", () => ({
   routeCandidates: () => [],
+  withTierChatPreference: (_task: string, candidates: unknown[]) => candidates,
   completeChatWithProviderFallback: vi.fn(),
 }));
 vi.mock("@/lib/ai/model-state", () => ({

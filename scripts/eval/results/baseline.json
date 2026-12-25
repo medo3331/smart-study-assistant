@@ -1,0 +1,329 @@
+{
+  "label": "baseline",
+  "model": "openai/gpt-oss-20b",
+  "maxTokens": 2048,
+  "ranAt": "2026-12-04T13:42:56.139Z",
+  "results": [
+    {
+      "case": "concept-from-zero",
+      "name": "مفهوم من الصفر",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3311,
+      "completionTokens": 329,
+      "latencyMs": 22680,
+      "finishReason": "stop",
+      "answer": "**Network Protocol** هو مجموعة من القواعد والأنظمة اللي بتحكم طريقة تبادل البيانات بين الأجهزة على الشبكة.  \nيعني لما جهاز يبعث رسالة، Protocol بيحدد إزاي تُغلف الرسالة، إزاي تتأكد إن البتوصيل وصل، وإزاي تتعامل مع الأخطاء، وإزاي تتعامل مع التداخل مع رسائل تانية.\n\n**مثال عملي**  \nأفكر في إيميل:  \n- Protocol: SMTP (بيحدد طريقة إرسال الإيميل).  \n- Protocol: POP3 أو IMAP (بيحدد طريقة استرجاعه).  \n- Protocol: TLS/SSL (بيحمّص البيانات أثناء النقل).  \n\nالـ Protocol بتضمن إن الجهازين يتكلموا بنفس اللغة، حتى لو كانوا مختلفين في المصنع أو اللغة.\n\n**سؤال للتحقق**  \nماهو الـ Protocol اللي بيستخدمه المتصفح عند طلب صفحة ويب من خادم؟  \n(جملتك؟)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 100
+      }
+    },
+    {
+      "case": "deep-explanation",
+      "name": "شرح عميق",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3313,
+      "completionTokens": 1221,
+      "latencyMs": 61829,
+      "finishReason": "stop",
+      "answer": "## ما هو DHCP؟\n\nDHCP (Dynamic Host Configuration Protocol) هو بروتوكول بيخلي الأجهزة على الشبكة تحصل على عنوان IP وتفاصيل الشبكة (Subnet Mask، Gateway، DNS) بدون ما نضبطها يدويًا. يعني بدل ما تدخل كل إعداد يدوياً على كل جهاز، الـ DHCP يديك كل ده تلقائيًا.\n\n---\n\n## خطوات عمل الـ DHCP خطوة بخطوة\n\n| الخطوة | ما بيحصل؟ | مثال عملي |\n|--------|-----------|-----------|\n| 1. **Discovery (اكتشاف)** | الجهاز اللي عايز يتصل بالشبكة (مثلاً لابتوب أو هاتف) يبعث رسالة `DHCPDISCOVER` على الشبكة. الرسالة بتروح للـ broadcast address علشان أي DHCP Server يقدر يشوفها. | لما تشغل اللابتوب وتفتح إنترنت، بيبعت `DHCPDISCOVER`. |\n| 2. **Offer (عرض)** | الـ DHCP Server اللي شاف الرسالة بيسترجع عنوان IP من مخزون الـ IPs المتاحة، ويبعث رسالة `DHCPOFFER` للـ client مع العنوان المقترح وبيانات الشبكة. | الراوتر في البيت يرد بـ `DHCPOFFER`، يقدملك عنوان 192.168.1.10. |\n| 3. **Request (طلب)** | الـ client يختار العنوان اللي عايزه (عادة الأول اللي ييجي) ويرسل `DHCPREQUEST` للـ server، مع إشارة إنه محتاج العنوان ده. | اللابتوب يرسل `DHCPREQUEST` للراوتر مع العنوان 192.168.1.10. |\n| 4. **Acknowledgement (تأكيد)** | الـ server بيفحص إن العنوان فاضي، ولو كل شيء تمام يرسل `DHCPACK` لتأكيد التخصيص. | الراوتر يرسل `DHCPACK`، واللابتوب يثبت العنوان 192.168.1.10. |\n| 5. **Lease (إيجار)** | الـ client بيحصل على \"إيجار\" للعنوان، يعني يقدر يستخدمه لمدى محدد (مثلاً 24 ساعة). لما يخلص الإيجار، الجهاز يرسل `DHCPREQUEST` تاني لتجديد أو يطلب عنوان جديد. | لو العنوان 24 ساعة، بعد 24 ساعة الجهاز يطلب تجديد. |\n\n---\n\n## مثال عملي في البيت\n\n1. **الراوتر**: يعمل DHCP Server ويحتفظ بـ 192.168.1.100‑192.168.1.200 كـ pool.  \n2. **الـ client**: لما يفتح Wi‑Fi، يبعث `DHCPDISCOVER`.  \n3. **الراوتر**: يرد بـ `DHCPOFFER` ب 192.168.1.150.  \n4. **الـ client**: يرسل `DHCPREQUEST` للعنوان 192.168.1.150.  \n5. **الراوتر**: يرسل `DHCPACK` ويعطيك العنوان، subnet mask 255.255.255.0، gateway 192.168.1.1، DNS 8.8.8.8.  \n6. الجهاز بيستخدم العنوان ديه لغاية ما يخلص الإيجار.\n\n---\n\n## سؤال للتحقق\n\nهل فهمت الخطوات الأربعة الأساسية (Discovery, Offer, Request, ACK)؟\n\n- **أ.** نعم  \n- **ب.** لا، محتاج توضيح أكثر\n\n---\n\n## اقتراح عملي\n\n**جرب تضبط إعدادات DHCP على جهازك**:  \n1. افتح إعدادات الشبكة على اللابتوب.  \n2. اختر “تلقائي (DHCP)” بدلاً من “يدوي”.  \n3. شغل Wi‑Fi وشوف العنوان اللي بيحصل عليه.  \nده تمرين بسيط تقدر تخلصه في دقيقة وتأكد إن الـ DHCP شغال تمام.",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 373
+      }
+    },
+    {
+      "case": "practical-example",
+      "name": "مثال عملي",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3302,
+      "completionTokens": 836,
+      "latencyMs": 1729,
+      "finishReason": "stop",
+      "answer": "**مثال عملي على DNS**\n\n1. **الخطوة الأولى – إدخال اسم النطاق**  \n   انت بتكتب في المتصفح: `www.example.com`.\n\n2. **الخطوة الثانية – طلب DNS من خادم الـ resolver**  \n   جهازك (أو الـ router) يبعث طلب DNS إلى خادم الـ resolver اللي معمول عند مزود الإنترنت أو عند الـ ISP.  \n   الطلب: *\"أريد IP لـ www.example.com\"*.\n\n3. **الخطوة الثالثة – البحث في الكاش**  \n   - لو الـ resolver عنده الـ IP في الكاش (قد حصل قبل كده)، بيرجع النتيجة فوراً.  \n   - لو مش موجود، ييجي يطلب من خوادم DNS العليا.\n\n4. **الخطوة الرابعة – الاستفسار من خوادم الجذر (Root servers)**  \n   الـ resolver يبعث طلب للـ root servers (مثلاً `.com`).  \n   الجذر بيرد بـ: *\"أرسل طلبك إلى خوادم TLD الخاصة بـ .com\"*.\n\n5. **الخطوة الخامسة – الاستفسار من خوادم TLD**  \n   الـ resolver يبعث طلب لخوادم TLD الخاصة بـ `.com`.  \n   الخادم الـ TLD بيرد بـ: *\"أرسل طلبك إلى خادم الـ authoritative الخاص بـ example.com\"*.\n\n6. **الخطوة السادسة – الاستفسار من خادم الـ authoritative**  \n   الـ resolver يبعث طلب إلى خادم الـ authoritative للـ domain `example.com`.  \n   الخادم الـ authoritative بيرجع الـ IP: `93.184.216.34` (مثال).\n\n7. **الخطوة السابعة – إرجاع النتيجة**  \n   الـ resolver يرسل الـ IP لجهتك، وتبدأ المتصفح بالاتصال بالـ server على `93.184.216.34`.\n\n---\n\n### مثال عملي على إعداد سجل DNS\n\nلنفترض إنك عندك موقع على `mywebsite.com` وتريد توجيه `www.mywebsite.com` للـ IP `203.0.113.45`:\n\n| نوع السجل | الاسم | القيمة | TTL |\n|-----------|-------|--------|-----|\n| A         | www   | 203.0.113.45 | 3600 |\n\nأنت بتضيف السجل ده في لوحة تحكم الـ DNS عند مزود النطاق (مثلاً GoDaddy أو Cloudflare). بعد ما تحفظ، يستغرق عادة من دقائق إلى ساعة لتنتشر التغييرات.\n\n---\n\n### سؤال للتحقق\n\nبعد ما فهمت الخطوات، جرب تعمل طلب DNS على جهازك باستخدام الأمر `nslookup www.example.com`. هل ظهر الـ IP؟ إذا لا، أي خطوة ممكن تكون غير واضحة؟",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 289
+      }
+    },
+    {
+      "case": "solving",
+      "name": "مسألة رياضية خطوة بخطوة",
+      "temperature": 0.25,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3329,
+      "completionTokens": 687,
+      "latencyMs": 26472,
+      "finishReason": "stop",
+      "answer": "**حل المعادلة خطوة بخطوة**\n\nالمعادلة:  \n\\(2x + 6 = 18\\)\n\n1. **نقّص العدد الثابت من الطرفين**  \n   نطرح 6 من الطرفين عشان نخلّي الطرف الأيمن يبقى 0.  \n   \\[\n   2x + 6 - 6 = 18 - 6\n   \\]\n   النتيجة:  \n   \\[\n   2x = 12\n   \\]\n   *السبب*: لما نطرح نفس العدد من الطرفين، المساواة ما تتغيرش.\n\n2. **نقسّم الطرفين على معامل \\(x\\)**  \n   نضرب الطرفين في \\(\\frac{1}{2}\\) أو نقسم على 2 عشان نطلع قيمة \\(x\\).  \n   \\[\n   \\frac{2x}{2} = \\frac{12}{2}\n   \\]\n   النتيجة:  \n   \\[\n   x = 6\n   \\]\n   *السبب*: القسمة على 2 تزيل معامل 2 اللي قدام \\(x\\)، وبتخلي \\(x\\) لوحده.\n\n**التحقق**\n\nنرجع نضع \\(x = 6\\) في المعادلة الأصلية:\n\n\\[\n2(6) + 6 = 12 + 6 = 18\n\\]\n\nالنتيجة 18، وهي نفس الطرف الأيمن، فالحل صحيح.\n\n**النتيجة النهائية**  \n\\(x = 6\\) هو الحل.",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": false,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 130
+      }
+    },
+    {
+      "case": "code",
+      "name": "خطأ برمجي وتصحيح",
+      "temperature": 0.25,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3334,
+      "completionTokens": 496,
+      "latencyMs": 62802,
+      "finishReason": "stop",
+      "answer": "الخطأ اللي بيظهر هو **ArrayIndexOutOfBoundsException**.  \nليه؟  \n- `arr.length` هو عدد العناصر في المصفوفة.  \n- المؤشرات في المصفوفة من `0` إلى `arr.length‑1`.  \n- لما تكتب `i <= arr.length` هتجرب الوصول للعنصر `arr[arr.length]`، واللي مش موجود.\n\nكمان لازم تتأكد إن المتغيّر `sum` مُعلن ومُهيأ قبل اللوب، وإلا هتطلع `Uninitialized variable` أو `sum` ممكن يكون صفر افتراضي في Java.\n\n**الإصلاح**:\n\n```java\nint sum = 0;                     // تهيئة المتغيّر\nfor (int i = 0; i < arr.length; i++) {   // <= → <\n    sum += arr[i];\n}\n```\n\nأو لو عايز تبقى أكثر أماناً:\n\n```java\nint sum = 0;\nif (arr != null) {\n    for (int value : arr) {          // حلقة foreach\n        sum += value;\n    }\n}\n```\n\n**ملحوظة**: لو `arr` ممكن تكون `null` أو مصفوفة فارغة (`length == 0`)، فالحل الثاني يضمن عدم حدوث استثناء.\n\nهل حابب أوريك مثال عملي على حساب مجموع مصفوفة معينة؟",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": true,
+        "hasTable": false,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 143
+      }
+    },
+    {
+      "case": "why-not-memorize",
+      "name": "فهم لا حفظ",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3317,
+      "completionTokens": 716,
+      "latencyMs": 31363,
+      "finishReason": "stop",
+      "answer": "الـ OSI Model هو كأنك بتقسِّم مسألة كبيرة (نقل البيانات بين جهازين) إلى أجزاء صغيرة، كل جزء ليه دور واضح. بدل ما تحاول تفهم كل التفاصيل في مرة واحدة، بتشوف كل طبقة إيه اللي بتحمله، وتعرف مع أي طبقة تانية بيتعامل فيها.  \n\n**لماذا بنستخدمه؟**\n\n1. **تسهيل الفهم** – بدل ما يكون عندك شبكة معقدة، بتشوفها كـ 7 طبقات:  \n   - **الطبقة 7 (التطبيق)**: اللي بيستخدمه الناس (إيميل، ويب).  \n   - **الطبقة 6 (العرض)**: تنسيق البيانات (كـ HTML, JPEG).  \n   - **الطبقة 5 (الجلسة)**: إدارة الجلسات (فتح/إغلاق).  \n   - **الطبقة 4 (النقل)**: التحكم في الأخطاء والتسلسل (TCP, UDP).  \n   - **الطبقة 3 (الشبكة)**: مسار البيانات (IP).  \n   - **الطبقة 2 (الإيذان)**: تحويل البيانات إلى إشارة (MAC).  \n   - **الطبقة 1 (الفيزيائية)**: نقل الإشارة على الكابل.  \n\n2. **الاستقلالية** – كل طبقة تشتغل مع طبقاتها المجاورة فقط، فلو اتغير شيء في طبقة معينة (مثلاً بروتوكول نقل جديد) ما يضربش باقي الطبقات.  \n\n3. **التصميم والتطوير** – مهندسين شبكات يقدروا يركزوا على طبقة معينة ويصمموا بروتوكولها بدون ما يضربوا في كل شيء.  \n\n4. **التعليم والتوثيق** – لما تكون عندك نموذج موحد، يبقى سهل تدريس الشبكات وتوثيقها، لأن كل شخص يعرف نفس الهيكل.\n\n**مثال عملي**  \nتخيل إنك تبعت رسالة من جهازك إلى جهاز تاني عبر الإنترنت.  \n- طبقة 7: تكتب الإيميل.  \n- طبقة 6: تشفر الرسالة.  \n- طبقة 5: تفتح جلسة مع الخادم.  \n- طبقة 4: تضمن إن الرسالة ما تتلفش (TCP).  \n- طبقة 3: تختار عنوان IP للوجهة.  \n- طبقة 2: تضيف عنوان MAC للـ LAN.  \n- طبقة 1: تحول كل ده إلى إشارات كهربائية على الكابل.\n\nكل طبقة مسؤولة عن شيء محدد، فلو مثلاً أردت تغير بروتوكول النقل من TCP إلى UDP، تقدر تغير طبقة 4 من غير ما تلم طبقات 5-7.\n\n**سؤال للتحقق**  \nلو أنت عايز تبعت صورة عبر الإنترنت، إيه طبقة في الـ OSI Model هي اللي هتتحكم في تحويل الصورة إلى إشارة كهربائية على الكابل؟  \n\n(إجابة: الطبقة 1 – الفيزيائية)",
+      "flags": {
+        "hasSteps": true,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 302
+      }
+    },
+    {
+      "case": "re-explain",
+      "name": "لم يفهم الشرح السابق (إعادة شرح بطريقة مختلفة)",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3378,
+      "completionTokens": 497,
+      "latencyMs": 30060,
+      "finishReason": "stop",
+      "answer": "حسناً، خلينا نعيد الشرح بطريقة أبسط.\n\n## 1. فكرة الـ IP كصندوق\n\nتخيل إن الـ IP هو صندوق فيه رقمين:  \n- **الجزء الأول** هو عنوان المنطقة (network).  \n- **الجزء الثاني** هو عنوان الجهاز داخل المنطقة (host).\n\n## 2. الـ Subnet Mask هو القاعدة\n\nالـ Subnet Mask هو “قائمة” بتقول لينا أي أرقام في الـ IP هي للمنطقة وأي أرقام هي للجهاز.  \nمثال:  \n- Subnet Mask = 255.255.255.0  \n  - الأرقام 255.255.255 → جزء الـ network.  \n  - الرقم 0 → جزء الـ host.\n\n## 3. كيف نقرأه؟\n\nكل خانة في الـ Subnet Mask هي رقم 0–255.  \n- **255** يعني “كل البتات في هذه الخانة مفعلة” (11111111).  \n- **0** يعني “لا بتات مفعلة” (00000000).  \n\nبالتالي كل خانة بـ 255 تعني أن الخانة كلها مخصصة للـ network، وكل خانة بـ 0 تعني أن الخانة كلها مخصصة للـ host.\n\n## 4. مثال عملي\n\n| IP | Subnet Mask | النتيجة |\n|---|---|---|\n| 192.168.1.10 | 255.255.255.0 |  \n- 192.168.1 → Network  \n- 10 → Host |\n\n| IP | Subnet Mask | النتيجة |\n|---|---|---|\n| 10.0.5.200 | 255.255.0.0 |  \n- 10.0 → Network  \n- 5.200 → Host |\n\n## 5. لماذا نحتاجه؟\n\n- يحدد عدد الأجهزة التي يمكنها أن تكون داخل نفس الشبكة.  \n- يحدد حدود الشبكة التي تتصل بها الأجهزة.\n\n---\n\n**تأكد من الفهم**  \nإذا كان الـ Subnet Mask 255.255.252.0، فكم عدد البتات المخصصة للـ network؟ (أكتب الرقم)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": true,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 225
+      }
+    },
+    {
+      "case": "continue",
+      "name": "متابعة إكمال («كمّل» — ليست إعادة شرح)",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": true,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3349,
+      "completionTokens": 404,
+      "latencyMs": 1129,
+      "finishReason": "stop",
+      "answer": "**مراحل DORA في DHCP**  \n1️⃣ **Discover** – العميل (الكمبيوتر أو الهاتف) يرسل رسالة “Discover” عبر الشبكة للبحث عن أي سيرفر DHCP.  \n2️⃣ **Offer** – السيرفر يستقبل الرسالة ويرسل “Offer”، يقدّم عنوان IP، قناع الشبكة، بوابة، وبيانات DNS.  \n3️⃣ **Request** – العميل يختار العرض ويرسل “Request” للسيرفر يطلب تأكيد العنوان اللي اتعرضه.  \n4️⃣ **Acknowledgement (ACK)** – السيرفر يرسل “ACK” لتأكيد التخصيص، وبكده الجهاز بيكمل الاتصال مع عنوان IP الجديد.\n\n**مثال عملي**  \nتخيل إنك جالسة في كافيه وتحتاج تتصل بالـ Wi‑Fi. جهازك يرسل Discover؛ الراوتر يرد Offer مع عنوان IP. أنت تختار العنوان وترسل Request، الراوتر يرد ACK، وبكده تقدر تتصفح الإنترنت.\n\n**سؤال سريع**  \nفي أي خطوة من DORA الجهاز بيستلم عنوان IP المخصص؟\n\n(اختيار: Discover / Offer / Request / ACK)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 120
+      }
+    },
+    {
+      "case": "comparison",
+      "name": "مقارنة مفهومين",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3303,
+      "completionTokens": 481,
+      "latencyMs": 56694,
+      "finishReason": "stop",
+      "answer": "الـ TCP والـ UDP هما بروتوكولات نقل بيانات على طبقة النقل (Transport Layer).  \nالفكرة الأساسية: **TCP** بيضمن توصيل البيانات بدون أخطاء وبترتيب، **UDP** بيهدي البيانات بسرعة ومش بيهتم بالخطأ أو الترتيب.\n\n| خاصية | TCP | UDP |\n|-------|-----|-----|\n| **الاتصال** | متصل (connection‑oriented) – لازم يفتح “handshake” (3‑way) قبل ما يرسل البيانات. | غير متصل (connection‑less) – يرسل الباكت مباشرة. |\n| **الضمان** | يضمن توصيل كل الباكتات بالترتيب، يعمل إعادة إرسال لو فقدت أو أخطأت. | ما فيش ضمان؛ لو الباكت فقد أو أخطأ، ما يتعاملش معاه. |\n| **السرعة** | أبطأ بسبب التحقق، إعادة الإرسال، والـ congestion control. | أسرع، لأنه ما فيش هدر على التأكيد أو إعادة الإرسال. |\n| **التطبيقات** | التطبيقات اللي محتاجة دقة: HTTP, FTP, SMTP, SSH, قواعد البيانات. | التطبيقات اللي تحتاج سرعة: VoIP, streaming, الألعاب، DNS. |\n| **التحكم في الازدحام** | يطبق خوارزمية التحكم في الازدحام (congestion control). | مافيش. |\n\n**مثال عملي:**  \nلو إنت بتشوف موقع ويب، الـ HTTP بيستخدم TCP عشان يضمن إن الصفحة كلها وصلت بالترتيب. لو إنت بتشغل لعبة على الإنترنت، غالباً اللعبة تستخدم UDP عشان تحافظ على سرعة نقل الحركات وتقبل إن بعض الباكتات ممكن تفقد.\n\n**سؤال للتأكد:**  \nلو عندك تطبيق يحتاج إرسال رسائل صوتية في الوقت الحقيقي (مثلاً مكالمة فيديو)، هل تفضل استخدام TCP أو UDP؟ ولماذا؟",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": true,
+        "hasCorrection": true,
+        "hasTable": true,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 213
+      }
+    },
+    {
+      "case": "direct",
+      "name": "سؤال مباشر قصير",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 0,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": false,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3304,
+      "completionTokens": 217,
+      "latencyMs": 4944,
+      "finishReason": "stop",
+      "answer": "الـ HTTP بيشتغل عادةً على الـ **port 80**.  \n(HTTPS بيستخدم 443، لكن HTTP نفسه ممكن يُشغَّل على أي port لو حد حدد ذلك).  \n\nلو حابب تتأكد من ports مفتوحة على جهازك، جرب الأمر `netstat -an | find \":80\"` أو `ss -tuln`.  \n\nهل في حاجة تانية تحب تعرفها عن HTTP أو ports؟",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": false,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": false,
+        "hasContinueMarker": false,
+        "lengthWords": 51
+      }
+    }
+  ],
+  "mergedFrom": "baseline + baseline-topup (حالات 429 أُعيد تشغيلها على كود baseline حقيقي)"
+}

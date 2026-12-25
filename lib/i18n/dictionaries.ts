@@ -202,6 +202,7 @@ export type Dictionary = {
   login_err_credentials: string;
   login_err_exists: string;
   login_err_signup: string;
+  login_err_send_email: string;
   login_err_guest: string;
   login_ok_linked: string;
   login_ok_created: string;
@@ -218,6 +219,9 @@ export type Dictionary = {
   login_otp_hint: string;
   login_otp_err: string;
   login_otp_sent: string;
+  login_err_auth_failed: string;
+  login_quick_use: string;
+  landing_continue_as: string;
   login_otp_back: string;
   login_help_btn: string;
   login_help_title: string;
@@ -422,6 +426,10 @@ export type Dictionary = {
   register_email_label: string;
   register_password_label: string;
   register_submit: string;
+  register_referral_label: string;
+  register_referral_hint: string;
+  landing_referral_label: string;
+  landing_referral_saved: string;
   register_pw_weak: string;
   register_pw_medium: string;
   register_pw_strong: string;
@@ -486,8 +494,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     diff_no: 'مش موجود',
     hero_eyebrow: 'المذاكرة بقت أسهل',
     hero_title: 'المذاكرة صعبة وتقيلة؟ سهّلناها عليك',
-    hero_subtitle: 'كل أدوات المذاكرة اللي تحتاجها في مكان واحد. ابدأ خطتك وخلّي ما تبقى علينا.',
-    hero_cta: 'ابدأ خطتك مجانًا',
+    hero_subtitle: 'ملخص + اختبار + فيديو سبورة بشرح مصري — من محاضرتك في دقايق. مذاكرة بالعامية زي ما بتفكر بالظبط.',
+    hero_cta: 'ابدأ مجانًا — ارفع محاضرة',
     hero_cta_secondary: 'شوف إزاي بيشتغل',
     annotation: 'مفهوم صعب؟ اسأل هنا',
 
@@ -565,8 +573,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     hero_mockup_alt:
       'لقطة من لوحة التحكم: ملف محاضرة مرفوع واتقرأ، كارت التركيز الحالي وعليه شريط تقدّم، وملخص وبطاقات مراجعة وأسئلة اتولدوا من نفس الملف.',
 
-    trust1: 'يدعم PDF والصور',
-    trust2: 'بالعربي والإنجليزي',
+    trust1: 'فيديو شرح بصوت مصري',
+    trust2: 'ملخص واختبار من محاضرتك',
     trust3: 'من غير بطاقة ائتمان',
     trust4: 'إجابات من ملفك أنت',
 
@@ -619,12 +627,12 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     outcome3_title: 'خطة تخلي البداية أسهل',
     outcome3_desc: 'قسّم مذاكرتك لخطوات يومية صغيرة تقدر تلتزم بها.',
 
-    hero_title_a: 'لو المذاكرة صعبة،',
+    hero_title_a: 'ارفع محاضرتك،',
     hero_title_mark: 'ماجيكلي',
-    hero_title_b: 'هيسهّلها عليك.',
-    hero_step1: 'ارفع ملزمتك',
-    hero_step2: 'يولّد لك خطتك',
-    hero_step3: 'ابدأ المذاكرة',
+    hero_title_b: 'يحوّلها لشرح بالرسم والصوت.',
+    hero_step1: 'ارفع محاضرة (PDF أو صورة)',
+    hero_step2: 'يولّد ملخص واختبار',
+    hero_step3: 'اتفرج على فيديو الشرح',
     brand: 'ماجيكلي',
     brand_tagline: 'للمذاكرة بسحر',
 
@@ -655,6 +663,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_err_credentials: 'الإيميل أو كلمة السر غلط. راجعهم وحاول تاني.',
     login_err_exists: 'الإيميل ده مسجّل قبل كده. سجّل دخول بدل إنشاء حساب.',
     login_err_signup: 'مقدرناش نكمّل إنشاء الحساب. حاول تاني بعد لحظة.',
+    login_err_send_email: 'طلباتنا وصلت بس فيه مشكلة في إرسال إيميل التأكيد. راجع إن الإيميل مكتوب صح وجرّب تاني، أو سجّل بحساب جوجل.',
     login_err_guest: 'مقدرناش ندخّلك كزائر. حاول تاني بعد لحظة.',
     login_ok_linked: 'ربطنا حسابك. راجع إيميلك وأكّد التسجيل.',
     login_ok_created: 'الحساب اتعمل. راجع إيميلك وأكّد التسجيل قبل الدخول.',
@@ -670,6 +679,9 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_otp_resend: 'إعادة إرسال الكود',
     login_otp_hint: 'ابعتنا كود من 6 أرقام على إيميلك — اكتبه هنا، أو افتح الرابط اللي في الإيميل لو فضّلت.',
     login_otp_err: 'الكود غير صحيح أو منتهي الصلاحية. جرّب تاني.',
+    login_err_auth_failed: 'رابط تأكيد التسجيل غير صالح أو انتهت صلاحيته. سجّل دخولك من هنا أو أنشئ الحساب من جديد.',
+    login_quick_use: 'متابعة كـ',
+    landing_continue_as: 'متابعة كـ',
     login_otp_sent: 'الكود وصلك على إيميلك — اكتبه هنا.',
     login_otp_back: 'رجوع',
     login_help_btn: '؟ إرشادات',
@@ -806,7 +818,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     demo_drop_title: 'ارمي ملفك هنا',
     demo_drop_hint: 'أو',
     demo_drop_browse: 'اختار من جهازك',
-    demo_drop_formats: 'PDF · Word · صورة · نص — لحد ٤ ميجا',
+    demo_drop_formats: 'PDF · Word · PowerPoint · صورة · نص — لحد ٤ ميجا',
     demo_sample_text: 'مامعاكش ملف دلوقتي؟',
     demo_sample_cta: 'جرّب على ملزمة جاهزة',
     demo_file_chosen: 'الملف المختار',
@@ -858,6 +870,10 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     register_email_label: 'البريد الإلكتروني',
     register_password_label: 'كلمة السر',
     register_submit: 'إنشاء الحساب',
+    register_referral_label: 'كود دعوة صاحبك (اختياري)',
+    register_referral_hint: 'لو صاحبك بعتلك كود دعوة، اكتبه هنا — هياخد كريدت مكافأة بعد ما تأكّد حسابك.',
+    landing_referral_label: 'عندك كود دعوة؟',
+    landing_referral_saved: '✓ اتسجّل — هيُطبّق تلقائيًا وقت التسجيل',
     register_pw_weak: 'ضعيفة — زوّد الحروف والأرقام',
     register_pw_medium: 'متوسطة — كويسة، وتقدر تقوّيها أكتر',
     register_pw_strong: 'قوية ✓',
@@ -918,8 +934,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     diff_no: 'Not included',
     hero_eyebrow: 'Studying just got easier',
     hero_title: 'Studying feels hard and heavy? We made it easier',
-    hero_subtitle: 'Every study tool you need in one place. Start your plan and leave the rest to us.',
-    hero_cta: 'Start your plan, free',
+    hero_subtitle: 'Summary + quiz + a whiteboard explainer video in Egyptian Arabic — from your lecture in minutes. Study the way you actually think.',
+    hero_cta: 'Start free — upload a lecture',
     hero_cta_secondary: 'See how it works',
     annotation: 'Stuck on something? Ask right here',
 
@@ -997,8 +1013,8 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     hero_mockup_alt:
       'A snapshot of the dashboard: an uploaded lecture file that has been read, a current-focus card with a progress bar, and a summary, flashcards and questions generated from that same file.',
 
-    trust1: 'PDF and images',
-    trust2: 'Arabic and English',
+    trust1: 'Narrated explainer video',
+    trust2: 'Summary & quiz from your lecture',
     trust3: 'No credit card',
     trust4: 'Answers from your own file',
 
@@ -1051,12 +1067,12 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     outcome3_title: 'A plan that makes starting easier',
     outcome3_desc: 'Break studying into smaller daily steps you can actually keep up with.',
 
-    hero_title_a: 'If studying feels hard,',
+    hero_title_a: 'Upload a lecture,',
     hero_title_mark: 'Magicly',
-    hero_title_b: 'makes it easier.',
-    hero_step1: 'Upload your notes',
-    hero_step2: 'It builds your plan',
-    hero_step3: 'Start studying',
+    hero_title_b: 'turns it into a narrated whiteboard video.',
+    hero_step1: 'Upload a lecture (PDF or photo)',
+    hero_step2: 'Get a summary & quiz',
+    hero_step3: 'Watch the explainer video',
     brand: 'Magicly',
     brand_tagline: 'study with magic',
 
@@ -1087,6 +1103,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_err_credentials: 'That email or password is wrong. Check them and try again.',
     login_err_exists: 'That email is already registered. Sign in instead.',
     login_err_signup: "We couldn't finish creating your account. Try again in a moment.",
+    login_err_send_email: "We received your request but couldn't send the confirmation email. Double-check your email address and try again, or sign up with Google.",
     login_err_guest: "We couldn't sign you in as a guest. Try again in a moment.",
     login_ok_linked: 'Your account is linked. Check your email to confirm it.',
     login_ok_created: 'Account created. Check your email to confirm it before signing in.',
@@ -1102,6 +1119,9 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     login_otp_resend: 'Resend code',
     login_otp_hint: 'We sent a 6-digit code to your email — enter it here, or open the link in the email if you prefer.',
     login_otp_err: 'Wrong or expired code. Try again.',
+    login_err_auth_failed: 'That confirmation link is invalid or expired. Sign in below, or create the account again.',
+    login_quick_use: 'Continue as',
+    landing_continue_as: 'Continue as',
     login_otp_sent: 'The code is in your email — enter it here.',
     login_otp_back: 'Back',
     login_help_btn: '? Guide',
@@ -1238,7 +1258,7 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     demo_drop_title: 'Drop your file here',
     demo_drop_hint: 'or',
     demo_drop_browse: 'browse your device',
-    demo_drop_formats: 'PDF · Word · image · text — up to 4 MB',
+    demo_drop_formats: 'PDF · Word · PowerPoint · image · text — up to 4 MB',
     demo_sample_text: "Don't have a file handy?",
     demo_sample_cta: 'Try a ready-made one',
     demo_file_chosen: 'Selected file',
@@ -1290,6 +1310,10 @@ export const dictionaries: Record<'ar' | 'en', Dictionary> = {
     register_email_label: 'Email',
     register_password_label: 'Password',
     register_submit: 'Create account',
+    register_referral_label: "Friend's invite code (optional)",
+    register_referral_hint: "If a friend sent you an invite code, enter it here — they get bonus credit once you confirm your account.",
+    landing_referral_label: 'Got an invite code?',
+    landing_referral_saved: '✓ Saved — applied automatically at signup',
     register_pw_weak: 'Weak — add more letters and numbers',
     register_pw_medium: 'Medium — good, could be stronger',
     register_pw_strong: 'Strong ✓',

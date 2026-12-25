@@ -22,7 +22,7 @@ function MoonIcon() {
 }
 
 export function TopControls() {
-  const { theme, toggle: toggleTheme } = useTheme();
+  const { mode, toggle: toggleTheme } = useTheme();
   const { locale, toggle: toggleLang } = useLanguage();
 
   /* الشكل كان object استايل inline بيتعاد بناؤه كل رندر ومنسوخ على
@@ -42,10 +42,10 @@ export function TopControls() {
       <button
         type="button"
         onClick={toggleTheme}
-        aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        aria-label={mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
         className="ctl-pill ctl-pill-icon"
       >
-        {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+        {mode === 'dark' ? <SunIcon /> : <MoonIcon />}
       </button>
     </div>
   );

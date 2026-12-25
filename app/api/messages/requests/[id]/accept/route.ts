@@ -15,8 +15,9 @@ import { NextResponse } from "next/server";
  */
 export async function POST(
   req: Request,
-  { params }: { params: { id: string } }
+  { params: paramsPromise }: { params: Promise<{ id: string }> }
 ) {
+  const params = await paramsPromise;
   try {
     const { createClient } = await import("@/lib/supabase/server");
     const serverClient = await createClient();
@@ -26,7 +27,7 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Authentication required." }, { status: 401 });
     }
 
-    // 1. Fetch the incoming request
+    // 1. Fetch the incoming request (verify receiver)
     const { data: request, error: reqError } = await serverClient
       .from("message_requests")
       .select("id, sender_id, receiver_id, status, created_at")
@@ -39,82 +40,80 @@ export async function POST(
     }
 
     if (request.status !== "pending") {
-      return NextResponse.json({ success: false, error: "Request is no longer pending." }, { status: 400 });
+      // Idempotency: request already accepted/rejected → return existing conversation
+      const { data: existingConvo, error: convError } = await serverClient
+        .from("conversations")
+        .select("id, title, status")
+        .eq("user_a_id", request.sender_id)
+        .eq("user_b_id", user.id)
+        .eq("status", "active")
+        .single();
+
+      if (convError || !existingConvo) {
+        return NextResponse.json({ success: false, error: "Request is no longer pending." }, { status: 400 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        request: { id: params.id, status: request.status },
+        conversation: { id: existingConvo.id, title: existingConvo.title, status: existingConvo.status },
+      }, { status: 200 });
     }
 
-    // 2. Check sender exists
-    const { data: sender, error: senderError } = await serverClient
-      .from("auth.users")
-      .select("id")
-      .eq("id", request.sender_id)
-      .single();
+    // 2. Accept the request (atomic via RPC — returns jsonb {ok, status, conversation_id})
+    // ⚠️ اسم الدالة بدون سكيما — supabase-js مبيسمحش بـ "public.fn" (كان ده سبب
+    // فشل القبول 100% من الوقت فمحدش يقدر يبدأ محادثة)
+    const { data, error: rpcError } = await serverClient.rpc("accept_message_request", {
+      p_request_id: params.id,
+      p_user_id: user.id,
+    });
 
-    if (senderError || !sender) {
-      return NextResponse.json({ success: false, error: "Sender not found." }, { status: 404 });
+    const result = (data ?? null) as { ok?: boolean; status?: string; conversation_id?: string; code?: string } | null;
+
+    if (rpcError || !result || !result.ok || !result.conversation_id) {
+      // Check if the request was already processed (idempotent)
+      const { data: existingConvo, error: convError } = await serverClient
+        .from("conversations")
+        .select("id, title, status")
+        .eq("user_a_id", request.sender_id)
+        .eq("user_b_id", user.id)
+        .eq("status", "active")
+        .single();
+
+      if (convError || !existingConvo) {
+        console.error("[accept] RPC failed:", rpcError);
+        return NextResponse.json({ success: false, error: "Failed to accept request." }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        success: true,
+        request: { id: params.id, status: request.status },
+        conversation: { id: existingConvo.id, title: existingConvo.title, status: existingConvo.status },
+      }, { status: 200 });
     }
 
-    // 3. Create conversation and participants
-    // Owner = current user (receiver)
-    const { data: conversation, error: convError } = await serverClient
-      .from("conversations")
-      .insert({
-        title: `${sender.full_name || "مستخدم"}: مراسلة مستقبلية`,
-        status: "active",
-      })
-      .select("*")
-      .single();
-
-    if (convError) {
-      console.error("[message_requests] Accept conversation creation error:", convError);
-      return NextResponse.json({ success: false, error: "Failed to create conversation." }, { status: 500 });
-    }
-
-    // Add participants
-    const participants = [
-      { conversation_id: conversation.id, participant_id: user.id, role: "member" },
-      { conversation_id: conversation.id, participant_id: request.sender_id, role: "member" },
-    ];
-
-    const { error: partError } = await serverClient
-      .from("conversation_participants")
-      .insert(participants);
-
-    if (partError) {
-      console.error("[message_requests] Accept participant insert error:", partError);
-      return NextResponse.json({ success: false, error: "Failed to add participants." }, { status: 500 });
-    }
-
-    // 4. Mark request as accepted
-    const { error: updateError } = await serverClient
-      .from("message_requests")
-      .update({
-        status: "accepted",
-        responded_at: new Date().toISOString(),
-        responded_by: user.id,
-      })
-      .eq("id", params.id);
-
-    if (updateError) {
-      console.error("[message_requests] Accept update error:", updateError);
-      return NextResponse.json({ success: false, error: "Failed to update request." }, { status: 500 });
+    // إشعار المُرسِل أن طلبه قُبل
+    {
+      const { socialNotify } = await import("@/lib/community/handlers");
+      void socialNotify(
+        serverClient,
+        request.sender_id,
+        "تم قبول طلب المراسلة",
+        "يمكنكما الآن المحادثة.",
+        `/inbox?category=conversations`,
+      );
     }
 
     return NextResponse.json({
       success: true,
-      request: {
-        id: params.id,
-        status: "accepted",
-        responded_at: new Date().toISOString(),
-        responded_by: user.id,
-      },
+      request: { id: params.id, status: result.status || "accepted" },
       conversation: {
-        id: conversation.id,
-        title: conversation.title,
-        status: conversation.status,
+        id: result.conversation_id,
+        status: "active",
       },
     }, { status: 200 });
   } catch (error) {
-    console.error("[message_requests] Accept unexpected error:", error);
+    console.error("[message_requests] Accept error:", error);
     return NextResponse.json({ success: false, error: "Unexpected error." }, { status: 500 });
   }
 }

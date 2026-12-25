@@ -73,14 +73,28 @@ export async function GET(req: Request) {
 
     // The RPC returns an array of rows; we need to paginate manually
     // For now, return all results (limit is handled by the RPC)
-    const results = Array.isArray(data) ? data : [];
+    type PublicProfileRow = {
+      profile_id: string;
+      display_name: string | null;
+      handle: string | null;
+      avatar_url: string | null;
+      university: string | null;
+      faculty: string | null;
+      specialization: string | null;
+      year: number | null;
+      interests: string[] | null;
+      bio: string | null;
+      is_visible: boolean;
+      match_score: number;
+    };
+    const results = (Array.isArray(data) ? data : []) as PublicProfileRow[];
 
     return NextResponse.json({
       success: true,
       profiles: results.map((p: ProfileSearchRow) => ({
         profile_id: p.profile_id,
-        user_id: p.user_id,
         display_name: p.display_name,
+        handle: p.handle ?? null,
         avatar_url: p.avatar_url,
         university: p.university,
         faculty: p.faculty,
@@ -89,6 +103,7 @@ export async function GET(req: Request) {
         interests: p.interests,
         bio: p.bio,
         is_visible: p.is_visible,
+        match_score: p.match_score,
       })),
       pagination: {
         limit,

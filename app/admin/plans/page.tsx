@@ -8,6 +8,29 @@ import { AdminCard, AdminNotice, AdminPageHeader, AdminTableWrap } from "@/compo
 const PLAN_COLUMNS =
   "plan_key, name, display_name_ar, price, original_price, discount_percentage, credits_monthly, profile_limit, messages_per_2h, messages_daily, messages_monthly, uploads_daily, max_file_size_mb, file_types, video_audio_exclusive, trial_days, is_active, is_popular, features";
 
+/** صف جدول subscription_plans كما تُختار أعمدته أعلاه (نفس شكل Plan في PlansCrudPanel) */
+type PlanRow = {
+  plan_key: string;
+  name: string;
+  display_name_ar: string | null;
+  price: number | string;
+  original_price: number | string | null;
+  discount_percentage: number | string | null;
+  credits_monthly: number | null;
+  profile_limit: number;
+  messages_per_2h: number;
+  messages_daily: number | null;
+  messages_monthly: number | null;
+  uploads_daily: number;
+  max_file_size_mb: number;
+  file_types: string[] | null;
+  video_audio_exclusive: boolean;
+  trial_days: number;
+  is_active: boolean;
+  is_popular: boolean;
+  features: string[] | null;
+};
+
 /**
  * ═══ قراءة الخطط بـ service role — بعد ما الصلاحية اتأكدت ═══
  *
@@ -22,7 +45,7 @@ const PLAN_COLUMNS =
  * ⚠️ لو المفتاح مش مضبوط في البيئة، `createServiceClient()` بيرمي —
  * فبنفحص الأول ونرجّع رسالة واضحة بدل ما الصفحة تقع.
  */
-async function readPlans(): Promise<{ plans: any[]; error: string | null }> {
+async function readPlans(): Promise<{ plans: PlanRow[]; error: string | null }> {
   if (!isServiceKeyConfigured()) {
     return {
       plans: [],
@@ -39,7 +62,7 @@ async function readPlans(): Promise<{ plans: any[]; error: string | null }> {
       .order("plan_key", { ascending: true });
 
     if (error) return { plans: [], error: error.message };
-    return { plans: (data ?? []) as any[], error: null };
+    return { plans: (data ?? []) as PlanRow[], error: null };
   } catch (e) {
     return { plans: [], error: e instanceof Error ? e.message : String(e) };
   }

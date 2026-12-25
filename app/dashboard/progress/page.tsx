@@ -5,7 +5,37 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCourses, fetchActivityRange } from "@/lib/pages-data";
-import type { StudyDay } from "@/app/dashboard/components/types";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
+import type { StudyDay, ThemeColor } from "@/app/dashboard/components/types";
+import { HEATMAP_COLORS } from "@/app/dashboard/components/theme-helpers";
+import dynamic from "next/dynamic";
+import {
+  buildWeeklyChartData,
+  buildMonthlyChartData,
+  buildHeatmapCells,
+  buildWeeklyFocusHoursLabel,
+  type AnalyticsActivityLog,
+  type ChartPoint,
+  type HeatmapCell,
+} from "@/lib/analytics/derive";
+
+/* Phase 3 — إتقان المهارات من user_weaknesses (helper نقي، نفس عقود mastery bands) */
+import {
+  skillMasteryViewFromRows,
+  type SkillMasteryViewItem,
+  type UserWeaknessRow,
+} from "@/lib/skill-mastery-view";
+
+/* ⚡ التحليلات (recharts) بتتحمّل كسول — مش محتاجينها في أول حزمة للصفحة */
+const AnalyticsSection = dynamic(
+  () => import("@/app/dashboard/components/AnalyticsSection").then((m) => m.AnalyticsSection),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 animate-pulse rounded-2xl" style={{ background: "var(--card-primary)", border: "1px solid var(--rule)" }} aria-hidden />
+    ),
+  },
+);
 
 /* ==========================================================================
    Progress Experience — /dashboard/progress
@@ -52,6 +82,20 @@ export default function ProgressExperiencePage() {
   const [state, setState] = useState<LoadState>("loading");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [data, setData] = useState<ProgressData | null>(null);
+  // 📊 التحليلات — انتقلت هنا من الداشبورد (نفس الحسابات من lib/analytics/derive)
+  const [analyticsRange, setAnalyticsRange] = useState<"weekly" | "monthly">("weekly");
+  const [analytics, setAnalytics] = useState<{
+    weeklyData: ChartPoint[];
+    monthlyData: ChartPoint[];
+    heatmapCells: HeatmapCell[];
+  } | null>(null);
+  const [profileTheme, setProfileTheme] = useState<ThemeColor>("amber");
+  // 🧠 Phase 3 — إتقان المهارات (user_weaknesses). حالة مستقلة عن تقدم الخطة:
+  // فشل قراءة الإتقان لا يسقط صفحة التقدم، والعكس.
+  const [mastery, setMastery] = useState<{
+    state: "loading" | "ready" | "error" | "empty";
+    items: SkillMasteryViewItem[];
+  }>({ state: "loading", items: [] });
 
   const load = useCallback(async () => {
     setState("loading");
@@ -65,16 +109,38 @@ export default function ProgressExperiencePage() {
         return;
       }
 
-      // Profile (streak/xp) — same source as Dashboard
+      // Profile (streak/xp/theme) — same source as Dashboard
       const { data: profile, error: profErr } = await supabase
         .from("profiles")
-        .select("streak, xp, active_config_id")
+        .select("streak, xp, active_config_id, theme")
         .eq("id", user.id)
         .maybeSingle();
       if (profErr) throw profErr;
       const streak = (profile as { streak?: number | null } | null)?.streak ?? 1;
       const xp = (profile as { xp?: number | null } | null)?.xp ?? 0;
       const activeConfigId = (profile as { active_config_id?: string | null } | null)?.active_config_id ?? null;
+      const profTheme = (profile as { theme?: string | null } | null)?.theme;
+      if (profTheme === "amber" || profTheme === "emerald" || profTheme === "coral" || profTheme === "cyan") {
+        setProfileTheme(profTheme);
+      }
+
+      // 🧠 Phase 3 — إتقان المهارات من user_weaknesses. القراءة بعميل المستخدم
+      // نفسه + RLS (owner-readable) و eq صريح على user.id — لا user id من الجسم.
+      // النسب المعروضة من correct/attempts أو mastery_level المحفوظ فقط — لا تخمين.
+      try {
+        setMastery((m) => ({ ...m, state: "loading" }));
+        const { data: weakRows, error: weakErr } = await supabase
+          .from("user_weaknesses")
+          .select("topic_name, subject_id, mastery_level, attempts, correct, error_count")
+          .eq("user_id", user.id)
+          .order("mastery_level", { ascending: true })
+          .limit(50);
+        if (weakErr) throw weakErr;
+        const items = skillMasteryViewFromRows((weakRows ?? []) as UserWeaknessRow[]);
+        setMastery({ state: items.length === 0 ? "empty" : "ready", items });
+      } catch {
+        setMastery({ state: "error", items: [] });
+      }
 
       // Active study config (same logic as dashboard/page.tsx)
       let configRow: { id: string; subject: string; days_count: number | null } | null = null;
@@ -88,14 +154,17 @@ export default function ProgressExperiencePage() {
         if (chosen) configRow = chosen as unknown as typeof configRow;
       }
       if (!configRow) {
-        const { data: newest } = await supabase
+        // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — فلترة محلية على القيمة الثابتة.
+        const { data: newestBatch } = await supabase
           .from("study_configs")
-          .select("id, subject, days_count")
+          .select("id, subject, days_count, category")
           .eq("user_id", user.id)
           .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        configRow = (newest as unknown as typeof configRow) ?? null;
+          .limit(20);
+        configRow =
+          ((newestBatch ?? []).find(
+            (row) => !isWorkspaceLibraryCategory((row as { category?: string | null } | null)?.category),
+          ) as unknown as typeof configRow) ?? null;
       }
 
       // No plan → empty state (valid, not error)
@@ -151,10 +220,10 @@ export default function ProgressExperiencePage() {
       // Current task: first uncompleted, or null if all done
       const currentTask = days.find((d) => !d.isCompleted) ?? null;
 
-      // Activity for last 7 days (history + daysSinceLastActivity)
+      // Activity — بجيب 70 يوم عشان خريطة الحرارة والتحليلات، والأسبوعي آخر ٧ أيام منها
       const today = new Date();
       const from = new Date(today);
-      from.setDate(today.getDate() - 6);
+      from.setDate(today.getDate() - 69);
       const fromKey = from.toISOString().slice(0, 10);
       const toKey = today.toISOString().slice(0, 10);
 
@@ -168,8 +237,8 @@ export default function ProgressExperiencePage() {
           for (const a of res.data) map.set(a.date, { focusMinutes: a.focusMinutes, tasksCompleted: a.tasksCompleted });
         }
         weekly = Array.from({ length: 7 }, (_, idx) => {
-          const d = new Date(from);
-          d.setDate(from.getDate() + idx);
+          const d = new Date(today);
+          d.setDate(today.getDate() - (6 - idx));
           const key = d.toISOString().slice(0, 10);
           const entry = map.get(key);
           return {
@@ -179,6 +248,15 @@ export default function ProgressExperiencePage() {
             minutes: entry?.focusMinutes ?? 0,
             hasActivity: Boolean(entry && (entry.tasksCompleted > 0 || entry.focusMinutes > 0)),
           };
+        });
+
+        // 📊 اشتقاقات التحليلات من نفس البيانات (70 يوم) — نفس حسابات الداشبورد القديمة
+        const analyticsLog: AnalyticsActivityLog = {};
+        for (const [date, entry] of map) analyticsLog[date] = entry;
+        setAnalytics({
+          weeklyData: buildWeeklyChartData(analyticsLog, today),
+          monthlyData: buildMonthlyChartData(analyticsLog, today),
+          heatmapCells: buildHeatmapCells(analyticsLog, today),
         });
         // daysSinceLastActivity: from all activity (not just last 7) — query last date
         const { data: lastRows } = await supabase
@@ -256,6 +334,7 @@ export default function ProgressExperiencePage() {
   }, [supabase, router]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- load is shared with retry flow; setState is part of the async fetch lifecycle, not render sync
     void load();
   }, [load]);
 
@@ -300,7 +379,7 @@ export default function ProgressExperiencePage() {
 
   return (
     <main className="min-h-screen" dir="rtl" style={{ background: "var(--app-bg)" }}>
-      <div className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-[1120px] px-4 pt-6 pb-24 sm:px-6 sm:pt-8 lg:pb-8">
         {/* Breadcrumb */}
         <nav aria-label="مسار التنقل" className="mb-4 flex items-center gap-2 text-xs" style={{ color: "var(--muted)" }}>
           <Link href="/dashboard" className="hover:underline" style={{ color: "var(--muted)" }}>
@@ -370,7 +449,7 @@ export default function ProgressExperiencePage() {
               type="button"
               onClick={() => void load()}
               className="mt-4 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold transition hover:brightness-110 active:scale-[0.98]"
-              style={{ background: "var(--accent)", color: "white" }}
+              style={{ background: "var(--accent)", color: "var(--on-accent)" }}
             >
               إعادة المحاولة
             </button>
@@ -379,7 +458,10 @@ export default function ProgressExperiencePage() {
 
         {/* Empty */}
         {state === "empty" && data && (
-          <EmptyState subject={data.subject} />
+          <div className="space-y-4">
+            <EmptyState subject={data.subject} />
+            <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
+          </div>
         )}
 
         {/* Ready */}
@@ -416,6 +498,24 @@ export default function ProgressExperiencePage() {
               <BreakdownCard breakdown={data.breakdown} hasCourses={data.hasCourses} />
               <HistoryCard weekly={data.weekly} />
             </div>
+
+            {/* 🧠 Phase 3 — إتقان المهارات من أدلة مصححة سيرفر-سايد (user_weaknesses) */}
+            <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
+
+            {/* 📊 التحليلات الكاملة — انتقلت هنا من الداشبورد (نفس البيانات الحقيقية من activity_log) */}
+            {analytics && (
+              <AnalyticsSection
+                analyticsRange={analyticsRange}
+                onChangeRange={setAnalyticsRange}
+                weeklyFocusHoursLabel={buildWeeklyFocusHoursLabel(analytics.weeklyData)}
+                overallProgress={data.progressPct}
+                streak={data.streak}
+                activeChartData={analyticsRange === "weekly" ? analytics.weeklyData : analytics.monthlyData}
+                theme={profileTheme}
+                heatmapCells={analytics.heatmapCells}
+                heatmapColors={HEATMAP_COLORS[profileTheme]}
+              />
+            )}
 
             {/* Defensive note (only when completed > planned) */}
             {data.rawProgressPct > 100 && (
@@ -531,8 +631,8 @@ function StudyPlanCard({
           <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "var(--accent)" }}>{completed}</div>
           <div className="text-[11px] font-semibold" style={{ color: "var(--muted)" }}>مكتملة</div>
         </div>
-        <div className="rounded-2xl border p-3 text-center" style={{ background: "color-mix(in srgb, #FB923C 8%, var(--card-primary))", borderColor: "color-mix(in srgb, #FB923C 14%, transparent)" }}>
-          <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "#FB923C" }}>{remaining}</div>
+        <div className="rounded-2xl border p-3 text-center" style={{ background: "color-mix(in srgb, var(--warning) 8%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--warning) 14%, transparent)" }}>
+          <div className="font-mono text-xl font-black sm:text-2xl" style={{ color: "var(--warning)" }}>{remaining}</div>
           <div className="text-[11px] font-semibold" style={{ color: "var(--muted)" }}>متبقية</div>
         </div>
       </div>
@@ -568,14 +668,14 @@ function TodayProgressCard({
     <section aria-label="إنجاز اليوم" className="rounded-[20px] border p-5" style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}>
       <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>إنجاز اليوم</p>
       <div className="mt-3 flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style={{ background: done ? "color-mix(in srgb, #10B981 14%, transparent)" : "color-mix(in srgb, var(--accent) 12%, transparent)", color: done ? "#10B981" : "var(--accent)", border: `1px solid ${done ? "rgba(16,185,129,.18)" : "color-mix(in srgb, var(--accent) 14%, transparent)"}` }} aria-hidden>{done ? "✓" : "◷"}</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold" style={{ background: done ? "color-mix(in srgb, var(--success) 14%, transparent)" : "color-mix(in srgb, var(--accent) 12%, transparent)", color: done ? "var(--success)" : "var(--accent)", border: `1px solid ${done ? "color-mix(in srgb, var(--success) 18%, transparent)" : "color-mix(in srgb, var(--accent) 14%, transparent)"}` }} aria-hidden>{done ? "✓" : "◷"}</span>
         <div className="min-w-0">
           <p className="text-sm font-black" style={{ color: "var(--text)" }}>{done ? "مكتمل" : today.label}</p>
           <p className="truncate text-xs leading-5" style={{ color: "var(--muted)" }}>{today.sub}</p>
         </div>
       </div>
       <div className="mt-4 h-2 overflow-hidden rounded-full" style={{ background: "rgba(127,127,140,0.14)" }}>
-        <div className="h-full rounded-full transition-[width] duration-700" style={{ width: done ? "100%" : "0%", background: done ? "#10B981" : "var(--accent)" }} />
+        <div className="h-full rounded-full transition-[width] duration-700" style={{ width: done ? "100%" : "0%", background: done ? "var(--success)" : "var(--accent)" }} />
       </div>
       {!done && today.dayLabel && <p className="mt-2 font-mono text-[11px]" style={{ color: "var(--muted)" }}>{today.dayLabel} · 1 مهمة</p>}
     </section>
@@ -588,7 +688,7 @@ function StreakCard({ streak }: { streak: number }) {
     <section aria-label="السلسلة" className="rounded-[20px] border p-5" style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}>
       <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>السلسلة</p>
       <div className="mt-3 flex items-center gap-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: "color-mix(in srgb, #FB923C 14%, transparent)", border: "1px solid rgba(251,146,60,.18)" }} aria-hidden>🔥</span>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" style={{ background: "color-mix(in srgb, var(--warning) 14%, transparent)", border: "1px solid color-mix(in srgb, var(--warning) 18%, transparent)" }} aria-hidden>🔥</span>
         <div>
           <p className="font-mono text-lg font-black" style={{ color: "var(--text)" }}>{safe} أيام متتالية</p>
           <p className="text-xs" style={{ color: "var(--muted)" }}>استمر — لا تكسر السلسلة</p>
@@ -623,8 +723,8 @@ function StatusCard({
   }
   if (status === "completed") {
     return (
-      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #7C5CFF 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #7C5CFF 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#A78BFA" }}>الحالة</p>
+      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--interactive) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--interactive) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--interactive-ink)" }}>الحالة</p>
         <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>أكملت خطتك الحالية 🎉</p>
         <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>جاهز للتحدي التالي.</p>
       </section>
@@ -632,8 +732,8 @@ function StatusCard({
   }
   if (status === "behind") {
     return (
-      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #FB923C 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #FB923C 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#FDBA74" }}>الحالة</p>
+      <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--warning) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--warning) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--warning-ink)" }}>الحالة</p>
         <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>لديك بعض الأيام المتأخرة</p>
         <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>
           آخر نشاط منذ {daysSinceLastActivity} أيام — {progressPct}% مكتمل.
@@ -642,8 +742,8 @@ function StatusCard({
     );
   }
   return (
-    <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, #10B981 10%, var(--card-primary))", borderColor: "color-mix(in srgb, #10B981 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
-      <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "#6EE7B7" }}>الحالة</p>
+    <section aria-label="الحالة" className="rounded-[20px] border p-5" style={{ background: "color-mix(in srgb, var(--success) 10%, var(--card-primary))", borderColor: "color-mix(in srgb, var(--success) 18%, transparent)", boxShadow: "0 8px 28px var(--shade)" }}>
+      <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--success-ink)" }}>الحالة</p>
       <p className="mt-3 text-sm font-black" style={{ color: "var(--text)" }}>أنت ماشي على خطتك 👌</p>
       <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>لا تأخر — استمر بنفس الوتيرة.</p>
     </section>
@@ -664,20 +764,20 @@ function NextActionCard({
   // Completed plan
   if (!currentTask && total > 0 && completed >= total) {
     return (
-      <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, #7C5CFF 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, #7C5CFF 38%, transparent)", opacity: 0.5 }} />
+      <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, var(--interactive) 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, var(--interactive) 38%, transparent)", opacity: 0.5 }} />
         <div className="flex flex-wrap items-center gap-4">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "#7C5CFF", color: "white" }} aria-hidden>🎉</span>
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--interactive)", color: "var(--on-accent)" }} aria-hidden>🎉</span>
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>خطوتك التالية</p>
             <h3 className="mt-1 text-[16px] font-black leading-6" style={{ color: "var(--text)" }}>راجع إنجازك أو ابدأ خطة جديدة</h3>
             <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>كل أيام الخطة مكتملة — وقت المراجعة أو التوسّع.</p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/exams" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "#7C5CFF", color: "white" }}>
+            <Link href="/exams" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--interactive)", color: "var(--on-accent)" }}>
               راجع باختبار <span aria-hidden>←</span>
             </Link>
-            <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
+            <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
               خطة جديدة
             </Link>
           </div>
@@ -696,7 +796,7 @@ function NextActionCard({
             <h3 className="mt-1 font-black" style={{ color: "var(--text)" }}>ابدأ أول خطوة</h3>
             <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>لا توجد مهام بعد — أنشئ خطتك.</p>
           </div>
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "white" }}>
+          <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن <span aria-hidden>←</span>
           </Link>
         </div>
@@ -710,7 +810,7 @@ function NextActionCard({
     <section aria-label="خطوتك التالية" className="relative overflow-hidden rounded-[20px] border p-5 sm:p-6" style={{ background: "var(--card-primary)", borderColor: "color-mix(in srgb, var(--accent) 18%, var(--rule))", boxShadow: "0 10px 30px var(--shade)" }}>
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: "linear-gradient(to left, transparent, var(--accent) 38%, transparent)", opacity: 0.5 }} />
       <div className="flex flex-wrap items-center gap-4">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--accent)", color: "white" }} aria-hidden>🎯</span>
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-lg" style={{ background: "var(--accent)", color: "var(--on-accent)" }} aria-hidden>🎯</span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>خطوتك التالية</p>
           <h3 className="mt-1 text-[15px] font-black leading-6 sm:text-[16px]" style={{ color: "var(--text)" }}>
@@ -726,7 +826,7 @@ function NextActionCard({
             {currentTask.description && <span className="inline-flex items-center rounded-full px-2.5 py-1 text-xs" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--muted)" }}>20 دقيقة</span>}
           </div>
         </div>
-        <Link href={href} className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "white" }}>
+        <Link href={href} className="inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
           ابدأ الآن <span aria-hidden>←</span>
         </Link>
       </div>
@@ -821,10 +921,10 @@ function EmptyState({ subject }: { subject: string }) {
           {subject ? ` مادتك المقترحة: ${subject}.` : ""}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
-          <Link href="/dashboard/create" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "white" }}>
+          <Link href="/ai-studio" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-black transition hover:brightness-110 active:scale-[0.98]" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
             ابدأ الآن — أنشئ خطتك <span aria-hidden>←</span>
           </Link>
-          <Link href="/assessment" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
+          <Link href="/onboarding?step=assess" className="inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-sm font-bold" style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}>
             تحديد المستوى
           </Link>
         </div>
@@ -852,5 +952,139 @@ function EmptyState({ subject }: { subject: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/* ───────── Phase 3: إتقان المهارات ───────── */
+
+const MASTERY_BAND_LABELS: Record<string, string> = {
+  basics: "أساس",
+  weak: "ضعيف",
+  reinforce: "تعزيز",
+  challenge: "تحدٍّ",
+  unknown: "غير محدد",
+};
+
+const MASTERY_STEP_KIND_LABELS: Record<string, string> = {
+  lesson: "درس",
+  review: "مراجعة",
+  practice: "تمرين",
+  quiz: "كويز",
+};
+
+function masteryBandColor(band: string): string {
+  if (band === "basics" || band === "weak") return "var(--warning)";
+  if (band === "reinforce") return "var(--accent)";
+  if (band === "challenge") return "var(--success)";
+  return "var(--muted)";
+}
+
+function SkillMasterySection({
+  mastery,
+  onRetry,
+}: {
+  mastery: { state: "loading" | "ready" | "error" | "empty"; items: SkillMasteryViewItem[] };
+  onRetry: () => void;
+}) {
+  return (
+    <section
+      aria-label="إتقان المهارات"
+      className="rounded-[20px] border p-5 sm:p-6"
+      style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>
+          إتقان المهارات
+        </p>
+        <span className="font-mono text-[10px]" style={{ color: "var(--muted)" }}>
+          المصدر: user_weaknesses — أدلة مصححة سيرفر-سايد
+        </span>
+      </div>
+
+      {mastery.state === "loading" && (
+        <div className="mt-4 space-y-2" aria-busy="true" aria-label="جاري تحميل الإتقان">
+          <div className="h-10 animate-pulse rounded-xl" style={{ background: "var(--card-secondary)" }} />
+          <div className="h-10 animate-pulse rounded-xl" style={{ background: "var(--card-secondary)" }} />
+        </div>
+      )}
+
+      {mastery.state === "error" && (
+        <div className="mt-4 rounded-2xl border border-dashed p-4 text-center" style={{ borderColor: "var(--rule)" }} role="alert">
+          <p className="text-sm font-bold" style={{ color: "var(--text)" }}>تعذر تحميل إتقان المهارات.</p>
+          <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>تقدم الخطة فوق سليم — الإتقان بيجي من أدلة التشخيص والامتحانات.</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-bold transition hover:brightness-110"
+            style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {mastery.state === "empty" && (
+        <div className="mt-4 rounded-2xl border border-dashed p-4 text-center" style={{ background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))", borderColor: "var(--rule)" }}>
+          <p className="text-sm font-bold" style={{ color: "var(--text)" }}>لا توجد أدلة إتقان بعد</p>
+          <p className="mt-1 text-xs leading-5" style={{ color: "var(--muted)" }}>
+            أكمل اختبار تشخيص أو امتحان — الإتقان بيُبنى من أدائك المصحح، مش من تخمين.
+          </p>
+          <Link
+            href="/onboarding?step=assess"
+            className="mt-3 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-bold transition hover:brightness-110"
+            style={{ background: "var(--accent)", color: "var(--on-accent)" }}
+          >
+            ابدأ تشخيصًا <span aria-hidden>←</span>
+          </Link>
+        </div>
+      )}
+
+      {mastery.state === "ready" && (
+        <ul className="mt-4 flex flex-col gap-2.5">
+          {mastery.items.slice(0, 6).map((item) => {
+            const color = masteryBandColor(item.band);
+            return (
+              <li
+                key={item.topic}
+                className="flex flex-wrap items-center gap-2 rounded-2xl border p-3"
+                style={{ background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))", borderColor: "var(--rule)" }}
+              >
+                <span className="min-w-0 flex-1 truncate text-sm font-bold" style={{ color: "var(--text)" }}>
+                  {item.topic}
+                </span>
+                <span
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                  style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, border: `1px solid color-mix(in srgb, ${color} 20%, transparent)`, color }}
+                >
+                  {MASTERY_BAND_LABELS[item.band] ?? item.band}
+                </span>
+                {item.percent !== null && (
+                  <span className="font-mono text-xs font-bold" style={{ color }}>
+                    {item.percent}%
+                  </span>
+                )}
+                {item.attempts > 0 && (
+                  <span className="font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+                    {item.correct}/{item.attempts}
+                  </span>
+                )}
+                {item.stepKind && (
+                  <span
+                    className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px]"
+                    style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--muted)" }}
+                  >
+                    التالي: {MASTERY_STEP_KIND_LABELS[item.stepKind] ?? item.stepKind}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <p className="mt-3 font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+        النسب من correct/attempts الحقيقية — موضوع بلا أدلة يظهر «غير محدد»، بلا تخمين.
+      </p>
+    </section>
   );
 }

@@ -14,8 +14,11 @@ import {
   type IntensiveExplanation,
 } from "@/lib/ai/lecture-intensive";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { notifyOwnerByEmail } from "@/lib/owner/error-alerts";
 import { runAiTask } from "@/lib/ai/tasks/runner";
 import { INTENSIVE_CHUNK_CHARS, MAX_INTENSIVE_CHUNKS } from "@/lib/ai/lecture-intensive-prompts";
+import { lectureExamPressure } from "@/lib/exam-pressure";
+import { todayISO } from "@/lib/exam-plans";
 
 /* ==========================================================================
    🧠 /api/lectures/[id]/intensive — الشرح المكثف مع المراجع الزمنية (Phase 5)
@@ -70,6 +73,9 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> },
 ) {
   const traceId = createTraceId();
+  /* 🔔 هوية المستخدم للتنبيهات — متعرّف بره الـtry عشان الـcatch يستخدمها. */
+  let alertUserId: string | null = null;
+  let alertUserEmail: string | null = null;
   try {
     // ── ١) المصادقة: من الجلسة، لا من الـ body ──
     const supabase = await createClient();
@@ -82,6 +88,8 @@ export async function POST(
         { status: 401 },
       );
     }
+    alertUserId = user.id;
+    alertUserEmail = user.email ?? null;
 
     const { id } = await ctx.params;
 
@@ -153,6 +161,10 @@ export async function POST(
         { status: 422 },
       );
     }
+
+    // ── ⏳ ضغط الامتحان: أيام خطة زنقة الفاينل اللي فيها المحاضرة دي ──
+    // fail-open: مفيش خطة/فشل قراءة ⇒ الوضع العادي — الضغط تعزيز مش شرط.
+    const pressure = await lectureExamPressure(supabase, user.id, lecture.id, todayISO());
 
     // ── خطة الأجزاء (من المقاطع) ──
     const plan = planParts(segments, INTENSIVE_CHUNK_CHARS);
@@ -253,6 +265,8 @@ export async function POST(
         // ⚠️ السياق لازم يعدّي — من غيره الاستهلاك مش هيتسجّل على
         //    العملية (operation_id / idempotency_key).
         usage,
+        // ⏳ وضع ضغط الامتحان — نفس مصدر المحاضرة، إطار مختلف حسب المتبقي.
+        pressureDirective: pressure.directive || undefined,
       });
 
       nextState = {
@@ -328,6 +342,8 @@ export async function POST(
       ready_parts: readyCount,
       // ⚠️ `next_pending` = الجزء اللي المفروض الطالب يضغط «التالي» بعده.
       next_pending: nextPending ? nextPending.index : null,
+      // ⏳ شارة الوضع — الواجهة تعرض «وضع الضغط/آخر لحظة» لما مفعّلة.
+      pressure: { mode: pressure.mode, label: pressure.label, message: pressure.message, daysLeft: pressure.daysLeft },
     });
   } catch (error) {
     if (error instanceof IntensiveError) {
@@ -355,6 +371,14 @@ export async function POST(
     //    ده مش خطأ في الكود — الطالب لازم يستنى شوية. بنرجّع رسالة
     //    واضحة مع `Retry-After` بدل «حصل خطأ».
     if (isProviderRateLimit(error)) {
+      notifyOwnerByEmail({
+        route: "/api/lectures/[id]/intensive",
+        code: "PROVIDER_RATE_LIMIT",
+        httpStatus: 429,
+        message: "provider rate limit",
+        userId: alertUserId ?? undefined,
+        userEmail: alertUserEmail ?? undefined,
+      });
       void recordRuntimeError({
         route: "/api/lectures/[id]/intensive",
         feature: "lecture",
@@ -379,6 +403,14 @@ export async function POST(
     }
 
     console.error("lectures/intensive: خطأ غير متوقع", error);
+    notifyOwnerByEmail({
+      route: "/api/lectures/[id]/intensive",
+      code: error instanceof Error ? error.name : "Error",
+      message: error instanceof Error ? error.message : String(error),
+      userId: alertUserId ?? undefined,
+      userEmail: alertUserEmail ?? undefined,
+      severity: "critical",
+    });
     void recordRuntimeError({
       route: "/api/lectures/[id]/intensive",
       feature: "lecture",

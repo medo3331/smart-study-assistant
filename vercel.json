@@ -6,8 +6,28 @@
       "schedule": "0 22 * * *"
     },
     {
+      "path": "/api/cron/downgrade-expired",
+      "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/cron/cleanup-guests",
+      "schedule": "30 3 * * *"
+    },
+    {
       "path": "/api/cron/streak-reminder",
       "schedule": "0 17 * * *"
+    },
+    {
+      "path": "/api/cron/magic-proactive",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-champions",
+      "schedule": "0 22 * * 0"
+    },
+    {
+      "path": "/api/cron/weekly-digest",
+      "schedule": "0 16 * * 5"
     }
   ]
 }

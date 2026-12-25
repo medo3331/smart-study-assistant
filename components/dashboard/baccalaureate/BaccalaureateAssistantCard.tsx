@@ -26,13 +26,13 @@ export function BaccalaureateAssistantCard({ context, displayName = "صديقي"
     <section aria-label="مساعد البكالوريا" className="sheet-card overflow-hidden border border-amber-200/50">
       <div className="relative p-5 sm:p-6">
         <div className="flex items-center gap-4">
-          <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white border border-amber-400" style={{ boxShadow: "0 4px 14px rgba(245,158,11,0.25)" }} role="img" aria-label="مساعد البكالوريا">
+          <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-onmarker border border-amber-400" style={{ boxShadow: "0 4px 14px rgba(245,158,11,0.25)" }} role="img" aria-label="مساعد البكالوريا">
             <span aria-hidden className="text-xl">🎓</span>
           </div>
           <div className="min-w-0 flex flex-col gap-1.5">
             <h2 className="font-display text-[1.08rem] font-bold leading-relaxed text-ink">{briefing.greeting}</h2>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white">بكالوريا — طريق الجامعة</span>
+              <span className="inline-flex items-center rounded-full bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-onmarker">بكالوريا — طريق الجامعة</span>
               {gradeName && <span className="tag">{gradeName}</span>}
               {trackName && <span className="tag bg-amber-50 border-amber-300 text-amber-900">{trackName}</span>}
               {typeof subjectsCount === "number" && subjectsCount > 0 && <span className="mono text-[11px] text-ink-soft">{subjectsCount} مواد</span>}

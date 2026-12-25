@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireUser, checkRateLimit } from '@/lib/api-guard';
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from '@/lib/ai/ai-credit-guard';
+import { getCreditCost } from '@/lib/ai/credit-pricing';
 import { ExtractError, extractTextFromFile } from '@/lib/extract-text';
 
 /* ==========================================================================
@@ -19,7 +21,7 @@ const MAX_TEXT_CHARS = 60_000;
 export async function POST(request: NextRequest) {
   try {
     // ١) لازم مستخدم مسجّل
-    const { user, response: authError } = await requireUser('flat');
+    const { user, supabase, response: authError } = await requireUser('flat');
     if (authError) return authError;
 
     // ٢) حدّ استخدام: تحليل الملفات غالي (OCR + توكنز)
@@ -33,13 +35,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'مفيش ملف اتبعت' }, { status: 400 });
     }
 
-    const text = await extractTextFromFile(file, {
-      maxFileBytes: MAX_FILE_BYTES,
-      maxImageBytes: MAX_IMAGE_BYTES,
-      maxTextChars: MAX_TEXT_CHARS,
+    // 💳 محاسبة مركزية: حجز كريدت قبل الاستخراج (OCR خارجي ocr.space —
+    // حتى 6 نداءات لكل ملف PDF مصوّر). الفشل يسترجع — الاستخراج نفسه هو
+    // الاستهلاك، والنص الناتج يرجع للمستخدم حتى لو كان قصيرًا.
+    const guard = await guardAiAccessAndReserve(supabase, user.id, "ocr", {
+      isAnonymous: Boolean(user.is_anonymous),
+      cost: getCreditCost("ocr-analyze"),
     });
+    if (!guard.ok) return guard.response;
 
-    return NextResponse.json({ text });
+    try {
+      const text = await extractTextFromFile(file, {
+        maxFileBytes: MAX_FILE_BYTES,
+        maxImageBytes: MAX_IMAGE_BYTES,
+        maxTextChars: MAX_TEXT_CHARS,
+        // 🧾 Shadow metering (Phase A): مفتاح الحجز نفسه = هوية الطلب —
+        //   كل نداء ocr.space فعلي يُسجَّل (قياس فقط: لا خصم إضافي ولا refund).
+        metering: { userId: user.id, operationId: guard.refId, idempotencyKey: guard.refId },
+      });
+      return NextResponse.json({ text });
+    } catch (error) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      throw error;
+    }
   } catch (error) {
     // أخطاء القراءة بتحمل رسالة مفهومة للمستخدم — منبلعهاش في ٥٠٠ عامة
     if (error instanceof ExtractError) {

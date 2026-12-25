@@ -42,7 +42,7 @@ export const MAX_UPLOAD_BYTES = 45 * 1024 * 1024;
  * - desktop → 120MB
  */
 export function getDeviceLimit(): number {
-  const ram = (navigator as any).deviceMemory;
+  const ram = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   if (typeof ram === "number" && ram > 0) {
     if (ram <= 2) return 40 * 1024 * 1024;
     if (ram <= 4) return 60 * 1024 * 1024;
@@ -171,10 +171,14 @@ async function loadFfmpeg(onProgress?: (ratio: number) => void) {
   if (ffmpegSingleton) return ffmpegSingleton;
 
   onProgress?.(0.02);
-  const { FFmpeg } = await import("@ffmpeg/ffmpeg");
+  // ⚠️ **نسخة vendored من @ffmpeg/ffmpeg@0.12.15** (lib/media/vendor/ffmpeg/) —
+  // مش من node_modules. السبب: Turbopack (next 16.4+) بيفشل على
+  // `new URL(<dynamic>, import.meta.url)` بتاع الـ worker في النسخة الأصلية.
+  // النسخة المرقّعة بتستخدم مسار worker ثابت بيتحل وقت البناء.
+  const { FFmpeg } = await import("./vendor/ffmpeg/index.js");
 
   const ffmpeg = new FFmpeg();
-  ffmpeg.on("progress", ({ progress }) => {
+  ffmpeg.on("progress", ({ progress }: { progress: number }) => {
     onProgress?.(Math.min(1, Math.max(0, progress)));
   });
 
@@ -256,7 +260,6 @@ export async function compressLectureMedia(
   const inputName = "input.media";
   const outputName = "output.mp3";
   let lastBytes = 0;
-  let retries = 0;
 
   try {
     await ffmpeg.writeFile(inputName, await fetchFile(file));
@@ -294,7 +297,6 @@ export async function compressLectureMedia(
           };
         }
 
-        retries++;
         try {
           await ffmpeg.deleteFile(outputName);
         } catch {

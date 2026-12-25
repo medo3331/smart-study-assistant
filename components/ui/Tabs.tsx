@@ -37,7 +37,7 @@ export function Tabs<T extends string>({
       role="tablist"
       className={cn(
         "relative inline-flex w-full gap-1 rounded-2xl border border-white/[0.06]",
-        "bg-[#0D1029]/70 p-1 backdrop-blur-xl",
+        "bg-[var(--surface-1)]/70 p-1 backdrop-blur-xl",
         className
       )}
     >
@@ -45,7 +45,7 @@ export function Tabs<T extends string>({
       <motion.span
         layout
         transition={{ type: "spring", stiffness: 400, damping: 32 }}
-        className="absolute inset-y-1 rounded-xl bg-[#7C5CFF] shadow-[0_4px_14px_rgba(124,92,255,0.35)]"
+        className="absolute inset-y-1 rounded-xl bg-[var(--accent)] shadow-[0_4px_14px_color-mix(in_srgb,var(--accent)_35%,transparent)]"
         style={{
           width: `calc((100% - 8px) / ${options.length})`,
           left: `calc(4px + (100% - 8px) / ${options.length} * ${activeIndex})`,
@@ -63,7 +63,7 @@ export function Tabs<T extends string>({
             onClick={() => onChange(opt)}
             className={cn(
               "relative z-10 flex-1 rounded-xl px-4 py-2 text-sm font-semibold transition-colors",
-              active ? "text-white" : "text-[#9AA0C0] hover:text-[#E7E9F5]"
+              active ? "text-[var(--on-accent)]" : "text-[var(--muted)] hover:text-[var(--white)]"
             )}
           >
             {labelFor(opt)}

@@ -47,6 +47,7 @@ export default function SmartNotesDiscoveryCard() {
   const [mounted, setMounted] = React.useState(false);
 
   React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mounted flag for hydration-safe client-only rendering before the async discovery fetch
     setMounted(true);
     let cancelled = false;
 
@@ -131,7 +132,7 @@ export default function SmartNotesDiscoveryCard() {
             <Link
               href={ctaHref}
               onClick={markIntroduced}
-              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-emerald-800"
+              className="rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-[var(--on-accent)] transition hover:bg-emerald-800"
             >
               {isTip ? "افتح النوتس" : "اكتب نوتة"}
             </Link>

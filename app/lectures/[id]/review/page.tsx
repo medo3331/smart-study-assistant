@@ -63,9 +63,12 @@ export default function ReviewPage() {
     })();
   }, [id]);
 
-  useEffect(() => {
+  // مزامنة النص المراجَع أثناء الرندر عند تغيّره (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevReviewedText, setPrevReviewedText] = useState(reviewedText);
+  if (prevReviewedText !== reviewedText) {
+    setPrevReviewedText(reviewedText);
     if (reviewedText) setEditedReviewedText(reviewedText);
-  }, [reviewedText]);
+  }
 
   async function runDetect() {
     setDetecting(true);

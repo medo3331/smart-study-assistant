@@ -8,13 +8,14 @@ const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 const AUDIENCES=new Set(["all","student","graduate","freelancer"]);
 const STATUSES=new Set(["draft","published","archived"]);
 const MAX_TITLE=200, MAX_BODY=10000;
-function isUuid(v:any){return typeof v==="string"&&UUID_RE.test(v);}
-function parseDate(v:any):Date|null|undefined{
+function isUuid(v:unknown){return typeof v==="string"&&UUID_RE.test(v);}
+function parseDate(v:unknown):Date|null|undefined{
  if(v===null)return null; if(v===undefined)return undefined;
  if(typeof v!=="string"||!v.trim())return undefined;
  const d=new Date(v); return Number.isNaN(d.getTime())?undefined:d;
 }
-async function adminAllowed(user:any){
+type AuthUserLike = { id: string; email?: string | null };
+async function adminAllowed(user: AuthUserLike | null | undefined){
  if(!user)return false;
  const service=createServiceClient();
  return hasPermission(service,user.id,user.email??null,"announcements.manage");
@@ -29,7 +30,7 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   if(!(await adminAllowed(user)))return NextResponse.json({success:false,error:"Forbidden."},{status:403});
   const body=await req.json().catch(()=>null);
   if(!body||typeof body!=="object")return NextResponse.json({success:false,error:"Invalid request body."},{status:400});
-  const updates:any={};
+  const updates: { title?: string; body?: string; audience?: string; status?: string; publish_at?: string | null; expires_at?: string | null; updated_at?: string } = {};
   if(body.title!==undefined){
    const t=typeof body.title==="string"?body.title.trim():"";
    if(!t||t.length>MAX_TITLE)return NextResponse.json({success:false,error:"Invalid title."},{status:400});

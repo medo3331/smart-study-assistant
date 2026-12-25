@@ -5,19 +5,21 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { ArrowLeft } from "lucide-react";
-import MagicWheelDashboard from "@/components/MagicWheelDashboard";
-import { ProfileAvatar } from "@/components/ProfileAvatar";
-import { TodayPlanCard, DailyMissionsCard, WeeklyProgressCard, CompanionStatusCard } from "@/components/DashboardExtraCards";
+import MagicWheelDashboard, { type WheelBranchId } from "@/components/MagicWheelDashboard";
+import { WelcomeCard } from "./components/WelcomeCard";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
-import type { CoachTask } from "@/components/AIStudyCoach";
-import { BossFight } from "@/components/BossFight";
 import { PERSONA_NAME } from "@/lib/persona";
 import { MagicAvatar } from "@/components/MagicAvatar";
+import { MagicWelcome } from "@/components/magic/MagicWelcome";
+import { MagicWeeklyReport } from "@/components/magic/MagicWeeklyReport";
+import { MagicLeague } from "@/components/magic/MagicLeague";
 import { awardCoins } from "@/lib/shop/shop-data";
 import { levelFromXp, XP_PER_LEVEL, STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 import type {
   ActivityLog,
@@ -30,57 +32,70 @@ import type {
   ThemeColor,
 } from "./components/types";
 
-import { useProfileState, ProfilePersona, defaultProfileForUser } from "@/lib/user-profiles";
-import { HeroSection } from "./components/HeroSection";
-import MagIdCard from "@/components/MagIdCard";
-import SubscriptionQuotaCard from "./components/SubscriptionQuotaCard";
 import { StudySections } from "./components/StudySections";
-import { AnalyticsSection } from "./components/AnalyticsSection";
+
+/* ⚡ الأداء — تقسيم الحزمة (bundle):
+   المودالات الأربعة والبوس كانت بتتصدّر مع أول
+   حزمة للداشبورد رغم إنها تحتاج تفاعل المستخدم عشان تظهر:
+     • Leaderboard/Shop/ParentReport/WeeklySummary — كلهم `if (!isOpen) return null`
+       فمفيش فقدان أنيميشن عند التحميل الكسول؛ بنركّبهم عند أول فتح ونسيبهم
+       مركّبين بعد كده عشان الفتح/الغلق التاني يبقى فوري.
+     • BossFight — بيتفتح بعد تحدي فصل كامل.
+   كلهم `ssr: false` لأنهم واجهات تفاعلية بحتة (مفيش محتوى للـ SEO جوّاهم).
+   (AnalyticsSection انتقل لصفحة التقدم — /dashboard/progress.) */
+const LeaderboardModal = dynamic(() => import("./components/Models/LeaderboardModal").then((m) => m.LeaderboardModal), { ssr: false, loading: () => null });
+const ShopModal = dynamic(() => import("./components/Models/ShopModal").then((m) => m.ShopModal), { ssr: false, loading: () => null });
+const ParentReportModal = dynamic(() => import("./components/Models/ParentReportModal").then((m) => m.ParentReportModal), { ssr: false, loading: () => null });
+const WeeklySummaryModal = dynamic(() => import("./components/Models/WeeklySummaryModal").then((m) => m.WeeklySummaryModal), { ssr: false, loading: () => null });
+const BossFight = dynamic(() => import("@/components/BossFight").then((m) => m.BossFight), { ssr: false, loading: () => null });
 import { useAudio } from "@/components/audio/AudioProvider";
 import { QuranSection } from "./components/QuranSection";
 import { NavRail } from "./components/NavRail";
+import { CommandPalette } from "./components/CommandPalette";
+import { DashboardModeToggle } from "@/components/DashboardModeToggle";
 import { railAccountFromUser, takeNavIntent, type NavSignal } from "./components/nav-config";
 import { WeeklyProgress } from "./components/WeeklyProgress";
 import { AchievementsStrip } from "./components/AchievementsStrip";
-import { THEME_STYLES, HEATMAP_COLORS } from "./components/theme-helpers";
+import { THEME_STYLES } from "./components/theme-helpers";
 import { fetchUnlockedDayIds } from "@/lib/pages-data";
 import { unlockStudyDay } from "./actions/unlock-day";
 // ًںژ´ إعادة تصميم الداشبورد (نظام موحّد): هيرو + كروت أرقام + الخطوة الحالية.
 // نفس حالة الصفحة الحقيقية (profiles / study_days / activity_log) بدون أي مصدر بيانات جديد.
-import { HeroCard } from "./components/HeroCard";
-import { StatCards } from "./components/StatCards";
-import { UserQrCard } from "./components/UserQrCard";
 import { CurrentStepCard } from "./components/CurrentStepCard";
-import { PersonalAssistant } from "./components/PersonalAssistant";
-import { PlanQuotaCard } from "@/components/PlanQuotaCard";
-import { EconomyStrip } from "./components/EconomyVisibility";
+import { ExamCountdownCard } from "./components/ExamCountdownCard";
+import { FinalSurvivalCard } from "./components/FinalSurvivalCard";
+import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
+import { HubCard } from "./components/HubCard";
+import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
+import { FocusJourney, FocusJourneyButton } from "./components/FocusJourney";
+import { NextBestAction, type NextBestActionItem } from "./components/NextBestAction";
+import { DashboardSection } from "./components/DashboardSection";
+import { EconomyMiniStrip } from "./components/EconomyVisibility";
+import {
+  buildWeeklyChartData,
+  buildMonthlyChartData,
+  buildWeeklyFocusHoursLabel,
+} from "@/lib/analytics/derive";
 import { DailyMicroChallenge } from "@/components/DailyMicroChallenge";
+import { DailyAIChallenge } from "@/components/DailyAIChallenge";
 import { ContextualNotification } from "@/components/ContextualNotification";
 import SmartNotesDiscoveryCard from "@/components/engagement/SmartNotesDiscoveryCard";
+import { LightSocialComparison } from "@/components/LightSocialComparison";
 import { TodayMissionsCard } from "./components/TodayMissionsCard";
 import { MotivationNudge } from "@/components/MotivationNudge";
-import { LightSocialComparison } from "@/components/LightSocialComparison";
 // ًں§© سياق المساعد الشخصي (Phase 2A) — بيفرّغ حالة الداشبورد الحقيقية في سياق واحد.
 import { buildPersonalContext, type PendingGoalRow } from "@/lib/personal-assistant/context";
 // Preview branch: conservative control center extension (stats + navigation + focus)
 import { DashboardStats } from "./components/DashboardStats";
-import { QuickNavigation, buildQuickNavItems } from "./components/QuickNavigation";
-import { TodayFocus } from "./components/TodayFocus";
 // ًںژ¯ First Session — "ماذا تريد أن تفعل اليوم؟" (Control Center entry point)
-import { FirstSession } from "./components/FirstSession";
 // ًں“‌ قاموس نصوص الواجهة بقى في مكان واحد: lib/user-persona.ts
 // الإيموجي متشال من النصوص دي: sectionTitle بقى لافتة مونوسبيس فوق
 // اسم المادة، و aiDiscussBtn بقى زرار هادي جنب زرار الدرس.
 import { DEFAULT_PERSONA, getUiText, isPersona } from "@/lib/user-persona";
 import type { Persona } from "@/lib/user-persona";
-import { LeaderboardModal } from "./components/Models/LeaderboardModal";
-import {  ShopModal } from "./components/Models/ShopModal";
-import {  ParentReportModal,  } from "./components/Models/ParentReportModal";
-import {  WeeklySummaryModal } from "./components/Models/WeeklySummaryModal";
 // ًںڑ¨ خطة الطوارئ + الرأي + الجروب — كومبوننتات عامة بره مجلد الداشبورد
 import { ExamPlanCard } from "@/components/ExamPlanCard";
 import { FeedbackWidget } from "@/components/FeedbackWidget";
-import { CommunityInvite } from "@/components/CommunityInvite";
 // ًںگ£ الرفيق: الكمبوننت موجود من الأول، والمتجر بيغيّر إيموجيه بس
 import { StudyPet } from "@/components/StudyPet";
 
@@ -93,43 +108,36 @@ import { PreparatoryDashboard } from "@/components/dashboard/preparatory/Prepara
 import { SecondaryDashboard } from "@/components/dashboard/secondary/SecondaryDashboard";
 import { BaccalaureateDashboard } from "@/components/dashboard/baccalaureate/BaccalaureateDashboard";
 import { UniversityDashboard } from "@/components/dashboard/university/UniversityDashboard";
-import { isPrimaryExperience } from "@/lib/education/experience";
+import ReferralInviteCard from "@/app/dashboard/components/ReferralInviteCard";
 
 // âڑ”ï¸ڈ تقسيم الأيام لفصول (Chapters) كل 5 أيام - يشغّل زرار Boss Fight بعد كل فصل مكتمل
 // ✅ ملحوظة: نفس القيمة دي متعرّفة جوه StudySections.tsx كمان (بيستخدمها في عرض زرار البوس) -
 // لو غيّرت الرقم هنا لازم تغيّره هناك كمان عشان الاتنين يفضلوا متزامنين.
 const CHAPTER_SIZE = 5;
 
+/* 🎯 وضع التركيز — نفس مفتاح «وضع الطوارئ» القديم بس باسم أوضح: لما يكون
+   شغّال الداشبورد بتوريك المهم بس (الخطوة الحالية + خطة الامتحان + مهام
+   اليوم + المواد) وتخفي الجيميفيكيشن والأقسام الجانبية. بيفضل شغّال بعد
+   تحديث الصفحة — أيام الامتحانات مالهمش استكشاف. */
+const FOCUS_MODE_KEY = "magicly_focus_mode";
+
 export default function DashboardPage() {
   const [supabase] = useState(() => createClient());
   const router = useRouter();
-  // Redirect unauthenticated users to login — prevents empty dashboard
-  const [checkedAuth, setCheckedAuth] = useState(false);
-  useEffect(() => {
-    const check = async () => {
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
-          router.replace("/login?next=/dashboard");
-        }
-      } catch {}
-      setCheckedAuth(true);
-    };
-    check();
-  }, [supabase, router]);
+  /* الزائر بيدخل يستكشف من غير تسجيل: مفيش تحويل إجباري على /login.
+     loadData تحت بيعملله جلسة زائر مجهولة (signInAnonymously) وبيجهزه
+     تراك استكشاف افتراضي — والتسجيل بيبقى دعوة في بانر مش حاجز. */
   const [eduSubjects, setEduSubjects] = useState<any[]>([]);
   const [eduLoading, setEduLoading] = useState(false);
   const [eduError, setEduError] = useState<string|null>(null);
   const [eduContext, setEduContext] = useState<any>(null);
-  const [primaryStageCode, setPrimaryStageCode] = useState<string | null>(null);
+  const [, setPrimaryStageCode] = useState<string | null>(null);
   const [primaryGradeName, setPrimaryGradeName] = useState<string | null>(null);
   const [trackName, setTrackName] = useState<string | null>(null);
   const [facultyName, setFacultyName] = useState<string | null>(null);
   const [departmentName, setDepartmentName] = useState<string | null>(null);
 
   // EPIC 1 — Multi-profile integration (max 3/account; 1 Active profile)
-  const { profiles, activeProfile, switchActiveProfile, addProfile, removeProfile } = useProfileState();
-  const activePersona = activeProfile.persona;
 
   // Fetch stage code + grade/track names for experience resolver
   useEffect(() => {
@@ -168,16 +176,34 @@ export default function DashboardPage() {
     })();
   }, [supabase, eduContext?.stageId, eduContext?.gradeId, eduContext?.trackId, eduContext?.universityId, eduContext?.facultyId, eduContext?.departmentId]);
 
+  /* 📓 طالب نظام النوت بوك بيعيش في مساحة العمل — أي محاولة تفتح
+     الداشبورد الرئيسي بتحوّله لمساحة العمل. نظام الدروس بيفضل الداشبورد
+     القديم متاح للطالب من زرار الداشبورد. */
   useEffect(() => {
     if (!supabase) return;
     void (async () => {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
-        const { data: prof } = await supabase.from("profiles").select("persona,university_id,faculty_id,department_id,academic_level_id,semester_id,education_stage_id,education_grade_id,education_track_id,subject").eq("id",user.id).maybeSingle();
+        const { data: prof } = await supabase.from("profiles").select("learning_path").eq("id", user.id).maybeSingle();
+        if (prof?.learning_path === "notebook") {
+          router.replace("/dashboard/workspace?system=notebook");
+        }
+      } catch { /* فشل الفحص ⇒ الداشبورد يفضل شغال عادي */ }
+    })();
+  }, [supabase, router]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    void (async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data: prof, error: educationProfileError } = await supabase.from("profiles").select("*").eq("id",user.id).maybeSingle();
+        if (educationProfileError) throw educationProfileError;
         const ctx = getEducationContext(prof || {});
         setEduContext(ctx);
-        if (ctx.stageId) {
+        if (ctx.stageId || (ctx.universityId && (ctx.facultyId || ctx.departmentId))) {
           setEduLoading(true); setEduError(null);
           const list = await getAvailableSubjects(supabase, ctx);
           setEduSubjects(list);
@@ -196,22 +222,62 @@ export default function DashboardPage() {
   const [days, setDays] = useState<StudyDay[]>([]);
   const [currentDayNumber, setCurrentDayNumber] = useState(1);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  /** جلسة زائر مجهولة (signInAnonymously) — بتحدد بانر «بتستكشف كزائر». */
+  const [isGuestUser, setIsGuestUser] = useState(false);
+  const [guestBannerDismissed, setGuestBannerDismissed] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** مستخدم onboarded من غير خطة مذاكرة — بنعرضه بطاقة بدل ما نطّرده على /assessment. */
+  const [needsPlan, setNeedsPlan] = useState(false);
   const hasLoadedRef = useRef(false);
   /** منع double-click على «افتح اللي بعده بدري» أثناء نداء السيرفر. */
   const unlockingDayRef = useRef(false);
   /** بيزيد لما خطة امتحان تتحفظ من الشات — بيعيد تركيب كارت الخطة. */
-  const [examPlanKey, setExamPlanKey] = useState(0);
+  const [examPlanKey] = useState(0);
 
   // 2. الـ Gamification والثيم
   const [xp, setXp] = useState(0);
   const [streak, setStreak] = useState(1);
   const [theme, setTheme] = useState<ThemeColor>("amber");
 
+  /* 📓 دفاتري على الداشبورد — نفس دفاتر مساحة العمل (workspace_subjects).
+     كل دفتر بيفتح المساحة مفلترة عليه بـ?subject=<الاسم>.
+     best-effort: فشل الجدول (migration ناقص/RLS) ⇒ القسم مش بيظهر خالص. */
+  const [workspaceNotebooks, setWorkspaceNotebooks] = useState<Array<{ id: string; name: string; count: number }>>([]);
+
   /* ًںگ£ الرفيق الملبوس — استعلام واحد، وأي فشل معناه الرفيق الأصلي.
      مش داخل في `isInitialized` عن قصد: الصفحة مالهاش تستنى إيموجي. */
   const companion = useEquippedCompanion(supabase, authUser?.id ?? null);
+
+  /* 📓 جلب الدفاتر (best-effort) — عداد المصادر من materials.subject_id. */
+  useEffect(() => {
+    if (!supabase || !authUser) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [subjectsRes, materialsRes] = await Promise.all([
+          supabase.from("workspace_subjects").select("id, name").eq("user_id", authUser.id).limit(200),
+          supabase.from("materials").select("id, subject_id").eq("user_id", authUser.id),
+        ]);
+        if (cancelled) return;
+        if (subjectsRes.error || !subjectsRes.data) return;
+        const counts = new Map<string, number>();
+        for (const m of (materialsRes.data ?? []) as Array<{ subject_id: string | null }>) {
+          if (m.subject_id) counts.set(m.subject_id, (counts.get(m.subject_id) ?? 0) + 1);
+        }
+        setWorkspaceNotebooks(
+          subjectsRes.data
+            .filter((s): s is { id: string; name: string } => Boolean(s.name))
+            .map((s) => ({ id: s.id, name: s.name, count: counts.get(s.id) ?? 0 }))
+        );
+      } catch {
+        /* الداشبورد مايستناش الدفاتر — فشلهم صامت */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, supabase]);
 
   const level = levelFromXp(xp);
   const xpForCurrentLevelStart = (level - 1) * XP_PER_LEVEL;
@@ -239,6 +305,19 @@ export default function DashboardPage() {
   const [showShopModal, setShowShopModal] = useState(false);
   const [showParentReport, setShowParentReport] = useState(false);
   const [isEmergencyMode, setIsEmergencyMode] = useState(false);
+  /* تحدي واحد بس كل يوم — بالتبادل بين تحدي الـ AI والتحدي السريع.
+     نبدأ null ونحدد بعد الماونت عشان الـ SSR والكلاينت يتفقوا (التاريخ محلي). */
+  const [challengeVariant, setChallengeVariant] = useState<"ai" | "micro" | null>(null);
+  useEffect(() => {
+    setChallengeVariant(new Date().getDate() % 2 === 0 ? "ai" : "micro");
+  }, []);
+  /* وضع التركيز بيتقرأ بعد الماونت (مش أثناء الـrender) عشان الـSSR
+     والكلاينت يتفقوا على أول رسمة — نفس أسلوب DashboardSection. */
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(FOCUS_MODE_KEY) === "1") setIsEmergencyMode(true);
+    } catch {}
+  }, []);
 
   // 5. البومودورو والـ Flashcards
   const [showPomodoro, setShowPomodoro] = useState(false);
@@ -403,14 +482,18 @@ export default function DashboardPage() {
       try {
         const {
           data: { user },
+          error: authError,
         } = await supabase.auth.getUser();
+        if (authError) throw authError;
 
         let currentUser = user;
 
         if (!currentUser) {
           const {
             data: { session },
+            error: sessionError,
           } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
 
           if (session?.user) {
             currentUser = session.user;
@@ -425,17 +508,21 @@ export default function DashboardPage() {
           }
         }
         setAuthUser(currentUser);
+        setIsGuestUser(!!currentUser.is_anonymous);
 
-        const { data: profileData } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        const { data: profileData, error: profileError } = await supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
+        if (profileError) throw profileError;
 
         let profile = profileData;
 
         if (!profile) {
-          const { data: newProfile } = await supabase
+          const { data: newProfile, error: newProfileError } = await supabase
             .from("profiles")
             .insert({ id: currentUser.id, xp: 0, streak: 1, theme: "amber" })
             .select()
             .maybeSingle();
+          if (newProfileError) throw newProfileError;
+          if (!newProfile) throw new Error("Profile could not be initialized");
           profile = newProfile;
           // ًںھ™ Phase 4.0 — مكافأة التسجيل +20 (مرة/عمر عبر trigger + fallback idempotent).
           // الـ trigger trg_signup_bonus يمنحها server-side عند insert، وهذا fallback يغطي
@@ -480,12 +567,13 @@ export default function DashboardPage() {
         let existingConfig: Record<string, any> | null = null;
 
         if (savedConfigId) {
-          const { data: chosen } = await supabase
+          const { data: chosen, error: chosenError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .eq("id", savedConfigId)
             .maybeSingle();
+          if (chosenError) throw chosenError;
 
           // لو مش موجود مابنصفّرش العمود هنا: الـ FK (on delete set null)
           // بيعمل ده لوحده وقت الحذف. الحالة الوحيدة اللي نوصل لها هنا هي
@@ -494,15 +582,20 @@ export default function DashboardPage() {
         }
 
         if (!existingConfig) {
-          const { data: newest } = await supabase
+          // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمّع نтийن ونفلتر محليًا
+          //    (فلترة JS مش SQL: العمود/القيمة ثابتة في الكود ومفيش استعلام بيفشل).
+          const { data: newestBatch, error: newestBatchError } = await supabase
             .from("study_configs")
             .select("*")
             .eq("user_id", currentUser.id)
             .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
+            .limit(20);
+          if (newestBatchError) throw newestBatchError;
 
-          existingConfig = newest;
+          existingConfig =
+            (newestBatch ?? []).find(
+              (row: Record<string, any>) => !isWorkspaceLibraryCategory(row?.category),
+            ) ?? null;
         }
 
         let activeConfig: StudyConfig;
@@ -517,11 +610,12 @@ export default function DashboardPage() {
           };
           activeConfigId = existingConfig.id;
 
-          const { data: existingDays } = await supabase
+          const { data: existingDays, error: existingDaysError } = await supabase
             .from("study_days")
             .select("*")
             .eq("config_id", existingConfig.id)
             .order("day_number", { ascending: true });
+          if (existingDaysError) throw existingDaysError;
 
           if (existingDays && existingDays.length > 0) {
             setDays(
@@ -542,8 +636,42 @@ export default function DashboardPage() {
             setDays(savedDays);
           }
         } else {
-          router.push("/assessment");
-          return;
+          /* الزائر (جلسة مجهولة) بياخد تراك استكشاف افتراضي عشان يشوف
+             الداشبورد كامل ويجرب بحرية — بدل ما نقفله على كارت «اعمل خطة».
+             الحساب الحقيقي من غير خطة بيفضل يشوف الكارت الاختياري. */
+          if (currentUser.is_anonymous) {
+            const { data: guestCfg, error: guestCfgErr } = await supabase
+              .from("study_configs")
+              .insert({
+                user_id: currentUser.id,
+                subject: "استكشاف المنصة",
+                category: "تعلم مهارة",
+                days_count: 7,
+                focus_topics: [],
+                curriculum_version: 1,
+              })
+              .select()
+              .single();
+            if (guestCfgErr || !guestCfg) {
+              console.error("guest exploration config failed:", guestCfgErr);
+              setNeedsPlan(true);
+              return;
+            }
+            existingConfig = guestCfg;
+            activeConfig = {
+              subject: guestCfg.subject,
+              category: guestCfg.category as CategoryType,
+              subCategory: guestCfg.sub_category || undefined,
+              daysCount: guestCfg.days_count,
+            };
+            activeConfigId = guestCfg.id;
+            const generated = generateDays(activeConfig, loadedPersona);
+            const savedDays = await insertDaysToDb({ userId: currentUser.id, cfgId: activeConfigId, generatedDays: generated });
+            setDays(savedDays);
+          } else {
+            setNeedsPlan(true);
+            return;
+          }
         }
 
         setConfig(activeConfig);
@@ -783,15 +911,35 @@ export default function DashboardPage() {
     openUnifiedChat(current ?? null);
   };
 
+  /* ⏯️ «كمل من حيث وقفت» — أقصر طريق للدرس الحالي في الخطة:
+     درس كامل لو متاح، وإلا الشات الموحد بسياق الخطوة، ولو مفيش خطة
+     أصلاً يروح للمواد يبدأ منها. */
+  const handleContinueWhereLeft = () => {
+    const current = days.find((d) => d.day === currentDayNumber) || days[0];
+    if (current?.id && !String(current.id).startsWith("primary-")) {
+      router.push(`/lesson/${current.id}`);
+    } else if (current) {
+      openUnifiedChat(current);
+    } else {
+      router.push("/dashboard/hub?g=learning&t=courses");
+    }
+  };
+
   /* ًں“‘ كل بند آ«مودالآ» في القايمة الجانبية بيوصل هنا.
      âڑ ï¸ڈ الطوارئ مفتاح مش مودال: من القايمة بيتقلب، وبييجي إجباري `true` لما
      المستخدم يدوس عليه وهو في صفحة فرعية (شوف استهلاك النية تحت) — عشان
      آ«شغّل الطوارئآ» ماتتحولش لـ آ«اقفلهآ» بسبب تنقّل بينهم. */
   const handleNavSignal = (signal: NavSignal, opts?: { force?: boolean }) => {
     switch (signal) {
-      case "emergency":
-        setIsEmergencyMode((v) => (opts?.force ? true : !v));
+      case "emergency": {
+        /* وضع التركيز — بنحفظ الاختيار عشان يفضل شغّال بعد التحديث. */
+        const nextFocus = opts?.force ? true : !isEmergencyMode;
+        setIsEmergencyMode(nextFocus);
+        try {
+          localStorage.setItem(FOCUS_MODE_KEY, nextFocus ? "1" : "0");
+        } catch {}
         break;
+      }
       case "parentReport":
         setShowParentReport(true);
         break;
@@ -800,6 +948,19 @@ export default function DashboardPage() {
         break;
       case "xpShop":
         setShowShopModal(true);
+        break;
+      case "ai":
+        /* توحيد مداخل المساعد: الإشارة دي بتفتح الشات الموحد بسياق الخطة
+           الحالية — نفس اللي الزر العايم بيعمله بالظبط. */
+        handleOpenAiAssistant();
+        break;
+      case "tour":
+        // 🧭 الجولة التعريفية عايشة في الـ root layout — الحدث بس هو اللي بيشغّلها
+        window.dispatchEvent(new CustomEvent("magic-tour:start"));
+        break;
+      case "palette":
+        // 🔍 بحث سريع — من صفحة فرعية: النية بتتنفذ هنا بعد الوصول للداشبورد
+        window.dispatchEvent(new CustomEvent("magic-palette:open"));
         break;
     }
   };
@@ -1064,6 +1225,31 @@ export default function DashboardPage() {
     );
   }
 
+  // ✅ حالة "البروفايل جاهز من غير خطة" — اختيارية، مش تحويل إجباري
+  if (needsPlan) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-paper px-4" dir="rtl">
+        <div className="sheet-card sheet-card-live p-6 max-w-sm w-full space-y-3 text-center">
+          <p className="eyebrow eyebrow-flush">خطتك</p>
+          <h1 className="h3">مفيش خطة مذاكرة لسه</h1>
+          <p className="text-xs text-ink-soft leading-relaxed">
+            بروفايلك محفوظ وجاهز — ابنِ خطتك في أي وقت يناسبك.
+          </p>
+          <Link href="/onboarding?step=assess" className="btn btn-marker btn-block text-sm">
+            ابنِ خطتك دلوقتي
+          </Link>
+          {/* 🔓 بدل شاشة زرار واحد — الطالب يقدر يستكشف من غير خطة */}
+          <Link href="/dashboard/hub" className="btn btn-quiet btn-block text-sm">
+            استكشف المركز التعليمي الموحد الأول
+          </Link>
+          <Link href="/dashboard/workspace" className="btn btn-quiet btn-block text-sm">
+            أو ارفع مصادرك في مركز المصادر
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   // ✅ حالة الخطأ
   if (loadError || !config) {
     return (
@@ -1129,18 +1315,6 @@ export default function DashboardPage() {
   const currentTaskForCoach = days.find((d) => d.day === currentDayNumber);
   const reviewFlashcardsCount = flashcards.filter((c) => c.status === "review").length;
 
-  const coachTasks: CoachTask[] = [];
-  if (currentTaskForCoach && !currentTaskForCoach.isCompleted) {
-    coachTasks.push({
-      id: `lesson-${currentTaskForCoach.day}`,
-      label: `${uiText.stepPrefix} ${currentTaskForCoach.day}: ${currentTaskForCoach.topic}`,
-      icon: "ًں“ک",
-    });
-  }
-  if (reviewFlashcardsCount > 0) {
-    coachTasks.push({ id: "flashcards-review", label: `مراجعة ${reviewFlashcardsCount} بطاقة محتاجة تركيز`, icon: "ًں”پ" });
-  }
-
   const nextLockedDay = currentDayNumber + 1;
   const canUnlockNextDayEarly = nextLockedDay <= days.length && !earlyUnlockedDays.includes(nextLockedDay);
 
@@ -1180,6 +1354,84 @@ export default function DashboardPage() {
     }
   };
 
+  const nextBestAction: NextBestActionItem | null = (() => {
+    if (isEmergencyMode && currentTaskForCoach && !currentTaskForCoach.isCompleted) {
+      return {
+        key: "emergency",
+        eyebrow: "وضع التركيز",
+        title: `كمّل ${uiText.stepPrefix} ${currentDayNumber.toLocaleString("ar-EG")}: ${currentTaskForCoach.topic}`,
+        description: "الخطة شغّالة — خطوة النهارده أهم من أي إحصائية.",
+        cta: "كمّل الخطوة",
+      };
+    }
+    if (currentTaskForCoach && !currentTaskForCoach.isCompleted) {
+      return {
+        key: "lesson",
+        eyebrow: "درس غير مكتمل",
+        title: `كمّل ${uiText.stepPrefix} ${currentDayNumber.toLocaleString("ar-EG")}: ${currentTaskForCoach.topic}`,
+        description: "خطوتك الجاية في خطة المذاكرة.",
+        cta: "كمّل الدرس",
+      };
+    }
+    if (reviewFlashcardsCount > 0) {
+      return {
+        key: "review",
+        eyebrow: "مراجعة",
+        title: `راجع ${reviewFlashcardsCount.toLocaleString("ar-EG")} بطاقة محتاجة تركيز`,
+        description: "المراجعة المتباعدة أهم من درس جديد دلوقتي.",
+        cta: "ابدأ المراجعة",
+      };
+    }
+    if (days.length === 0) {
+      return {
+        key: "new-student",
+        eyebrow: "خطوة أولى",
+        title: "أنشئ خطتك الأولى",
+        description: "اختار المادة والمستوى، وإحنا نرتبلك الأيام.",
+        cta: "ابدأ الإعداد",
+      };
+    }
+    if (authUser) {
+      return {
+        key: "diagnostic",
+        eyebrow: "اقتراح",
+        title: "اعمل تشخيص سريع",
+        description: "أسئلة قليلة — خطتك تتظبط على أساس النتيجة.",
+        cta: "افتح التشخيص",
+      };
+    }
+    return null;
+  })();
+
+  const handleNextBestAction = (key: string) => {
+    if (key === "new-student") {
+      router.push("/ai-studio");
+      return;
+    }
+    if (key === "diagnostic") {
+      router.push("/diagnostic");
+      return;
+    }
+    if (key === "review") {
+      handleOpenAiAssistant();
+      return;
+    }
+    const el = document.getElementById(`day-${currentDayNumber}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    const details = document.querySelector("details") as HTMLDetailsElement | null;
+    if (details && !details.open) details.open = true;
+  };
+
+  const wheelActiveBranch: WheelBranchId | undefined = (() => {
+    if (!nextBestAction) return undefined;
+    if (nextBestAction.key === "review") return "ai";
+    if (nextBestAction.key === "diagnostic") return "analytics";
+    return "lesson";
+  })();
+
   const sortedActivityDates = Object.keys(activityLog).sort();
   const lastActiveDateKey = sortedActivityDates.length > 0 ? sortedActivityDates[sortedActivityDates.length - 1] : null;
   const daysSinceLastActivity = lastActiveDateKey
@@ -1187,55 +1439,15 @@ export default function DashboardPage() {
     : null;
   const showLagWarning = daysSinceLastActivity !== null && daysSinceLastActivity >= 2 && overallProgress < 100;
 
-  const ARABIC_WEEKDAYS = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
 
-  const weeklyChartData = Array.from({ length: 7 }, (_, idx) => {
-    const daysAgo = 6 - idx;
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    const key = date.toISOString().slice(0, 10);
-    const entry = activityLog[key];
-    return { label: ARABIC_WEEKDAYS[date.getDay()], minutes: entry?.focusMinutes || 0, tasks: entry?.tasksCompleted || 0 };
-  });
+  const weeklyChartData = buildWeeklyChartData(activityLog);
 
-  const monthlyChartData = Array.from({ length: 4 }, (_, idx) => {
-    const weeksAgo = 3 - idx;
-    let minutes = 0;
-    let tasks = 0;
-    for (let d = 0; d < 7; d++) {
-      const daysAgo = weeksAgo * 7 + d;
-      const date = new Date();
-      date.setDate(date.getDate() - daysAgo);
-      const key = date.toISOString().slice(0, 10);
-      const entry = activityLog[key];
-      if (entry) {
-        minutes += entry.focusMinutes;
-        tasks += entry.tasksCompleted;
-      }
-    }
-    return { label: weeksAgo === 0 ? "هذا الأسبوع" : `قبل ${weeksAgo} أسبوع`, minutes, tasks };
-  });
+  const monthlyChartData = buildMonthlyChartData(activityLog);
 
   const activeChartData = analyticsRange === "weekly" ? weeklyChartData : monthlyChartData;
-  const weeklyFocusMinutesTotal = weeklyChartData.reduce((sum, d) => sum + d.minutes, 0);
-  const weeklyFocusHoursLabel = `${Math.floor(weeklyFocusMinutesTotal / 60)}س ${weeklyFocusMinutesTotal % 60}د`;
+  const weeklyFocusHoursLabel = buildWeeklyFocusHoursLabel(weeklyChartData);
 
-  const heatmapCells = Array.from({ length: 70 }, (_, idx) => {
-    const daysAgo = 69 - idx;
-    const date = new Date();
-    date.setDate(date.getDate() - daysAgo);
-    const key = date.toISOString().slice(0, 10);
-    const entry = activityLog[key];
-    const score = (entry?.focusMinutes || 0) + (entry?.tasksCompleted || 0) * 15;
-    let level = 0;
-    if (score > 0) level = 1;
-    if (score >= 20) level = 2;
-    if (score >= 45) level = 3;
-    if (score >= 70) level = 4;
-    return { key, level, minutes: entry?.focusMinutes || 0, tasks: entry?.tasksCompleted || 0, dateLabel: date.toLocaleDateString("ar-EG", { day: "numeric", month: "short" }) };
-  });
 
-  const heatmapColors = HEATMAP_COLORS[theme];
 
   // Primary experience check — DISABLED: unified design for all stages
   const isPrimary = false;
@@ -1384,7 +1596,7 @@ export default function DashboardPage() {
 
   return (
     <div
-      className="min-h-screen p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
+      className="min-h-screen w-full min-w-0 p-4 sm:p-6 md:p-10 lg:pe-[16.5rem] xl:pe-[18.5rem] font-sans relative pb-24"
       style={{
         backgroundColor: "var(--app-bg)",
         backgroundImage: "var(--app-bg-image)",
@@ -1392,6 +1604,43 @@ export default function DashboardPage() {
       }}
       dir="rtl"
     >
+      {/* 🌗 زرار تبديل المود (فاتح/غامق) — مثبت أعلى الصفحة ويفضل ظاهر مع السكرول */}
+      <DashboardModeToggle />
+
+      {/* 🎁 الزائر بيتصدّق بدعوة مش بحاجز: بيدخل الداشبورد كامل بتراك استكشاف،
+          والبانر ده الدعوة الوحيدة للتسجيل — بيتقفل لو مش محتاجه. */}
+      {isGuestUser && !guestBannerDismissed && (
+        <div
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          role="status"
+        >
+          <span className="min-w-0 flex-1">
+            🎁 أنت بتستكشف كزائر — جرّب كل حاجة براحتك.{" "}
+            <span className="text-ink-soft">اعمل حساب عشان خطتك وتقدمك يتحفظوا.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent("magic-tour:start"))}
+            className="btn btn-secondary"
+            style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}
+          >
+            🧭 جولة مع ماجيك
+          </button>
+          <Link href="/register" className="btn btn-marker" style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}>
+            اعمل حسابك
+          </Link>
+          <button
+            type="button"
+            onClick={() => setGuestBannerDismissed(true)}
+            aria-label="إخفاء"
+            className="text-ink-soft hover:text-ink"
+            style={{ background: "none", border: 0, cursor: "pointer", font: "inherit", fontSize: "1.1rem", lineHeight: 1 }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* ًںژ§ عنصر الـ <audio> والمشغّل العائم بقوا في `AudioProvider` جوه
           app/layout.tsx — عشان الصوت يفضل شغّال لما تنتقل لأي صفحة. */}
 
@@ -1409,50 +1658,127 @@ export default function DashboardPage() {
         audioOn={isPlayingAudio}
       />
 
-      {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-          بوابة التنقل الدائرية — عجلة ماجيك (NEW)
-          تُضاف فوق كل المجموعات الحالية بدون تغيير أي قسم موجود.
-          �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-      <div className="relative -mt-4 mb-6 md:mb-8 dashboard-entrance" style={{ animationDelay: "0ms" }}>
-        <div className="motion-safe:animate-[wheelPulse_2.8s_ease-in-out_infinite] motion-reduce:animate-none">
-        <MagicWheelDashboard
-          currentDay={currentDayNumber}
-          currentDayId={currentTaskForCoach?.id}
-          totalDays={days.length}
-          subject={config?.subject ?? ""}
-          completedSteps={completedCount}
-          progressPct={overallProgress}
-          currentChapter={chapters.find((c) => c.isComplete === false)?.chapterNumber ?? chapters.at(-1)?.chapterNumber ?? 1}
+      {/* 🔍 بحث سريع (Ctrl+K) — بيقرأ نفس قايمة التنقل وبينفّذ بنفس سلوكها */}
+      <CommandPalette onSignal={handleNavSignal} />
+
+      {/* 🎯 رحلة التركيز — أوفرلاي كامل الشاشة، مستقلة عن وضع التركيز القديم */}
+      <FocusJourney />
+
+      
+      {/* 🎯 وضع التركيز شغّال — بانر الحالة + زر الإيقاف السريع */}
+      {isEmergencyMode && (
+        <div
+          className="mb-4 flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--r-md)] border border-rule-strong bg-paper-3 px-4 py-3 text-sm"
+          role="status"
+        >
+          <span aria-hidden>🎯</span>
+          <span className="min-w-0 flex-1">
+            وضع التركيز شغّال — بنوريك المهم بس: خطتك، مهام اليوم، وموادك.{" "}
+            <span className="text-ink-soft">الألعاب والإنجازات والإحصائيات متخفية لحد ما تقفله.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setIsEmergencyMode(false);
+              try {
+                localStorage.setItem(FOCUS_MODE_KEY, "0");
+              } catch {}
+            }}
+            className="btn btn-secondary"
+            style={{ padding: "6px 14px", fontSize: ".85rem", flex: "none" }}
+          >
+            اقفل وضع التركيز
+          </button>
+        </div>
+      )}
+
+        <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6">
+        <WelcomeCard
+          initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
+          name={displayName}
           streak={streak}
-          coursesCount={coursesCount}
-          subjectBreakdown={subjectBreakdown}
-          activeChartData={activeChartData}
-          analyticsRange={analyticsRange}
-          onChangeRange={setAnalyticsRange}
-          weeklyFocusHoursLabel={weeklyFocusHoursLabel}
-          notificationsEnabled={notificationsEnabled}
-          onOpenSettings={() => router.push("/dashboard/settings")}
+          completedCount={completedCount}
+          totalSteps={days.length}
+          isNew={days.length === 0}
+          isLagging={showLagWarning}
+          avatarUrl={railAccountFromUser(authUser)?.avatarUrl}
         />
-        </div>
-      </div>
 
-        {/* ── V2: greeting + profile summary ── */}
-        <div className="flex items-center gap-3 rounded-[var(--r-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-4">
-          <ProfileAvatar
-            initial={railAccountFromUser(authUser)?.avatarInitial ?? "؟"}
-            name={railAccountFromUser(authUser)?.displayName ?? "مستخدم"}
-            size={48}
-          />
-          <div className="min-w-0">
-            <p className="text-sm text-[var(--color-text-muted)]">أهلاً بعودتك 👋</p>
-            <p className="text-base font-semibold text-[var(--color-text-primary)] truncate">
-              {railAccountFromUser(authUser)?.displayName ?? "مستخدم"}
-            </p>
+        {/* المزايا الجانبية محفوظة، لكن مقفولة افتراضيًا عشان البداية تفضل هادية */}
+        <DashboardSection id="magic-and-referrals" title="ماجيك والإحالات" hint="ترحيب المساعد ودعوة الأصدقاء" defaultOpen={false}>
+          {!isGuestUser && <ReferralInviteCard />}
+          <MagicWelcome />
+        </DashboardSection>
+        </div>
+
+      <div className="mx-auto w-full min-w-0 max-w-6xl space-y-6 sm:space-y-10">
+          {/* أهم إجراء للطالب قبل أي قسم جانبي */}
+          <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
+            <NextBestAction
+              action={nextBestAction}
+              onAction={handleNextBestAction}
+              onOpenAi={handleOpenAiAssistant}
+            />
           </div>
-        </div>
 
+          {/* ⏳ عداد الامتحان — الهدف قدام الطالب (بيختفي لو مفيش موعد) */}
+          <ExamCountdownCard />
 
-      <div className="max-w-6xl mx-auto space-y-10">
+          {/* 🎮 رحلة زنقة الفاينل — متاحة دائمًا داخل قسم قابل للطي */}
+          <DashboardSection id="final-survival" title="زنقة الفاينل" hint="رحلتك نحو الامتحان" defaultOpen={false}>
+            <FinalSurvivalCard />
+          </DashboardSection>
+
+          {/* 👋 بانر المساعد الشخصي — يظهر مرة واحدة ثم يختفي (البديل المدمج في /chat) */}
+          <AssistantGreetingBanner
+            context={personalAssistantContext}
+            onStart={handleOpenAiAssistant}
+          />
+          {/* 🏛️ كرت المركز التعليمي الموحد — ثابت في الداشبورد، شريط بيتحرك بكل الصفحات، وقابل للإخفاء */}
+          <div className="flex flex-col gap-4">
+            <HubCard />
+            {/* 📚 كرت مساحة العمل السريع — شات ومصادر وأدوات، نمط NotebookLM */}
+            <WorkspaceQuickCard />
+            {/* ⏯️ كمل من حيث وقفت + 🎯 رحلة التركيز — أسرع إجراءين للطالب */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleContinueWhereLeft}
+                className="btn btn-primary"
+              >
+                ▶️ كمل من حيث وقفت
+              </button>
+              <FocusJourneyButton className="btn btn-secondary" />
+            </div>
+          </div>
+
+          {/* 🎯 في وضع التركيز العجلة متخفية — الخطوة الحالية أهدى للطالب */}
+          {!isEmergencyMode && (
+          <DashboardSection id="wheel" title="عجلة ماجيك" hint="نظرة الخطة الكاملة" defaultOpen={false}>
+              <div className="motion-safe:group-open:animate-[mw-spin-in_700ms_cubic-bezier(0.22,1,0.36,1)]">
+              <MagicWheelDashboard
+            currentDay={currentDayNumber}
+            currentDayId={currentTaskForCoach?.id}
+            totalDays={days.length}
+            subject={config?.subject ?? ""}
+            completedSteps={completedCount}
+            progressPct={overallProgress}
+            currentChapter={chapters.find((c) => c.isComplete === false)?.chapterNumber ?? chapters.at(-1)?.chapterNumber ?? 1}
+            activeBranch={wheelActiveBranch}
+            streak={streak}
+            coursesCount={coursesCount}
+            subjectBreakdown={subjectBreakdown}
+            activeChartData={activeChartData}
+            analyticsRange={analyticsRange}
+            onChangeRange={setAnalyticsRange}
+            weeklyFocusHoursLabel={weeklyFocusHoursLabel}
+            notificationsEnabled={notificationsEnabled}
+            onOpenSettings={() => router.push("/dashboard/settings")}
+          />
+            </div>
+          </DashboardSection>
+          )}
+
         {isPrimary && primaryDashboardSafe ? (
           <div className="space-y-6">
             {primaryDashboardSafe}
@@ -1521,101 +1847,7 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            ًںژ¯ First Session — "ماذا تريد أن تفعل اليوم؟"
-            Control Center entry point: يظهر أولاً، يوجّه النية،
-            ثم Stats + Quick Nav + Focus + باقي الأقسام كما هي.
-            البيانات كلها حقيقية من حالة الصفحة (days/completedCount).
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        <div className="dashboard-entrance" style={{ animationDelay: "0ms" }}>
-          <FirstSession
-            completedSteps={completedCount}
-            totalSteps={days.length}
-            progressPct={overallProgress}
-            subject={config?.subject ?? ""}
-            currentDayId={(currentTaskForCoach as unknown as { id?: string })?.id ?? null}
-            onContinue={() => {
-              const el = document.getElementById(`day-${currentDayNumber}`);
-              if (el) {
-                el.scrollIntoView({ behavior: "smooth", block: "center" });
-                return;
-              }
-              // fallback: لو القسم مطوي أو غير موجود، افتحه
-              const details = document.querySelector("details") as HTMLDetailsElement | null;
-              if (details && !details.open) details.open = true;
-            }}
-            onOpenAi={handleOpenAiAssistant}
-          />
-        </div>
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "40ms" }}>
-          <DashboardStats
-            streak={streak}
-            progressPct={days.length > 0 ? overallProgress : null}
-            notificationsCount={null}
-            coursesCount={coursesCount}
-          />
-        </div>
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "40ms" }}>
-          <QuickNavigation
-            items={buildQuickNavItems({
-              onOpenAi: handleOpenAiAssistant,
-              onOpenSettings: () => router.push("/dashboard/settings"),
-            })}
-          />
-        </div>
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "80ms" }}>
-          <TodayFocus
-            currentDay={currentTaskForCoach ?? null}
-            progressPct={days.length > 0 ? overallProgress : null}
-            totalSteps={days.length}
-            completedSteps={completedCount}
-            subject={config?.subject ?? ""}
-            onContinue={() => {
-              const el = document.getElementById(`day-${currentDayNumber}`);
-              el?.scrollIntoView({ behavior: "smooth", block: "center" });
-            }}
-          />
-        </div>
-
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP A — الهوية والفعل
-            HeroCard → CurrentStepCard → ExamPlanCard (conditional)
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
         <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "0ms" }}>
-          {/* �گ�گ�گ الهيرو الجديد: ترحيب بالاسم الحقيقي + سلسلة/مستوى/تقدّم +
-                  إجراءات سريعة (أكمل التعلّم آ· المساعد الذكي آ· العبادات آ· المتجر).
-                  كل الأرقام من نفس حالة الصفحة اللي بتغذّي باقي الأقسام. �گ�گ�گ */}
-          <HeroCard
-            displayName={displayName}
-            subtitle={headerSubtitle}
-            level={level}
-            streak={streak}
-            planProgressPct={overallProgress}
-            completedSteps={completedCount}
-            totalSteps={days.length}
-            onContinue={() => {
-              const el = document.getElementById(`day-${currentDayNumber}`);
-              el?.scrollIntoView({ behavior: "smooth", block: "center" });
-            }}
-            onOpenAiAssistant={handleOpenAiAssistant}
-          />
-          {/* Phase 4 — رسالة تحفيز واحدة مبنية على حالة الطالب الحقيقية
-              (الترتيب/الكونز/السلسلة/المهام) — المنطق في lib/retention/nudges.ts */}
-          <MotivationNudge streak={streak} />
-
-          {/* Phase 2 — مهام النهاردة: سطح المهام اليومية (gamification) في وش
-              الطالب بدل ما تكون مدفونة في القائمة الجانبية. الأرقام من
-              daily_missions على السيرفر، والاستلام من claim_daily_mission.
-              ⚠️ مش نفس DailyMissionsCard القديمة (دي كارت أهداف المخطط). */}
-          <TodayMissionsCard streak={streak} />
-
-          {/* Phase 4.1A — Coins + AI Usage (real data, no new backend) */}
-          <EconomyStrip />
-          <PlanQuotaCard />
-          {/* ═══ الخطوة الحالية: حلقة بنسبة الخطة الحقيقية + زر ديناميكي
-                  (ابدأ / تابع / راجع) حسب حالة اليوم الفعلية — أهم CTA في الصفحة ═══ */}
-          {/* �گ�گ�گ الخطوة الحالية: حلقة بنسبة الخطة الحقيقية + زر ديناميكي
-                  (ابدأ / تابع / راجع) حسب حالة اليوم الفعلية — أهم CTA في الصفحة �گ�گ�گ */}
           <CurrentStepCard
             currentDay={currentTaskForCoach ?? null}
             completedSteps={completedCount}
@@ -1630,26 +1862,7 @@ export default function DashboardPage() {
             }}
           />
 
-          {/* Phase 0.1 — Daily Micro-Challenge */}
-          <DailyMicroChallenge />
-
-          {/* Phase 0.2 — Smart Contextual Notification (in-app only; zero DB; no push/cron) */}
-          <ContextualNotification />
-
-          {/* P1-B2.2 — Smart Notes Feature Discovery (تعريف سياقي، مش إجباري) */}
-          <SmartNotesDiscoveryCard />
-
-          {/* Phase 0.4 — Light Social Comparison (reuses weekly_quiz_leaderboard; no new DB) */}
-          <LightSocialComparison />
-
-          {/* ًںڑ¨ خطة الامتحان القريب — أهم deadline إذا وُجد.
-              مكانها بعد CTA مباشرة عن قصد: اللي عنده امتحان بعد ٣ أيام لازم يشوف
-              المطلوب منه النهاردة قبل أي إحصائية. الكارت بيخفي نفسه
-              لوحده لو مفيش خطة شغالة. */}
           {authUser && (
-            // âڑ ï¸ڈ الـ key فيه examPlanKey: الكارت بيجيب الخطة مرة واحدة عند
-            // التركيب، فلو المستخدم عمل خطة من الشات الكارت كان هيفضل فاضي
-            // لحد ريفريش. تغيير الـ key بيعيد تركيبه فبيجيب الخطة الجديدة.
             <ExamPlanCard
               key={examPlanKey}
               userId={authUser.id}
@@ -1657,52 +1870,74 @@ export default function DashboardPage() {
             />
           )}
 
-          {/* ── التشخيص: نقطة دخول واحدة بس في Phase 3 ──
-              عايزين الطالب يلاقي التشخيص من الداشبورد، بس من غير كارت
-              نتيجة هنا — النتيجة في /diagnostic نفسها (القرار: تأجيل
-              كارت الداشبورد لـ Wave تانية). الرابط بيخفي نفسه لو مفيش
-              أسئلة منشورة، عشان مايشدش حد لصفحة فاضية. */}
-          {authUser && (
+          {authUser && !isEmergencyMode && (
             <Link
               href="/diagnostic"
               className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--rule)] bg-[var(--card)] px-4 py-3 transition hover:opacity-90"
             >
               <span className="flex items-center gap-2">
-                <span aria-hidden>ًںژ¯</span>
+                <span aria-hidden>🎯</span>
                 <span className="font-semibold">اعمل تشخيص سريع</span>
               </span>
-              <span className="text-sm text-[var(--muted-foreground)]">
-                ١ظ  أسئلة آ· خطتك تتظبط على أساس النتيجة
+              <span className="min-w-0 truncate text-sm text-[var(--muted-foreground)]">
+                ١٠ أسئلة · خطتك تتظبط على أساس النتيجة
               </span>
             </Link>
           )}
         </div>
 
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP B — السياق اليومي
-            PersonalAssistant → HeroSection / AIStudyCoach
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "60ms" }}>
-          {/* �گ�گ�گ المساعد الشخصي ─ بين الهيرو وكروت الأرقام �گ�گ�گ */}
-          <PersonalAssistant context={personalAssistantContext} />
+        <div className="space-y-6 sm:space-y-10 dashboard-entrance" style={{ animationDelay: "40ms" }}>
+          <DashboardSection id="missions" title="مهام اليوم" hint="مهامك وتحدي واحد كل يوم" defaultOpen>
+            <TodayMissionsCard streak={streak} />
+            {/* تحدي واحد بس في اليوم (بالتبادل) — الاتنين مع بعض كانوا أكبر مصدر زحمة في القسم.
+                🎯 في وضع التركيز بنكتفي بكارت المهام نفسه. */}
+            {!isEmergencyMode && challengeVariant === "ai" && <DailyAIChallenge />}
+            {!isEmergencyMode && challengeVariant === "micro" && <DailyMicroChallenge />}
+            {!isEmergencyMode && <ContextualNotification />}
+            {!isEmergencyMode && <MotivationNudge streak={streak} />}
+            {/* P1-B2.2 — Smart Notes Feature Discovery (تعريف سياقي، مش إجباري) */}
+            {!isEmergencyMode && <SmartNotesDiscoveryCard />}
+          </DashboardSection>
 
-          <HeroSection displayName={displayName} coachTasks={coachTasks} />
-          <MagIdCard />
-          <SubscriptionQuotaCard />
-        </div>
+          {/* 📓 دفاتري — دفاتر مساحة العمل (نظام النوت بوك) على الداشبورد.
+              بيظهر بس للي عنده دفاتر — طالب الخطة الدراسية مش بيتزحم. */}
+          {workspaceNotebooks.length > 0 && (
+            <DashboardSection
+              id="notebooks"
+              title="📓 دفاتري"
+              hint="مساحة عمل النوت بوك — اضغط دفتر يفتحلك مصادره وأدواته"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                {workspaceNotebooks.map((nb) => (
+                  <button
+                    key={nb.id}
+                    type="button"
+                    onClick={() => router.push(`/dashboard/workspace?subject=${encodeURIComponent(nb.name)}`)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                      nb.count
+                        ? "border-rule bg-paper text-ink hover:bg-paper-3"
+                        : "border-dashed border-rule bg-paper text-ink-soft hover:bg-paper-3"
+                    }`}
+                    title={`افتح دفتر «${nb.name}» في مساحة العمل`}
+                  >
+                    📓 {nb.name}
+                    {nb.count ? <span className="ms-1 text-[10px] text-ink-soft">· {nb.count} مصدر</span> : null}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => router.push("/dashboard/workspace")}
+                  className="rounded-full border border-rule-strong bg-paper-3 px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-paper"
+                  title="افتح مساحة العمل واعمل دفتر جديد"
+                >
+                  ＋ دفتر جديد
+                </button>
+              </div>
+            </DashboardSection>
+          )}
 
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP C — العمل الحقيقي (محفوظ لكن بدون احتلال مساحة ضخمة في Preview)
-            StudySections wrapped in collapsible <details> per task آ§5.
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        <details className="group rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)]" open>
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold" style={{ color: "var(--text)" }}>
-            <span className="flex items-center gap-2"><span aria-hidden>ًں“ڑ</span> المواد الدراسية</span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--rule)] bg-[var(--card-secondary)] text-[var(--muted)] transition group-open:rotate-180" aria-hidden>â–¾</span>
-          </summary>
-          <div className="border-t border-[var(--rule)] p-4">
-            <p className="mb-3 text-xs leading-5" style={{ color: "var(--muted)" }}>هذا القسم كان يحتل مساحة كبيرة في الـDashboard. في Preview تم تصغيره داخل عنصر قابل للطي — المحتوى والبيانات نفسها محفوظة، والوصول الكامل عبر <span style={{ color: "var(--text)" }}>/dashboard/courses</span>.</p>
-          <StudySections
+          <DashboardSection id="materials" title="المواد الدراسية" hint={headerSubtitle} defaultOpen>
+            <StudySections
           config={config}
           uiText={uiText}
           themeStyles={themeStyles}
@@ -1741,63 +1976,19 @@ export default function DashboardPage() {
           flashcards={flashcards}
           onUpdateCardStatus={updateCardStatus}
         />
-          </div>
-        </details>
+          </DashboardSection>
 
-      {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-          GROUP C-EXTRA — كاردات إضافية (ربط ببيانات DB حقيقية)
-          �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-      <div className="dashboard-entrance grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <TodayPlanCard
-          currentDayNumber={currentDayNumber}
-          daysLength={days.length}
-          subject={config?.subject ?? ""}
-          completedCount={completedCount}
-          chapters={chapters}
-          currentChapter={chapters.find((c) => !c.isComplete)?.chapterNumber ?? chapters.at(-1)?.chapterNumber ?? 1}
-        />
-        <DailyMissionsCard
-          pendingGoals={pendingGoals as any}
-          completedToday={days.filter((d) => d.isCompleted).length}
-        />
-        <WeeklyProgressCard
-          weeklyChartData={weeklyChartData}
-          monthlyChartData={monthlyChartData}
-          analyticsRange={analyticsRange}
-          weeklyFocusHoursLabel={weeklyFocusHoursLabel}
-        />
-        <CompanionStatusCard
-          level={level}
-          xp={xp}
-          streak={streak}
-          levelProgressPct={currentLevelProgress}
-          companionName={companion?.name ?? "رفيقك"}
-          hidden={companion?.hidden ?? true}
-        />
-      </div>
-
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP D — الأرقام والتقدّم
-            كل progress/metrics في منطقة واحدة بعد العمل الحقيقي
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "180ms" }}>
-          {/* �گ�گ�گ AI Tools Hub تم نقلها لصفحة /dashboard/agents — لا تعرض هنا �گ�گ�گ */}
-
-          {/* �گ�گ�گ كروت الأرقام: XP آ· السلسلة آ· خطوات مكتملة آ· تركيز الأسبوع
-                  — عدّ من صفر مرة واحدة بخط المونو �گ�گ�گ */}
-          <StatCards
-            xp={xp}
-            streak={streak}
-            completedSteps={completedCount}
-            weeklyFocusMinutes={weeklyFocusMinutesTotal}
-          />
-
-          {/* 📊 طبقة المراجعة: "إنت عملت إيه الأسبوع ده" و "إيه الجاي" */}
-
-          {/* كارت الكود الشخصي (QR) — يظهر في مكان واضح فور دخول الداشبورد */}
-          <UserQrCard />
-          {/* ًں“ٹ طبقة المراجعة: "إنت عملت إيه الأسبوع ده" و "إيه الجاي" */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* 🎯 الأقسام دي كلها بتتخفي في وضع التركيز — الطالب محتاج خطته
+              ومهامه ومواده بس، مش إحصائيات ولا متجر ولا جيميفيكيشن */}
+          {!isEmergencyMode && (
+          <>
+          <DashboardSection id="progress" title="تقدمي وإنجازاتي" hint="الإحصائيات والرفيق والدوري" defaultOpen={false}>
+            <DashboardStats
+              streak={streak}
+              progressPct={days.length > 0 ? overallProgress : null}
+              coursesCount={coursesCount}
+            />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <WeeklyProgress data={weeklyChartData} themeStyles={themeStyles} />
             {/* ًںگ£ الرفيق تحت الإنجازات في نفس العمود مش خانة تالتة في
                 الشبكة: الشبكة عمودين، والتالت كان هيسيب فراغ جنبه على
@@ -1834,69 +2025,43 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
-
-          {/* Phase 4: Progressive disclosure — collapsed by default, preserves id="analytics" for nav scroll. */}
-          <details id="analytics" className="scroll-mt-6 group">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-[var(--r-sm)] border border-rule bg-paper px-4 py-3 text-sm font-semibold text-ink hover:bg-paper-3 transition [&::-webkit-details-marker]:hidden marker:content-none">
-              <span>مزيد من التحليلات</span>
-              <span className="flex h-7 w-7 items-center justify-center rounded-full border border-rule bg-paper-3 text-ink-soft transition group-open:rotate-180" aria-hidden>
-                â–¾
-              </span>
-            </summary>
-            <div className="mt-4">
-              <AnalyticsSection
-                analyticsRange={analyticsRange}
-                onChangeRange={setAnalyticsRange}
-                weeklyFocusHoursLabel={weeklyFocusHoursLabel}
-                overallProgress={overallProgress}
-                streak={streak}
-                activeChartData={activeChartData}
-                theme={theme}
-                heatmapCells={heatmapCells}
-                heatmapColors={heatmapColors}
-              />
+            {/* الدوري والتقرير الأسبوعي والمقارنة الاجتماعية — انتقلوا هنا من
+                «مهام اليوم» عشان قسم المهام يفضل مركز على المطلوب النهارده */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <MagicWeeklyReport />
+              <MagicLeague />
+              <LightSocialComparison />
             </div>
-          </details>
-        </div>
+          </DashboardSection>
 
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP E — العبادات
-            Worship CTA → QuranSection
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        <div className="space-y-6 dashboard-entrance" style={{ animationDelay: "240ms" }}>
-          {/* ًں“– بوابة العبادات — تبقى قبل القرآن مباشرة */}
-          <Link href="/worship" className="block">
+          {/* 📊 التحليلات انتقلت لصفحة التقدم (/dashboard/progress) — تخفيف الزحمة */}
+
+          {/* 💰 شريط رفيع بدل قسم «الخط والرصيد» الكبير — التفاصيل في /dashboard/balance */}
+          <EconomyMiniStrip />
+
+          <DashboardSection id="worship" title="عباداتي" defaultOpen={false}>
+            <Link href="/worship" className="block">
             <button
               type="button"
               aria-label="عباداتي — Worship Center"
-              className="w-full flex items-center gap-3 px-5 py-4 rounded-2xl bg-gradient-to-l from-[#2DD4BF]/10 to-[#7C5CFF]/10 border border-[#2DD4BF]/20 hover:border-[#7C5CFF]/40 transition-colors text-right"
+              className="w-full flex items-center gap-3 px-5 py-4 rounded-2xl bg-gradient-to-l from-[var(--info)]/10 to-[var(--interactive)]/10 border border-[var(--info)]/20 hover:border-[var(--interactive)]/40 transition-colors text-right"
             >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] text-xl">ًں•Œ</span>
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--info)]/15 text-[var(--info)] text-xl">ًں•Œ</span>
               <div className="min-w-0">
-                <h3 className="font-bold text-white leading-snug">عباداتي — Worship Center</h3>
-                <p className="text-sm text-[#B69CFF]">مواقيت الصلاة آ· الأذكار آ· القرآن آ· التسبيح</p>
+                <h3 className="font-bold text-[var(--white)] leading-snug">عباداتي — Worship Center</h3>
+                <p className="text-sm text-[var(--interactive-ink)]">مواقيت الصلاة آ· الأذكار آ· القرآن آ· التسبيح</p>
               </div>
-              <ArrowLeft size={18} className="mr-auto text-[#9AA0C0] shrink-0" aria-hidden />
+              <ArrowLeft size={18} className="mr-auto text-[var(--text-muted)] shrink-0" aria-hidden />
             </button>
           </Link>
 
-          {/* ًں“– القرآن: الكارت مختصر — آخر سورة + ٦ سور + رابط مكتبة
-              التلاوة. المكتبة بقى في صفحة العبادات (/worship/quran)
-              بعد ما طلعت من درج الإعدادات. الصوت عايش في AudioProvider
-              فالسورة بتكمّل في أي صفحة. */}
-          <QuranSection
-            themeStyles={themeStyles}
-            onOpenLibrary={() => router.push("/worship/quran")}
-          />
-        </div>
-
-        {/* �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ
-            GROUP F — الثانوي
-            �گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ�گ */}
-        {/* ًں‘¥ دعوة الجروب في آخر الصفحة: اللي وصل لحد هنا شاف الموقع
-            كله وبقى مؤهّل يدخل. البانر بيخفي نفسه لو مفيش لينك مظبوط. */}
-        <div className="dashboard-entrance" style={{ animationDelay: "300ms" }}>
-          <CommunityInvite variant="banner" />
+            <QuranSection
+              themeStyles={themeStyles}
+              onOpenLibrary={() => router.push("/worship/quran")}
+            />
+          </DashboardSection>
+          </>
+          )}
         </div>
           </>
         )}
@@ -1908,7 +2073,7 @@ export default function DashboardPage() {
         <button
           onClick={handleOpenAiAssistant}
           className={`fixed left-6 z-40 bg-emerald-500 hover:opacity-90 text-onmarker text-sm font-bold px-4 py-3 rounded-[var(--r-sm)] shadow-[0_18px_44px_-18px_var(--shade-lift)] flex items-center gap-2.5 transition active:scale-95 ${
-            activeTrack ? "bottom-24" : "bottom-6"
+            activeTrack ? "bottom-40 lg:bottom-24" : "bottom-24 lg:bottom-6"
           }`}
         >
           <MagicAvatar size="sm" />
@@ -1984,41 +2149,50 @@ export default function DashboardPage() {
         </div>
       )}
 
-      <LeaderboardModal
-        isOpen={showLeaderboard}
-        onClose={() => setShowLeaderboard(false)}
-        isLoadingLeaderboard={isLoadingLeaderboard}
-        leaderboardEntries={leaderboardEntries}
-        themeStyles={themeStyles}
-      />
+      {/* ✂️ المودالات بتتركّب بس لما تتفتح — كودها في chunks منفصلة. */}
+      {showLeaderboard && (
+        <LeaderboardModal
+          isOpen={showLeaderboard}
+          onClose={() => setShowLeaderboard(false)}
+          isLoadingLeaderboard={isLoadingLeaderboard}
+          leaderboardEntries={leaderboardEntries}
+          themeStyles={themeStyles}
+        />
+      )}
 
-      <ShopModal
-        isOpen={showShopModal}
-        onClose={() => setShowShopModal(false)}
-        xp={xp}
-        canUnlockNextDayEarly={canUnlockNextDayEarly}
-        nextLockedDay={nextLockedDay}
-        uiText={uiText}
-        onUnlockNextDayEarly={handleUnlockNextDayEarly}
-      />
+      {showShopModal && (
+        <ShopModal
+          isOpen={showShopModal}
+          onClose={() => setShowShopModal(false)}
+          xp={xp}
+          canUnlockNextDayEarly={canUnlockNextDayEarly}
+          nextLockedDay={nextLockedDay}
+          uiText={uiText}
+          onUnlockNextDayEarly={handleUnlockNextDayEarly}
+        />
+      )}
 
-      <ParentReportModal
-        isOpen={showParentReport}
-        onClose={() => setShowParentReport(false)}
-        config={config}
-        level={level}
-        xp={xp}
-        days={days}
-        themeStyles={themeStyles}
-        onShareReport={handleShareReport}
-      />
+      {showParentReport && (
+        <ParentReportModal
+          isOpen={showParentReport}
+          onClose={() => setShowParentReport(false)}
+          config={config}
+          level={level}
+          xp={xp}
+          days={days}
+          themeStyles={themeStyles}
+          onShareReport={handleShareReport}
+        />
+      )}
 
-      <WeeklySummaryModal
-        isOpen={showWeeklySummary}
-        onClose={() => setShowWeeklySummary(false)}
-        weeklySummaryData={weeklySummaryData}
-        themeStyles={themeStyles}
-      />
+      {showWeeklySummary && weeklySummaryData && (
+        <WeeklySummaryModal
+          isOpen={showWeeklySummary}
+          onClose={() => setShowWeeklySummary(false)}
+          weeklySummaryData={weeklySummaryData}
+          themeStyles={themeStyles}
+        />
+      )}
 
       {activeBossChapter !== null && (
         <BossFight
@@ -2061,24 +2235,28 @@ export default function DashboardPage() {
         }
       />
 
-          {eduContext && eduContext.stageId && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule">
-              <h3 className="font-display text-lg mb-3">{eduContext.stageId ? (eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك") : "موادك"}</h3>
-              {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {eduSubjects.map((s: any) => (
-                    <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
-                      <div className="font-semibold text-sm">{s.name}</div>
-                      <div className="text-xs text-ink-soft">من المنهج</div>
+          <div className="mx-auto w-full min-w-0 max-w-6xl mt-6">
+            <DashboardSection id="education-subjects" title="مواد المنهج" hint="المواد المرتبطة بملفك التعليمي" defaultOpen={false}>
+              {eduContext && eduContext.stageId && (
+                <div className="w-full">
+                  <h3 className="font-display text-lg mb-3">{eduContext.stageId === "BACCALAUREATE" ? (eduContext.trackId ? "البكالوريا — " : "البكالوريا") : "موادك"}</h3>
+                  {eduLoading ? <div className="mono text-xs text-ink-soft">جارٍ التحميل…</div> : eduError ? <div className="text-sm text-red-600">{eduError}</div> : eduSubjects.length === 0 ? <div className="text-sm text-ink-soft">لا توجد مواد مرتبطة بهذا السياق حالياً.</div> : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {eduSubjects.map((s: any) => (
+                        <div key={s.id} className="p-3 rounded-lg border border-rule bg-paper-2 hover:border-ink-soft transition">
+                          <div className="font-semibold text-sm">{s.name}</div>
+                          <div className="text-xs text-ink-soft">من المنهج</div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
-            </div>
-          )}
-          {(!eduContext || !eduContext.stageId) && (
-            <div className="w-full max-w-3xl mx-auto mt-6 p-4 rounded-xl bg-paper border border-rule text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
-          )}
+              {(!eduContext || !eduContext.stageId) && (
+                <div className="w-full text-sm text-ink-soft">أكمل إعداد ملفك التعليمي لعرض المواد المخصصة.</div>
+              )}
+            </DashboardSection>
+          </div>
     </div>
   );
 }

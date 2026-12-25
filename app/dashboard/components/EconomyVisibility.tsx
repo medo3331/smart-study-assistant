@@ -5,24 +5,21 @@ import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { fetchBalance } from "@/lib/shop/shop-data";
+import { CREDITS_CHANGED_EVENT } from "@/lib/upsell/use-plan-quota";
 
-type AiUsage = {
-  ok: boolean;
-  isPremium?: boolean;
-  isAnonymous?: boolean;
-  text?: { limit: number; used: number; remaining: number; windowHours: number; retryAfter?: number; oldestAt?: string };
-  vision?: { limit: number; used: number; remaining: number; windowHours: number; retryAfter?: number; oldestAt?: string };
-  guest?: { limit: number; used: number; remaining: number; windowHours: number; retryAfter?: number };
+/** عقد /api/chat/usage — نفس ChatUsageStatus من lib/ai/chat-usage + رصيد المحفظة. */
+type ChatUsageStatus = {
+  rolling: { limit: number; windowHours: number; used: number; remaining: number; resetAt: string | null };
+  daily: { day: string | null; messages: number; creditsConsumed: number; resetAt: string | null };
+  creditsBalance: number;
 };
 
-function formatRetry(seconds?: number): string | null {
-  if (!seconds || seconds <= 0) return null;
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (h > 0 && m > 0) return `بعد ${h}س ${m}د`;
-  if (h > 0) return `بعد ${h}س`;
-  if (m > 0) return `بعد ${m}د`;
-  return `بعد أقل من دقيقة`;
+/** وقت محلي قصير (HH:MM) من ISO — null لو التاريخ غير صالح. */
+function formatClock(iso?: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" });
 }
 
 /**
@@ -33,6 +30,8 @@ export function CoinsBalanceCard() {
   const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [burst, setBurst] = useState<number | null>(null);
+  // عدّاد لكل burst — بدل Date.now() في الـ key (مخالف لقواعد purity أثناء الرندر)
+  const [burstSeq, setBurstSeq] = useState(0);
   const reduceMotion = useReducedMotion();
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -56,6 +55,7 @@ export function CoinsBalanceCard() {
       setBalance(d.balance);
       // micro burst +N
       setBurst(d.awarded);
+      setBurstSeq((s) => s + 1);
       if (burstTimer.current) clearTimeout(burstTimer.current);
       burstTimer.current = setTimeout(() => setBurst(null), 1400);
     };
@@ -109,7 +109,7 @@ export function CoinsBalanceCard() {
       <AnimatePresence>
         {burst !== null && (
           <motion.div
-            key={`burst-${burst}-${Date.now()}`}
+            key={`burst-${burst}-${burstSeq}`}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.9 }}
             animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: -12, scale: 1 }}
             exit={{ opacity: 0, y: -22, scale: 0.95 }}
@@ -126,38 +126,47 @@ export function CoinsBalanceCard() {
 }
 
 /**
- * Phase 4.1A — AI Usage (real source: ai_credit_ledger via /api/ai/usage → checkAiRateLimit)
- * Shows used/limit, remaining, reset hint. No mock, no hard-coded 10.
+ * المحفظة الموحدة والاستهلاك — من /api/chat/usage (server-authoritative):
+ * رصيد Credits الحقيقي (دفتر ai_credit_ledger) + عدّادات الشات:
+ * النافذة المنزلقة (100/5 ساعات) واستهلاك اليوم — نفس مصدر واجهة الشات.
+ * ينعّظ عند focus/visibility وعند حدث ai-credits-changed بعد كل استهلاك.
  */
 export function AiUsageCard() {
-  const [data, setData] = useState<AiUsage | null>(null);
+  const [data, setData] = useState<ChatUsageStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let alive = true;
-    void (async () => {
+    const load = async () => {
       try {
-        const r = await fetch("/api/ai/usage", { cache: "no-store" });
-        const j = (await r.json()) as AiUsage;
-        if (!alive) return;
-        if (j?.ok) setData(j);
-        else setData(null);
+        const r = await fetch("/api/chat/usage", { cache: "no-store" });
+        if (alive) setData(r.ok ? ((await r.json()) as ChatUsageStatus) : null);
       } catch {
         if (alive) setData(null);
       }
       if (alive) setLoading(false);
-    })();
+    };
+    void load();
+    const refresh = () => { if (document.visibilityState !== "hidden") void load(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener(CREDITS_CHANGED_EVENT, refresh);
     return () => {
       alive = false;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener(CREDITS_CHANGED_EVENT, refresh);
     };
   }, []);
 
-  const isPremium = Boolean(data?.isPremium);
-  const isGuest = Boolean(data?.isAnonymous);
-
-  // Prefer text bucket for main AI chat; vision separate as secondary.
-  const text = data?.text;
-  const vision = data?.vision;
+  const balance = typeof data?.creditsBalance === "number" ? data.creditsBalance : null;
+  const rolling = data?.rolling ?? null;
+  const daily = data?.daily ?? null;
+  const pct = rolling
+    ? Math.min(100, Math.round((rolling.used / Math.max(1, rolling.limit)) * 100))
+    : 0;
+  const nextRolling = formatClock(rolling?.resetAt);
+  const nextDaily = formatClock(daily?.resetAt);
 
   return (
     <div
@@ -165,70 +174,63 @@ export function AiUsageCard() {
       style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 24px var(--shade)" }}
     >
       <div className="flex items-center gap-3 mb-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#7C5CFF]/15 text-[#7C5CFF] text-lg">🤖</div>
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--interactive)]/15 text-[var(--interactive)] text-lg">💎</div>
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-semibold text-[var(--text-muted)]">AI Usage</p>
+          <p className="text-xs font-semibold text-[var(--text-muted)]">Magic Credits — المحفظة الموحدة</p>
           {loading ? (
-            <div className="mt-1 h-4 w-24 animate-pulse rounded bg-[var(--rule)]" aria-hidden />
-          ) : isPremium ? (
-            <p className="text-sm font-bold text-[var(--text)]">غير محدود ✨ <span className="text-xs font-normal text-[var(--text-muted)]">— Premium</span></p>
-          ) : isGuest && data?.guest ? (
-            <p className="text-sm font-bold text-[var(--text)]">
-              {data.guest.used} / {data.guest.limit}
-              <span className="text-xs font-normal text-[var(--text-muted)]"> — متبقي {data.guest.remaining}</span>
-            </p>
-          ) : text ? (
-            <p className="text-sm font-bold text-[var(--text)]">
-              {text.used} / {text.limit}
-              <span className="text-xs font-normal text-[var(--text-muted)]"> — متبقي {text.remaining}</span>
-            </p>
+            <div className="mt-1 h-5 w-20 animate-pulse rounded bg-[var(--rule)]" aria-hidden />
           ) : (
-            <p className="text-xs text-[var(--text-muted)]">غير متاح حالياً</p>
+            <p className="text-lg font-extrabold text-[var(--text)] leading-none mt-0.5">
+              {balance ?? "—"}
+              <span className="text-xs font-normal text-[var(--text-muted)]"> كريدت</span>
+            </p>
           )}
         </div>
-        <Link href="/dashboard/agents" className="text-xs font-semibold text-[var(--accent)] hover:opacity-80 transition shrink-0">
-          المساعد ←
+        <Link href="/shop#credits" className="text-xs font-semibold text-[var(--accent)] hover:opacity-80 transition shrink-0">
+          اشحن ←
         </Link>
       </div>
 
-      {!loading && !isPremium && text && (
+      {!loading && rolling && (
         <>
-          {/* progress */}
-          <div className="h-1.5 rounded-full bg-[var(--rule)] overflow-hidden" aria-hidden>
-            <div
-              className="h-full bg-[#7C5CFF] transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.round((text.used / Math.max(1, text.limit)) * 100))}%` }}
-            />
-          </div>
-          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] leading-none">
+          {/* النافذة المنزلقة — 100 رسالة / 5 ساعات، عدّاد مشترك من السيرفر */}
+          <div className="flex items-center justify-between gap-2 text-[11px] mb-1.5">
             <span className="text-[var(--text-muted)]">
-              {(() => {
-                const retry = formatRetry((text as { retryAfter?: number }).retryAfter);
-                if (retry) return `يتجدد ${retry}`;
-                return `يتجدد كل ${text.windowHours} ساعات`;
-              })()}
+              رسائل الشات (آخر {rolling.windowHours} ساعات): {rolling.used} / {rolling.limit}
             </span>
             <span className="font-semibold text-[var(--text)]">
-              {text.remaining > 0 ? `متبقي ${text.remaining}` : "وصلت للحد — انتظر"}
+              {rolling.remaining > 0
+                ? `متبقي ${rolling.remaining}`
+                : nextRolling
+                  ? `متاح تاني ${nextRolling}`
+                  : "وصلت للحد المؤقت"}
             </span>
           </div>
+          <div className="h-1.5 rounded-full bg-[var(--rule)] overflow-hidden" aria-hidden>
+            <div
+              className="h-full bg-[var(--interactive)] transition-all duration-500"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+
+          {/* استهلاك اليوم — تقارير فقط، مالوش أي تأثير على المحفظة */}
+          {daily && (
+            <div className="mt-3 pt-3 border-t border-[var(--rule)] flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-[var(--text-muted)]">
+                النهارده: {daily.messages} رسالة · {daily.creditsConsumed} كريدت
+              </span>
+              <span className="text-[var(--text-muted)]">
+                {nextDaily ? `يتجدد ${nextDaily}` : null}
+              </span>
+            </div>
+          )}
         </>
       )}
 
-      {!loading && !isPremium && vision && vision.limit > 0 && (
-        <div className="mt-3 pt-3 border-t border-[var(--rule)] flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-[var(--text-muted)]">الصور/الملفات: {vision.used} / {vision.limit}</span>
-          <span className="text-[var(--text-muted)]">
-            {(() => {
-              const r = formatRetry((vision as { retryAfter?: number }).retryAfter);
-              return r ? `يتجدد ${r}` : `كل ${vision.windowHours}س`;
-            })()}
-          </span>
-        </div>
+      {loading && <p className="text-[11px] text-[var(--text-muted)] mt-2">جاري الحساب من المحفظة الموحدة…</p>}
+      {!loading && !rolling && (
+        <p className="text-[11px] text-[var(--text-muted)]">غير متاح حالياً — سجّل الدخول أو جرّب تحديث الصفحة.</p>
       )}
-
-      {loading && <p className="text-[11px] text-[var(--text-muted)] mt-2">جاري الحساب من ai_credit_ledger…</p>}
-      {!loading && !text && !isPremium && <p className="text-[11px] text-[var(--text-muted)]">لا يمكن حساب الاستهلاك الآن — حاول لاحقاً.</p>}
     </div>
   );
 }
@@ -239,5 +241,78 @@ export function EconomyStrip() {
       <CoinsBalanceCard />
       <AiUsageCard />
     </div>
+  );
+}
+
+/* ==========================================================================
+   EconomyMiniStrip — شريط رفيع سطر واحد بدل القسم الكبير «الخط والرصيد».
+
+   بيوري: رصيد العملات 🪙 + رصيد الكريدت 💎 بس، والتفاصيل كاملة
+   (الباقة، الاستهلاك، الشحن) في صفحة /dashboard/balance.
+   ========================================================================== */
+export function EconomyMiniStrip() {
+  const [coins, setCoins] = useState<number | null>(null);
+  const [credits, setCredits] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const supabase = createClient();
+        const [bal, usage] = await Promise.allSettled([
+          fetchBalance(supabase),
+          fetch("/api/chat/usage", { cache: "no-store" }),
+        ]);
+        if (!alive) return;
+        if (bal.status === "fulfilled" && bal.value.data !== null) {
+          setCoins(bal.value.data);
+        }
+        if (usage.status === "fulfilled" && usage.value.ok) {
+          const j = (await usage.value.json()) as ChatUsageStatus;
+          if (typeof j.creditsBalance === "number") setCredits(j.creditsBalance);
+        }
+      } catch {}
+      if (alive) setLoading(false);
+    };
+    void load();
+
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load();
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener(CREDITS_CHANGED_EVENT, refresh);
+    const onCoins = () => void load();
+    window.addEventListener("foundation:coins", onCoins as EventListener);
+    window.addEventListener("shop:balance", onCoins as EventListener);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(CREDITS_CHANGED_EVENT, refresh);
+      window.removeEventListener("foundation:coins", onCoins as EventListener);
+      window.removeEventListener("shop:balance", onCoins as EventListener);
+    };
+  }, []);
+
+  return (
+    <Link
+      href="/dashboard/balance"
+      className="flex items-center gap-3 rounded-xl border px-4 py-2.5 transition hover:opacity-90"
+      style={{ backgroundColor: "var(--card-primary)", borderColor: "var(--rule)" }}
+      aria-label="الرصيد والكريديت — فتح صفحة التفاصيل"
+    >
+      <span className="text-base shrink-0" aria-hidden>🪙</span>
+      <span className="text-sm font-bold text-[var(--text)] tabular-nums" dir="ltr">
+        {loading && coins === null ? "—" : (coins?.toLocaleString("ar-EG") ?? "—")}
+      </span>
+      <span className="text-[var(--rule)]" aria-hidden>·</span>
+      <span className="text-base shrink-0" aria-hidden>💎</span>
+      <span className="text-sm font-bold text-[var(--text)] tabular-nums" dir="ltr">
+        {loading && credits === null ? "—" : (credits?.toLocaleString("ar-EG") ?? "—")}
+      </span>
+      <span className="mr-auto text-xs font-semibold text-[var(--accent)] shrink-0">
+        الرصيد والكريديت ←
+      </span>
+    </Link>
   );
 }

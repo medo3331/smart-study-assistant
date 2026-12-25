@@ -45,7 +45,7 @@ export function toExamDataError(error: unknown): DataError {
     return {
       kind: MISSING_TABLE,
       message:
-        "جدول خطط الامتحان لسه مش موجود. افتح Supabase → SQL Editor وشغّل ملف db/exam-plans.sql، وبعدها حدّث الصفحة. تشغيله أكتر من مرة مش بيضرّ.",
+        "جداول خطط الامتحان لسه مش موجودة. افتح Supabase → SQL Editor وشغّل ملف db/exam-plans.sql ثم db/171-exam-prep-journey.sql، وبعدها حدّث الصفحة. تشغيلهما أكتر من مرة مش بيضرّ.",
     };
   }
 
@@ -140,6 +140,10 @@ export interface ExamPlanDay {
   title: string;
   description: string;
   isDone: boolean;
+  /** محاضرات اليوم (db/172) — كل واحدة تفتح /workspace/lesson/[id]. */
+  lectureIds: string[];
+  /** مستندات اليوم (db/172) — مسار materials في نفس مساحة الدرس. */
+  documentIds: string[];
 }
 
 export interface ExamPlan {
@@ -150,6 +154,10 @@ export interface ExamPlan {
   isArchived: boolean;
   createdAt: string;
   days: ExamPlanDay[];
+  /** محاضرات اختارها الطالب صراحةً لرحلة المادة دي (journey.lecture_ids) — [] لو الخطة قديمة. */
+  journeyLectureIds?: string[];
+  /** ملفات (materials) اختارها الطالب صراحةً لرحلة المادة دي (journey.document_ids) — [] لو الخطة قديمة. */
+  journeyDocumentIds?: string[];
 }
 
 /** الشكل اللي الراوت بيرجّعه قبل الحفظ. */
@@ -172,6 +180,8 @@ interface DayRow {
   title: string;
   description: string | null;
   is_done: boolean;
+  lecture_ids?: string[] | null;
+  document_ids?: string[] | null;
 }
 
 interface PlanRow {
@@ -182,10 +192,16 @@ interface PlanRow {
   is_archived: boolean;
   created_at: string;
   exam_plan_days?: DayRow[] | null;
+  /** إعداد الرحلة وقت الإنشاء — lecture_ids/document_ids هما اختيار الطالب الصريح. */
+  journey?: { lecture_ids?: unknown; document_ids?: unknown } | null;
 }
 
 function isDayKind(v: string): v is DayKind {
   return v === "content" || v === "review" || v === "quiz";
+}
+
+function stringIdArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
 function mapDay(row: DayRow): ExamPlanDay {
@@ -198,10 +214,16 @@ function mapDay(row: DayRow): ExamPlanDay {
     title: row.title,
     description: row.description ?? "",
     isDone: row.is_done,
+    lectureIds: stringIdArray(row.lecture_ids),
+    documentIds: stringIdArray(row.document_ids),
   };
 }
 
 function mapPlan(row: PlanRow): ExamPlan {
+  const journey =
+    typeof row.journey === "object" && row.journey !== null
+      ? (row.journey as { lecture_ids?: unknown; document_ids?: unknown })
+      : null;
   return {
     id: row.id,
     subject: row.subject,
@@ -210,6 +232,9 @@ function mapPlan(row: PlanRow): ExamPlan {
     isArchived: row.is_archived,
     createdAt: row.created_at,
     days: (row.exam_plan_days ?? []).map(mapDay).sort((a, b) => a.dayNumber - b.dayNumber),
+    // اختيار الطالب الصريح وقت إنشاء الرحلة — مصدر مستوياتها الأول.
+    journeyLectureIds: stringIdArray(journey?.lecture_ids),
+    journeyDocumentIds: stringIdArray(journey?.document_ids),
   };
 }
 
@@ -226,9 +251,13 @@ export async function fetchActiveExamPlan(
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .eq("is_archived", false)
+      // 🎯 رحلة الاستعداد (db/171): المقترح الذي لم يعتمده الطالب بعد
+      //    (status='proposed') لا يظهر في كارت الخطط النشطة — يظهر في
+      //    الـwizard للاستئناف فقط، ولا يتفعّل إلا باعتماده.
+      .neq("status", "proposed")
       // الامتحانات اللي فاتت مش بتتعرض. المستخدم اللي امتحانه إمبارح
       // مش محتاج يشوف كارت بيقوله «راجع» — ده بيوجع بس.
       .gte("exam_date", today)
@@ -243,15 +272,42 @@ export async function fetchActiveExamPlan(
   }
 }
 
-/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */
-export async function fetchAllExamPlans(
+/**
+ * كل الخطط النشطة (زنقة الفاينل ⚡) — عكس fetchActiveExamPlan اللي بترجّع
+ * أقرب خطة بس. لوحة الزنقة محتاجة **كل** المواد عشان ترتبها بالخطورة.
+ * نفس فلاتر fetchActiveExamPlan: بلا proposed (الرحلة اللي لسه متعتمدة)
+ * وبلا الماضي — بس بلا limit.
+ */
+export async function fetchSurvivalPlans(
+  supabase: SupabaseClient,
+  userId: string,
+  today: string = todayISO()
+): Promise<Result<ExamPlan[]>> {
+  try {
+    const { data, error } = await supabase
+      .from("exam_plans")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
+      .eq("user_id", userId)
+      .eq("is_archived", false)
+      .neq("status", "proposed")
+      .gte("exam_date", today)
+      .order("exam_date", { ascending: true });
+
+    if (error) return fail(error);
+    return ok(((data ?? []) as PlanRow[]).map(mapPlan));
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** كل الخطط بما فيها القديمة — لصفحة أو مودال «خططي». */export async function fetchAllExamPlans(
   supabase: SupabaseClient,
   userId: string
 ): Promise<Result<ExamPlan[]>> {
   try {
     const { data, error } = await supabase
       .from("exam_plans")
-      .select("id, subject, exam_date, source_text, is_archived, created_at, exam_plan_days(id, day_number, study_date, kind, title, description, is_done)")
+      .select("id, subject, exam_date, source_text, is_archived, created_at, journey, exam_plan_days(id, day_number, study_date, kind, title, description, is_done, lecture_ids, document_ids)")
       .eq("user_id", userId)
       .order("exam_date", { ascending: false });
 
@@ -417,4 +473,124 @@ export function planProgress(plan: ExamPlan): number {
   if (plan.days.length === 0) return 0;
   const done = plan.days.filter((d) => d.isDone).length;
   return Math.round((done / plan.days.length) * 100);
+}
+
+/* ============================================================================
+   ⚡ زنقة الفاينل — الإتمام الحقيقي والتكييف عند التأخر
+   ----------------------------------------------------------------------------
+   1) الإتمام الحقيقي: اليوم مايتحسبش منجز لمجرد فتح المحاضرة — بيبقى
+      منجز لما الطالب ينجح في اختبارها (≥٦٠٪ في مساحة الدرس).
+   2) التكييف: الأيام المتأخرة (تاريخها فات وما اتعملتش) تتوزع من تاني
+      من النهاردة — بنفس ترتيبها ودورها — والامتحان تاريخه ثابت.
+   ============================================================================ */
+
+/**
+ * تعليم كل أيام الخطة اللي فيها هذه المحاضرة كمخلّصة (الإتمام الحقيقي).
+ * ملكية الصفوف مثبتة بـuser_id (RLS + فلتر صريح)، و`is_done=false` فقط —
+ * إعادة النجاح ما بترجّعش يوم مخلّص لأ.
+ */
+export async function completeExamDayByLecture(
+  supabase: SupabaseClient,
+  userId: string,
+  lectureId: string
+): Promise<Result<{ completedDays: number }>> {
+  try {
+    const { data, error } = await supabase
+      .from("exam_plan_days")
+      .update({ is_done: true, done_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("is_done", false)
+      .contains("lecture_ids", [lectureId])
+      .select("id");
+
+    if (error) return fail(error);
+    return ok({ completedDays: (data ?? []).length });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** نتيجة إعادة توزيع الأيام المتأخرة — pure وقابلة للاختبار. */
+export interface RescheduleResult {
+  changed: boolean;
+  /** الأيام بعد إعادة التوزيع (كل الأيام — المتأخرة بس اللي اتغيّر تاريخها). */
+  days: ExamPlanDay[];
+  /** رسالة مقروءة للعرض في الـUI. */
+  message: string | null;
+}
+
+/**
+ * إعادة توزيع الأيام المتأخرة (تاريخها فات وما اتعملتش) من `today` —
+ * بنفس ترتيبها ودورها (`kind`)، والدخول في مساحة الدرس زي ما هو.
+ *
+ * القواعد:
+ *   • يوم `quiz` مايتحركش أبدًا — تاريخه هو تاريخ الامتحان نفسه.
+ *   • الأيام المنجزة مايتحركش — الطالب خلّصها.
+ *   • الأيام المستحقة (النهاردة أو بعده) مايتلمسش — خطتها زي ما هي.
+ *   • مفيش مساحة ⇒ مفيش توزيع (`changed: false`) — ممنوع نكدس أيام
+ *     على تاريخ الامتحان نفسه.
+ *   • كل الأيام المتأخرة تتوزع بالتساوي على المساحة المتاحة بالترتيب،
+ *     والتكرار في اليوم الواحد مسموح لو المساحة أقل من العدد (ضغط صادق
+ *     بدل إنهاء وهمي).
+ */
+export function rescheduleOverdueDays(
+  days: ExamPlanDay[],
+  examDate: string,
+  today: string = todayISO()
+): RescheduleResult {
+  const overdue = days.filter(
+    (d) => !d.isDone && d.kind !== "quiz" && d.studyDate < today
+  );
+  if (overdue.length === 0) {
+    return { changed: false, days, message: null };
+  }
+
+  // المساحة: من النهاردة لليوم اللي قبل الامتحان (وإلا مفيش توزيع ممكن).
+  const slotsCount = diffDaysISO(today, examDate);
+  if (slotsCount < 1) {
+    return {
+      changed: false,
+      days,
+      message: "مفيش مساحة لإعادة التوزيع — الامتحان النهاردة أو فات.",
+    };
+  }
+
+  const slotDates: string[] = [];
+  for (let i = 0; i < slotsCount; i++) slotDates.push(addDaysISO(today, i));
+
+  const byId = new Map(days.map((d) => [d.id, d]));
+  overdue.forEach((day, k) => {
+    // توزيع متساوٍ بالترتيب — نفس معادلة distributeSourceRefs.
+    const slot = slotDates[Math.floor((k * slotDates.length) / overdue.length)];
+    byId.set(day.id, { ...day, studyDate: slot });
+  });
+
+  return {
+    changed: true,
+    days: days.map((d) => byId.get(d.id) ?? d),
+    message: `عدّلنا خطتك — ${overdue.length} ${overdue.length === 1 ? "يوم متأخر اتأجل" : "أيام متأخرة اتأجلت"} من النهاردة. الامتحان تاريخه ثابت.`,
+  };
+}
+
+/** تطبيق نتيجة rescheduleOverdueDays على قاعدة البيانات (بعد فحص الملكية). */
+export async function applyReschedule(
+  supabase: SupabaseClient,
+  userId: string,
+  planId: string,
+  days: ExamPlanDay[]
+): Promise<Result<true>> {
+  try {
+    for (const d of days) {
+      const { error } = await supabase
+        .from("exam_plan_days")
+        .update({ study_date: d.studyDate })
+        .eq("id", d.id)
+        .eq("user_id", userId)
+        .eq("plan_id", planId);
+      if (error) return fail(error);
+    }
+    return ok(true);
+  } catch (err) {
+    return fail(err);
+  }
 }

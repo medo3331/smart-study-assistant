@@ -14,7 +14,7 @@ type Payment = {
 };
 
 export default function PaymentsManager({ initial, defaultCurrency = "EGP" }: { initial: Payment[]; defaultCurrency?: string }) {
-  const [rows, setRows] = useState<Payment[]>(initial);
+  const [rows] = useState<Payment[]>(initial);
   const [editing, setEditing] = useState<Payment | null>(null);
   const [form, setForm] = useState({ userId: "", payerName: "", amount: "", currency: defaultCurrency, method: "", note: "", paidAt: "" });
   const [msg, setMsg] = useState<string | null>(null);

@@ -3,17 +3,24 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/admin";
 import {
   isAuthorizedCronRequest,
-  isMonthlyGraceWindow,
   nextPageRange,
 } from "@/lib/cron/daily-maintenance";
+import { cleanupOrphanLectureUploads } from "@/lib/ai/upload-cleanup";
+import {
+  attachmentProcessSecret,
+  dispatchAttachmentProcess,
+} from "@/lib/chat/attachment-processing";
+import { sweepChatAttachments } from "@/lib/chat/attachment-sweep";
 
 /**
  * GET /api/cron/daily-maintenance — صيانة الكريدت اليومية (Phase B2.3)
  *
  * ١) `expire_old_grants()` دائمًا: تُصفّر المنح المنتهية وتكتب صفوف `expire`
  *    سالبة في `ai_credit_ledger` (تنفيذ الدالة نفسها، لا نلمسها هنا).
- * ٢) `grant_monthly_credits(user)` مرة واحدة شهريًا، **فقط** في نافذة 1..3
- *    لتغطية فشل التشغيل الأول. الدالة idempotent عبر `monthly:<user>:<YYYY-MM>`.
+ * ٢) `grant_monthly_credits(user)` **كل يوم** — idempotent بمرجع الفترة:
+ *    free منحة شهرية (`monthly:<user>:<YYYY-MM>`)، والباقات المدفوعة
+ *    أسبوعية (`weekly:<user>:<IYYY-Www>`). مافيش بوابة أيام — المرجع
+ *    الفريد في credit_grants بيمنع التكرار.
  * ٣) كل تشغيل يُسجَّل في `cron_runs` بحالته ومدّته.
  *
  * ⚠️ **لماذا نمرّ على `profiles` لا على `entitlements`:**
@@ -37,6 +44,9 @@ type CronResult = {
   status: "success" | "error" | "partial";
   expired?: unknown;
   monthly_grants?: unknown;
+  orphan_uploads?: unknown;
+  chat_attachments?: unknown;
+  low_balance_alerts?: unknown;
   errors?: string[];
   error?: string;
 };
@@ -63,9 +73,11 @@ export async function GET(req: NextRequest) {
       results.expired = expireData;
     }
 
-    // ── ٢) المنح الشهرية — ضمن النافذة فقط
-    const now = new Date();
-    if (isMonthlyGraceWindow(now)) {
+    // ── ٢) منح الكريدت — كل يوم (idempotent بمرجع الفترة):
+    //    free → مرجع شهري `monthly:<user>:<YYYY-MM>`، والباقات المدفوعة
+    //    أسبوعية → مرجع `weekly:<user>:<IYYY-Www>`. تشغيل يومي آمن لأن
+    //    المنحة تُنشأ مرة واحدة لكل مرجع (ON CONFLICT DO NOTHING).
+    {
       let scanned = 0;
       let grantedCount = 0;
       let skippedCount = 0;
@@ -115,10 +127,95 @@ export async function GET(req: NextRequest) {
         failed_count: failedCount,
       };
       if (failedCount > 0) errors.push(`grant_monthly_credits failed for ${failedCount} users`);
-    } else {
-      results.monthly_grants = {
-        skipped: `day ${now.getDate()} outside grace window 1-3`,
+    }
+
+    // ── ٣) تنظيف ملفات المحاضرات اليتيمة — كل يوم.
+    //    بديل قاعدة الـ lifecycle اليدوية: بيمسح بس اللي مالوش صف محاضرة
+    //    بيشاور عليه (رفع زائر/حفظ فاشل) وبعد 48 ساعة. ملف محاضرة محفوظة
+    //    (اللي استوديو المحاضرة بيقرأ منه) مايتمسش أبدًا.
+    try {
+      const cleanup = await cleanupOrphanLectureUploads(supabase);
+      results.orphan_uploads = {
+        scanned: cleanup.scanned,
+        deleted: cleanup.deleted,
       };
+      for (const e of cleanup.errors) errors.push(`orphan_uploads: ${e}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`orphan_uploads: ${msg}`);
+      results.orphan_uploads = { error: msg };
+    }
+
+    // ── ٤) 📎 Phase 0.5c — مرفقات الشات: تنظيف TTL + إعادة إطلاق المعلّق.
+    //    الروابط المنتهية وملفات origin='chat' المنتهية تُحذف (المستند
+    //    والفهرس يعيشان)، والمرفقات المتعطلة تُعاد معالجتها عبر dispatch
+    //    موقّع — ننتظر الإرسال فقط (المعالجة لها ميزانية 300s مستقلة).
+    try {
+      const origin = (() => {
+        try {
+          return new URL(req.url).origin;
+        } catch {
+          return "";
+        }
+      })();
+      const sweep = await sweepChatAttachments(supabase, (attachmentId, retry) =>
+        dispatchAttachmentProcess(origin, attachmentId, attachmentProcessSecret(), 2500, { retry }),
+      );
+      results.chat_attachments = {
+        links_deleted: sweep.linksDeleted,
+        files_deleted: sweep.filesDeleted,
+        redispatched: sweep.redispatched,
+        retries_dispatched: sweep.retriesDispatched,
+        stuck_marked_failed: sweep.stuckMarkedFailed,
+      };
+      if (sweep.storageFailures > 0) {
+        errors.push(`chat_attachments: ${sweep.storageFailures} storage removals failed`);
+      }
+      for (const e of sweep.errors) errors.push(`chat_attachments: ${e}`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`chat_attachments: ${msg}`);
+      results.chat_attachments = { error: msg };
+    }
+
+    // ── ٥) 💳 تنبيه قلة الرصيد — كل يوم.
+    //    أصحاب الرصيد تحت 10 كريدت (find_low_balance_users يمنع التكرار —
+    //    إشعار كل 7 أيام لكل مستخدم بحد أقصى). Push + إشعار داخل المنصة.
+    try {
+      const LOW_BALANCE_THRESHOLD = 10;
+      const { data: lowRows, error: lowError } = await supabase.rpc("find_low_balance_users", {
+        p_threshold: LOW_BALANCE_THRESHOLD,
+        p_interval_days: 7,
+        p_limit: 200,
+      });
+      if (lowError) throw lowError;
+      const lowUsers = (lowRows ?? []) as Array<{ user_id: string; balance: number }>;
+      const { sendWebPushToUser } = await import("@/lib/messaging/push");
+      const { notifyUser } = await import("@/lib/store/purchase-requests");
+      let notified = 0;
+      for (const row of lowUsers) {
+        if (typeof row?.user_id !== "string" || row.user_id === "") continue;
+        await sendWebPushToUser(row.user_id, {
+          title: "رصيد الكريدت بيخلص 😅",
+          body: `باقي عندك ${row.balance} كريدت بس — اشحن دلوقتي وكمّل مذاكرة من غير توقف.`,
+          url: "/dashboard/balance",
+          tag: "low-credit-balance",
+        });
+        await notifyUser(
+          row.user_id,
+          "رصيد الكريدت بيخلص 😅",
+          `باقي عندك ${row.balance} كريدت بس — اشحن من المتجر وكمّل مذاكرة.`,
+        );
+        await supabase
+          .from("credit_low_balance_alerts")
+          .upsert({ user_id: row.user_id, last_notified_at: new Date().toISOString() });
+        notified += 1;
+      }
+      results.low_balance_alerts = { found: lowUsers.length, notified };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      errors.push(`low_balance_alerts: ${msg}`);
+      results.low_balance_alerts = { error: msg };
     }
   } catch (error) {
     results.status = "error";

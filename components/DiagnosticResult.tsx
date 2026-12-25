@@ -2,7 +2,10 @@ import React, { useState, useEffect } from "react";
 export interface ExamQuestion { id: string; question_text: string; options: string[]; correct_option_index: number; difficulty: string; source_reference: string; }
 export default function ExamQuestionBank({ subjectId }: { subjectId: string }) {
   const [qs,setQs]=useState<ExamQuestion[]>([]); const [ld,setLd]=useState(true);
-  useEffect(()=>{ setLd(true); (async()=>{ try { const s=await (await fetch("/api/diagnostic/questions?subject_id="+subjectId)).json(); setQs(s||[]); } catch{setQs([]);} setLd(false); })(); },[subjectId]);
+  // ضبط أثناء الرندر عند تغيّر المادة (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevSubject,setPrevSubject]=useState(subjectId);
+  if(prevSubject!==subjectId){ setPrevSubject(subjectId); setLd(true); }
+  useEffect(()=>{ (async()=>{ try { const s=await (await fetch("/api/diagnostic/questions?subject_id="+subjectId)).json(); setQs(s||[]); } catch{setQs([]);} setLd(false); })(); },[subjectId]);
   if(ld)return <div dir="rtl">جارٍ التحميل...</div>;
   if(qs.length===0)return <div dir="rtl">لا توجد أسئلة منشورة حالياً.</div>;
   return (

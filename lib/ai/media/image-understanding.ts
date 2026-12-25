@@ -19,8 +19,7 @@ import { extractOcrText } from "./ocr";
 
 // مفتاح OCR من البيئة — نفس ما تستخدمه lib/extract-text.ts
 function getOcrKey(): string {
-  const key = process.env.OCR_SPACE_API_KEY || process.env.NEXT_PUBLIC_OCR_SPACE_API_KEY || "";
-  return key;
+  return process.env.OCR_SPACE_API_KEY || "";
 }
 
 export async function understandImage(
@@ -48,7 +47,7 @@ export async function understandImage(
       ? [{ engine: input.options.preferEngine as 1 | 3 }]
       : [{ engine: 1 as const, language: "ara" }, { engine: 3 as const }];
 
-    const ocr = await extractOcrText(apiKey, buffer, meta.fileName, meta.mimeType, attempts);
+    const ocr = await extractOcrText(apiKey, buffer, meta.fileName, meta.mimeType, attempts, input.options?.metering);
 
     // 3. metadata + language guess (بسيط — من النص)
     const text = (ocr.text || "").trim();

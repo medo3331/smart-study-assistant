@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/admin";
 import { hasPermission } from "@/lib/auth-roles";
 import { recordAuditLog } from "@/lib/admin/audit-log-record";
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isUuid(v:any){return typeof v==="string"&&UUID_RE.test(v);}
+function isUuid(v:unknown){return typeof v==="string"&&UUID_RE.test(v);}
 async function adminAllowed(){const supabase=await createClient();const {data:{user}}=await supabase.auth.getUser();if(!user)return false;const service=createServiceClient();return hasPermission(service,user.id,user.email??null,"support.manage");}
 export async function GET(_req:Request,{params}:{params:Promise<{id:string}>}){
  const {id}=await params;if(!isUuid(id))return NextResponse.json({success:false,error:"Invalid id."},{status:400});
@@ -30,7 +30,7 @@ export async function PATCH(req:Request,{params}:{params:Promise<{id:string}>}){
   const {data:updated,error}=await service.from("support_tickets").update({status,updated_at:new Date().toISOString()}).eq("id",id).select("*").single();
   if(error||!updated){console.error("[admin support PATCH]",error?.message);return NextResponse.json({success:false,error:"Failed to update."},{status:500});}
   try {
-   await service.from("notifications").insert({recipient_id:ticket.user_id,type:"support_status",title:"تحديث حالة التذكرة",body:`تم تغيير حالة تذكرتك إلى ${status}.`,link_url:`/dashboard/support?ticket=${id}`});
+   await service.from("notifications").insert({recipient_id:ticket.user_id,type:"support_status",title:"تحديث حالة التذكرة",body:`تم تغيير حالة تذكرتك إلى ${status}.`,link_url:`/inbox?category=support&ticket=${id}`});
   } catch (notificationError) {
    console.error("[admin status notification]", notificationError instanceof Error ? notificationError.message : notificationError);
   }

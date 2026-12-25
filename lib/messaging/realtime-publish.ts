@@ -2,13 +2,10 @@
 // MAGICLY — Messaging Realtime — Server-side publish handlers
 // Phase 5: Send read receipts, typing indicators via Realtime
 // ===========================================================================
-
-import { createClient } from "@/lib/supabase/server";
-import {
-  getRealtimeChannel,
-  getReadReceiptPayload,
-  getTypingPayload,
-} from "./realtime";
+// ملاحظة: النشر الفعلي بيتم عبر Postgres triggers (pg_notify → Supabase
+// Realtime). الدوال هنا stubs محجوزة لواجهة Phase 5 — المساعدات في
+// ./realtime (getRealtimeChannel وغيرها) بتُستخدم عند تفعيل النشر الفعلي.
+// ===========================================================================
 
 /**
  * Publish a message-new event to the conversation channel.
@@ -29,6 +26,7 @@ export async function publishMessageNew(
     created_at: string;
   },
 ): Promise<boolean> {
+  void conversationId; void message; // محجوزان للنشر الفعلي في مرحلة لاحقة
   try {
     // NOTE: In production, use Postgres triggers to call pg_notify, which
     // Supabase Realtime converts to WebSocket events. This is a stub
@@ -52,6 +50,7 @@ export async function publishReadReceipt(
   participantId: string,
   readAt: string,
 ): Promise<boolean> {
+  void messageId; void participantId; void readAt; // محجوزة للنشر الفعلي في مرحلة لاحقة
   try {
     // In production, use Postgres triggers to call pg_notify, which
     // Supabase Realtime converts to WebSocket events.
@@ -82,6 +81,7 @@ export async function publishTypingIndicator(
   isTyping: boolean,
 ): Promise<boolean> {
   try {
+    void participantId; void userId; void username; // محجوزة للنشر الفعلي في مرحلة لاحقة
     // In production, use Postgres triggers to call pg_notify, which
     // Supabase Realtime converts to WebSocket events.
     // This is a stub for demonstration purposes.

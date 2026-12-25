@@ -26,14 +26,15 @@ export const THEME_STYLES: Record<ThemeColor, ThemeStyles> = {
     lightBg: "bg-emerald-500/12",
   },
   coral: {
-    // ⚠️ تم تغيير اللون من البنفسج (#7C5CFF) للكورال المطابق للاندينج (#DC4C4C)
+    // ⚠️ تم تغيير اللون من البنفسج (#7C5CFF) للكورال المطابق للاندينج
     // كجزء من توحيد الهوية البصرية مع صفحة الهبوط (color-migration 2026-08-27)
-    accentBg: "bg-[#DC4C4C]",
-    accentText: "text-[#F2745C]",
-    border: "border-[#DC4C4C]/70",
-    ring: "ring-[#DC4C4C]/50",
-    gradient: "from-[#F2745C] to-[#F5A25C]",
-    lightBg: "bg-[#DC4C4C]/12",
+    // مبني على توكنز الأكسنت في globals.css — بيتغير مع محور الأكسنت.
+    accentBg: "bg-[var(--accent)]",
+    accentText: "text-[var(--accent-highlight)]",
+    border: "border-[var(--accent)]/70",
+    ring: "ring-[var(--accent)]/50",
+    gradient: "from-[var(--accent-highlight)] to-[var(--accent-hover)]",
+    lightBg: "bg-[var(--accent)]/12",
   },
   cyan: {
     accentBg: "bg-cyan-500",
@@ -72,10 +73,10 @@ export const HEATMAP_COLORS: Record<ThemeColor, string[]> = {
   ],
   coral: [
     "bg-paper border-rule",
-    "bg-[#DC4C4C]/20 border-[#DC4C4C]/30",
-    "bg-[#DC4C4C]/45 border-[#DC4C4C]/55",
-    "bg-[#DC4C4C]/70 border-[#DC4C4C]/80",
-    "bg-[#DC4C4C] border-[#F2745C]",
+    "bg-[var(--accent)]/20 border-[var(--accent)]/30",
+    "bg-[var(--accent)]/45 border-[var(--accent)]/55",
+    "bg-[var(--accent)]/70 border-[var(--accent)]/80",
+    "bg-[var(--accent)] border-[var(--accent-highlight)]",
   ],
   cyan: [
     "bg-paper border-rule",

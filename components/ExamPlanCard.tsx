@@ -16,6 +16,7 @@ import {
   type ExamPlanDay,
 } from "@/lib/exam-plans";
 import { DAY_KIND_LABEL } from "@/lib/exam-intent";
+import { DaySourceChips } from "@/components/exams/DaySourceChips";
 import type { ThemeStyles } from "@/app/dashboard/components/types";
 
 /* ==========================================================================
@@ -37,11 +38,15 @@ interface ExamPlanCardProps {
   onChanged?: () => void;
 }
 
+
 export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardProps) {
   const [plan, setPlan] = useState<ExamPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rescheduling, setRescheduling] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  /** عناوين مصادر الأيام (db/172) — id → title، لعرضها كروابط لمساحة الدرس. */
+  const [sourceTitles, setSourceTitles] = useState<Record<string, string>>({});
 
   /**
    * قفل لكل يوم — نفس درس صفحة المخطط.
@@ -80,6 +85,34 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
       aliveRef.current = false;
     };
   }, [load]);
+
+  // ── عناوين مصادر الأيام (db/172) — استعلامان فقط مهما كان عدد الأيام ──
+  //    المحاضرات من `lectures` والمستندات من `materials` — كلاهما تحت RLS.
+  //    الفشل هنا غير قاتل: الرابط بيظهر باسم افتراضي بدل العنوان.
+  useEffect(() => {
+    if (!plan) return;
+    const ids = Array.from(
+      new Set(plan.days.flatMap((d) => [...d.lectureIds, ...d.documentIds]))
+    );
+    if (ids.length === 0) return;
+    let alive = true;
+    void (async () => {
+      const [lectures, materials] = await Promise.all([
+        supabase.from("lectures").select("id,title").in("id", ids),
+        supabase.from("materials").select("id,title").in("id", ids),
+      ]);
+      if (!alive) return;
+      const map: Record<string, string> = {};
+      for (const row of lectures.data ?? []) map[row.id] = row.title || "محاضرة";
+      for (const row of materials.data ?? []) map[row.id] = row.title || "مستند";
+      setSourceTitles(map);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [plan, supabase]);
+
+  /** رقائق مصادر اليوم — كل واحدة تفتح مساحة الدرس (/workspace/lesson/[id]). */
 
   async function handleToggle(day: ExamPlanDay) {
     if (busyRef.current.has(day.id)) return;
@@ -125,6 +158,47 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
     }
     setPlan(null);
     onChanged?.();
+  }
+
+  /** إعادة توزيع الأيام المتأخرة من النهاردة — نفس منطق rescheduleOverdueDays في السيرفر. */
+  async function handleReschedule() {
+    if (!plan || rescheduling) return;
+    setRescheduling(true);
+    setNotice(null);
+
+    try {
+      const res = await fetch("/api/exam-plans/reschedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ planId: plan.id }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        changed?: boolean;
+        message?: string | null;
+        error?: { message?: string };
+        reasons?: Array<{ message: string }>;
+      } | null;
+      if (!aliveRef.current) return;
+
+      if (!res.ok) {
+        // 409 = مفيش مساحة/مفيش متأخر — رسالة السيرفر الصادقة كفاية.
+        setNotice(data?.error?.message ?? data?.message ?? "حصل خطأ في إعادة التوزيع.");
+        return;
+      }
+      // 🧠 أسباب القرار التكيفي — «ليه عدّلنا خطتك» مش مجرد إنه اتعدل.
+      const reasons = data?.reasons ?? [];
+      setNotice(
+        reasons.length > 0
+          ? [data?.message ?? "اتعدلت خطتك.", ...reasons.map((r) => `• ${r.message}`)].join("\n")
+          : (data?.message ?? "اتأجلت الأيام المتأخرة من النهاردة.")
+      );
+      await load();
+      onChanged?.();
+    } catch {
+      if (aliveRef.current) setNotice("حصل خطأ في إعادة التوزيع.");
+    } finally {
+      if (aliveRef.current) setRescheduling(false);
+    }
   }
 
   // مفيش خطة = مفيش كارت. مش بنعرض حالة فاضية — الداشبورد مليانة أصلاً.
@@ -174,10 +248,22 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
           {currentDay.description && (
             <p className="text-xs text-ink-soft leading-relaxed">{currentDay.description}</p>
           )}
+          {/* 🎯 الربط: كل مصدر يفتح مساحة الدرس مباشرة — مفيش خروج من الخطة. */}
+          <DaySourceChips day={currentDay} titles={sourceTitles} />
           {isLate && (
             <p className="text-[11px] text-ink-soft leading-relaxed pt-1">
               ده كان مطلوب {relativeDayLabel(currentDay.studyDate, today)} — لسه تقدر تلحّقه.
             </p>
+          )}
+          {isLate && (
+            <button
+              type="button"
+              onClick={handleReschedule}
+              disabled={rescheduling}
+              className="text-[11px] font-bold text-ink underline underline-offset-2 disabled:opacity-50"
+            >
+              {rescheduling ? "بيتأجل..." : "متأخر على الخطة؟ أعد توزيع الأيام من النهاردة"}
+            </button>
           )}
         </div>
       ) : (
@@ -245,6 +331,8 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
                   </span>
                 </span>
               </button>
+              {/* المصادر خارج الـbutton (HTML صحيح — مفيش link جوه button). */}
+              <DaySourceChips day={day} titles={sourceTitles} />
             </li>
           );
         })}
@@ -263,7 +351,7 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
       {notice && (
         <div className="notice notice-error" role="alert">
           <span aria-hidden>⚠️</span>
-          <span className="leading-relaxed">{notice}</span>
+          <span className="leading-relaxed whitespace-pre-line">{notice}</span>
         </div>
       )}
 

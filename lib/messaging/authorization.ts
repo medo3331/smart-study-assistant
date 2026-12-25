@@ -4,8 +4,6 @@
 // These are used by API routes to validate user permissions.
 // ===========================================================================
 
-import { createClient } from "@/lib/supabase/server";
-
 /**
  * Verify that the authenticated user is a participant of the conversation.
  *

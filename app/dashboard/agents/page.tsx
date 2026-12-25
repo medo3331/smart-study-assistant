@@ -51,7 +51,7 @@ export default function UnifiedAIPage() {
             id="unified-prompt"
             dir="rtl"
             rows={3}
-            className="w-full rounded-lg border border-rule p-3 font-body text-sm bg-paper focus:outline-none focus:ring-2 focus:ring-[var(--red)]/40"
+            className="w-full rounded-lg border border-rule p-3 font-body text-sm bg-paper focus:outline-none focus:ring-2 focus:ring-[var(--danger)]/40"
             placeholder="مثال: حل هذا السؤال من الصورة... أو اشرح درس... أو حلل هذا الملف..."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -61,7 +61,7 @@ export default function UnifiedAIPage() {
               type="button"
               onClick={handleSubmit}
               disabled={isProcessing || !prompt.trim()}
-              className="px-5 py-2.5 bg-[var(--red)] text-white font-display font-bold text-sm rounded-lg hover:brightness-110 disabled:opacity-50"
+              className="px-5 py-2.5 bg-[var(--danger)] text-[var(--on-danger)] font-display font-bold text-sm rounded-lg hover:brightness-110 disabled:opacity-50"
             >
               {isProcessing ? "جارٍ معالجة الطلب..." : "إرسال"}
             </button>

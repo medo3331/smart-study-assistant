@@ -17,14 +17,12 @@ function TodayPlanCard({
   subject,
   completedCount,
   chapters,
-  currentChapter,
 }: {
   currentDayNumber: number;
   daysLength: number;
   subject?: string;
   completedCount: number;
   chapters: Array<{ chapterNumber: number; isComplete: boolean; topics: string[] }>;
-  currentChapter?: number;
 }) {
   const nextChapter = chapters?.find((c) => !c.isComplete);
   const chapterLabel = nextChapter ? `فصل ${nextChapter.chapterNumber}` : "مكتمل";

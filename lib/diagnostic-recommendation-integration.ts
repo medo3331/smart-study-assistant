@@ -15,8 +15,11 @@ export interface DiagnosticRecommendation {
 
 export async function getRecommendationsForSession(
   sessionId: string,
-  supabaseAdmin?: any  // server-side only; admin/service_role
+  supabaseAdmin?: unknown  // server-side only; admin/service_role
 ): Promise<{ recommendations: DiagnosticRecommendation[]; insufficient_data: boolean; note?: string }> {
+  // معطلات عمداً في هذا الـ scaffold — تُستخدم في المرحلة 2 عند ربط قاعدة البيانات
+  void sessionId;
+  void supabaseAdmin;
   // If 1.2D session not yet created / DB blocked: return graceful empty with note
   // If session exists but no answers / no weak topics: return insufficient_data
   // If weak topics exist: check existing content (planner_goals/materials/exam_plan_days) by subject/topic

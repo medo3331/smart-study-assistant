@@ -20,10 +20,16 @@ export function useCreditStatus() {
 
   const reload = useCallback(() => setReloadToken((value) => value + 1), []);
 
-  useEffect(() => {
-    let cancelled = false;
+  // ضبط حالة التحميل أثناء الرندر عند كل إعادة تحميل (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevReloadToken, setPrevReloadToken] = useState(reloadToken);
+  if (prevReloadToken !== reloadToken) {
+    setPrevReloadToken(reloadToken);
     setLoading(true);
     setError(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
 
     fetch("/api/me/credit-status", { credentials: "include", cache: "no-store" })
       .then(async (response) => {

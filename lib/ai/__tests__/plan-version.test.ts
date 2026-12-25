@@ -15,7 +15,6 @@ import {
   getActivePlanVersion,
   getActivePlanRow,
   planKeyExists,
-  type GetActivePlanVersionResult,
   type ActivePlanVersion,
 } from "@/lib/ai/plan-version";
 import { createServiceClient } from "@/lib/supabase/admin";

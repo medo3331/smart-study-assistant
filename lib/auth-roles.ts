@@ -60,6 +60,38 @@ export function roleHome(role: unknown): string {
   return parsed ? ROLE_HOMES[parsed].home : "/dashboard";
 }
 
+/* ==========================================================================
+   🎯 مسار التعلّم (الخطوة التوجيهية في الأونبوردنج — هجرة 183)
+   ==========================================================================
+   الطالب بيتسأل «عايز تستخدم Magiclly إزاي؟» بعد اختياره «طالب» مباشرة،
+   والمسار بيحدد **الصفحة اللي بتستقبله** بس — مفيش قفل لأي ميزة،
+   وبيقدر يغيّره من الإعدادات في أي وقت.
+   ========================================================================== */
+
+export type LearningPath = "notebook" | "lessons" | "social";
+
+/** وجهة كل مسار — نفس ids مجموعات الـ hub/lounge (hub-links.ts). */
+export const LEARNING_PATH_HOMES: Record<LearningPath, string> = {
+  notebook: "/dashboard/workspace",
+  lessons: "/dashboard/hub",
+  social: "/dashboard/lounge?g=community",
+};
+
+/** تحويل قيمة عمود profiles.learning_path إلى مسار صالح، وإلا null. */
+export function parseLearningPath(value: unknown): LearningPath | null {
+  return value === "notebook" || value === "lessons" || value === "social" ? value : null;
+}
+
+/**
+ * الوجهة النهائية حسب المسار — المسار يغلب الدور (الطالب اختار إيتاه بنفسه)،
+ * والـ `next` الصريح يغلب الاتنين (يُفحص في المستدعي قبل هذه).
+ */
+export function landingHome(role: unknown, learningPath: unknown): string {
+  const path = parseLearningPath(learningPath);
+  if (path) return LEARNING_PATH_HOMES[path];
+  return roleHome(role);
+}
+
 /**
  * فلتر `next` الآمن — نفس منطق safeNext الموجود في login وauth/callback:
  * مسارات داخلية فقط، ورفض `//host` والباك سلايش (open redirect).
@@ -93,7 +125,7 @@ export function isOwnerEmail(email: string | null | undefined): boolean {
   return allowed.includes(normalized);
 }
 
-export type AdminRole = "owner" | "admin" | "support" | null;
+export type AdminRole = "owner" | "admin" | "support" | "moderator" | null;
 
 /**
  * دالة فحص مستوى صلاحية الأدمن (Owner vs Admin)
@@ -150,12 +182,16 @@ export type AdminPermissionKey =
   | "users.read" | "users.ban" | "users.unban" | "users.impersonate" | "users.regenerate_code"
   | "plans.manage" | "trial.manage" | "models.manage" | "rewards.manage"
   | "admins.manage" | "files.moderate" | "audit.read"
-  | "subscriptions.manage" | "credits.manage" | "announcements.manage" | "support.manage";
+  | "subscriptions.manage" | "credits.manage" | "announcements.manage" | "support.manage"
+  | "support.view" | "support.reply" | "support.assign"
+  | "community.moderate"
+  | "site.owner";
 
 export const ADMIN_PERMISSION_KEYS: AdminPermissionKey[] = [
   "users.read", "users.ban", "users.unban", "users.impersonate", "users.regenerate_code",
   "plans.manage", "trial.manage", "models.manage", "rewards.manage",
   "admins.manage", "files.moderate", "audit.read", "subscriptions.manage", "credits.manage", "announcements.manage", "support.manage",
+  "support.view", "support.reply", "support.assign", "community.moderate",
 ];
 
 /** أي العمليات تعتبر حساسة وتحتاج تسجيل في audit_log. */
@@ -163,11 +199,12 @@ export const SENSITIVE_ACTIONS: AdminPermissionKey[] = [
   "users.ban", "users.unban", "users.impersonate", "users.regenerate_code",
   "plans.manage", "trial.manage", "models.manage", "rewards.manage",
   "admins.manage", "files.moderate", "subscriptions.manage", "credits.manage", "announcements.manage", "support.manage",
+  "support.view", "support.reply", "support.assign",
 ];
 
 export interface AdminPermissionRecord {
   key: AdminPermissionKey;
-  allowed_roles: ("owner" | "admin" | "support")[];
+  allowed_roles: ("owner" | "admin" | "support" | "moderator")[];
   is_sensitive: boolean;
 }
 
@@ -188,6 +225,11 @@ export const ADMIN_PERMISSION_MAP: Record<AdminPermissionKey, AdminPermissionRec
   "credits.manage":       { key: "credits.manage", allowed_roles: ["owner"], is_sensitive: true },
   "announcements.manage": { key: "announcements.manage", allowed_roles: ["owner","admin"], is_sensitive: true },
   "support.manage": { key: "support.manage", allowed_roles: ["owner","admin","support"], is_sensitive: true },
+  "support.view": { key: "support.view", allowed_roles: ["owner","admin","support"], is_sensitive: false },
+  "support.reply": { key: "support.reply", allowed_roles: ["owner","admin","support"], is_sensitive: false },
+  "support.assign": { key: "support.assign", allowed_roles: ["owner","admin","support"], is_sensitive: false },
+  "site.owner": { key: "site.owner", allowed_roles: ["owner"], is_sensitive: true },
+  "community.moderate": { key: "community.moderate", allowed_roles: ["owner","admin","support","moderator"], is_sensitive: true },
 };
 
 /** الصلاحيات الافتراضية للأدوار عند غياب قائمة صريحة في قاعدة البيانات. */
@@ -198,7 +240,9 @@ function defaultPermissionsForRole(role: Exclude<AdminRole, "owner" | null>): Ad
     );
   }
   // Support: صلاحيات قراءة محدودة وإدارة صندوق الدعم فقط.
-  return ["users.read", "files.moderate", "audit.read", "support.manage"];
+  if (role === "support") return ["users.read", "files.moderate", "audit.read", "support.manage"];
+  // Moderator (مشرف مجتمع): إشراف المجتمع فقط — بدون وصول لباقي اللوحة.
+  return ["community.moderate"];
 }
 
 /** قراءة الصلاحيات مع تمييز القائمة الصريحة الفارغة عن غياب إعداد الصلاحيات. */

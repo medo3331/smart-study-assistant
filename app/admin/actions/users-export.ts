@@ -17,6 +17,25 @@ function csvCell(v: string | null | undefined): string {
   return s;
 }
 
+/** صف entitlements متداخل (entitlements(kind, value, metadata)) كما يُقرأ هنا. */
+type ExportEntitlementRow = {
+  kind: string | null;
+  value: unknown;
+  metadata: { source?: unknown } | null;
+};
+
+/** صف من جدول profiles كما يُقرأ هنا (مع entitlements المتداخلة). */
+type ExportProfileRow = {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  persona: string | null;
+  public_user_code: string | null;
+  is_banned: boolean | null;
+  created_at: string | null;
+  entitlements: ExportEntitlementRow[] | null;
+};
+
 export async function exportUsersCsv(
   filters: { q?: string; plan?: string; status?: string; code?: string; after?: string | null; before?: string | null }
 ): Promise<{ ok: boolean; csv?: string; count?: number; message?: string }> {
@@ -54,21 +73,21 @@ export async function exportUsersCsv(
     return { ok: false, message: "فشل الاستعلام: " + (error?.message || "لا بيانات") };
   }
 
-  let rows = (data as any[]).map((r: any) => {
-    const ents = r.entitlements as any[] | undefined;
-    const isTrial = !!ents?.some?.((e: any) => e.kind === "plan" && e.metadata?.source === "premium_trial_0_5");
-    const hasPremium = !!ents?.some?.((e: any) => e.kind === "plan" && e.value === "premium");
+  let rows = (data as ExportProfileRow[]).map((r) => {
+    const ents = r.entitlements;
+    const isTrial = !!ents?.some?.((e) => e.kind === "plan" && e.metadata?.source === "premium_trial_0_5");
+    const hasPremium = !!ents?.some?.((e) => e.kind === "plan" && e.value === "premium");
     return {
       ...r,
       plan: isTrial ? "trial" : hasPremium ? "premium" : "free",
     };
   });
-  if (filters.plan === "premium") rows = rows.filter((r: any) => r.plan === "premium");
-  else if (filters.plan === "trial") rows = rows.filter((r: any) => r.plan === "trial");
-  else if (filters.plan === "free") rows = rows.filter((r: any) => r.plan === "free");
+  if (filters.plan === "premium") rows = rows.filter((r) => r.plan === "premium");
+  else if (filters.plan === "trial") rows = rows.filter((r) => r.plan === "trial");
+  else if (filters.plan === "free") rows = rows.filter((r) => r.plan === "free");
 
   const header = "id,display_name,email,persona,public_user_code,plan,is_banned,created_at";
-  const lines = rows.map((r: any) =>
+  const lines = rows.map((r) =>
     [
       csvCell(r.id),
       csvCell(r.display_name),

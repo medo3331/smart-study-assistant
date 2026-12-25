@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { classifyChatIntent } from "../chat-intent";
+import { classifyChatIntent, type ChatIntentContext } from "../chat-intent";
 
-function intent(message: string, ctx?: any) {
+function intent(message: string, ctx?: ChatIntentContext) {
   return classifyChatIntent(message, ctx).intent;
 }
 

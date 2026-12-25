@@ -10,7 +10,7 @@ import {
 } from "@/components/worship/WorshipChrome";
 import { SoundLibrary } from "@/app/dashboard/components/SoundLibrary";
 import { THEME_STYLES } from "@/app/dashboard/components/theme-helpers";
-import { todayUtc } from "@/lib/worship-data";
+import { localWorshipDate, computeQuranWordProgress, isQuranWordUnit, type QuranWordUnit } from "@/lib/islamic/worship-progress";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
@@ -35,6 +35,18 @@ function QuranHome() {
   const target = shared?.settings.quranDailyTarget ?? 10;
   const readToday = shared?.progress.quran.dailyCount ?? 0;
 
+  // ورد اليوم بالوحدة المختارة (آيات | صفحات | أرباع | أحزاب | أجزاء) — db/122.
+  const wordUnit: QuranWordUnit = isQuranWordUnit(shared?.settings.quranWordUnit)
+    ? (shared!.settings.quranWordUnit as QuranWordUnit)
+    : "ayat";
+  const wordTargetAmount =
+    wordUnit === "ayat"
+      ? target
+      : typeof shared?.settings.quranWordAmount === "number" && shared.settings.quranWordAmount >= 1
+        ? shared.settings.quranWordAmount
+        : 1;
+  const wordProgress = computeQuranWordProgress(readToday, wordUnit, wordTargetAmount);
+
   /* بلوغ ورد القرآن (+٥ مرة واحدة يوميًا) — الداتابيز بتتحقق من الهدف
      المحفوظ وبتمنع التكرار بالمرجع اليومي. */
   useEffect(() => {
@@ -43,7 +55,7 @@ function QuranHome() {
 
     void (async () => {
       if (cancelled || target <= 0 || readToday < target) return;
-      const day = todayUtc();
+      const day = localWorshipDate(new Date(), shared.settings.timezone);
       await shared.recordEvent(
         () => shared.progress,
         "worship_quran",
@@ -63,23 +75,23 @@ function QuranHome() {
       {/* Header */}
       <div className="flex flex-shrink-0 items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-white">القرآن الكريم</h1>
-          <p className="mt-1 text-[#9AA0C0]">
+          <h1 className="text-2xl font-bold text-[var(--text)]">القرآن الكريم</h1>
+          <p className="mt-1 text-[var(--text-muted)]">
             قراءة وتلاوة وتدبر كتاب الله
             {target > 0 && (
-              <span className="mr-2 text-[#9AA0C0]/80">
+              <span className="mr-2 text-[color-mix(in_srgb,var(--text-muted)_80%,transparent)]">
                 • ورد اليوم:{" "}
                 <bdi>
-                  {readToday}/{target}
-                </bdi>{" "}
-                آية
+                  {wordProgress.completedLabel} / {wordProgress.targetLabel}
+                </bdi>
+                {wordUnit === "ayat" && " آية"}
               </span>
             )}
           </p>
         </div>
         <Link
           href="/worship"
-          className="flex items-center gap-1 text-sm text-[#B69CFF] transition-colors hover:text-[#7C5CFF]"
+          className="flex items-center gap-1 text-sm text-[var(--success-ink)] transition-colors hover:text-[var(--success)]"
         >
           <ArrowLeft size={18} aria-hidden />
           <span>عباداتي</span>
@@ -93,8 +105,8 @@ function QuranHome() {
         {/* 🗓️ مكتبة التلاوة: كانت جوه درج الإعدادات في الداشبورد — انتقلت
             هنا (القرآن مكانها الطبيعي جنب الورد والقرّاء). التلاوة بتشتغل
             على المشغّل العائم العام فبتكمل في أي صفحة. */}
-        <details className="mt-2 rounded-xl bg-white/[0.02] border border-white/[0.06]">
-          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-white hover:text-[#B69CFF] transition-colors marker:content-none">
+        <details className="mt-2 rounded-xl bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-[var(--border)]">
+          <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-[var(--text)] hover:text-[var(--success-ink)] transition-colors marker:content-none">
             🎧 مكتبة التلاوة — كل السور والقرّاء
           </summary>
           <div className="px-3 pb-3">
@@ -102,11 +114,11 @@ function QuranHome() {
           </div>
         </details>
 
-        <div className="mt-2 p-2 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs text-[#9AA0C0]">
+        <div className="mt-2 p-2 rounded-xl bg-[color-mix(in_srgb,var(--text)_2%,transparent)] border border-[var(--border)] text-xs text-[var(--text-muted)]">
           <span>قائمة صوتية: </span>
-          <span className="text-[#2DD4BF]">عبد الله بصفر</span>,{" "}
-          <span className="text-[#B69CFF]">مشاري العفاسي</span>,{" "}
-          <span className="text-[#FB923C]">سعد الغامدي</span>
+          <span className="text-[var(--success-ink)]">عبد الله بصفر</span>,{" "}
+          <span className="text-[var(--success-ink)]">مشاري العفاسي</span>,{" "}
+          <span className="text-[var(--warning-ink)]">سعد الغامدي</span>
         </div>
       </div>
 

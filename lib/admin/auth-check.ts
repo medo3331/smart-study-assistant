@@ -1,7 +1,6 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import { resolveActor } from "@/lib/policy";
-import type { ActorContext } from "@/lib/policy";
 import { hasPermission } from "@/lib/auth-roles";
 import type { AdminPermissionKey } from "@/lib/auth-roles";
 import { cookies } from "next/headers";

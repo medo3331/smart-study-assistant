@@ -16,7 +16,15 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
 import { streamWithFallback } from "@/lib/ai/streaming-fallback";
-import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
+import { checkSubscriptionQuota, refundSubscriptionQuota, type QuotaCheckResult } from "@/lib/ai/quota-check";
+import {
+  consumeChatMessageSlot,
+  refundChatMessageSlot,
+  bumpChatDailyUsage,
+} from "@/lib/ai/chat-usage";
+import { CREDIT_COSTS, getCreditCost } from "@/lib/ai/credit-pricing";
+import { chatCreditCostForModel } from "@/lib/ai/chat-model-pricing";
+import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
 
 /**
  * /api/ai — المدخل المركزي لكل مهام الذكاء الاصطناعي.
@@ -28,6 +36,14 @@ import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-
 
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_CHARS = 8000;
+
+/**
+ * 💬 مهام المحادثة — تخضع لسياسة الرسايل المشتركة (100 رسالة / 5 ساعات عبر
+ * `chat_message_events` — نفس عدّاد /api/chat و /api/unified-ai) ويدفعها
+ * المستخدم من محفظة Credits الموحدة. كوتة الاشتراك القديمة اتشالت منها.
+ * باقي المهام (تلخيص/كويز/وسائط/...) بتحافظ على حمايتها القديمة زي ما هي.
+ */
+const CONVERSATIONAL_TASKS = new Set<string>(["chat", "tutor", "explain"]);
 
 type IncomingMessage = { role?: unknown; content?: unknown };
 
@@ -109,16 +125,6 @@ export async function POST(req: Request) {
     const limited = await checkRateLimit(`ai-core:${user.id}`, 20, 60_000, "message");
     if (limited) return limited;
 
-    // الفحص المركزي للكوتة + المفتاح الذكي الفريد (idempotency + fail-open/fail-closed)
-    const actor = await resolveActor(supabase, user.id, user.email ?? null);
-    const quota = await checkSubscriptionQuota(user.id, "message", actor.isOwner);
-    if (!quota.allowed) {
-      return NextResponse.json(
-        { error: { message: quota.reasonAr ?? "تم تجاوز حد الخدمة.", code: "QUOTA_EXCEEDED" } },
-        { status: 429 }
-      );
-    }
-
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(
@@ -135,7 +141,63 @@ export async function POST(req: Request) {
       stream?: unknown;
     };
 
+    // 💳 Phase 2 — الدفع من المحفظة الموحدة + حد الرسايل المشترك للمحادثة فقط:
+    //   - chat/tutor/explain: حد النافذة المنزلقة 100/5h على السيرفر (نفس عدّاد
+    //     /api/chat) — رفض الحد يرجّع CHAT_RATE_LIMIT_REACHED بمحاذاة سيرفرية،
+    //     ونقص الرصيد يرجّع INSUFFICIENT_CREDITS من الحارس. **لا رسالة اشتراك.**
+    //   - باقي المهام: كوتة الاشتراك القديمة كما هي (حماية موجودة لا تُمس).
+    const isConversationalTask = typeof task === "string" && CONVERSATIONAL_TASKS.has(task);
+    let quotaInfo: QuotaCheckResult | null = null;
+    let chatSlot: Awaited<ReturnType<typeof consumeChatMessageSlot>> | null = null;
+
+    if (isConversationalTask) {
+      const slot = await consumeChatMessageSlot(supabase, user.id);
+      if (!slot.allowed) {
+        if (slot.kind === "degraded") {
+          return NextResponse.json(
+            { success: false, error: { code: "CHAT_LIMIT_UNAVAILABLE", message: slot.reasonAr, retryable: true } },
+            { status: 503 }
+          );
+        }
+        const retryAfterSec = slot.resetAt
+          ? Math.max(1, Math.ceil((new Date(slot.resetAt).getTime() - Date.now()) / 1000))
+          : undefined;
+        return NextResponse.json(
+          {
+            success: false,
+            error: {
+              code: "CHAT_RATE_LIMIT_REACHED",
+              message: slot.reasonAr,
+              retryable: true,
+              retryAt: slot.resetAt,
+              used: slot.used,
+              limit: slot.limit,
+              remaining: 0,
+            },
+          },
+          {
+            status: 429,
+            ...(retryAfterSec ? { headers: { "Retry-After": String(retryAfterSec) } } : {}),
+          }
+        );
+      }
+      chatSlot = slot;
+    } else {
+      // الفحص المركزي للكوتة للمهام غير المحادثية + المفتاح الذكي الفريد
+      // (idempotency + fail-open/fail-closed) — سلوك محفوظ.
+      const actor = await resolveActor(supabase, user.id, user.email ?? null);
+      quotaInfo = await checkSubscriptionQuota(user.id, "message", actor.isOwner);
+      if (!quotaInfo.allowed) {
+        return NextResponse.json(
+          { error: { message: quotaInfo.reasonAr ?? "تم تجاوز حد الخدمة.", code: "QUOTA_EXCEEDED" } },
+          { status: 429 }
+        );
+      }
+    }
+
     if (!isImplementedAiTask(task) && !["image_generation", "image_edit", "video_generation"].includes(task as string)) {
+      // رفض مبكر بعد استهلاك الشغلة ⇒ تُسترجع (لا شغللة معلّقة لطلب غير صالح).
+      if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
       return NextResponse.json(
         { success: false, error: { code: "INVALID_REQUEST", message: "مهمة غير معروفة أو مش متاحة بعد.", retryable: false } },
         { status: 400 }
@@ -162,6 +224,14 @@ export async function POST(req: Request) {
           { status: 400 }
         );
       }
+      // P0-2 — بوابة الكريدت قبل أي مزود وسائط مدفوع (كان الفرع يرجع قبل
+      // الـ guard ⇒ توليد صور/فيديو مدفوع بلا حجز حتى للمسجّلين).
+      // سعر image-gen الموثق (CREDIT_COSTS["image-gen"]) — نفس المسار المستقل.
+      const mediaGuard = await guardAiAccessAndReserve(supabase, user.id, OPENROUTER_IMAGE_MODELS["flux-2-pro"], {
+        isAnonymous: Boolean(user.is_anonymous),
+        cost: CREDIT_COSTS["image-gen"],
+      });
+      if (!mediaGuard.ok) return mediaGuard.response;
       const startedAt = Date.now();
       try {
         const outcome =
@@ -171,7 +241,7 @@ export async function POST(req: Request) {
                 mediaTask,
                 { prompt, imageInput, ...(typeof mediaBody.aspectRatio === "string" ? { aspectRatio: mediaBody.aspectRatio.slice(0, 20) } : {}) }
               );
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: outcome.result.provider,
           model: outcome.result.model,
@@ -186,8 +256,10 @@ export async function POST(req: Request) {
           data: { task: mediaTask, ...outcome.result, fallbackAttempts: outcome.attempts.filter((a) => !a.ok).length || undefined },
         });
       } catch (error) {
+        // فشل المزود بعد حجز ناجح ⇒ استرجاع الكريدت (نفس نمط image-gen).
+        await refundAiCreditIfNeeded(supabase, user.id, mediaGuard.refId);
         const publicError = toAiPublicError(error);
-        void recordAiOperation(supabase, {
+        await recordAiOperation(supabase, {
           userId: user.id,
           provider: "groq",
           model: "media-unavailable",
@@ -212,6 +284,7 @@ export async function POST(req: Request) {
     }
 
     if (!Array.isArray(messages) || messages.length === 0) {
+      if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
       return NextResponse.json(
         { success: false, error: { code: "INVALID_REQUEST", message: "مفيش رسايل مبعوتة.", retryable: false } },
         { status: 400 }
@@ -228,6 +301,7 @@ export async function POST(req: Request) {
       }));
 
     if (safeMessages.length === 0) {
+      if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
       return NextResponse.json(
         { success: false, error: { code: "INVALID_REQUEST", message: "مفيش رسايل صالحة للإرسال.", retryable: false } },
         { status: 400 }
@@ -255,15 +329,29 @@ export async function POST(req: Request) {
       };
       const accessible = await filterAccessibleModels(candidates, hasEnt);
       if (accessible.length === 0 && candidates.length > 0) {
+        // رفض الصلاحية ⇒ لا تنفيذ — شغلة الرسالة المستهلكة تترجع (لا شغللة معلّقة).
+        if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
         return NextResponse.json(
-          { success: false, error: { code: "MODEL_ACCESS_REQUIRED", message: "هذه المهمة تتطلب صلاحية. اشترِها من المتجر.", retryable: false } },
+          { success: false, error: { code: "MODEL_ENTITLEMENT_REQUIRED", message: "الموديل المحدد يتطلب صلاحية غير متوفرة لديك. اختر موديلًا أساسيًا أو اشترِ الصلاحية من المتجر.", retryable: false } },
           { status: 403 }
         );
       }
       // \ud83e\udde1 C4-FINAL: \u0647\u0648\u064a\u0629 \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u0645\u0646\u0637\u0642\u064a \u2014 \u062a\u062a\u0643\u0631\u0631 \u0645\u0631\u0629 \u0648\u0627\u062d\u062f\u0629 \u0648\u0628\u062a\u0646\u0642\u0644 \u0644\u0643\u0644 \u0627\u0644\u0641\u0631\u0639\u064a\u0646.
     const usageContext = resolveUsageRequestContext(req, user.id, { feature: task });
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b");
-      if (!guard.ok) return guard.response;
+    // 💳 المحادثة بتتسعّر حسب الموديل المطلوب (سُلّم 1/2/4) — المهام التانية زي ما هي.
+    const streamCost = isConversationalTask
+      ? chatCreditCostForModel(accessible[0]?.model ?? "openai/gpt-oss-120b")
+      : undefined;
+    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+        // 💬 المحادثة تفرض حدها المنزلق المشترك (100/5h) قبل الحارس — لا تُحت مرتين.
+        skipUserWindowLimit: isConversationalTask,
+        ...(streamCost !== undefined ? { cost: streamCost } : {}),
+      });
+      if (!guard.ok) {
+        // فشل حجز المحفظة ⇒ سياسة الفشل: شغلة الرسالة تترجع فورًا (لا شغللة معلّقة).
+        if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
+        return guard.response;
+      }
       const encoder = new TextEncoder();
       const sseStream = new ReadableStream<Uint8Array>({
         async start(controller) {
@@ -276,14 +364,27 @@ export async function POST(req: Request) {
             for await (const chunk of streamWithFallback(streamTask, input, usageContext)) {
               send(chunk);
             }
+            // 💬 نجاح البث ⇒ تتبع يومي للمحادثة (تقارير فقط — التوكنز تُسجَّل
+            //    أصلًا عبر usage-accounting داخل الـ stream).
+            if (chatSlot) {
+              await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: streamCost ?? getCreditCost("chat") });
+            }
           } catch (error) {
             streamFailed = true;
             const publicError = toAiPublicError(error);
             console.error("api/ai stream:", error);
             send({ type: "error", error: publicError });
           } finally {
-            if (streamFailed) await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-            if (streamFailed) await refundSubscriptionQuota(user.id, "message", quota?.idempotencyKey);
+            if (streamFailed) {
+              await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+              // فشل المزوّد ⇒ سياسة الفشل الموثقة: كوتة قديمة للمهام غير المحادثية
+              // فقط، وشغلة الرسالة + تتبع يومي للمحادثة.
+              if (!isConversationalTask) await refundSubscriptionQuota(user.id, "message", quotaInfo?.idempotencyKey);
+              if (chatSlot) {
+                await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
+                await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: streamCost ?? getCreditCost("chat") });
+              }
+            }
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             controller.close();
           }
@@ -308,20 +409,43 @@ export async function POST(req: Request) {
     };
     const accessible = await filterAccessibleModels(candidates, hasEnt);
     if (accessible.length === 0 && candidates.length > 0) {
+      // رفض الصلاحية ⇒ لا تنفيذ — شغلة الرسالة المستهلكة تترجع (لا شغللة معلّقة).
+      if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
       return NextResponse.json(
-        { success: false, error: { code: "MODEL_ACCESS_REQUIRED", message: "هذه المهمة تتطلب صلاحية. اشترِها من المتجر.", retryable: false } },
+        { success: false, error: { code: "MODEL_ENTITLEMENT_REQUIRED", message: "الموديل المحدد يتطلب صلاحية غير متوفرة لديك. اختر موديلًا أساسيًا أو اشترِ الصلاحية من المتجر.", retryable: false } },
         { status: 403 }
       );
     }
     // \ud83e\udde1 C4-FINAL: \u0647\u0648\u064a\u0629 \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u0645\u0646\u0637\u0642\u064a \u2014 \u062a\u062a\u0643\u0631\u0631 \u0645\u0631\u0629 \u0648\u0627\u062d\u062f\u0629 \u0648\u0628\u062a\u0646\u0642\u0644 \u0644\u0643\u0644 \u0627\u0644\u0641\u0631\u0639\u064a\u0646.
     const usageContext = resolveUsageRequestContext(req, user.id, { feature: task });
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b");
-    if (!guard.ok) return guard.response;
+    // 💳 المحادثة بتتسعّر حسب الموديل المطلوب (سُلّم 1/2/4) — المهام التانية زي ما هي.
+    const taskCost = isConversationalTask
+      ? chatCreditCostForModel(accessible[0]?.model ?? "openai/gpt-oss-120b")
+      : undefined;
+    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b", {
+        // 💬 المحادثة تفرض حدها المنزلق المشترك (100/5h) قبل الحارس — لا تُحت مرتين.
+        skipUserWindowLimit: isConversationalTask,
+        ...(taskCost !== undefined ? { cost: taskCost } : {}),
+      });
+    if (!guard.ok) {
+      // فشل حجز المحفظة ⇒ سياسة الفشل: شغلة الرسالة تترجع فورًا (لا شغللة معلّقة).
+      if (chatSlot) await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
+      return guard.response;
+    }
 
     const startedAt = Date.now();
     try {
       const result: AiTaskResult = await runAiTask(task, { ...input, usage: usageContext });
-      void recordAiOperation(supabase, {
+      // 💬 التتبع اليومي للمحادثة (تقارير فقط — لا يمس المحفظة) بالتوكنز المقاسة.
+      if (isConversationalTask && chatSlot) {
+        await bumpChatDailyUsage(supabase, user.id, {
+          model: result.model,
+          creditsConsumed: taskCost ?? getCreditCost(task as string),
+          inputTokens: result.usage?.promptTokens ?? 0,
+          outputTokens: result.usage?.completionTokens ?? 0,
+        });
+      }
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: result.provider,
         model: result.model,
@@ -365,9 +489,13 @@ export async function POST(req: Request) {
       });
     } catch (error) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      await refundSubscriptionQuota(user.id, "message", quota?.idempotencyKey);
+      if (!isConversationalTask) await refundSubscriptionQuota(user.id, "message", quotaInfo?.idempotencyKey);
+      if (chatSlot) {
+        await refundChatMessageSlot(supabase, user.id, chatSlot.messageId);
+        await bumpChatDailyUsage(supabase, user.id, { model: accessible[0]?.model ?? "openai/gpt-oss-120b", creditsConsumed: 0, creditsRefunded: taskCost ?? getCreditCost("chat") });
+      }
       const publicError = toAiPublicError(error);
-      void recordAiOperation(supabase, {
+      await recordAiOperation(supabase, {
         userId: user.id,
         provider: "groq",
         model: "unknown",

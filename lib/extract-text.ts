@@ -6,6 +6,28 @@ import { extractText, getDocumentProxy, renderPageAsImage } from 'unpdf';
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 
+// 🧾 Shadow metering (Phase A) — قياس فقط: لا حجز، لا خصم، لا تعديل رصيد.
+import { recordShadowUsage } from './ai/shadow-meter';
+// 🔍 P2: جودة الصفحة + كشف/تنقيح العلامات المائية — دوال نقية من نص الصفحة.
+import {
+  assessPageQuality,
+  detectWatermark,
+  stripWatermark,
+  type PageQuality,
+  type WatermarkDetection,
+} from './ai/ingest/page-quality';
+// 🔭 P3: رؤية الصفحات غير المقروءة فقط — بعد فشل OCR (سقف + كاش بصمة الصورة).
+import {
+  hasVisionProvider,
+  isPageVisionEnabled,
+  maxVisionPages,
+  maxVisionPrimaryPages,
+  transcribePageWithVision,
+} from './ai/ingest/page-vision';
+
+/** نوع سياق القياس المظلي — نفس عقد `ShadowMeterContext` في lib/ai/shadow-meter.ts. */
+type ExtractMetering = { userId: string | null; operationId?: string | null; idempotencyKey: string };
+
 /* ==========================================================================
    🎨 canvas للـ PDF → صورة (Node.js)
    ============================================================================
@@ -28,6 +50,8 @@ import { DOMParser } from '@xmldom/xmldom';
 
 /** استيراد كسول للـ canvas — بيحمّله بس وقت الحاجة. */
 const canvasImport = () => import('@napi-rs/canvas');
+/** رندرة صفحة PNG — مشتركة بين OCR ومسار صورة الصفحة (P4b). */
+export { canvasImport as renderCanvasImport };
 // PDF parsing is intentionally loaded dynamically inside extractTextFromFile so
 // ordinary chat requests never evaluate pdfjs-dist (which requires browser
 // globals such as DOMMatrix in Node.js).
@@ -64,18 +88,36 @@ const MIN_USEFUL_CHARS = 12;
 /** مهلة نداء الـ OCR — من غيرها الراوت يقدر يستنى للأبد. */
 const OCR_TIMEOUT_MS = 25_000;
 /**
- * ⚠️ **عدد صفحات PDF اللي بتتقرا بالـ OCR**.
+ * ⚠️ **عدد صفحات PDF اللي بتتقرا بالـ OCR** — سقف تكلفة قابل للضبط.
  *
  * سطر واحد في المستند (مفيش text layer) ⇒ **كل** الصفحات محتاجة OCR.
- * بس كل صفحة = نداء ocr.space بـ ٢٥ ثانية timeout ⇒ ٤٨ صفحة = ٢٠ دقيقة.
+ * بس كل صفحة = نداء ocr.space بـ ٢٥ ثانية timeout ⇒ الحد الأقصى الأمني
+ * هو السقف + ميزانية زمن (أسفل) معًا.
  *
- * ⇒ سقف ٦ صفحات (١٥٠ ثانية أسوأ حالة) + الباقي بيتعلّم `empty: true`
- *   ⇒ الـ UI يصرّح للطالب بالصفحات اللي متقرتش (مش نعمل كذب).
+ * ⚠️ **السقف ده للتكلفة مش للقدرة** — الصفحات اللي فوق السقف بتتعلّم
+ *   `empty: true` ⇒ المستند يتحفظ `partial` والـ UI يصرّح بالصفحات
+ *   اللي متقراشت (مش نعمل كذب). المستند الكبير بيتعالج **تدريجيًا**:
+ *   الصفحات المدمجة (text layer) بتتقرا كلها بلا OCR خالص — الـ OCR
+ *   للصفحات المصوّرة بس.
  *
- * (الحد كان ٣ — اترفع لـ ٦ مع العروض التقديمية. مسجّل في
- * `docs/TECH_DEBT.md` N-013: الحل الدائم OCR محلي بـ tesseract.js.)
+ * ⚙️ `OCR_MAX_PAGES` (اختياري في البيئة) — الافتراضي ١٢ (اترفع من ٦ مع
+ *    ميزانية الزمن اللي بتحمي من تجاوز مهلة الدالة). مسجّل في
+ *    `docs/TECH_DEBT.md` N-013: الحل الدائم OCR محلي بـ tesseract.js.
  */
-const MAX_OCR_PDF_PAGES = 6;
+const MAX_OCR_PDF_PAGES = (() => {
+  const parsed = Number(process.env.OCR_MAX_PAGES);
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : 12;
+})();
+
+/**
+ * ⏱️ **ميزانية زمن الـ OCR لمستند واحد** (ملي ثانية).
+ *
+ * كل نداء OCR ممكن يستنى لـ ٢٥ ثانية (وممكن محاولتين لكل صفحة) ⇒ من غير
+ * ميزانية، سقف صفحات عالي ممكن يطول أكتر من مهلة الدالة (300s في
+ * files/complete) ويوقف الرفع كله. الميزانية بتخلي الـ OCR يوقف في نص
+ * الوقت ويصنّف الباقي غير مقروء — المستند بيكمل رفعًا partial.
+ */
+const OCR_TIME_BUDGET_MS = 150_000;
 
 /**
  * 📄 **.scale المعاينة المصغّرة**.
@@ -90,7 +132,7 @@ const THUMBNAIL_SCALE = 0.25;
 
 type OcrAttempt = { engine: 1 | 3 };
 
-export type FileKind = 'pdf' | 'pptx' | 'docx' | 'image' | 'text';
+export type FileKind = 'pdf' | 'pptx' | 'docx' | 'xlsx' | 'image' | 'text';
 
 /**
  * ⚠️ **نوع الوحدة اللي بنعدّ بيها** — بيختلف حسب نوع الملف:
@@ -114,6 +156,12 @@ export type ExtractedPage = {
   viaOcr: boolean;
   /** مفيش نص خالص (صفحة مصوّرة اتخطّت بسبب السقف). */
   empty: boolean;
+  /** 🔍 P2: النص **قبل** تنقيح العلامة المائية — للمقارنة (لو اتغيّر بس). */
+  originalText?: string;
+  /** 🔍 P2: جودة الصفحة — تقييم نقّي من نصها النهائي (confirmed/partial/unreadable). */
+  quality?: PageQuality;
+  /** 🔭 P3: اتقرا بموديل رؤية (بعد فشل OCR) — للشفافية في القياس. */
+  viaVision?: boolean;
 };
 
 /** المستند بعد الاستخراج: النص المدمج + الوحدات مقصوصة وحدة وحدة. */
@@ -134,6 +182,8 @@ export type ExtractedDocument = {
    * ⚠️ **مش حرجة**: فشل الرندر **مش** بيفشل الرفع (المعاينة اختيارية).
    */
   thumbnail?: string;
+  /** 🔍 P2: العلامات المائية المكتشفة عبر صفحات المستند (لو فيه). */
+  watermark?: WatermarkDetection;
 };
 
 /** بيحدد نوع الملف من الـ MIME والامتداد، أو null لو مش مدعوم. */
@@ -160,6 +210,17 @@ export function detectFileKind(fileType: string, fileName: string): FileKind | n
     return 'docx';
   }
 
+  // ⚙️ XLSX/XLS — جداول: كل ورقة = وحدة فهرسة (Phase 0.5e).
+  if (
+    fileType ===
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    fileType === 'application/vnd.ms-excel' ||
+    lower.endsWith('.xlsx') ||
+    lower.endsWith('.xls')
+  ) {
+    return 'xlsx';
+  }
+
   if (fileType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/.test(lower)) {
     return 'image';
   }
@@ -176,15 +237,16 @@ export function detectFileKind(fileType: string, fileName: string): FileKind | n
 
 /**
  * ينادي ocr.space مرة واحدة بإنجن محدد ويرجّع النص.
- *
  * ⚠️ أهم حاجة هنا: **إنجن ٢ مش بيدعم العربي خالص.** الكود القديم كان
  * بيبعت `OCREngine=2` مع `language=ara`، وocr.space بيتجاهل الـ language
  * بالكامل من غير أي خطأ ويرجّع حروف لاتينية مخربطة أو نص فاضي — وده
  * اللي كان بيوصل للمستخدم كرسالة "مقدرتش أقرا الصورة" وهو الصورة سليمة.
  * العربي موجود على إنجن ١ (أسرع، كوتة ٢٥ ألف) وإنجن ٣ (أدق وبيقرا خط
  * اليد، بس أبطأ وكوتته منفصلة ٢٥٠٠).
+ *
+ * 🔍 مُصدَّرة للاختبارات (fetch-mock لمسار الكوتة/المفتاح) — الباقي داخلي.
  */
-async function callOcrSpace(
+export async function callOcrSpace(
   apiKey: string,
   buffer: Uint8Array,
   fileName: string,
@@ -257,7 +319,11 @@ async function callOcrSpace(
     if (/limit|quota|exceed/i.test(errorText)) {
       throw new ExtractError(
         'خدمة قراءة الصور وصلت حدها اليومي. جرّب بكرة أو ابعت الملف كنص.',
-        429
+        429,
+        // ⚠️ الكود لازم يطابق اللي بيفحصه مستهلكو الـ OCR (`OCR_QUOTA_EXCEEDED`)
+        //    — كان بيرمي بالكود الافتراضي `EXTRACTION_FAILED` فما كانش
+        //    بيتتعرف عليه أبداً وكل صفحة بعدها كانت بتنادي الكوتة الفاضية.
+        'OCR_QUOTA_EXCEEDED'
       );
     }
     throw new ExtractError('مقدرتش أقرا الصورة. جرّب صورة أوضح.', 422, 'IMAGE_NO_TEXT');
@@ -286,7 +352,9 @@ async function extractTextFromImage(
   apiKey: string,
   buffer: Uint8Array,
   fileName: string,
-  mimeType: string
+  mimeType: string,
+  // 🧾 Shadow metering — اختياري: كل محاولة engine تُسجَّل (قياس فقط).
+  metering?: ExtractMetering & { keySuffix?: string }
 ): Promise<string> {
   const attempts: OcrAttempt[] = [{ engine: 1 }, { engine: 3 }];
 
@@ -294,13 +362,41 @@ async function extractTextFromImage(
   // أحسن نص لقيناه لحد دلوقتي — نص قصير أفيد للمستخدم من رسالة خطأ
   let bestText = '';
 
-  for (const attempt of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    const startedAt = Date.now();
     try {
       const text = await callOcrSpace(apiKey, buffer, fileName, mimeType, attempt);
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey + (metering.keySuffix ?? '') },
+          feature: 'ocr',
+          unit: 'pages',
+          units: 1,
+          attemptNo: i,
+          provider: 'ocr.space',
+          model: `engine-${attempt.engine}`,
+          status: 'completed',
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       if (text.replace(/\s/g, '').length >= MIN_USEFUL_CHARS) return text;
       // نص قصير من إنجن ١ = يستاهل نجرّب الأقوى قبل ما نستسلم
       if (text.trim().length > bestText.length) bestText = text.trim();
     } catch (err) {
+      if (metering) {
+        void recordShadowUsage({
+          ctx: { userId: metering.userId, operationId: metering.operationId ?? null, idempotencyKey: metering.idempotencyKey + (metering.keySuffix ?? '') },
+          feature: 'ocr',
+          unit: 'pages',
+          units: 0,
+          attemptNo: i,
+          provider: 'ocr.space',
+          model: `engine-${attempt.engine}`,
+          status: 'error',
+          latencyMs: Date.now() - startedAt,
+        });
+      }
       if (err instanceof ExtractError) {
         lastError = err;
         // مفتاح غلط أو كوتة خلصت: تكرار المحاولة مش هيفيد.
@@ -321,6 +417,44 @@ async function extractTextFromImage(
   return '';
 }
 
+/**
+ * سياسة التعامل مع فشل OCR لصفحة — **نقية** (بدون شبكة/ملفات) عشان تتاختبار.
+ *
+ * - `'stop'`: فشل **دائم** (مفتاح مرفوض أو كوتة خلصت) — أي نداء بعده
+ *   هيفشل بنفس الطريقة، فبنوقف بدل ما نضيّع كوتة وزمن على فشل مضمون.
+ * - `'skip'`: فشل **عابر** (مهلة/خدمة واطلعة/رد غير مفهوم) — الصفحة
+ *   تتعلّم غير مقروءة والباقي يكمّل.
+ *
+ * ⚠️ مافيش حالة «إسقاط المستند» — فشل صفحة واحدة عمره ما بيسقط الملف كله.
+ */
+export function ocrPageFailurePolicy(err: unknown): 'stop' | 'skip' {
+  if (err instanceof ExtractError) {
+    if (err.code === 'OCR_AUTH_FAILED' || err.code === 'OCR_QUOTA_EXCEEDED') {
+      return 'stop';
+    }
+  }
+  return 'skip';
+}
+
+/**
+ * بيخطط أي صفحات PDF محتاجة OCR — **نقية** وقابلة للاختبار.
+ *
+ * الصفحات اللي ليها نص مدمج كفاية بتتجاهل خالص، وميزانية OCR (السقف)
+ * بتتوزع على الصفحات الفاضية **بالترتيب** — الصفحات اللي بعد نفاد
+ * الميزانية بتفضل غير مقروءة (المستند بيكمل partial بدل ما يفشل).
+ */
+export function planOcrPages(
+  pageUsable: boolean[],
+  maxOcrPages: number,
+): boolean[] {
+  let budget = Math.max(Math.floor(maxOcrPages), 0);
+  return pageUsable.map((usable) => {
+    if (usable || budget <= 0) return false;
+    budget -= 1;
+    return true;
+  });
+}
+
 export type ExtractOptions = {
   /** أقصى حجم للملفات اللي بتتحلل محلياً (PDF/Word/نص). */
   maxFileBytes: number;
@@ -332,6 +466,27 @@ export type ExtractOptions = {
   maxImageBytes: number;
   /** أقصى طول نص بنرجّعه. */
   maxTextChars: number;
+  /**
+   * 🧾 Shadow metering (Phase A) — اختياري: كل نداء ocr.space فعلي يُسجَّل
+   *   قياسًا فقط في `ai_usage_events` (لا حجز، لا خصم، لا تعديل رصيد).
+   *   سعر الصفحة الفعلي مجهول (plan-only) ⇒ cost_usd_est = null دايمًا.
+   */
+  metering?: { userId: string | null; operationId?: string | null; idempotencyKey: string };
+  /**
+   * ⏱️ P2: ميزانية زمن الـ OCR بالمللي ثانية — **للحقن في الاختبارات**.
+   * الافتراضي `OCR_TIME_BUDGET_MS` (150s). قيمة 0 ⇒ قطع فوري (بلا نداءات).
+   */
+  ocrTimeBudgetMs?: number;
+  /**
+   * 🔭 سقف صفحات الرؤية للمشكوك فقط (بعد فشل OCR) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPages()`).
+   */
+  visionMaxPages?: number;
+  /**
+   * 🚀 سقف صفحات الرؤية الأساسية (Gemini قبل ocr.space) — اختياري: الباقات
+   *    المدفوعة بتترفع عن الافتراضي (`maxVisionPrimaryPages()`).
+   */
+  visionPrimaryMaxPages?: number;
 };
 
 /* ═══════════════════════════ استخراج PPTX ═══════════════════════════ */
@@ -442,6 +597,135 @@ async function extractPptxSlides(
   return slides;
 }
 
+/* ════════════════════════════ DOCX HTML → نص ═══════════════════════════ */
+
+/** فكّ الـ HTML entities اللي mammoth بيسيبها في المخرج (`&amp;` … إلخ). */
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) =>
+      String.fromCodePoint(parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    // ⚠️ `&amp;` آخر واحدة — عشان `&amp;lt;` تطلع `&lt;` مش `<`.
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * بيبوّض HTML مخرج `mammoth.convertToHtml` لنص خام — **والعناوين بتتشاور
+ * بعلامة `#`** (Markdown) عشان التقسيم الوعي بالعناوين
+ * (`isHeadingLine` في `lib/text-structure.ts`) يقدر يقصّ عندها.
+ *
+ * ⚠️ **ليه `convertToHtml` مش `extractRawText`**: الـ raw text بيضيّع بنية
+ * العناوين خالص — ملف Word فيه «الفصل الأول / الفصل الثاني» بيرجع كتلة نص
+ * واحدة، والتقسيم بيتحول لتخمين. الـ HTML بيدينا العناوين الحقيقية من
+ * الملف نفسه (أنماط Heading 1-6 في Word) بدل التخمين بالكلمات المفتاحية.
+ *
+ * ⚠️ **القوائم (`<li>`) لازم تتقرا**: الإصدار القديم كان بيمسك `<h1-6>/<p>`
+ * بس ⇒ عناصر القوائم (تعريفات، خطوات، نقاط مهمة) كانت بتضيع **بصمت** من
+ * مستندات Word. هنا بمشي على الوسوم بالترتيب وأمسك `li` كمان، والتداخل
+ * (`<li>` جوه `<li>` عبر قائمة فرعية) بيتعامل معاه بمطابقة قوس-قوس مش
+ * regex جشع — العنصر الأب مبيبتلعش نص ابنه والعكس.
+ *
+ * ⚠️ **صافية وقابلة للاختبار** — مافيش mammoth هنا، HTML نص بس.
+ */
+export function docxHtmlToText(html: string): string {
+  const blocks: string[] = [];
+
+  /** عنصر مفتوح لسه ماتقفلش — بنجمّع نصه من الشرائح اللي بين الوسوم. */
+  type Frame = {
+    tag: string;
+    text: string;
+    listDepth: number;
+    /**
+     * موقع أول كتلة **ابن** اتنشرت في `blocks` — نص الأب بينشر عند المرساة
+     * دي (قبل أبنائه) عشان ترتيب القراءة يفضل طبيعي مع القوائم المتداخلة.
+     */
+    firstChildBlock: number | null;
+  };
+  const stack: Frame[] = [];
+
+  const emit = (frame: Frame, parent: Frame | null) => {
+    const text = frame.text.trim();
+    if (text !== "") {
+      const tag = frame.tag;
+      let block: string;
+      if (tag.length === 2 && tag[0] === "h") {
+        block = `# ${text}`;
+      } else if (tag === "li") {
+        // عنصر قائمة — علامة `- ` بتحافظ عليه كسطر مستقل (والتداخل بيبان
+        // بمستويات المسافة البادئة عشان الترتيب يفضل مفهوم كنص خام).
+        block = `${"  ".repeat(Math.max(frame.listDepth - 1, 0))}- ${text}`;
+      } else {
+        block = text;
+      }
+      if (frame.firstChildBlock !== null) {
+        // الأب عنده أبناء اتنشروا قبله ⇒ نصه بيتحطّ قبلهم (ترتيب القراءة).
+        blocks.splice(frame.firstChildBlock, 0, block);
+      } else {
+        frame.firstChildBlock = blocks.length;
+        blocks.push(block);
+      }
+    }
+    // ⚠️ المرساة بتنتشر حتى للعناصر الفاضية (`<ul>`/`<ol>`) — من غيرها
+    //    الأب في قائمة متداخلة بينشر بعد أبنائه وترتيب القراءة بيتكسر.
+    if (parent && parent.firstChildBlock === null) {
+      parent.firstChildBlock = frame.firstChildBlock;
+    }
+  };
+
+  const tagRe = /<(\/?)(h[1-6]|p|li|ul|ol)\b[^>]*>/gi;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(html)) !== null) {
+    // النص اللي بين الوسم السابق والوسم الحالي — نص العنصر المفتوح الحالي.
+    const chunk = html.slice(last, match.index).replace(/<[^>]+>/g, "");
+    if (stack.length > 0 && chunk !== "") {
+      stack[stack.length - 1].text += decodeHtmlEntities(chunk);
+    }
+    last = match.index + match[0].length;
+
+    const [, closing, rawTag] = match;
+    const tag = rawTag.toLowerCase();
+
+    if (closing) {
+      // وسم قافل: نشيل من الستاك لحد ما نلاقي المفتوح المطابق (الوسوم
+      // متداخلة صح في مخرج mammoth، بس بنطمن على أي حال).
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].tag === tag) {
+          const parent = i > 0 ? stack[i - 1] : null;
+          for (let j = stack.length - 1; j >= i; j--) {
+            emit(stack[j], j - 1 >= i ? stack[j - 1] : parent);
+          }
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const isListItem = tag === "li";
+    const listDepth = isListItem
+      ? // عمق العنصر = عدد أسلافه من عناصر قوائم (عنصر فرعي جوه عنصر).
+        stack.filter((f) => f.tag === "li").length + 1
+      : 0;
+    stack.push({ tag, text: "", listDepth, firstChildBlock: null });
+  }
+  // أي نص بعد آخر وسم قافل — عادةً فاضي، بس بنمسكه احتياطًا.
+  const tail = html.slice(last).replace(/<[^>]+>/g, "");
+  if (stack.length > 0 && tail.trim() !== "") {
+    stack[stack.length - 1].text += decodeHtmlEntities(tail);
+  }
+  for (let j = 0; j < stack.length; j++) {
+    emit(stack[j], j > 0 ? stack[j - 1] : null);
+  }
+
+  return blocks.join("\n\n");
+}
+
 /* ═══════════════════════════ استخراج المستند ═══════════════════════════ */
 
 /**
@@ -452,6 +736,10 @@ async function extractPptxSlides(
  *    راوت الديمو، مرفقات الشات، صفحة الـ workspace). تغيير الـ return
  *    type = كسر ٤ مواضع. ⇒ `extractTextFromFile` بقى غلاف رقيق على
  *    `extractDocument` فسلوكه ما بيتغيرش **حرفياً**.
+ *
+ * ⚠️ **الاستثناء الوحيد (متعمّد، DOCX بس)**: نص DOCX بيرجع بعناوينه
+ *    متشارة بـ `#` — تحسين لجودة التقسيم، مش تغيير للعقد: نفس التوقيع،
+ *    نفس الحدود، ونفس بنية الفقرات. ملفات PDF/PPTX/صور/نصوص مابتتلمسش.
  */
 export async function extractDocument(
   file: File,
@@ -517,9 +805,15 @@ export async function extractDocument(
     }
 
     // ⚠️ **الـ OCR للصفحات الفاضية بس** (مش للملف كله): ملف نصّه مدمج
-    //    بس نصوّر بعد ⇒ الصفحات دي هي اللي محتاجة OCR.
+    //    بس نصوّر بعد ⇒ الصفحات دي هي اللي محتاجة OCR. التخطيط نقّي
+    //    (`planOcrPages`) عشان ميزانية السقف تتوزع بالترتيب وتتاختبار.
     const apiKey = process.env.OCR_SPACE_API_KEY?.trim();
-    let ocrBudget = MAX_OCR_PDF_PAGES;
+    const ocrPlan = planOcrPages(
+      pageTexts.map(
+        (raw) => raw.trim().replace(/\s/g, '').length >= MIN_USEFUL_CHARS,
+      ),
+      MAX_OCR_PDF_PAGES,
+    );
 
     // 📄 **معاينة مصغّرة لأول صفحة** — بتظهر في شبكة الملفات.
     //    ⚠️ **مش حرجة**: أي فشل هنا ما بيأثرش على الرفع (نكمّل بدونها).
@@ -550,7 +844,7 @@ export async function extractDocument(
         };
       }
 
-      if (!apiKey || ocrBudget <= 0) {
+      if (!apiKey || !ocrPlan[i]) {
         // ⚠️ تجاوزنا السقف (أو مفيش مفتاح) ⇒ الصفحة بتتعلّم فاضية
         //    (والـ UI بيصرّح بالصفحات اللي متقرتش).
         return {
@@ -562,7 +856,6 @@ export async function extractDocument(
           empty: true,
         };
       }
-      ocrBudget -= 1;
       return {
         index: i,
         number: i + 1,
@@ -575,9 +868,39 @@ export async function extractDocument(
 
     // ⚠️ الـ OCR **متزامن** — بنعمله في loop تاني بعد الـ map (عشان
     //    ترتيب الأولوية: الصفحات الفاضية بالترتيب).
+    //    ⚠️ **عزل الفشل على مستوى الصفحة**: فشل صفحة واحدة (مهلة/خدمة/رد
+    //    فاضي) **عمره ما** بيرمي ولا بيسقط المستند كله — الصفحة بتفضل
+    //    غير مقروءة والباقي بيكمل. الاستثناء الوحيد للإيقاف (مش الرمي):
+    //    فشل **دائم** (مفتاح مرفوض/كوتة خلصت) — كل نداء بعده هيفشل بنفس
+    //    الطريقة، فبنوقف بدل ما نضيّع كوتة/زمن على فشل مضمون.
     if (apiKey) {
+      const ocrStartedAt = Date.now();
+      const ocrBudgetMs = Math.max(options.ocrTimeBudgetMs ?? OCR_TIME_BUDGET_MS, 0);
+      // 🔭 P3: سقف صفحات الرؤية لكل مستند — للمشكوك فقط (بعد فشل OCR).
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
+      let visionBudget =
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionMaxPages ?? 0, maxVisionPages())
+          : 0;
+      // 🚀 P-V2: الرؤية **الأساسية** — Gemini يُجرَّب قبل ocr.space لكل صفحة
+      //    ممسوحة (أسرع بكتير من مهلة 25s/صفحة، وأدق في العربية، ومش بياخد
+      //    من كوتة OCR). منفصلة عن سقف المشكوك عشان الفشل بعد OCR يفضل له فرصة.
+      //    🆙 حسب الباقة: النداء ممكن يحقن سقف أعلى من الافتراضي (pro/ultra).
+      let visionPrimaryBudget =
+        isPageVisionEnabled() && hasVisionProvider()
+          ? Math.max(options.visionPrimaryMaxPages ?? 0, maxVisionPrimaryPages())
+          : 0;
       for (const page of pages) {
         if (!page.viaOcr) continue;
+        // ⏱️ ميزانية الزمن: ما خلصت ⇒ الباقي يتعلّم غير مقروء (partial صادق)
+        //    بدل ما مهلة الدالة توقف الرفع كله.
+        if (Date.now() - ocrStartedAt >= ocrBudgetMs) {
+          console.warn(
+            `extract-text: ميزانية زمن الـ OCR خلصت — الصفحات من ${page.number} بتتعلّم غير مقروءة`,
+          );
+          break;
+        }
+        let renderedBytes: Uint8Array | null = null;
         try {
           const rendered = await renderPageAsImage(pdf, page.number, {
             scale: 1.5,
@@ -586,26 +909,98 @@ export async function extractDocument(
             //    «canvasImport is required» ⇒ الـ OCR بيفشل دايمًا.
             canvasImport,
           });
-          const pngBytes = new Uint8Array(rendered as ArrayBuffer);
+          renderedBytes = new Uint8Array(rendered as ArrayBuffer);
+          // 🚀 P-V2 — الرؤية الأساسية: Gemini قبل ocr.space. النجاح ⇒ الصفحة
+          //    اتحلت وفينشر الـ OCR خالص. الفشل/النص التافه ⇒ OCR كالعادة.
+          if (visionPrimaryBudget > 0) {
+            visionPrimaryBudget -= 1;
+            const primaryStartedAt = Date.now();
+            try {
+              const primaryText = await transcribePageWithVision(renderedBytes, {
+                pageNumber: page.number,
+              });
+              if (options.metering) {
+                void recordShadowUsage({
+                  ctx: {
+                    userId: options.metering.userId,
+                    operationId: options.metering.operationId ?? null,
+                    idempotencyKey: `${options.metering.idempotencyKey}:vp${page.number}`,
+                  },
+                  feature: 'vision',
+                  unit: 'pages',
+                  units: 1,
+                  attemptNo: 0,
+                  provider: 'page-vision-primary',
+                  status: primaryText ? 'completed' : 'error',
+                  latencyMs: Date.now() - primaryStartedAt,
+                });
+              }
+              if (primaryText && primaryText.replace(/\s/g, '').length >= MIN_USEFUL_CHARS) {
+                page.text = primaryText.trim();
+                page.empty = false;
+                page.viaVision = true;
+                continue; // الصفحة اتحلت بالرؤية — الـ OCR مش محتاج
+              }
+            } catch (err) {
+              console.warn(`extract-text: فشل الرؤية الأساسية لصفحة ${page.number} — هجرّب OCR:`, err);
+            }
+          }
           const ocrText = await extractTextFromImage(
             apiKey,
-            pngBytes,
+            renderedBytes,
             `page-${page.number}.png`,
-            'image/png'
+            'image/png',
+            // 🧾 لكل صفحة مفتاح مستقل — التفرّد على مستوى (الطلب، الصفحة).
+            options.metering
+              ? { ...options.metering, keySuffix: `:p${page.number}` }
+              : undefined
           );
           page.text = ocrText.trim();
           page.empty = page.text.replace(/\s/g, '').length < MIN_USEFUL_CHARS;
         } catch (err) {
-          if (err instanceof ExtractError) {
-            if (
-              err.code === 'OCR_AUTH_FAILED' ||
-              err.code === 'OCR_QUOTA_EXCEEDED' ||
-              err.code === 'OCR_TIMEOUT'
-            ) {
-              throw err;
-            }
+          if (ocrPageFailurePolicy(err) === 'stop') {
+            console.error(
+              `extract-text: فشل OCR دائم (كوتة/مفتاح) — إيقاف محاولات الصفحات المتبقية من ${page.number}:`,
+              err,
+            );
+            break;
           }
-          console.error('PDF page OCR failed:', err);
+          // فشل عابر — صفحة واحدة بس تتعلم غير مقروءة والباقي يكمّل.
+          console.error(`extract-text: فشل OCR لصفحة ${page.number} (اتخطّت):`, err);
+        }
+        // 🔭 **الرؤية للمشكوك فقط**: OCR فشل أو رجّع نص تافه ⇒ محاولة رؤية
+        //    واحدة للصفحة (ضمن السقف). فشلها ما يرمي — الصفحة تفضل غير مقروءة.
+        if (page.empty && renderedBytes && visionBudget > 0) {
+          visionBudget -= 1;
+          const visionStartedAt = Date.now();
+          try {
+            const visionText = await transcribePageWithVision(renderedBytes, {
+              pageNumber: page.number,
+            });
+            if (visionText) {
+              page.text = visionText;
+              page.empty = visionText.replace(/\s/g, '').length < MIN_USEFUL_CHARS;
+              page.viaVision = true;
+            }
+          } catch (err) {
+            console.error(`extract-text: فشل vision لصفحة ${page.number} (اتخطّت):`, err);
+          }
+          if (options.metering) {
+            void recordShadowUsage({
+              ctx: {
+                userId: options.metering.userId,
+                operationId: options.metering.operationId ?? null,
+                idempotencyKey: `${options.metering.idempotencyKey}:v${page.number}`,
+              },
+              feature: 'vision',
+              unit: 'pages',
+              units: 1,
+              attemptNo: 0,
+              provider: 'page-vision',
+              status: page.viaVision ? 'completed' : 'error',
+              latencyMs: Date.now() - visionStartedAt,
+            });
+          }
         }
       }
     }
@@ -634,10 +1029,53 @@ export async function extractDocument(
       empty: slide.text.trim() === '',
     }));
     text = pages.map((p) => p.text).join('\n\n');
+  } else if (kind === 'xlsx') {
+    // ⚙️ Phase 0.5e — جداول Excel: كل ورقة عمل = صفحة فهرسة مستقلة،
+    //    والصفوف نص أنظف للفهم من CSV خام (فواصل عمودية واضحة).
+    //    الصفوف فوق 500 لكل ورقة تُقتطع — الجداول الضخمة تتقسم وحدات بعدها
+    //    عادي، والمرجع الكامل يظل في الملف الأصلي.
+    try {
+      const XLSX = await import('xlsx');
+      const wb = XLSX.read(Buffer.from(buffer), { type: 'buffer' });
+      pages = wb.SheetNames.map((name, i) => {
+        const sheet = wb.Sheets[name];
+        const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+          header: 1,
+          blankrows: false,
+          defval: '',
+        });
+        const lines = rows
+          .slice(0, 500)
+          .map((row) =>
+            (row as unknown[])
+              .map((cell) => String(cell ?? '').trim())
+              .filter(Boolean)
+              .join(' | '),
+          )
+          .filter(Boolean);
+        const header = `## ورقة العمل: ${name}`;
+        const sheetText = [header, ...lines].join('\n');
+        return {
+          index: i,
+          number: i + 1,
+          text: sheetText,
+          kind: 'page' as const,
+          viaOcr: false,
+          empty: lines.length === 0,
+        };
+      });
+      text = pages.map((p) => p.text).join('\n\n');
+    } catch (err) {
+      console.error('XLSX parse failed:', err);
+      throw new ExtractError('مقدرتش أفتح ملف الـ Excel ده. جرّب تحفظه بصيغة xlsx تاني.', 422, 'XLSX_PARSE_FAILED');
+    }
   } else if (kind === 'docx') {
     try {
-      const result = await mammoth.extractRawText({ buffer: Buffer.from(buffer) });
-      text = result.value;
+      // ⚠️ `convertToHtml` مش `extractRawText` — التفاصيل فوق عند
+      //    `docxHtmlToText`: العناوين الحقيقية من أنماط Word بتفضل موجودة
+      //    متشارة بـ `#` بدل ما تضيع في كتلة نص واحدة.
+      const result = await mammoth.convertToHtml({ buffer: Buffer.from(buffer) });
+      text = docxHtmlToText(result.value);
     } catch (err) {
       console.error('DOCX parse failed:', err);
       throw new ExtractError('مقدرتش أفتح ملف الـ Word ده. جرّب تحفظه تاني.', 422, 'DOCX_PARSE_FAILED');
@@ -672,7 +1110,7 @@ export async function extractDocument(
       ? file.type
       : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
 
-    text = await extractTextFromImage(apiKey, buffer, file.name, safeMime);
+    text = await extractTextFromImage(apiKey, buffer, file.name, safeMime, options.metering);
     pages = [
       {
         index: 0,
@@ -697,6 +1135,29 @@ export async function extractDocument(
     ];
   }
 
+  // 🔍 **P2: جودة الصفحات + العلامات المائية** — تُطبَّق على كل الأنواع
+  //    بعد اكتمال الاستخراج/الـ OCR:
+  //    1) كشف العلامات المائية المتكررة (بحد أدنى 4 وحدات — دليل كافٍ).
+  //    2) تنقيح نص الصفحة منها — **النص الأصلي يُحفظ** في `originalText`
+  //       للمقارنة، والـ empty يُعاد تقييمه بعد التنقيح.
+  //    3) تقييم جودة كل صفحة من نصها النهائي (confirmed/partial/unreadable).
+  const watermark = detectWatermark(pages.map((p) => p.text));
+  if (watermark.detected) {
+    for (const page of pages) {
+      const sanitized = stripWatermark(page.text, watermark.lines);
+      if (sanitized.changed) {
+        page.originalText = page.text;
+        page.text = sanitized.text;
+        page.empty = page.text.replace(/\s/g, '').length < MIN_USEFUL_CHARS;
+      }
+    }
+  }
+  for (const page of pages) {
+    page.quality = assessPageQuality(page.text);
+  }
+  // النص المدمج بعد التنقيح — لا علامة مائية في الفهرسة/الملخص/التصنيف.
+  text = pages.map((p) => p.text).join('\n\n');
+
   if (!text.trim()) {
     throw new ExtractError(
       kind === 'image'
@@ -719,6 +1180,7 @@ export async function extractDocument(
     kind,
     unread,
     ...(thumbnail ? { thumbnail } : {}),
+    ...(watermark.detected ? { watermark } : {}),
   };
 }
 

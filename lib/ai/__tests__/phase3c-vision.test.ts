@@ -18,8 +18,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   process.env.GEMINI_API_KEY = "test-key";
   process.env.GROQ_API_KEY = "gsk_test";
-  (GeminiProvider as any).mockImplementation(function () { return { analyzeMedia: mockAnalyzeMedia }; });
-  (extractTextFromFile as any).mockResolvedValue("ocr text");
+  vi.mocked(extractTextFromFile).mockResolvedValue("ocr text");
+  const MockGeminiProvider = GeminiProvider as unknown as ReturnType<typeof vi.fn>;
+  MockGeminiProvider.mockImplementation(function () { return { analyzeMedia: mockAnalyzeMedia }; });
   mockAnalyzeMedia.mockResolvedValue({ content: "vision answer" });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
     ok: true,
@@ -68,7 +69,8 @@ describe("Phase 3C vision", () => {
   });
 
   it("oversized image returns error", async () => {
-    const file = makeFile("image/png", 3 * 1024 * 1024);
+    // سقف الرؤية اترفع لـ5MB — الصورة الضخمة (6MB) هي اللي بتترفض دلوقتي.
+    const file = makeFile("image/png", 6 * 1024 * 1024);
     const res = await unifiedAI({ prompt: "x", imageInput: file, language: "en" });
     expect(res.ok).toBe(false);
     expect(res.code).toBe("IMAGE_TOO_LARGE");

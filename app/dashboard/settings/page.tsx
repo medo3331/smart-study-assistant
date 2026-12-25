@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Star, LogOut, MessageCircle, Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { useTheme, THEME_META, type ThemeId } from "@/theme/ThemeProvider";
+import { landingHome, parseLearningPath, type LearningPath } from "@/lib/auth-roles";
+import { useTheme, ACCENT_IDS, ACCENT_META } from "@/theme/ThemeProvider";
 import { NotificationToolsPanel } from "../components/ToolsSection";
+import MagicPersonaPicker from "@/components/MagicPersonaPicker";
 import type { ThemeColor, ThemeStyles } from "../components/types";
+import { clearCachedPages } from "@/lib/pwa-cache";
 import { THEME_STYLES } from "../components/theme-helpers";
 
 /* ==========================================================================
@@ -26,18 +29,10 @@ import { THEME_STYLES } from "../components/theme-helpers";
    المستخدم في «التريكز» (/dashboard/tracks) مع مؤقت المذاكرة.
    ========================================================================== */
 
-/* ألوان السواتش — نفس الثيمات الثمانية المعتمدة في العجلة والدرج القديم.
-   الأسماء الإنجليزية قيم محفوظة في قاعدة البيانات ولازم تفضل زي ما هي. */
-const THEME_SWATCHES: { id: ThemeId; label: string; accent: string; bg: string }[] = [
-  { id: "colorful", label: "ملوّن (حالي)", accent: "#F0D24A", bg: "#0D0906" },
-  { id: "crimson", label: "أسود وأحمر", accent: "#E23A3A", bg: "#0a0a0c" },
-  { id: "azure", label: "أزرق", accent: "#4FA9F5", bg: "#0A1428" },
-  { id: "mono", label: "أبيض ورمادي", accent: "#4B5563", bg: "#F4F5F7" },
-  { id: "indigo-light", label: "نيلي فاتح", accent: "#4338CA", bg: "#F3F5FC" },
-  { id: "warm-dark", label: "أسود دافي", accent: "#DC4C4C", bg: "#0D0906" },
-  { id: "slate", label: "رمادي", accent: "#64748B", bg: "#1A1D23" },
-  { id: "deep-green", label: "أخضر داكن", accent: "#10B981", bg: "#0B1A14" },
-];
+/* نظام الثيمات الموحد: مود (فاتح/غامق) + أكسنت (لون الهوية).
+   الأكسنتات من ACCENT_META في ThemeProvider — نفس أسماء data-accent
+   في globals.css. القيم القديمة المحفوظة (الثيمات الثمانية) بتترجّع
+   تلقائياً للمحورين عبر الجسر في ThemeProvider. */
 
 const CARD =
   "rounded-[var(--r-lg)] border border-rule bg-paper-2 p-4 sm:p-5 space-y-3";
@@ -48,7 +43,7 @@ const SECTION_TITLE = "eyebrow eyebrow-flush";
 export default function SettingsPage() {
   const router = useRouter();
   const supabase = createClient();
-  const { theme: activeTheme, setTheme: setAppTheme } = useTheme();
+  const { mode: activeMode, setMode: setAppMode, accent: activeAccent, setAccent: setAppAccent } = useTheme();
 
   /* ---------- حالة التحميل ---------- */
   const [loading, setLoading] = useState(true);
@@ -63,6 +58,9 @@ export default function SettingsPage() {
      زي ما الداشبورد بيكتبه. لوحده مش نظام data-theme (ThemeId) اللي
      العجلة ودرج الشكل بيغيّروه — الاتنين بيترقّوا على بعض زي ما كانوا. */
   const [themeColor, setThemeColor] = useState<ThemeColor>("amber");
+  /* 🎯 مسار التعلّم (notebook/lessons/social) — بيتقرأ من البروفايل وبيتغيّر من الأونبوردنج (?edit=1) */
+  const [isStudent, setIsStudent] = useState(false);
+  const [learningPath, setLearningPath] = useState<LearningPath | null>(null);
 
   /* ---------- تعديل البروفايل ---------- */
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -102,7 +100,7 @@ export default function SettingsPage() {
         }
         const { data: prof } = await supabase
           .from("profiles")
-          .select("public_user_code, avatar_url, display_name, theme")
+          .select("public_user_code, avatar_url, display_name, theme, persona, learning_path")
           .eq("id", user.id)
           .maybeSingle();
         const profileRow = (prof ?? {}) as {
@@ -110,6 +108,8 @@ export default function SettingsPage() {
           public_user_code?: string | null;
           avatar_url?: string | null;
           theme?: string | null;
+          persona?: string | null;
+          learning_path?: string | null;
         };
         if (!cancelled) {
           setUserId(user.id);
@@ -124,6 +124,10 @@ export default function SettingsPage() {
           setAvatarUrl(profileRow.avatar_url ?? null);
           const savedColor = profileRow.theme as ThemeColor | null;
           if (savedColor && savedColor in THEME_STYLES) setThemeColor(savedColor);
+          if (profileRow.persona === "student") {
+            setIsStudent(true);
+            setLearningPath(parseLearningPath(profileRow.learning_path ?? null));
+          }
         }
 
         // الباقة والرصيد — مسار قائم ومستقل؛ فشله ما يسقطش الصفحة.
@@ -341,6 +345,7 @@ export default function SettingsPage() {
     setSigningOut(true);
     try {
       await supabase.auth.signOut();
+      await clearCachedPages();
       router.replace("/login");
     } catch {
       setSigningOut(false);
@@ -366,7 +371,7 @@ export default function SettingsPage() {
 
   return (
     <main className="min-h-screen bg-paper" dir="rtl">
-      <div className="mx-auto max-w-2xl px-4 py-6 sm:py-8 space-y-5">
+      <div className="mx-auto max-w-2xl px-4 pt-6 pb-24 sm:pt-8 lg:pb-8 space-y-5">
         {/* ---- الترويسة ---- */}
         <header className="flex items-center justify-between gap-3">
           <div>
@@ -398,7 +403,7 @@ export default function SettingsPage() {
                 </div>
               )}
               <label
-                className="absolute -bottom-1 -left-1 cursor-pointer rounded-full bg-[var(--color-primary,#DC4C4C)] text-onmarker w-7 h-7 grid place-items-center shadow transition hover:opacity-90"
+                className="absolute -bottom-1 -left-1 cursor-pointer rounded-full bg-[var(--accent)] text-onmarker w-7 h-7 grid place-items-center shadow transition hover:opacity-90"
                 title="تغيير الصورة"
               >
                 {uploading ? (
@@ -462,35 +467,76 @@ export default function SettingsPage() {
           </div>
         </section>
 
+        {/* ---- تغيير النظام — الطالب بس ---- */}
+        {isStudent && (
+          <section className={CARD} aria-label="تغيير النظام">
+            <p className={SECTION_TITLE}>تغيير النظام</p>
+            <p className="text-xs leading-5 text-ink-soft m-0">
+              نظامك الحالي: <b>{learningPath === "notebook" ? "📓 نظام النوت بوك" : learningPath === "lessons" ? "📚 الدروس والخطة" : learningPath === "social" ? "👥 التعلّم مع الأصدقاء" : "مش محدد بعد"}</b>.
+              عايز تجرب نظام تاني — مواد وكده؟ هنرجعك تختار من الأول وهنوصلك للصفحة بتاعة النظام الجديد.
+            </p>
+            <div className="mt-3">
+              <Link
+                href="/onboarding?edit=1"
+                className="btn btn-marker text-sm"
+                style={{ display: "inline-flex", alignItems: "center", gap: 8 }}
+              >
+                🔄 غيّر نظامك
+              </Link>
+            </div>
+          </section>
+        )}
+
         {/* ---- المظهر ---- */}
         <section className={CARD} aria-label="المظهر">
           <p className={SECTION_TITLE}>المظهر</p>
           <p className="text-xs leading-5 text-ink-soft m-0">
-            اختر مظهر الداشبورد — بيتحفظ تلقائياً
+            اختار الفاتح أو الغامق ولون الهوية — بيتحفظوا تلقائياً
           </p>
-          <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="اختيار الثيم">
-            {THEME_SWATCHES.map((sw) => {
-              const selected = activeTheme === sw.id;
+          <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="الوضع">
+            <button
+              type="button"
+              onClick={() => setAppMode("dark")}
+              aria-pressed={activeMode === "dark"}
+              className={`px-4 py-2 rounded-[var(--r-sm)] border text-sm font-semibold transition ${
+                activeMode === "dark"
+                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:border-[var(--accent-highlight)]"
+              }`}
+            >
+              🌙 غامق
+            </button>
+            <button
+              type="button"
+              onClick={() => setAppMode("light")}
+              aria-pressed={activeMode === "light"}
+              className={`px-4 py-2 rounded-[var(--r-sm)] border text-sm font-semibold transition ${
+                activeMode === "light"
+                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-ink"
+                  : "border-rule bg-paper text-ink-soft hover:border-[var(--accent-highlight)]"
+              }`}
+            >
+              ☀️ فاتح
+            </button>
+          </div>
+          <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="لون الهوية">
+            {ACCENT_IDS.map((id) => {
+              const selected = activeAccent === id;
               return (
                 <button
-                  key={sw.id}
+                  key={id}
                   type="button"
-                  onClick={() => setAppTheme(sw.id)}
-                  aria-label={sw.label}
+                  onClick={() => setAppAccent(id)}
+                  aria-label={ACCENT_META[id].label}
                   aria-pressed={selected}
-                  title={sw.label}
+                  title={ACCENT_META[id].label}
                   className={`relative h-10 w-10 shrink-0 rounded-full border-2 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] ${
                     selected
-                      ? "border-[var(--accent)] shadow-[0_0_0_3px_var(--card-secondary,#2c261f)]"
-                      : "border-[var(--card-secondary,#2c261f)] hover:border-[var(--accent-highlight)]"
+                      ? "border-[var(--accent)] shadow-[0_0_0_3px_var(--surface-2)]"
+                      : "border-[var(--surface-2)] hover:border-[var(--accent-highlight)]"
                   }`}
-                  style={{ backgroundColor: sw.accent }}
+                  style={{ backgroundColor: ACCENT_META[id].color }}
                 >
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-[6px] rounded-full"
-                    style={{ backgroundColor: sw.bg, opacity: 0.18 }}
-                  />
                   {selected && (
                     <span aria-hidden className="absolute inset-0 grid place-items-center text-[11px] font-bold text-white drop-shadow">
                       ✓
@@ -501,8 +547,19 @@ export default function SettingsPage() {
             })}
           </div>
           <p className="mono text-[11px] text-ink-soft m-0">
-            الحالي: {THEME_SWATCHES.find((t) => t.id === activeTheme)?.label ?? THEME_META[activeTheme as ThemeId]?.label ?? activeTheme}
+            الحالي: {activeMode === "dark" ? "غامق" : "فاتح"} + {ACCENT_META[activeAccent]?.label ?? activeAccent}
           </p>
+        </section>
+
+        {/* ---- شخصية ماجيك والصوت — اختيار الطالب ---- */}
+        <section className={CARD} aria-label="شخصية ماجيك">
+          <p className={SECTION_TITLE}>مساعدك الشخصي ماجيك</p>
+          <p className="text-xs leading-5 text-ink-soft m-0">
+            اختار مين اللي بيساعدك وبيتكلم معاك — نفس العقل والذكاء، بس الطباع والصوت على ذوقك.
+          </p>
+          <div className="mt-3">
+            <MagicPersonaPicker />
+          </div>
         </section>
 
         {/* ---- التنبيهات — نفس اللوحة القديمة ---- */}
@@ -524,7 +581,7 @@ export default function SettingsPage() {
           <p className={SECTION_TITLE}>الدعم والمشاركة</p>
 
           <Link href="/dashboard/support" className={ROW}>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-sm)] bg-paper-3 text-[var(--color-primary,#DC4C4C)]">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[var(--r-sm)] bg-paper-3 text-[var(--accent)]">
               <MessageCircle className="h-4 w-4" aria-hidden />
             </span>
             <span className="flex-1 min-w-0">

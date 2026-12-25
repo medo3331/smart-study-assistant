@@ -1,29 +1,50 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { aiRouter } from "@/lib/ai/router";
 import { AiProviderError } from "@/lib/ai/types";
+import { alertOwnerOfError } from "@/lib/owner/error-alerts";
 import { recordAiOperation } from "@/lib/ai/operations";
 import { suggestAgentFromText } from "@/lib/ai/agents";
-import { buildMagiclySystemPrompt, getStudentContext, getStudyToolFacts, parseMode, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildAdaptiveDirectives, buildMagiclySystemPrompt, getStudentContext, getStudentWeaknesses, getStudyToolFacts, parseMode, MAGICLY_MODES, rememberSessionContext, type MagiclyContextInput } from "@/lib/magicly-ai";
+import { buildMemoryDirective } from "@/lib/magic/memory";
 import { buildWorkspaceSourceContext } from "@/lib/ai/workspace-source-context";
+import { extractCitations } from "@/lib/ai/chat-citations";
 import { userHasExamSources } from "@/lib/ai/exam-sources";
 import { getWorkspaceDigest } from "@/lib/workspace/digest";
 import { classifyChatIntent } from "@/lib/ai/chat-intent";
-import { buildSystemPrompt } from "@/lib/ai/prompt-builder";
+import { buildFeedbackDirective, isBareContinuationMessage, isThanksMessage, isUnderstoodMessage, sanitizeActiveSourceHint, detectTaskHint, isReExplainRequest, recordAdaptiveOutcome } from "@/lib/ai/understanding";
+import { buildStudentContextBlock } from "@/lib/ai/prompt-builder";
+import { selectStrategy, temperatureForStrategy, type TeachingStrategy } from "@/lib/ai/prompt-architecture";
+import type { PromptDataBlock } from "@/lib/ai/prompt-architecture";
+import { containsExamSignal } from "@/lib/exam-request";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
-import { checkSubscriptionQuota, refundSubscriptionQuota } from "@/lib/ai/quota-check";
-import { resolveActor } from "@/lib/policy";
+import {
+  consumeChatMessageSlot,
+  refundChatMessageSlot,
+  bumpChatDailyUsage,
+  CHAT_ROLLING_LIMIT,
+  CHAT_ROLLING_WINDOW_HOURS,
+} from "@/lib/ai/chat-usage";
+import { chatCreditCostForModel } from "@/lib/ai/chat-model-pricing";
+import { PROVIDER_COST_RATES } from "@/lib/ai/pricing-config";
+import type { AiProviderName } from "@/lib/ai/types";
 import { refreshModelStateCache } from "@/lib/ai/model-state";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels, CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
+import { createServiceClient } from "@/lib/supabase/admin";
+import { extractLearningMemoryFromTurnMetered } from "@/lib/ai/learning-memory";
 import {
   buildExamAnswer,
   buildExamHref,
   detectExamRequestFromHistory,
-  EXAM_REQUEST_PROMPT_RULES,
 } from "@/lib/exam-request";
+import {
+  formatStudentSnippets,
+  getRecentQuestions,
+  retrieveStudentSnippets,
+} from "@/lib/ai/student-retrieval";
 
 export const maxDuration = 60;
 
@@ -44,18 +65,16 @@ export async function POST(req: Request) {
     const limited = await checkRateLimit(`chat:${user.id}`, 20, 60_000, "message");
     if (limited) return limited;
 
-    // ٢.٥) كوتة الاشتراك للرسايل (Phase 1.5) — messages_per_2h كانت موجودة في
-    // الداتابيز من غير أي فرض فعلي. فحص + استهلاك من السيرفر قبل أي شغل غالي.
-    // fail-open موثق لو جداول الكوتا لسه مش متنفذة.
-    // المالك (owner) يتخطى الحدود الداخلية للمنصة دون استهلاك كوتة.
-    const actor = await resolveActor(supabase, user.id, user.email ?? null);
-    const quota = await checkSubscriptionQuota(user.id, "message", actor.isOwner);
-    if (!quota.allowed) {
-      return NextResponse.json(
-        { error: { message: quota.reasonAr ?? "تم تجاوز حد رسايل الباقة.", code: "MESSAGE_QUOTA_EXCEEDED" } },
-        { status: 429 }
-      );
-    }
+    // ٢.٥) 💳 **قرار المنتج الملزم — وصول الشات من محفظة Credits الموحدة**:
+    // كوتة الاشتراك القديمة (consume_subscription_quota — messages_per_2h)
+    // اتشالت من مسار الشات. هي كانت ترفض مستخدم Free عند استهلاك الحصة أو
+    // فشل الـ RPC (fail-closed) برسالة «شوف الباقات» — حتى لو محفظته فيها
+    // كريدتس. من الآن:
+    //   - الدفع = حجز من المحفظة الموحدة عبر guardAiAccessAndReserve (402
+    //     INSUFFICIENT_CREDITS لو الرصيد لا يكفي — مش «اشترك»).
+    //   - الحد الوحيد للعنفة = النافذة المنزلقة 100 رسالة/5 ساعات على السيرفر
+    //     (consumeChatMessageSlot — بعد فلاتر الصلاحيات تحت).
+    //   - الاشتراك يحدد المزايا والموديلات المؤهلة فقط (entitlement filter).
 
     // ٢.٦) تحديث حالة الموديلات من الداتابيز (Phase 2) — تبديلات الأدمن
     // (enabled/priority/daily_limit في ai_models) بقت بتأثر فعليًا في الراوتر.
@@ -153,9 +172,30 @@ export async function POST(req: Request) {
         ...(savedId ? { conversationId: savedId } : {}),
       });
     }
-    const intentResult = classifyChatIntent(latestMessage, {});
-    console.log("[CHAT DEBUG]", { intent: intentResult.intent, latestMessage: latestMessage.slice(0, 80) });
+    // 🧭 Phase 1 (1.3) — نفس إشارات السياق بتاعة unified-ai: المصدر النشط hint غير موثوق
+    //    بيتنضّف قبل الاستخدام، والملكية بتتحقق server-side جوّه buildWorkspaceSourceContext.
+    const chatSourceHint = sanitizeActiveSourceHint((context as Record<string, unknown>) ?? {});
+    const intentResult = classifyChatIntent(latestMessage, {
+      activeSourceId: chatSourceHint.activeSourceId,
+      activeSourceFamily: chatSourceHint.activeSourceFamily,
+    });
+    // 🎯 Phase 3.2 — نية المهمة وإعادة الشرح (regex صفري التكلفة).
+    const taskHint = detectTaskHint(latestMessage);
+    const isReExplain = isReExplainRequest(latestMessage);
+    const modeIsExplicit = typeof mode === "string" && (MAGICLY_MODES as readonly string[]).includes(mode);
     const selectedMode = parseMode(mode, latestMessage, intentResult.intent);
+    // 🎯 الاستراتيجية تُحسم هنا مرة واحدة عبر selectStrategy نفسها المستخدمة
+    //    في التجميع — فالـ temperature يتطابق مع البرومبت دايمًا.
+    const strategyOverride: TeachingStrategy = selectStrategy({
+      explicitMode: modeIsExplicit ? selectedMode : null,
+      chatIntent:
+        intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
+          ? intentResult.intent
+          : null,
+      taskHint,
+      isReExplain,
+      fallback: "teaching",
+    });
     // ⚠️ **البحث في الملفات** شغّال في نوايتين:
     //    `WORKSPACE_SEARCH` (طلب محتوى من مصدر) و`RECORDED_LECTURES_SEARCH`
     //    (طلب عن تسجيل/تفريغ) — التانية كانت **بتتشال** (مفيش بحث).
@@ -169,9 +209,28 @@ export async function POST(req: Request) {
     try {
       workspaceDigest = await getWorkspaceDigest(supabase, user.id);
     } catch (e) {
-      console.error("[CHAT DEBUG] digest failed:", e);
+      console.error("[chat] digest failed:", e);
     }
-    console.log("[CHAT DEBUG]", { hasDigest: !!workspaceDigest, digestLen: workspaceDigest?.length ?? 0 });
+
+    // 📚 **استرجاع دائم من ملفات الطالب** — مش مربوط بنية «بحث في الملفات»:
+    //    سؤال محتوى عادي («اشرحلي اللي اتقال عن white lesion») كان بيجاوب
+    //    من معلومة لأنه مبيعديش على فلتر النية. fail-open دايماً: فشل DB
+    //    بيرجّع بلا مقتطفات والشات مكمل عادي.
+    let snippetBlock = "";
+    try {
+      snippetBlock = formatStudentSnippets(
+        await retrieveStudentSnippets(supabase, user.id, latestMessage)
+      );
+    } catch (e) {
+      console.error("[chat] student retrieval failed:", e);
+    }
+    // 🧠 ذاكرة أسئلة الطالب عبر المحادثات — «بيسأل عن إيه قبل كده».
+    let recentQuestions: string[] = [];
+    try {
+      recentQuestions = await getRecentQuestions(supabase, user.id);
+    } catch (e) {
+      console.error("[chat] recent questions failed:", e);
+    }
 
     // ⚠️⚠️ **محتوى المصدر المملوك** (2026-11-12) — ده الجزء الناقص:
     //    الـ digest فيه **أسماء** بس (عنوان + تاريخ)، والبحث بيحطّ
@@ -180,6 +239,8 @@ export async function POST(req: Request) {
     //    ⇒ بنحقن نص المصدر بالكامل (٨٠٠٠ حرف) لما الـ resolver يلاقي
     //    مصدر مملوك للطالب.
     let sourceContext = "";
+    // 📎 Citations (المرحلة 2) — المصدر النشط ونصه لاستخراج الأدلة بعد الرد.
+    let activeSource: { family: "lecture" | "material"; sourceId: string; title: string } | null = null;
     if (allowFileSearch) {
       try {
         const built = await buildWorkspaceSourceContext({
@@ -189,59 +250,169 @@ export async function POST(req: Request) {
         });
         if (built.ok && built.context) {
           sourceContext = built.context;
-          console.log("[CHAT DEBUG]", {
-            source: built.source.family,
-            sourceLen: sourceContext.length,
-          });
+          activeSource = { family: built.source.family, sourceId: built.source.id, title: built.source.title };
         } else {
-          console.log("[CHAT DEBUG]", {
-            source: "none",
-            reason: built.ok ? "empty context" : built.resolution?.status ?? built.message,
-          });
         }
       } catch (e) {
-        console.error("[CHAT DEBUG] source context failed:", e);
+        console.error("[chat] source context failed:", e);
       }
     }
 
-    const system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest);
-
-    // دمج شخصية الطالب (Persona Builder) مع البرومبت الأساسي
-    let personaPrompt = "";
+    // 🏗️ Phase 2.4 — تجميع واحد عبر Prompt Architecture (نفس مسار unified-ai):
+    //    بيانات ملف الطالب ككتلة Zone 2، وقواعد الامتحان عند إشارة امتحان فقط.
+    let profileBlock: PromptDataBlock | null = null;
     try {
-      personaPrompt = await buildSystemPrompt(user.id);
+      profileBlock = await buildStudentContextBlock(user.id);
     } catch (e) {
-      console.warn("Persona prompt build failed, falling back to base system prompt:", e);
+      console.warn("[chat] student profile data failed, falling back to base system prompt:", e);
     }
-    const combinedSystem = personaPrompt ? `${personaPrompt}\n\n--- السياق التعليمي الإضافي ---\n${system}` : system;
-    // 📝 قواعد طلب الامتحان — بتكمّل الكاشف: الطلب الناقص (ناقصه العدد مثلاً)
-    //    بيعدّي للموديل، والقواعد بتقولله اسأل سؤالًا واحدًا محددًا مش سلسلة.
-    const systemWithExamRules = `${combinedSystem}\n\n--- قواعد طلب الامتحان ---\n${EXAM_REQUEST_PROMPT_RULES}`;
-    // systemInstruction (اختياري) — يُلحق هنا قبل محتوى المصدر عشان المصدر
-    // يفضل آخر حاجة يقرأها الموديل (قرار محفوظ في السطر اللي بعده).
-    const systemWithInstruction = systemInstruction
-      ? `${systemWithExamRules}\n\n--- مهمة خاصة ---\n${systemInstruction}`
-      : systemWithExamRules;
-    // ⚠️ **محتوى المصدر** — بيتحقن **بعد** البرومبت الأساسي عشان يبقى
-    //    آخر حاجة يقرأها الموديل (أقرب للرد) ⇒ بيلغي «المعلومة دي مش
-    //    موجودة عندي» حتى لو موجودة في المصدر.
-    const systemWithSource = sourceContext
-      ? `${systemWithInstruction}\n\n---\n\nمحتوى المصدر المطلوب (من حساب الطالب — استخدمه في إجابتك):\n${sourceContext}`
-      : systemWithInstruction;
+    // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم (regex صفري): null لو فيه طلب جديد.
+    //    F4 — «كمّل» المجردة: توجيه استكمال فقط مع شرح سابق فعلي في التاريخ.
+    const feedbackDirective = buildFeedbackDirective(
+      {
+        taskHint,
+        isReExplain,
+        thanks: isThanksMessage(latestMessage),
+        understood: isUnderstoodMessage(latestMessage),
+        wantsContinue: isBareContinuationMessage(latestMessage),
+      },
+      latestMessage,
+      {
+        hasPriorAssistant: (Array.isArray(messages) ? messages : []).some(
+          (m) => (m as { role?: unknown })?.role === "assistant",
+        ),
+      },
+    );
+    // 🎓📈 Phase 3.6.2/3.6.4 — حسم تكييف التدريس من بيانات سيرفر موثوقة فقط
+    //    (StudentContext + user_weaknesses + كشف regex للرسالة) مع عدادات مجمعة.
+    const adaptive = buildAdaptiveDirectives(
+      studentContext,
+      latestMessage,
+      await getStudentWeaknesses(supabase, user.id),
+    );
+    recordAdaptiveOutcome({
+      domain: adaptive.domain,
+      domainSource: adaptive.domainSource,
+      levelDirective: Boolean(adaptive.levelDirective),
+      feedbackDirective: Boolean(feedbackDirective),
+    });
+    const system = buildMagiclySystemPrompt(studentContext, selectedMode, toolFacts, workspaceDigest, recentQuestions, {
+      // 📚 Phase 4.1 (F5) — المقتطفات بيانات غير موثوقة تدخل Zone 2 داخل
+      //    untrustedEnvelope (نفس عنوان مسار unified-ai) — فقط لما مفيش مصدر
+      //    كامل مُحقن (عشان ما نزعّجش الموديل بمصدرين متنافسين على نفس الرمز).
+      dataBlocks: [
+        ...(profileBlock ? [profileBlock] : []),
+        ...(!sourceContext && snippetBlock
+          ? [{ label: "مقتطفات ذات صلة من ملفات الطالب", content: snippetBlock }]
+          : []),
+      ],
+      // ⚠️ **محتوى المصدر** (Phase 4.1 — F5): يظل **آخر ما يقرأه الموديل** (recency —
+      //    يلغي «المعلومة دي مش موجودة عندي» حتى لو في المصدر) لكنه الآن داخل
+      //    untrustedEnvelope عبر lateDataBlocks — القرب من الرد لا يرفع ثقته.
+      lateDataBlocks: sourceContext
+        ? [{ label: "محتوى المصدر المطلوب — من حساب الطالب", content: sourceContext }]
+        : [],
+      examRequestRules: containsExamSignal(latestMessage),
+      // 🧭 Phase 1 → استراتيجية التدريس: الوضع الصريح يغلب؛ لما يكون مستنتجًا
+      //    ونية الفهم بحث في الملفات ⇒ تحليل مصدر بدل شرح عام.
+      modeIsExplicit,
+      chatIntent:
+        intentResult.intent === "WORKSPACE_SEARCH" || intentResult.intent === "RECORDED_LECTURES_SEARCH"
+          ? intentResult.intent
+          : null,
+      // 🎯 Phase 3.2 — نفس الاستراتيجية المحسومة فوق (تطابق temperature والبرومبت).
+      taskHint,
+      isReExplain,
+      strategy: strategyOverride,
+      // 🎓 Phase 3.6.2/3.6.3 — توجيه المجال والمستوى (بيانات سيرفر فقط —
+      //    العميل لا يرسل شيئًا).
+      domainDirective: adaptive.domainDirective,
+      levelDirective: adaptive.levelDirective,
+      // systemInstruction (اختياري — مهمة خاصة من مستدعين داخليين موثوقين)
+      // يدخل Zone 1 بدل اللصق بعد البيانات، والمصدر يظل آخر ما يقرأه الموديل.
+      extraInstructions: [
+        ...(systemInstruction ? [`--- مهمة خاصة ---\n${systemInstruction}`] : []),
+        // 🙏 Phase 3.6.3 — الشكر/تأكيد الفهم: الطلب الجديد أولوية دائمًا
+        //    (ترجع null عنده) — وإلا توجيه قصير في Zone 1.
+        ...(feedbackDirective ? [feedbackDirective] : []),
+        // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
+        ...(buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null)
+          ? [buildMemoryDirective(studentContext.memories ?? [], studentContext.firstName ?? null) as string]
+          : []),
+      ],
+    });
+    // Phase 4.1 (F5) — الإلحاقان النصيان بعد التجميع (محتوى المصدر + المقتطفات)
+    //   اترحّلا إلى dataBlocks/lateDataBlocks فوق — مفيش أي لصق بعد Zone 2.
     void rememberSessionContext(supabase, user.id, studentContext, safeMessages.at(-1)?.content ?? "");
 
-    // Phase H: entitlement filter + 1 credit gate (403 before reserve)
+    // Phase H: entitlement filter (403 قبل أي دفع) + 💬 حد النافذة المنزلقة + 💳 حجز المحفظة
     const candidates = routeCandidates("chat");
+    if (candidates.length === 0) {
+      // لا يوجد موديل متاح للمهمة إطلاقًا (إعداد سيرفر) — ليس مشكلة صلاحيات ولا رصيد.
+      return NextResponse.json(
+        { error: { message: "الخدمة غير متاحة حاليًا. حاول لاحقًا.", code: "MODEL_NOT_AVAILABLE" } },
+        { status: 503 }
+      );
+    }
     const hasEnt = async (k: string, v: string) => {
       const { data } = await supabase.rpc("has_entitlement", { p_user_id: user.id, p_kind: k, p_value: v });
       return Boolean(data);
     };
     const accessible = await filterAccessibleModels(candidates, hasEnt);
-    if (accessible.length === 0 && candidates.length > 0) {
-      return NextResponse.json({ error: { message: "هذه المهمة تتطلب صلاحية. اشترِها من المتجر.", code: "MODEL_ACCESS_REQUIRED" } }, { status: 403 });
+    if (accessible.length === 0) {
+      // صلاحية الموديل فقط — مش اشتراك ولا رصيد: المستخدم ممكن يدفع بالكريدتس
+      // لو الموديل المطلوب gated، أو يرجّع لموديل أساسي.
+      return NextResponse.json(
+        { error: { message: "هذا الموديل يتطلب صلاحية غير متوفرة لديك. اختر موديلًا أساسيًا أو اشترِ الصلاحية من المتجر.", code: "MODEL_ENTITLEMENT_REQUIRED" } },
+        { status: 403 }
+      );
     }
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? CURRENT_AI_MODEL);
-    if (!guard.ok) return guard.response;
+
+    // 💬 حد العنفة المنزلق (100 رسالة / 5 ساعات) — ذري على السيرفر، وليس حصة
+    //    دفع. لو اتعدى والمحفظة فيها كريدتس، الرسالة توضّح أن ده حد مؤقت.
+    const slot = await consumeChatMessageSlot(supabase, user.id);
+    if (!slot.allowed) {
+      if (slot.kind === "degraded") {
+        return NextResponse.json(
+          { error: { message: slot.reasonAr, code: "CHAT_LIMIT_UNAVAILABLE" } },
+          { status: 503 }
+        );
+      }
+      const retryAfterSec = slot.resetAt
+        ? Math.max(1, Math.ceil((new Date(slot.resetAt).getTime() - Date.now()) / 1000))
+        : undefined;
+      return NextResponse.json(
+        {
+          error: {
+            message: slot.reasonAr,
+            code: "CHAT_RATE_LIMIT_REACHED",
+            retryAt: slot.resetAt,
+            used: slot.used,
+            limit: slot.limit,
+            remaining: 0,
+          },
+        },
+        {
+          status: 429,
+          ...(retryAfterSec ? { headers: { "Retry-After": String(retryAfterSec) } } : {}),
+        }
+      );
+    }
+
+    // 💳 الدفع من المحفظة الموحدة — الكريدتس هي مصدر الحقيقة الوحيد.
+    //    السعر حسب الموديل المطلوب (سُلّم 1/2/4 — lib/ai/chat-model-pricing).
+    //    skipUserWindowLimit: الشات يفرض حده المنزلق الخاص (100/5h) فوق —
+    //    مافيش داعي لحد النافذة العام (30 نص/2h) على نفس المسار.
+    const chatCost = chatCreditCostForModel(accessible[0]?.model ?? CURRENT_AI_MODEL);
+    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? CURRENT_AI_MODEL, {
+      skipUserWindowLimit: true,
+      cost: chatCost,
+    });
+    if (!guard.ok) {
+      // الرصيد/الحدود رفضت قبل تنفيذ المزوّد ⇒ شغلة الرسالة ترجّع (مقبولة؟ لا).
+      await refundChatMessageSlot(supabase, user.id, slot.messageId);
+      return guard.response;
+    }
 
     let completion;
     try {
@@ -256,42 +427,135 @@ export async function POST(req: Request) {
       const usage = resolveUsageRequestContext(req, user.id);
 
       completion = await aiRouter.completeChat("chat", {
-        messages: [{ role: "system", content: systemWithSource }, ...safeMessages],
-        temperature: 0.7,
+        messages: [{ role: "system", content: system }, ...safeMessages],
+        // 🎯 Phase 3.3 — temperature حسب الاستراتيجية (0.25 للحساب/الكود).
+        temperature: temperatureForStrategy(strategyOverride),
         usage,
       });
     } catch (error) {
+      // فشل المزوّد ⇒ استرجاع الكريدت (مرة واحدة — idempotent) + شغلة الرسالة.
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-      await refundSubscriptionQuota(user.id, "message", quota?.idempotencyKey);
+      await refundChatMessageSlot(supabase, user.id, slot.messageId);
+      await bumpChatDailyUsage(supabase, user.id, {
+        model: accessible[0]?.model ?? CURRENT_AI_MODEL,
+        creditsConsumed: 0,
+        creditsRefunded: chatCost,
+      });
       if (!(error instanceof AiProviderError)) throw error;
+      // 🔎 أخطاء مميّزة: السبب الحقيقي يوصل للواجهة كما هو (لا ترجمة لـ«اشترك»).
       const isRate = error.status === 429;
       const isUnavailable = error.status === 503;
+      const isTimeout = error.reasonCode === "TIMEOUT" || error.status === 408;
+      alertOwnerOfError({
+        route: "/api/chat",
+        code: isTimeout ? "REQUEST_TIMEOUT" : isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+        httpStatus: isTimeout ? 504 : isUnavailable ? 503 : isRate ? 429 : 502,
+        message: error.message,
+        provider: error.provider,
+        userId: user.id,
+        userEmail: user.email ?? undefined,
+      });
       return NextResponse.json(
         {
           error: {
-            message: isRate
-              ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
-              : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
-            code: isRate ? "PROVIDER_RATE_LIMIT" : isUnavailable ? "PROVIDER_UNAVAILABLE" : "PROVIDER_ERROR",
+            message: isTimeout
+              ? "استغرق الرد وقتًا أطول من المسموح. حاول تاني."
+              : isRate
+                ? "الخدمة مشغولة دلوقتي. حاول تاني بعد شوية."
+                : isUnavailable
+                  ? "مزوّد الذكاء الاصطناعي غير متاح حاليًا. حاول تاني بعد قليل."
+                  : "حصل خطأ أثناء الاتصال بالمساعد. حاول تاني.",
+            code: isTimeout
+              ? "REQUEST_TIMEOUT"
+              : isRate
+                ? "PROVIDER_RATE_LIMIT"
+                : isUnavailable
+                  ? "PROVIDER_UNAVAILABLE"
+                  : "PROVIDER_ERROR",
           },
         },
-        { status: isUnavailable ? 503 : isRate ? 429 : 502 }
+        { status: isTimeout ? 504 : isUnavailable ? 503 : isRate ? 429 : 502 }
       );
     }
 
     const data = completion.payload;
     const answer = completion.content;
-    void recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+    await recordAiOperation(supabase, { userId: user.id, provider: completion.provider, model: completion.model, taskType: "chat", status: "completed", usage: completion.usage, contentLength: completion.content.length });
+
+    // 💳 تسوية المحفظة (سياسة السجل الحالي: الحجز = الخصم النهائي لكل رسالة —
+    //    بسعر الموديل المطلوب) + التتبع اليومي (تقارير فقط — لا يمس المحفظة).
+    //    تكلفة المزوّد تُحسب من الأسعار الموثقة فقط — غير المعروفة تبقى
+    //    غير معروفة (null) ولا تُختلق أبدًا.
+    const inputTokens = Math.max(0, Math.floor(completion.usage?.promptTokens ?? 0));
+    const outputTokens = Math.max(0, Math.floor(completion.usage?.completionTokens ?? 0));
+    const rates = PROVIDER_COST_RATES[completion.provider as AiProviderName];
+    const inputRate = rates ? rates.input_tokens : null;
+    const outputRate = rates ? rates.output_tokens : null;
+    const providerCostKnown =
+      typeof inputRate === "number" && typeof outputRate === "number" && (inputTokens > 0 || outputTokens > 0);
+    const estimatedProviderCostUsd = providerCostKnown
+      ? (inputTokens / 1_000_000) * (inputRate as number) + (outputTokens / 1_000_000) * (outputRate as number)
+      : null;
+    await bumpChatDailyUsage(supabase, user.id, {
+      model: completion.model,
+      creditsConsumed: chatCost,
+      providerCostUsd: estimatedProviderCostUsd,
+      providerCostKnown,
+      inputTokens,
+      outputTokens,
+    });
 
     // الحفظ best-effort: لو migration المحادثات لسه ما اتشغلتش، الشات
     // يفضل شغّال ولا نحرم الطالب من الرد بسبب ميزة تاريخ إضافية.
+    // 📎 Citations (المرحلة 2) — أدلة حرفية من المصدر، بلا نداء إضافي.
+    const chatCitations = extractCitations(answer, activeSource, sourceContext);
     const savedConversationId = await saveTurn(
       supabase,
       user.id,
       conversationId,
       safeMessages.at(-1)?.content ?? "",
-      answer
+      answer,
+      chatCitations
     );
+
+    // Keep durable-memory extraction off the critical response path. Every
+    // additional provider call is metered: the shared helper reserves credits
+    // before the extraction LLM call, skips silently when the student cannot
+    // afford the reserve, and refunds on extraction failure. Direct route
+    // tests have no after() request scope, so they do not trigger an
+    // untracked provider call.
+    const learnFromTurn = () => {
+      const usage = resolveUsageRequestContext(req, user.id);
+      const run = async () => {
+        try {
+          await extractLearningMemoryFromTurnMetered({
+            supabase: createServiceClient(),
+            userId: user.id,
+            userText: latestMessage,
+            assistantText: answer,
+            usage,
+            extract: async ({ prompt, system, usage: memoryUsage }) => {
+              const extraction = await aiRouter.completeChat("chat", {
+                messages: [
+                  { role: "system", content: system },
+                  { role: "user", content: prompt },
+                ],
+                ...(memoryUsage ? { usage: memoryUsage } : {}),
+              });
+              return { ok: true, answer: extraction.content };
+            },
+          });
+        } catch (error) {
+          console.warn("[chat] learning memory extraction failed (non-blocking):", error);
+        }
+      };
+      try {
+        after(run);
+      } catch {
+        // Best-effort only; never delay or fail the student's answer.
+      }
+    };
+    learnFromTurn();
 
     return NextResponse.json({
       ...data,
@@ -300,7 +564,28 @@ export async function POST(req: Request) {
       //   الراية دي بتضمن إن مافيش عميل يرجّع رد فاضي.
       answer: completion.content,
       conversationId: savedConversationId || undefined,
+      // 📎 Citations — الاقتباسات الموثّقة لرسالة المساعدة دي.
+      ...(chatCitations.length > 0 ? { citations: chatCitations } : {}),
       suggestedAgent: suggestAgentFromText(safeMessages.at(-1)?.content ?? "") ?? undefined,
+      // 💳 شفافية الفوترة للـ UI: المحفوظ/المسدد/المسترجع + الاستخدام الفعلي.
+      billing: {
+        creditsReserved: chatCost,
+        creditsSettled: chatCost,
+        creditsRefunded: 0,
+        model: completion.model,
+        provider: completion.provider,
+        inputTokens,
+        outputTokens,
+        estimatedProviderCostUsd,
+        providerCostKnown,
+        rolling: {
+          used: slot.used,
+          remaining: slot.remaining,
+          limit: slot.limit ?? CHAT_ROLLING_LIMIT,
+          resetAt: slot.resetAt,
+          windowHours: CHAT_ROLLING_WINDOW_HOURS,
+        },
+      },
     });
   } catch (error) {
     console.error("chat route error:", error);
@@ -324,7 +609,8 @@ async function saveTurn(
   userId: string,
   conversationId: string,
   userMessage: string,
-  answer: string
+  answer: string,
+  citations?: unknown
 ) {
   if (!answer) return "";
   try {
@@ -351,7 +637,7 @@ async function saveTurn(
     if (savedId) {
       await supabase.from("chat_messages").insert([
         { conversation_id: savedId, user_id: userId, role: "user", content: userMessage },
-        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer },
+        { conversation_id: savedId, user_id: userId, role: "assistant", content: answer, ...(citations && Array.isArray(citations) && citations.length > 0 ? { citations } : {}) },
       ]);
       await supabase
         .from("chat_conversations")

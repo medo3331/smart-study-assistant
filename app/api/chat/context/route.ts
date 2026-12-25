@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-guard";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 /**
  * سياق واجهة الشات فقط. لا يعيد محتوى الملفات أو تاريخًا كاملاً للمحادثات؛
@@ -10,25 +11,37 @@ export async function GET() {
   if (authError) return authError;
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let profileResult: any = { data: null, error: null };
-  let configResult: any = { data: null, error: null };
+  type ProfileResult = { data: { subject: string | null } | null; error: { message: string } | null };
+  type ConfigResult = { data: { id: string; subject: string | null } | null; error: { message: string } | null };
+  let profileResult: ProfileResult = { data: null, error: null };
+  let configResult: ConfigResult = { data: null, error: null };
   try {
-    [profileResult, configResult] = await Promise.all([
+    const [profileRes, configRowsRes] = await Promise.all([
       supabase.from("profiles").select("subject").eq("id", user.id).maybeSingle(),
+      // 🗄️ مكتبة مساحة العمل (درس الظل) مش خطة — نجمع مجموعة ونفلتر محليًا.
       supabase
         .from("study_configs")
-        .select("id, subject")
+        .select("id, subject, category")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .limit(20),
     ]);
+    profileResult = {
+      data: (profileRes?.data as { subject: string | null } | null) ?? null,
+      error: null,
+    };
+    const rows = (configRowsRes?.data ?? []) as Array<{ id: string; subject: string | null; category: string | null }>;
+    const newestPlanConfig = rows.find((row) => !isWorkspaceLibraryCategory(row?.category));
+    configResult = newestPlanConfig
+      ? { data: { id: newestPlanConfig.id, subject: newestPlanConfig.subject }, error: null }
+      : { data: null, error: null };
   } catch (e) {
     console.error("[chat/context] profile/config fetch failed:", e);
   }
 
   const config = configResult?.data ?? null;
-  let daysResult: any = { data: [], error: null };
+  type DaysResult = { data: Array<{ id: string; day: number; topic: string | null; is_completed: boolean | null }> | null; error: { message: string } | null };
+  let daysResult: DaysResult = { data: [], error: null };
   try {
     daysResult = config
       ? await supabase

@@ -1,13 +1,9 @@
 "use client";
 
-/* eslint-disable react-hooks/exhaustive-deps */
-/* eslint-disable @typescript-eslint/no-explicit-any */
-
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, LoaderCircle, Send, Sparkles, Trash2 } from "lucide-react";
 import { PageShell, EmptyState, LoadingSheets } from "../components/PageShell";
 import { useAuthUser, formatArabicDate } from "../components/use-page-data";
-import { createClient } from "@/lib/supabase/client";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
 
@@ -17,6 +13,13 @@ type Conversation = {
   created_at: string;
   updated_at: string;
   message_count?: number;
+};
+
+type LearningProfileSummary = {
+  goal?: string | null;
+  subject?: string | null;
+  lesson?: string | null;
+  progress?: { completed: number; total: number };
 };
 
 const WELCOME =
@@ -35,6 +38,7 @@ export default function MentorPage() {
   ]);
   const [input, setInput] = useState("");
   const [memories, setMemories] = useState<Array<{ kind: string; value: string; updated_at: string }>>([]);
+  const [learningProfile, setLearningProfile] = useState<LearningProfileSummary | null>(null);
   const [memoryLoading, setMemoryLoading] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [editingMemory, setEditingMemory] = useState<{ kind: string; value: string } | null>(null);
@@ -66,10 +70,11 @@ export default function MentorPage() {
     setMemoryLoading(true);
     setMemoryError(null);
     try {
-      const response = await fetch("/api/ai/memory");
+      const response = await fetch("/api/learning/profile");
       if (!response.ok) throw new Error("memory_load_failed");
       const data = await response.json();
       setMemories(data.memories ?? []);
+      setLearningProfile(data.profile ?? null);
     } catch {
       setMemoryError("تعذر تحميل الذاكرة.");
     } finally {
@@ -78,10 +83,12 @@ export default function MentorPage() {
   }, [session.status]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadConversations is shared with send/delete handlers; setState is part of the async fetch lifecycle, not render sync
     loadConversations();
   }, [loadConversations]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loadMemories is shared with the delete handler; setState is part of the async fetch lifecycle, not render sync
     loadMemories();
   }, [loadMemories]);
 
@@ -96,6 +103,7 @@ export default function MentorPage() {
       });
       if (!response.ok) throw new Error("memory_delete_failed");
       setMemories((prev) => prev.filter((m) => !(m.kind === memory.kind && m.value === memory.value)));
+      await loadMemories();
     } catch {
       alert("تعذر حذف الذاكرة.");
     } finally {
@@ -128,6 +136,7 @@ export default function MentorPage() {
       );
       setEditingMemory(null);
       setEditValue("");
+      await loadMemories();
     } catch {
       alert("تعذر تعديل الذاكرة.");
     }
@@ -302,19 +311,47 @@ export default function MentorPage() {
           ) : (
             <div className="space-y-2">
               {conversations.map((conv) => (
-                <button key={conv.id} onClick={() => handleSelectConversation(conv.id)} className={`flex items-center gap-3 px-3 py-2.5 rounded-[var(--r-md)] text-right transition ${activeConversationId === conv.id ? "bg-marker text-onmarker border border-marker" : "bg-paper text-ink-soft hover:bg-rule border border-transparent"}`}>
+                <div
+                  key={conv.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => handleSelectConversation(conv.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handleSelectConversation(conv.id);
+                    }
+                  }}
+                  className={`group flex items-center gap-3 px-3 py-2.5 rounded-[var(--r-md)] text-right transition cursor-pointer ${activeConversationId === conv.id ? "bg-marker text-onmarker border border-marker" : "bg-paper text-ink-soft hover:bg-rule border border-transparent"}`}
+                >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium truncate">{conv.title}</p>
                     <p className="text-[10px] text-ink-soft truncate">{formatArabicDate(conv.updated_at)}</p>
                   </div>
-                  <button onClick={(e) => handleDeleteConversation(conv.id, e)} className="shrink-0 opacity-0 group-hover:opacity-100 transition" aria-label="حذف المحادثة"><Trash2 size={14} /></button>
-                </button>
+                  <button
+                    onClick={(e) => handleDeleteConversation(conv.id, e)}
+                    className="shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition"
+                    aria-label="حذف المحادثة"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               ))}
             </div>
           )}
 
           <div className="mt-4 rounded-[var(--r-md)] border border-rule bg-paper-2 p-3">
             <p className="text-sm font-semibold text-ink mb-2">ذاكرة التعلم</p>
+            {learningProfile && (
+              <div className="mb-3 space-y-1 rounded border border-rule bg-paper p-2 text-[11px] text-ink-soft">
+                {learningProfile.goal && <p>الهدف: {learningProfile.goal}</p>}
+                {learningProfile.subject && <p>المادة: {learningProfile.subject}</p>}
+                {learningProfile.lesson && <p>الدرس: {learningProfile.lesson}</p>}
+                {learningProfile.progress && learningProfile.progress.total > 0 && (
+                  <p>التقدم: {learningProfile.progress.completed}/{learningProfile.progress.total} دروس</p>
+                )}
+              </div>
+            )}
             {memoryLoading ? (
               <p className="text-xs text-ink-soft">جارٍ تحميل الذاكرة...</p>
             ) : memoryError ? (
@@ -358,7 +395,7 @@ export default function MentorPage() {
             </div>
             <div className="flex items-center gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-marker text-paper-2 text-[10px]"><Bot size={12} /></span></div>
           </div>
-          <div className="flex-1 overflow-y-auto p-6 space-y-4" ref={messagesEndRef}>
+          <div className="flex-1 overflow-y-auto p-6 space-y-4">
             {messages.map((message, index) => (
               <article key={`${message.role}-${index}`} className={`flex gap-3 ${message.role === "user" ? "justify-start" : "justify-end"}`}>
                 {message.role === "assistant" && <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-paper-2"><Bot size={18} /></span>}
@@ -368,6 +405,7 @@ export default function MentorPage() {
             {sending && (
               <div className="flex justify-end gap-3"><span className="grid h-9 w-9 place-items-center rounded-full bg-ink text-paper-2"><Bot size={18} /></span><p className="border border-rule bg-paper-2 rounded-[var(--r-md)] px-4 py-3"><LoaderCircle className="animate-spin" size={16} /></p></div>
             )}
+            <div ref={messagesEndRef} aria-hidden="true" />
           </div>
           <form onSubmit={handleSend} className="border-t border-rule bg-paper p-4">
             <div className="mx-auto flex max-w-xl items-center gap-2 rounded-[var(--r-md)] border border-rule bg-paper-2 p-2 shadow-sm">

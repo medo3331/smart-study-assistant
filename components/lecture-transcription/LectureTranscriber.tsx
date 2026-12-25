@@ -65,6 +65,12 @@ import {
 } from "@/lib/media/lecture-recovery";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
+import { CostConfirm } from "@/components/ui/CostConfirm";
+import {
+  COST_CONFIRM_THRESHOLD_CREDITS,
+  estimateSttCreditsFromBytes,
+  estimateSttMinutesFromBytes,
+} from "@/lib/usage-estimate";
 
 /** خصائص بطاقة الاسترداد — كلها قيم للعرض فقط، بلا أي بيانات مستخدم. */
 type RecoveryCardProps = {
@@ -161,7 +167,6 @@ import {
 const ERR_GENERIC = "حصلت مشكلة أثناء تحويل المحاضرة. حاول مرة أخرى.";
 const ERR_NETWORK = "فيها مشكلة في الاتصال. اتأكد من الإنترنت وحاول تاني.";
 const ERR_NO_FILE = "اختر ملف المحاضرة الأول.";
-const ERR_UPLOAD = "فشل رفع المحاضرة. حاول مرة أخرى.";
 const ERR_UPLOAD_RETRY = "مقدرناش نجهّز رفع المحاضرة. حاول تاني بعد شوية.";
 /** 🎫 التذكرة استُهلكت/انتهت — الخادم رجّع الرد الموحد «ارفع من جديد». */
 const ERR_TICKET_INVALID = "التذكرة انتهت. ارفع المحاضرة من جديد.";
@@ -320,11 +325,13 @@ function readSaveInfo(payload: unknown): SaveInfo {
 /** المكوّن الرئيسي — كل حالة الشاشة في متغيرات واحدة واضحة. */
 export function LectureTranscriber({ subjectId }: { subjectId?: string | null } = {}) {
   const [file, setFile] = useState<File | null>(null);
+  /* 🔊 تأكيد تكلفة التفريغ قبل البدء — الملفات الطويلة (٥ كريدت+) */
+  const [costConfirm, setCostConfirm] = useState<{ credits: number; minutes: number } | null>(null);
 
 // 🧡 اسم الملف الأصلي قبل الضغط (للعرض واحد)
   const [originalName, setOriginalName] = useState<string | null>(null);
   const [originalSize, setOriginalSize] = useState(0);
-  const [preparing, setPreparing] = useState(false);
+  const [, setPreparing] = useState(false);
   const [preparePercent, setPreparePercent] = useState(0);
   const [phase, setPhase] = useState<Phase>("idle");
   const [dragging, setDragging] = useState(false);
@@ -692,8 +699,17 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
    * ⚠️ الملف **مش** بيمرّ في أي جسم طلب للفانكشن: بينزل من المتصفح
    * للتخزين على signed URL، وElevenLabs بيسحبه من هناك.
    */
-  const run = useCallback(async () => {
+  const run = useCallback(async (confirmed?: unknown) => {
     if (!file || working) return;
+    /* 🔊 قبل أي تفريغثقيل: تقدير التكلفة + تأكيد الطالب (onClick={run} بيبعت
+       event — لذلك الفحصstrict === true عشان Event متمنعش التحذير). */
+    if (confirmed !== true) {
+      const credits = estimateSttCreditsFromBytes(file.size);
+      if (credits >= COST_CONFIRM_THRESHOLD_CREDITS) {
+        setCostConfirm({ credits, minutes: estimateSttMinutesFromBytes(file.size) });
+        return;
+      }
+    }
 
     setPhase("working");
     setError(null);
@@ -828,6 +844,21 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
 
   return (
     <div className="space-y-5" dir="rtl" lang="ar">
+      <CostConfirm
+        open={costConfirm !== null}
+        title="تفريغ تسجيل طويل"
+        message={
+          costConfirm
+            ? `التسجيل ده حوالي ${costConfirm.minutes.toFixed(1)} دقيقة صوت ⇒ التكلفة ≈ ${costConfirm.credits.toLocaleString("ar-EG")} كريدت. تحب تكمل التفريغ؟`
+            : ""
+        }
+        busy={working}
+        onConfirm={() => {
+          setCostConfirm(null);
+          void run(true);
+        }}
+        onCancel={() => setCostConfirm(null)}
+      />
       {/* ───────── منطقة الرفع ───────── */}
       <div
         onDragOver={(event) => {
@@ -1081,15 +1112,24 @@ export function LectureTranscriber({ subjectId }: { subjectId?: string | null } 
                         "حصلت مشكلة في الحفظ. النص اللي فوق موجود — انسخه أو حمّله، وجرّب ترفع المحاضرة تاني.")}
                 </p>
 
-                {/* رابط لصفحة المحاضرات — بيظهر بس لما يكون في محاضرة
-                    محفوظة فعلاً (يعني في حاجة يلوّي عليها). */}
+                {/* روابط ما بعد الحفظ — الاستوديو بيفتح على نفس المحاضرة
+                    دي على طول (مساحة الدرس: صوت + شرح + شات + اختبارات)،
+                    والقائمة للي عايز يشوف كل تسجيلاته. */}
                 {saveInfo.saved && (
-                  <Link
-                    href="/lectures"
-                    className="mt-2 inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
-                  >
-                    افتح تسجيلاتي الصوتية
-                  </Link>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                    <Link
+                      href={`/workspace/lesson/${saveInfo.lectureId}`}
+                      className="inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
+                    >
+                      🚀 افتح مساحة الدرس (استوديو المحاضرة)
+                    </Link>
+                    <Link
+                      href="/lectures"
+                      className="inline-block text-sm font-semibold text-[var(--accent)] underline underline-offset-4"
+                    >
+                      كل تسجيلاتي الصوتية
+                    </Link>
+                  </div>
                 )}
               </div>
             </div>

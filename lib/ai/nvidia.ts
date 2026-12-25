@@ -22,8 +22,22 @@ import { AiProviderError } from "./types";
 const NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 const NVIDIA_EMBED_URL = "https://integrate.api.nvidia.com/v1/embeddings";
 
-/** مهلة كل طلب NVIDIA — بعدها TIMEOUT فيسمح بالـ fallback للراوتر. */
+/** مهلة كل طلب NVIDIA الافتراضية — بعدها TIMEOUT فيسمح بالـ fallback للراوتر. */
 export const NVIDIA_TIMEOUT_MS = 30_000;
+/** مهلة موديلات الاستدلال الثقيلة (ultra) — بتولّد JSON طويل ومهلة 30s
+ *  كانت بتقع كل مرة (شوف أحداث failed_no_response عند 30001ms بالظبط
+ *  في 2026-12-17/18) قبل ما الموديل يكمّل إطلاقًا. */
+export const NVIDIA_REASONING_TIMEOUT_MS = 75_000;
+/** السقف الأعلى لأي مهلة طلبها الراوتر صراحةً — نفس فلسفة Groq. */
+export const NVIDIA_MAX_TIMEOUT_MS = 120_000;
+
+/** مهلة الطلب: الحد الأدنى حسب الموديل، ثم طلب الراوتر الصريح لو أطول، بسقف أمان. */
+export function resolveNvidiaTimeoutMs(requested: number | undefined, model: string): number {
+  const isReasoningModel = /ultra/i.test(model);
+  const floor = isReasoningModel ? NVIDIA_REASONING_TIMEOUT_MS : NVIDIA_TIMEOUT_MS;
+  const base = typeof requested === "number" && Number.isFinite(requested) ? requested : floor;
+  return Math.min(Math.max(Math.trunc(base), Math.min(floor, NVIDIA_MAX_TIMEOUT_MS)), NVIDIA_MAX_TIMEOUT_MS);
+}
 
 function isPayload(value: unknown): value is AiChatPayload {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -45,6 +59,7 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
     }
 
     const model = input.model ?? "nvidia/nemotron-3.5-lightning-30b-a3b";
+    const timeoutMs = resolveNvidiaTimeoutMs(input.timeoutMs, model);
     let response: Response;
     try {
       response = await fetch(NVIDIA_CHAT_URL, {
@@ -62,7 +77,7 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
           //    الميزانية على التفكير وتطلع `content` فاضية.
           ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
         }),
-        signal: AbortSignal.timeout(NVIDIA_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       if (error instanceof Error && error.name === "TimeoutError") {
@@ -107,7 +122,7 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
   }
 
   /** embeddings عبر نقطة /v1/embeddings — أساس مهام RAG لاحقًا. */
-  async embed(input: { texts: string[]; model?: string }): Promise<{
+  async embed(input: { texts: string[]; model?: string; inputType?: "query" | "passage" }): Promise<{
     provider: "nvidia";
     model: string;
     vectors: number[][];
@@ -122,7 +137,7 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
     if (texts.length === 0) {
       throw new AiProviderError("NVIDIA embeddings need at least one non-empty text", 400, this.name);
     }
-    const model = input.model ?? "nvidia/nemotron-3-embed-1b";
+    const model = input.model ?? "nvidia/nemotron-3.5-embed-1b";
 
     let response: Response;
     try {
@@ -133,7 +148,15 @@ export class NvidiaProvider implements AiTextProvider, AiEmbeddingProvider {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ input: texts, model, encoding_format: "float" }),
+        // ⚠️ موديلات Nemotron غير المتماثلة (asymmetric) بتطلب `input_type` —
+        //    من غيره الـ API بيرجع 400 («'input_type' parameter is required»).
+        //    الاستعلام = query، وفهرسة المستندات = passage (الكالر يحدد).
+        body: JSON.stringify({
+          input: texts,
+          model,
+          encoding_format: "float",
+          input_type: input.inputType ?? "query",
+        }),
         signal: AbortSignal.timeout(NVIDIA_TIMEOUT_MS),
       });
     } catch (error) {

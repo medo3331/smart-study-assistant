@@ -100,7 +100,7 @@ const WIN_XP_BASE = 150;
 const themeAccentBg: Record<ThemeColor, string> = {
   amber: "bg-amber-500",
   emerald: "bg-emerald-500",
-  coral: "bg-[#DC4C4C]",
+  coral: "bg-[var(--accent)]",
   cyan: "bg-cyan-500",
 };
 

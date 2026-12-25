@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import { XpSpendPanel } from "@/components/shop/XpSpendPanel";
 import type { UiText } from "../types";
 
 interface ShopModalProps {
@@ -42,10 +42,7 @@ export function ShopModal({
           <span className="ltr-num font-display font-extrabold text-xl text-ink tnum">{xp} XP</span>
         </div>
 
-        {/* ⛔ «تجميد السلسلة» اتشال (P0): كان بياخد 200 XP ويعرض «تم الشراء»
-            من غير أي صف في الداتابيز ولا منطق بيحترم التجميد — يعني الطالب
-            بيدفع XP حقيقي مقابل لا شيء. مش هيترجع غير لما يبقى له منطق سيرفر
-            (عمود/جدول تجميد + احترامه في _streak_apply). */}
+        <XpSpendPanel />
 
         <div
           className={`bg-paper p-4 rounded-[var(--r-sm)] border border-rule flex items-center justify-between gap-3 ${

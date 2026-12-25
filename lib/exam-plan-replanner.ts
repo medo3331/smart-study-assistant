@@ -255,6 +255,9 @@ export function replanExamPlan(
       title: `مراجعة ${w.topic}`,
       description: `موضوع ضعيف — مستواك ${Math.round(w.accuracy * 100)}% في آخر اختبار. راجعه قبل الامتحان.`,
       isDone: false,
+      // يوم مُصنّع للمراجعة — من غير محاضرات/مستندات مربوطة (الطالب يختارها).
+      lectureIds: [],
+      documentIds: [],
     });
     reasons.push({
       topic: w.topic,
@@ -369,4 +372,243 @@ function renumber(
     // يوم حر: رقم جديد + تاريخ جديد — **بتحرّك مع بعض**.
     return { ...d, dayNumber: takeNextNumber(), studyDate: takeNextDate() };
   });
+}
+
+
+/* ============================================================================
+   🔗 ربط تشخيص AI بالخطة — تقديم أيام المحاضرات الضعيفة
+   ----------------------------------------------------------------------------
+   نفس روح replanExamPlan بس بالمطابقة **بالـids** مش بالنصوص: كل سؤال
+   تشخيص AI مربوط بمحاضرة مصدره، وكل يوم خطة شايل lectureIds — فالضعف
+   بيتطابق مباشرة بدون أي مطابقة نصية هشّة.
+   ========================================================================== */
+
+/** محاضرة ضعيفة من تشخيص AI — accuracy كسر 0..1، الأضعف الأول. */
+export interface WeakLectureRef {
+  lectureId: string;
+  title: string;
+  accuracy: number;
+}
+
+/**
+ * يعيد ترتيب أيام الخطة بحيث أيام المحاضرات الضعيفة (من تشخيص AI) تسبق
+ * الباقي. القواعد نفسها: يوم خلص أو فات مايتحركش، مفيش insert، ومفيش
+ * ضعف ⇒ ما نلمسش حاجة.
+ *
+ * ترتيب أيام الضعف بينهم: أدقّ محاضرة ضعيفة الأول (accuracy تصاعدي)،
+ * والتعادل بيرجع للترتيب الأصلي — ثابت وقابل للاختبار.
+ */
+export function reorderByWeakLectures(
+  plan: ReplannablePlan,
+  weakLectures: readonly WeakLectureRef[],
+  today: string
+): ReplanResult {
+  if (weakLectures.length === 0) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  const weakById = new Map(weakLectures.map((w) => [w.lectureId, w]));
+
+  const locked = plan.days.filter((d) => isLocked(d, today));
+  const movable = plan.days.filter((d) => !isLocked(d, today));
+  if (movable.length === 0) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  /** أدقّ محاضرة ضعيفة مشتركة بين اليوم والقائمة — null لو اليوم سليم. */
+  const hitOf = (d: ExamPlanDay): WeakLectureRef | null => {
+    let best: WeakLectureRef | null = null;
+    for (const id of d.lectureIds) {
+      const w = weakById.get(id);
+      if (w && (!best || w.accuracy < best.accuracy)) best = w;
+    }
+    return best;
+  };
+
+  const hitDays = movable
+    .map((d, i) => ({ d, i, hit: hitOf(d) }))
+    .filter((x): x is { d: ExamPlanDay; i: number; hit: WeakLectureRef } => x.hit !== null)
+    .sort((a, b) => a.hit.accuracy - b.hit.accuracy || a.i - b.i);
+  const otherDays = movable.filter((d) => hitOf(d) === null);
+
+  if (hitDays.length === 0) {
+    // الضعف على محاضرات مالهاش يوم في الخطة أصلاً — مفيش إيه يتحرك.
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  const reasons: ReplanReason[] = hitDays
+    .filter((x, i, arr) => arr.findIndex((y) => y.hit.lectureId === x.hit.lectureId) === i)
+    .map((x) => ({
+      topic: x.hit.title,
+      accuracy: x.hit.accuracy,
+      action: "reorder" as const,
+      message: `قدّمنا «${x.hit.title}» في خطتك — مستواك فيها ${Math.round(x.hit.accuracy * 100)}% في آخر تشخيص.`,
+    }));
+
+  const reorderedMovable = [...hitDays.map((x) => x.d), ...otherDays];
+  const didReorder = reorderedMovable.some((d, i) => d.id !== movable[i]?.id);
+
+  if (!didReorder) {
+    return {
+      changed: false,
+      days: plan.days,
+      reasons: [],
+      inserted: 0,
+      quarantined: [],
+      dropped: [],
+    };
+  }
+
+  return {
+    changed: true,
+    days: renumber([...locked, ...reorderedMovable], plan.days, today),
+    reasons,
+    inserted: 0,
+    quarantined: [],
+    dropped: [],
+  };
+}
+
+
+/* ============================================================================
+   🧠 adaptiveReschedule — إعادة التوزيع بالدرجات الفعلية (Phase 1)
+   ----------------------------------------------------------------------------
+   نفس قواعد rescheduleOverdueDays (الأيام المتأخرة تتوزع من النهاردة،
+   الـquiz مايتحركش، والمنجز مايتحركش، والامتحان ثابت) — بس **الترتيب بيفهم**:
+   الأولوية من إتقان المحاضرة (lectureMastery): التدريب الإضافي أولًا،
+   بعده المراجعة، والمتقن لآخر الخطة. مفيش إتقان ⇒ محايد (نص الخطة).
+   الفرق بين «متأخر 40%» و«متأخر 90%» هو الفرق بين علاج وترتيب.
+   ========================================================================== */
+
+import type { LectureMastery, MasteryNeed } from "./final-survival";
+
+/** ترتيب الحاجة التكيفية — أقل رقم = أهم. مفيش قياس ⇒ محايد (مراجعة). */
+function needRank(need: MasteryNeed): number {
+  if (need === "extra_training") return 0;
+  if (need === "review") return 1;
+  return 2;
+}
+
+/** أسوأ حاجة بين محاضرات اليوم — هي اللي بتحدد أولويته. */
+function dayNeed(
+  day: ExamPlanDay,
+  masteryById: ReadonlyMap<string, LectureMastery>
+): MasteryNeed {
+  let worst: MasteryNeed = "none";
+  let worstRank = 99;
+  for (const id of day.lectureIds) {
+    const m = masteryById.get(id);
+    if (!m || m.status === "no_evidence") continue; // مفيش قياس ⇒ مش بيزن
+    const rank = needRank(m.need);
+    if (rank < worstRank) {
+      worstRank = rank;
+      worst = m.need;
+    }
+  }
+  return worstRank === 99 ? "none" : worst;
+}
+
+export interface AdaptiveRescheduleResult {
+  changed: boolean;
+  days: ExamPlanDay[];
+  message: string | null;
+  /** أسباب القرار — بنفس شكل أسباب الـreplanner عشان الـUI واحد. */
+  reasons: ReplanReason[];
+}
+
+export function adaptiveReschedule(
+  days: ExamPlanDay[],
+  examDate: string,
+  today: string,
+  mastery: readonly LectureMastery[] = [],
+  lectureTitles: ReadonlyMap<string, string> = new Map()
+): AdaptiveRescheduleResult {
+  const overdue = days.filter(
+    (d) => !d.isDone && d.kind !== "quiz" && d.studyDate < today
+  );
+  if (overdue.length === 0) {
+    return { changed: false, days, message: null, reasons: [] };
+  }
+
+  const slotsCount = diffDaysISO(today, examDate);
+  if (slotsCount < 1) {
+    return {
+      changed: false,
+      days,
+      message: "مفيش مساحة لإعادة التوزيع — الامتحان النهاردة أو فات.",
+      reasons: [],
+    };
+  }
+
+  // الترتيب التكيفي: الأيام اللي محاضراتها محتاجة تدريب إضافي توزّع الأول،
+  // بعدها المراجعة، والمتقن لآخر المساحة. التعادل بيرجع للترتيب الأصلي.
+  const masteryById = new Map(mastery.map((m) => [m.lectureId, m]));
+  const ordered = overdue
+    .map((d, i) => ({ d, i, need: dayNeed(d, masteryById) }))
+    .sort((a, b) => needRank(a.need) - needRank(b.need) || a.i - b.i);
+
+  const slotDates: string[] = [];
+  for (let i = 0; i < slotsCount; i++) slotDates.push(addDaysISO(today, i));
+
+  const byId = new Map(days.map((d) => [d.id, d]));
+  ordered.forEach(({ d }, k) => {
+    const slot = slotDates[Math.floor((k * slotDates.length) / ordered.length)];
+    byId.set(d.id, { ...d, studyDate: slot });
+  });
+
+  // أسباب مقروءة لكل محاضرة محتاجة تدريب إضافي ظهرت في الأيام المتأخرة.
+  const reasons: ReplanReason[] = [];
+  const seenLectures = new Set<string>();
+  for (const { d, need } of ordered) {
+    if (need !== "extra_training") continue;
+    for (const id of d.lectureIds) {
+      const m = masteryById.get(id);
+      if (!m || m.need !== "extra_training" || seenLectures.has(id)) continue;
+      seenLectures.add(id);
+      const title = lectureTitles.get(id) ?? "محاضرة";
+      reasons.push({
+        topic: title,
+        accuracy: (m.latest ?? m.average ?? 0) / 100,
+        action: "reorder",
+        message:
+          m.failedAttempts >= 2 && (m.latest ?? 0) >= 60
+            ? `قدّمنا «${title}» — نجحت فيها ${m.latest}% بس فشلت قبل كده ${m.failedAttempts} مرات، فخصصنا لها أولوية تدريب.`
+            : `قدّمنا «${title}» — آخر قياس فيها ${m.latest ?? m.average}%، محتاجة تدريب إضافي قبل الامتحان.`,
+      });
+    }
+  }
+
+  const didReorder = ordered.some(({ d }, i) => d.id !== overdue[i]?.id);
+  const base =
+    `${overdue.length} ${overdue.length === 1 ? "يوم متأخر اتأجل" : "أيام متأخرة اتأجلت"} من النهاردة — ` +
+    (didReorder ? "الأضعف الأول حسب نتايجك. " : "بنفس ترتيبها. ") +
+    "الامتحان تاريخه ثابت.";
+
+  return {
+    changed: true,
+    days: days.map((d) => byId.get(d.id) ?? d),
+    message: base,
+    reasons,
+  };
 }

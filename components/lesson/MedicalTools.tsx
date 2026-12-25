@@ -98,10 +98,12 @@ function MedicalVideo({
 }) {
   const [candidates, setCandidates] = useState<VideoCandidate[]>([]);
   const [loading, setLoading] = useState(true);
+  // ضبط أثناء الرندر عند تغيّر الـpayload (نمط React الموصى به بدل setState داخل الـeffect)
+  const [prevPayload, setPrevPayload] = useState(payload);
+  if (prevPayload !== payload) { setPrevPayload(payload); setLoading(true); }
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     fetch("/api/lesson/video", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

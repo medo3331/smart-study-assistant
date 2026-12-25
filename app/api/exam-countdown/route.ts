@@ -91,10 +91,15 @@ export async function GET(req: NextRequest) {
         sourceName: exam.source_name,
       },
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const message =
+      typeof err === "object" && err !== null && "message" in err &&
+      typeof (err as { message: unknown }).message === "string" && (err as { message: string }).message
+        ? (err as { message: string }).message
+        : "خطأ في حساب العد التنازلي.";
     return NextResponse.json(
       {
-        error: err?.message || "خطأ في حساب العد التنازلي.",
+        error: message,
         status: "error",
       },
       { status: 500 }

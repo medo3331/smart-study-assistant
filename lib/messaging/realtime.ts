@@ -3,8 +3,6 @@
 // Phase 5: Real-time messaging, read receipts, typing indicators
 // ===========================================================================
 
-import { createClient } from "@/lib/supabase/server";
-
 /**
  * Realtime subscription utilities for messaging.
  *
@@ -71,6 +69,7 @@ export function getRealtimeChannel(conversationId: string): string {
 }
 
 export function getEventType(message: { id: string; conversation_id: string; sender_id: string; body: string; is_deleted: boolean; created_at: string; }): RealtimeEventType {
+  void message; // محجوز لتوصيف الحدث في مرحلة لاحقة
   // Always publish as "message:new"
   return "message:new";
 }
@@ -96,6 +95,7 @@ export function getTypingPayload(
   username: string,
   isTyping: boolean,
 ): RealtimeTypingEvent["payload"] {
+  void isTyping; // محجوز للتمييز بين typing:start/stop في مرحلة لاحقة
   return {
     conversation_id: conversationId,
     participant_id: participantId,

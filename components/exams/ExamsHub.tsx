@@ -122,7 +122,7 @@ function MyExamsList({
   if (loading) {
     return (
       <div className="py-16 text-center flex flex-col items-center gap-3">
-        <span className="w-5 h-5 border-2 border-[#2A3050] border-t-amber-300 rounded-full animate-spin" />
+        <span className="w-5 h-5 border-2 border-[var(--border-strong)] border-t-amber-300 rounded-full animate-spin" />
         <p className="text-sm text-slate-400">بنحمّل امتحاناتك…</p>
       </div>
     );
@@ -132,7 +132,7 @@ function MyExamsList({
     return (
       <div className="py-16 text-center space-y-3">
         <p className="text-sm text-red-400">{error}</p>
-        <button onClick={() => window.location.reload()} className="rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-4 py-2 text-sm font-bold">
+        <button onClick={() => window.location.reload()} className="rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-4 py-2 text-sm font-bold">
           جرّب تاني
         </button>
       </div>
@@ -141,7 +141,7 @@ function MyExamsList({
 
   if (sessions.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-[#2A3050] bg-[#13182E]/60 p-10 text-center" role="status" aria-live="polite">
+      <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-1)]/60 p-10 text-center" role="status" aria-live="polite">
         <div className="text-4xl mb-3">📝</div>
         <h2 className="text-xl font-extrabold mb-2">مفيش امتحانات لسه</h2>
         <p className="text-slate-400 text-sm leading-relaxed max-w-md mx-auto">
@@ -151,7 +151,7 @@ function MyExamsList({
         </p>
         <button
           onClick={onCreate}
-          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-5 py-2.5 text-sm font-extrabold transition-colors"
+          className="mt-5 inline-flex items-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-5 py-2.5 text-sm font-extrabold transition-colors"
         >
           <Sparkles size={15} aria-hidden />
           ولّد امتحانك الأول
@@ -165,7 +165,7 @@ function MyExamsList({
       <div className="flex justify-end">
         <button
           onClick={onCreate}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
         >
           <Plus size={15} aria-hidden />
           ولّد امتحان جديد
@@ -187,7 +187,7 @@ function MyExamsList({
         return (
           <article
             key={session.id}
-            className="rounded-2xl border border-[#2A3050] bg-[#13182E] p-5"
+            className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5"
             aria-label={title}
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -229,7 +229,7 @@ function MyExamsList({
                     {Math.min(answered, expected)}/{expected}
                   </span>
                 </div>
-                <div className="h-1.5 rounded-full bg-[#0D1029] overflow-hidden">
+                <div className="h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
                   <div
                     className="h-full rounded-full bg-amber-400/80 transition-all"
                     style={{ width: `${Math.min(100, Math.round((answered / expected) * 100))}%` }}
@@ -242,7 +242,7 @@ function MyExamsList({
               {session.status === "ready" && (
                 <button
                   onClick={() => onOpen({ kind: "paper", sessionId: session.id })}
-                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
                 >
                   ابدأ الحل
                 </button>
@@ -250,7 +250,7 @@ function MyExamsList({
               {(session.status === "created" || session.status === "generating") && (
                 <button
                   onClick={() => onOpen({ kind: "runner", sessionId: session.id })}
-                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+                  className="rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
                 >
                   تابع التوليد
                 </button>
@@ -258,7 +258,7 @@ function MyExamsList({
               {session.status === "completed" && (
                 <button
                   onClick={() => onOpen({ kind: "results", sessionId: session.id })}
-                  className="rounded-xl bg-[#2A3050] hover:bg-[#3A4060] px-4 py-2 text-sm font-bold transition-colors"
+                  className="rounded-xl bg-[var(--surface-2)] hover:bg-[color-mix(in_srgb,var(--text-muted)_20%,var(--surface-2))] px-4 py-2 text-sm font-bold transition-colors"
                 >
                   راجع النتيجة
                 </button>
@@ -297,15 +297,15 @@ export function ExamsHub({ initial, children }: { initial: ExamsInitial; childre
   }, []);
 
   return (
-    <main dir="rtl" className="min-h-screen bg-[#0D1029] text-[#F0E6D2] font-sans">
+    <main dir="rtl" className="min-h-screen bg-[var(--surface-2)] text-[var(--text)] font-sans">
       {/* رأس التبويبات */}
-      <div className="sticky top-0 z-30 border-b border-[#2A3050] bg-[#0D1029]/95 backdrop-blur">
+      <div className="sticky top-0 z-30 border-b border-[var(--border-strong)] bg-[var(--surface-2)]/95 backdrop-blur">
         <div className="max-w-5xl mx-auto px-6 pt-6 pb-3 flex items-center justify-between gap-3">
           <h1 className="text-2xl font-extrabold tracking-tight">امتحاناتي</h1>
           {tab === "my" && view.kind === "list" && (
             <button
               onClick={() => openView({ kind: "generate" })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0D1029] px-4 py-2 text-sm font-extrabold transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[var(--on-marker)] px-4 py-2 text-sm font-extrabold transition-colors"
             >
               <Plus size={15} aria-hidden />
               ولّد امتحان
@@ -389,7 +389,7 @@ function TabButton({
       onClick={onClick}
       className={`px-4 py-2 rounded-t-xl text-sm font-bold transition-colors border-b-2 ${
         active
-          ? "border-amber-400 text-amber-300 bg-[#13182E]"
+          ? "border-amber-400 text-amber-300 bg-[var(--surface-1)]"
           : "border-transparent text-slate-400 hover:text-slate-200"
       }`}
     >

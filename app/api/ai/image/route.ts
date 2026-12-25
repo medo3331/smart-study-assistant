@@ -6,6 +6,8 @@
  */
 import { NextResponse } from "next/server";
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
+import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { imageStudioCreditCost } from "@/lib/ai/credit-pricing";
 import {
   generateEducationalImage,
   imageModelLabel,
@@ -17,6 +19,9 @@ import {
 import { consumeServiceQuota, IMAGE_MODELS_BY_TIER, resolveServiceTier } from "@/lib/ai/service-registry";
 
 const MAX_PROMPT_CHARS = 1000;
+// ⏱ توليد الصور بياخد 10-30 ثانية (DALL-E/Flux) — من غير المهلة Vercel
+//    بيقتل الطلب عند الافتراضي ⇒ 502.
+export const maxDuration = 60;
 const VALID_SIZES: ImageSize[] = ["1024x1024", "1024x1792", "1792x1024"];
 const VALID_STYLES: ImageStyle[] = ["educational", "realistic", "cartoon", "infographic"];
 /**
@@ -38,14 +43,14 @@ export async function POST(req: Request) {
     const { user, supabase, response: authError } = await requireUser("message");
     if (authError) return authError;
 
-    // ── صلاحية Premium (خادم-side): فقط Pro/Ultra/plan:premium ──
+    // ── صلاحية باقة مدفوعة (خادم-side): الأساسية 2/يوم · Pro 5 · Ultra 15 ──
     const tier = await resolveServiceTier(supabase, user.id);
     if (tier === "free") {
       return NextResponse.json(
         {
           error: {
             code: "PREMIUM_REQUIRED",
-            message: "توليد الصور متاح فقط لمشتركي Premium. قم بالترقية لباقة Pro أو Ultra.",
+            message: "توليد الصور متاح لمشتركي الباقات المدفوعة — الأساسية (2/يوم) أو Pro (5/يوم) أو Ultra (15/يوم). اشترك من صفحة الباقات.",
           },
         },
         { status: 403 }
@@ -91,6 +96,17 @@ export async function POST(req: Request) {
         ? requested
         : allowedModels[0];
 
+    // 💳 محاسبة مركزية: حجز Credits ذري قبل أي مزود — السعر حسب الموديل
+    // (imageStudioCreditCost). الحصة اليومية (consume_service_quota) تعدّ
+    // العملية، والـLedger يحاسب التكلفة — نظامان مستقلان بلا ازدواج.
+    // المزود لا يُستدعى إطلاقًا عند فشل الحجز، والفشل يسترجع الحجز.
+    const guard = await guardAiAccessAndReserve(supabase, user.id, model, {
+      isAnonymous: Boolean(user.is_anonymous),
+      cost: imageStudioCreditCost(model),
+      refId: `studio:${user.id}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    });
+    if (!guard.ok) return guard.response;
+
     const result = await generateEducationalImage({
       prompt,
       subject: typeof body?.subject === "string" ? body.subject.slice(0, 120) : undefined,
@@ -99,6 +115,19 @@ export async function POST(req: Request) {
       size,
       style,
       language: "ar",
+      // 🧾 Shadow metering (Phase A.3): هوية الطلب المنطقي = مفتاح الحجز
+      //   نفسه (guard.refId) — كل محاولة في السلسلة (flux→seedream→
+      //   pollinations→dall-e→flux-pro→sdxl) تُسجَّل داخل generateEducationalImage
+      //   بـattemptNo متزايد، والنجاح يحمل cost_usd_actual من المزوّد.
+      //   ⚠️ operationId: null — العمود uuid في قاعدة البيانات وrefId نصي
+      //   (نفس نمط TTS/STT: المفتاح النصي في idempotencyKey فقط).
+      //   قياس فقط: لا خصم إضافي ولا refund هنا — المحاسبة في guard أعلاه.
+      metering: { userId: user.id, operationId: null, idempotencyKey: guard.refId },
+    }).catch(async (err) => {
+      // فشل المزود ⇒ استرجاع الحجز (سياسة الحصة اليومية: الخانة لا تُرجع —
+      // موثقة في service-registry.refundServiceQuota)
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      throw err;
     });
 
     return NextResponse.json({

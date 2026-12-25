@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, X, RotateCcw, ChevronLeft } from "lucide-react";
 
 import type { Mcq } from "@/lib/ai/lecture-study";
@@ -26,11 +26,19 @@ function scoreOf(mcqs: Mcq[], answers: (number | null)[]): number {
   );
 }
 
-export function McqQuiz({ mcqs }: { mcqs: Mcq[] }) {
+export function McqQuiz({
+  mcqs,
+  onFinished,
+}: {
+  mcqs: Mcq[];
+  /** بيتنده مرة واحدة عند عرض النتيجة — للربط مع أنظمة خارجية (الإتمام الحقيقي للخطة). */
+  onFinished?: (result: { percent: number }) => void;
+}) {
   const [index, setIndex] = useState(0);
   /** اختيار الطالب لكل سؤال. `null` = لسه ما جاوبش. */
   const [answers, setAnswers] = useState<(number | null)[]>(() => mcqs.map(() => null));
   const [finished, setFinished] = useState(false);
+  const notifiedRef = useRef(false);
 
   if (mcqs.length === 0) return null;
 
@@ -53,6 +61,11 @@ export function McqQuiz({ mcqs }: { mcqs: Mcq[] }) {
   const next = () => {
     if (index + 1 >= mcqs.length) {
       setFinished(true);
+      // إشعار واحد فقط لكل جلسة — حتى مع إعادة الاختبار من غير reload.
+      if (onFinished && !notifiedRef.current) {
+        notifiedRef.current = true;
+        onFinished({ percent });
+      }
       return;
     }
     setIndex(index + 1);

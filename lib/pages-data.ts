@@ -11,6 +11,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CURRICULUM_LEVELS, type CurriculumLevel } from "@/lib/curriculum/types";
+import { isWorkspaceLibraryCategory } from "@/lib/workspace-library";
 
 /* --------------------------------------------------------------------------
    الأخطاء
@@ -87,6 +88,8 @@ export interface Material {
   fileSize: number | null;
   content: string;
   summary: string | null;
+  /** ⚡ الأسئلة المفتاحية من الموجز التلقائي — حتى 3، null للملفات القديمة. */
+  keyQuestions: string[] | null;
   note: string;
   createdAt: string;
 }
@@ -107,6 +110,7 @@ export interface MaterialRow {
   file_size: number | null;
   content: string | null;
   summary: string | null;
+  key_questions: string[] | null;
   note: string | null;
   created_at: string;
 }
@@ -119,6 +123,9 @@ export function toMaterial(row: MaterialRow): Material {
     fileSize: row.file_size,
     content: row.content ?? "",
     summary: row.summary,
+    keyQuestions: Array.isArray(row.key_questions)
+      ? (row.key_questions as string[]).filter((q) => typeof q === "string")
+      : null,
     note: row.note ?? "",
     createdAt: row.created_at,
   };
@@ -127,7 +134,7 @@ export function toMaterial(row: MaterialRow): Material {
 export async function fetchMaterials(supabase: SupabaseClient, userId: string): Promise<Result<Material[]>> {
   const { data, error } = await supabase
     .from("materials")
-    .select("id, title, file_type, file_size, content, summary, note, created_at")
+    .select("id, title, file_type, file_size, content, summary, key_questions, note, created_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
 
@@ -154,7 +161,7 @@ export async function insertMaterial(
       content: input.content,
       note: input.note ?? "",
     })
-    .select("id, title, file_type, file_size, content, summary, note, created_at")
+    .select("id, title, file_type, file_size, content, summary, key_questions, note, created_at")
     .single();
 
   if (error) return fail(error);
@@ -224,7 +231,11 @@ export async function fetchCourses(supabase: SupabaseClient, userId: string): Pr
 
   if (configError) return fail(configError);
 
-  const rows = (configs ?? []) as ConfigRow[];
+  // 🗄️ مكتبة مساحة العمل (درس الظل للملفات/المحاضرات) مخفية عن قوائم الكورسات.
+  const visibleConfigs = ((configs ?? []) as ConfigRow[]).filter(
+    (row) => !isWorkspaceLibraryCategory(row.category)
+  );
+  const rows = visibleConfigs;
   if (rows.length === 0) return ok([]);
 
   // كل الأيام مرة واحدة، وبنوزّعهم على التراكات محلياً

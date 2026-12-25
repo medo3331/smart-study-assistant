@@ -43,7 +43,6 @@ describe("OpenRouter — التحقق من جسم الرد", () => {
 
   it("رسالة كوتة بدون كود ⇒ 429 (متصنّفة نصاً)", async () => {
     const { validateOpenRouterPayload } = await import("../openrouter");
-    const { AiProviderError } = await import("../types");
 
     let thrown: unknown = null;
     try {
@@ -51,7 +50,7 @@ describe("OpenRouter — التحقق من جسم الرد", () => {
     } catch (error) {
       thrown = error;
     }
-    expect((thrown as InstanceType<typeof AiProviderError>).status).toBe(429);
+    expect((thrown as InstanceType<(typeof import("../types"))["AiProviderError"]>).status).toBe(429);
   });
 
   it("رد من غير choices ⇒ 502", async () => {
@@ -70,7 +69,6 @@ describe("OpenRouter — التحقق من جسم الرد", () => {
 
   it("رد مش object ⇒ 502", async () => {
     const { validateOpenRouterPayload } = await import("../openrouter");
-    const { AiProviderError } = await import("../types");
 
     let thrown: unknown = null;
     try {
@@ -78,7 +76,7 @@ describe("OpenRouter — التحقق من جسم الرد", () => {
     } catch (error) {
       thrown = error;
     }
-    expect((thrown as InstanceType<typeof AiProviderError>).status).toBe(502);
+    expect((thrown as InstanceType<(typeof import("../types"))["AiProviderError"]>).status).toBe(502);
   });
 
   it("رد سليم ⇒ يعدّي زي ما هو", async () => {

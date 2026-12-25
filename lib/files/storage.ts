@@ -18,6 +18,16 @@
 
 import { randomUUID } from "node:crypto";
 import { createServiceClient, isServiceKeyConfigured } from "@/lib/supabase/admin";
+import {
+  MAX_FILE_BYTES,
+  fileCategory,
+  type FileCategory,
+} from "./limits";
+
+// الحدود والفئات مصدرها lib/files/limits.ts (client-safe) — إعادة تصدير
+// للحفاظ على الواجهة القديمة لهذه الوحدة.
+export { MAX_FILE_BYTES, fileCategory };
+export type { FileCategory };
 
 /** اسم الباكيت — بيئة قابلة للتبديل بين staging/production. */
 export const FILE_BUCKET = process.env.STUDY_FILES_BUCKET?.trim() || "study-files";
@@ -27,47 +37,6 @@ export const UPLOAD_URL_TTL_SECONDS = 60 * 60;
 
 /** عمر رابط القراءة/التحميل الموقّع: ساعة. */
 export const READ_URL_TTL_SECONDS = 60 * 60;
-
-/** فئات الملفات — مطابقة لقيد files.file_type في db/epic2. */
-export type FileCategory = "pdf" | "word" | "text" | "image" | "video" | "audio";
-
-/** أقصى حجم ملف لكل فئة (بايت) — محاضرات فيديو ممكن تكون كبيرة. */
-export const MAX_FILE_BYTES: Record<FileCategory, number> = {
-  pdf: 100 * 1024 * 1024,
-  word: 50 * 1024 * 1024,
-  text: 5 * 1024 * 1024,
-  image: 25 * 1024 * 1024,
-  video: 1024 * 1024 * 1024,
-  audio: 300 * 1024 * 1024,
-};
-
-const EXTENSION_TO_CATEGORY: Record<string, FileCategory> = {
-  pdf: "pdf",
-  doc: "word",
-  docx: "word",
-  rtf: "word",
-  txt: "text",
-  md: "text",
-  csv: "text",
-  png: "image",
-  jpg: "image",
-  jpeg: "image",
-  gif: "image",
-  webp: "image",
-  mp4: "video",
-  mov: "video",
-  webm: "video",
-  mp3: "audio",
-  m4a: "audio",
-  wav: "audio",
-  ogg: "audio",
-};
-
-/** فئة الملف من الامتداد — null يعني نوع مش مدعوم. */
-export function fileCategory(filename: string): FileCategory | null {
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  return EXTENSION_TO_CATEGORY[ext] ?? null;
-}
 
 export class FileStorageError extends Error {
   constructor(
@@ -98,27 +67,36 @@ let bucketReady: Promise<void> | null = null;
 
 /** يتأكد إن الباكيت موجود — أول استدعاء بيعمله لو ناقص، وبعدين يكاش.
  *
- *  ⚠️ بعض مشاريع Supabase عليها حد global للحجم أقل من اللي بنطلب،
- *  فالإنشاء بحد 1GB ممكن يفشل برسالة غريبة ("exceeded the maximum allowed
- *  size") — بنكرر من غير حد، والـ global limit بيفرض نفسه وقت الرفع. */
+ *  ⚠️ بنفحص الوجود **قبل** الإنشاء: Supabase بيفحص حد الحجم قبل فحص
+ *  الوجود، فطلب إنشاء بحد أعلى من حد المشروع بيرجّع رسالة غريبة
+ *  ("exceeded the maximum allowed size") مع كل instance باردة حتى لو
+ *  الباكيت موجود أصلًا. ولما ننشئ فعلاً بننزل في سلّم حدود (1GB → 200MB
+ *  → 50MB → بلا حد) — حد المشروع العالمي بيفرض نفسه وقت الرفع. */
 export async function ensureFileBucket(): Promise<void> {
   bucketReady ??= (async () => {
     try {
-      const withLimit = await storage().createBucket(FILE_BUCKET, {
-        public: false,
-        fileSizeLimit: 1024 * 1024 * 1024,
-      });
-      const fail1 = withLimit.error && !/exists/i.test(withLimit.error.message);
-      if (fail1) {
-        console.error(
-          `files: إنشاء الباكيت بحد 1GB فشل — ${withLimit.error?.message} — بنكرر من غير حد`,
-        );
-        const withoutLimit = await storage().createBucket(FILE_BUCKET, {
+      const listed = await storage().listBuckets();
+      if (!listed.error && listed.data?.some((bucket) => bucket.name === FILE_BUCKET)) {
+        return; // موجود — مفيش أي إنشاء ولا لوج.
+      }
+      if (listed.error) {
+        console.warn(`files: فحص الباكيتات فشل — ${listed.error.message} — بنكمل للمحاولة.`);
+      }
+      const MB = 1024 * 1024;
+      for (const limit of [1024 * MB, 200 * MB, 50 * MB]) {
+        const attempt = await storage().createBucket(FILE_BUCKET, {
           public: false,
+          fileSizeLimit: limit,
         });
-        if (withoutLimit.error && !/exists/i.test(withoutLimit.error.message)) {
-          console.error(`files: فشل إنشاء الباكيت — ${withoutLimit.error.message}`);
-        }
+        if (!attempt.error || /exists/i.test(attempt.error.message)) return;
+        console.warn(
+          `files: إنشاء الباكيت بحد ${Math.round(limit / MB)}MB فشل — ${attempt.error.message} — بنجرب حد أقل.`
+        );
+      }
+      // آخر احتياطي: بدون حد — حد المشروع العالمي بيتطبق وقت الرفع.
+      const withoutLimit = await storage().createBucket(FILE_BUCKET, { public: false });
+      if (withoutLimit.error && !/exists/i.test(withoutLimit.error.message)) {
+        console.error(`files: فشل إنشاء الباكيت — ${withoutLimit.error.message}`);
       }
     } catch (error) {
       console.error("files: فحص الباكيت فشل", error);
@@ -208,6 +186,26 @@ export async function readFileUrl(path: string): Promise<string> {
     );
   }
   return data.signedUrl;
+}
+
+/**
+ * 📥 تحميل بايتات ملف من التخزين — لمسار الشات بالتذكرة الموقّعة:
+ * الملف اترفع مباشرة من جهاز الطالب، والسيرفر بيقراه من هنا بدل ما
+ * يستلمه في جسم الطلب (بيتجاوز حد Vercel ~4.5MB).
+ */
+export async function downloadFileBytes(
+  path: string,
+  bucket: string = FILE_BUCKET,
+): Promise<Uint8Array> {
+  const { data, error } = await storage().from(bucket).download(path);
+  if (error || !data) {
+    throw new FileStorageError(
+      "DOWNLOAD_FAILED",
+      `فشل قراءة الملف من التخزين — ${error?.message ?? "غير موجود"}`,
+      404,
+    );
+  }
+  return new Uint8Array(await data.arrayBuffer());
 }
 
 /** حذف كائن من التخزين (best-effort — الحذف هنا مش بيرمي). */

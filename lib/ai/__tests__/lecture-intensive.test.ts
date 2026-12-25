@@ -434,7 +434,7 @@ describe("generateIntensivePart — توليد جزء واحد", () => {
       totalParts: plan.length,
       deps: {
         chunkChars: 6_000,
-        runTask: async (_task: "chat", input) => {
+        runTask: async (_task: "chat" | "explain", input) => {
           calls.push(String(input.messages[1].content));
           return {
             content: JSON.stringify({

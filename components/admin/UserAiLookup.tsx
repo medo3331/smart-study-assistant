@@ -1,10 +1,34 @@
 "use client";
 import { useState } from "react";
 
+/** نافذة معدل — نفس شكل رد /api/admin/user-ai-status. */
+interface RateWindow { used: number; limit: number; remaining: number }
+
+/** شكل رد /api/admin/user-ai-status كما تعرضه الواجهة. */
+interface UserAiStatus {
+  user: { id: string; email?: string | null; isAnonymous?: boolean };
+  credits: {
+    balance: number;
+    hasPremium?: boolean;
+    hasAdvanced?: boolean;
+    entitlements?: Array<{ kind: string; value: string | number }>;
+  };
+  rateLimits: {
+    phaseA: { text: RateWindow; vision: RateWindow };
+    phaseB: { super: RateWindow; ultra: RateWindow };
+    phaseC?: { guest: RateWindow } | null;
+  };
+  recent?: Array<{
+    created_at: string;
+    delta: number;
+    metadata?: { model?: string | null; kind?: string | null } | null;
+  }>;
+}
+
 export default function UserAiLookup() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<any>(null);
+  const [result, setResult] = useState<UserAiStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function lookup() {
@@ -17,7 +41,7 @@ export default function UserAiLookup() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || json.code || "فشل");
       setResult(json);
-    } catch (e: any) { setError(e.message || "خطأ"); } finally { setLoading(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : "خطأ"); } finally { setLoading(false); }
   }
 
   return (
@@ -64,14 +88,14 @@ export default function UserAiLookup() {
           </div>
           {Array.isArray(result?.credits?.entitlements) && result.credits.entitlements.length > 0 && (
   <p className="text-xs text-slate-400">
-    Entitlements: {result.credits.entitlements.map((e: any) => `${e.kind}:${e.value}`).join(", ")}
+    Entitlements: {result.credits.entitlements.map((e) => `${e.kind}:${e.value}`).join(", ")}
   </p>
 )}
           <div>
             <p className="text-xs text-slate-400 mb-1">آخر 5 عمليات:</p>
             <div className="space-y-1">
-              {(result.recent||[]).slice(0,5).map((r:any,i:number)=><div key={i} className="text-xs font-mono bg-slate-900 p-2 rounded border border-slate-700 flex justify-between"><span>{new Date(r.created_at).toLocaleString("ar-EG")} — {r.metadata?.model || r.metadata?.kind || "text"}</span><span className={r.delta<0?"text-rose-400":"text-emerald-400"}>{r.delta}</span></div>)}
-              {result.recent.length===0 && <p className="text-xs text-slate-500">لا يوجد سجل</p>}
+              {(result.recent||[]).slice(0,5).map((r, i)=><div key={i} className="text-xs font-mono bg-slate-900 p-2 rounded border border-slate-700 flex justify-between"><span>{new Date(r.created_at).toLocaleString("ar-EG")} — {r.metadata?.model || r.metadata?.kind || "text"}</span><span className={r.delta<0?"text-rose-400":"text-emerald-400"}>{r.delta}</span></div>)}
+              {(result.recent ?? []).length===0 && <p className="text-xs text-slate-500">لا يوجد سجل</p>}
             </div>
           </div>
         </div>

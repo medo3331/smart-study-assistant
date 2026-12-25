@@ -1,0 +1,40 @@
+{
+  "label": "baseline-topup2",
+  "model": "openai/gpt-oss-20b",
+  "maxTokens": 2048,
+  "ranAt": "2026-12-04T13:53:22.747Z",
+  "results": [
+    {
+      "case": "continue",
+      "name": "متابعة إكمال («كمّل» — ليست إعادة شرح)",
+      "temperature": 0.7,
+      "systemChars": 9146,
+      "historyTurns": 2,
+      "understanding": {
+        "intent": "GENERAL_CHAT",
+        "isFollowUp": true,
+        "taskHint": null,
+        "isReExplain": false,
+        "source": "regex"
+      },
+      "mode": "explain",
+      "ok": true,
+      "promptTokens": 3349,
+      "completionTokens": 404,
+      "latencyMs": 1129,
+      "finishReason": "stop",
+      "answer": "**مراحل DORA في DHCP**  \n1️⃣ **Discover** – العميل (الكمبيوتر أو الهاتف) يرسل رسالة “Discover” عبر الشبكة للبحث عن أي سيرفر DHCP.  \n2️⃣ **Offer** – السيرفر يستقبل الرسالة ويرسل “Offer”، يقدّم عنوان IP، قناع الشبكة، بوابة، وبيانات DNS.  \n3️⃣ **Request** – العميل يختار العرض ويرسل “Request” للسيرفر يطلب تأكيد العنوان اللي اتعرضه.  \n4️⃣ **Acknowledgement (ACK)** – السيرفر يرسل “ACK” لتأكيد التخصيص، وبكده الجهاز بيكمل الاتصال مع عنوان IP الجديد.\n\n**مثال عملي**  \nتخيل إنك جالسة في كافيه وتحتاج تتصل بالـ Wi‑Fi. جهازك يرسل Discover؛ الراوتر يرد Offer مع عنوان IP. أنت تختار العنوان وترسل Request، الراوتر يرد ACK، وبكده تقدر تتصفح الإنترنت.\n\n**سؤال سريع**  \nفي أي خطوة من DORA الجهاز بيستلم عنوان IP المخصص؟\n\n(اختيار: Discover / Offer / Request / ACK)",
+      "flags": {
+        "hasSteps": false,
+        "hasExample": true,
+        "hasVerifyQuestion": true,
+        "hasVerification": false,
+        "hasCorrection": false,
+        "hasTable": false,
+        "hasAnalogy": true,
+        "hasContinueMarker": false,
+        "lengthWords": 120
+      }
+    }
+  ]
+}

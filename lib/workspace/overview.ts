@@ -53,7 +53,7 @@ export async function getWorkspaceOverview(
   // 2. Recent materials (10)
   const { data: materials } = await supabase
     .from("materials")
-    .select("id, title, file_type, file_size, summary, note, created_at")
+    .select("id, title, file_type, file_size, summary, key_questions, note, created_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(10);
@@ -76,7 +76,7 @@ export async function getWorkspaceOverview(
 
   // 5. Message counts per chat (single query, not N+1)
   const chatIds = (chats ?? []).map((c) => c.id);
-  let messageStats: Record<string, { count: number; lastPreview: string | null }> = {};
+  const messageStats: Record<string, { count: number; lastPreview: string | null }> = {};
 
   if (chatIds.length > 0) {
     const { data: messages } = await supabase
