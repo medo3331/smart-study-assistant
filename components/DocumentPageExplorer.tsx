@@ -47,16 +47,35 @@ type ExplainResponse = {
 export default function DocumentPageExplorer({
   documentId,
   title,
+  initialPage,
+  jumpSeq,
 }: {
   documentId: string;
   title: string;
+  /** رقم صفحة/شريحة مبدئية للانتقال إليها (مثلاً عند الضغط على استشهاد في الشات). */
+  initialPage?: number | null;
+  /** عدّاد يتغيّر عند كل نقرة على استشهاد لإعادة القفز حتى لنفس الصفحة. */
+  jumpSeq?: number;
 }) {
   const [pages, setPages] = useState<PageRow[] | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [unreadPages, setUnreadPages] = useState<number[]>([]);
-  const [current, setCurrent] = useState(1);
+  const [current, setCurrent] = useState(() =>
+    typeof initialPage === "number" && Number.isFinite(initialPage) && initialPage >= 1
+      ? Math.floor(initialPage)
+      : 1,
+  );
+  const [initialPageInitialized, setInitialPageInitialized] = useState(false);
   const [jumpDraft, setJumpDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // القفز المباشر للصفحة المطلوبة عند الضغط على استشهاد في شات الدفتر.
+  useEffect(() => {
+    if (!initialPageInitialized) return;
+    if (typeof initialPage !== "number" || !Number.isFinite(initialPage) || initialPage < 1) return;
+    const clamped = pageCount > 0 ? Math.min(pageCount, Math.floor(initialPage)) : Math.floor(initialPage);
+    setCurrent(clamped);
+  }, [initialPage, jumpSeq, pageCount, initialPageInitialized]);
 
   const [question, setQuestion] = useState("");
   const [explanation, setExplanation] = useState<string | null>(null);
@@ -98,6 +117,8 @@ export default function DocumentPageExplorer({
         setPages(data.pages);
         setPageCount(data.pageCount);
         setUnreadPages(data.unreadPages);
+        // nachdem die Seiten geladen sind, initialPage anwenden (nachdem wir pageCount kennen).
+        setInitialPageInitialized(true);
       } catch {
         if (alive) setLoadError("تعذّر تحميل صفحات المستند.");
       }

@@ -305,6 +305,7 @@ export default function WorkspacePage() {
   const [notice, setNotice] = useState<string | null>(null);
   // المادة المفتوحة. null = عارض القايمة.
   const [openId, setOpenId] = useState<string | null>(null);
+  const [citationJump, setCitationJump] = useState<{ sourceId: string; page: number; seq: number } | null>(null);
 
   // الرفع
   const [isUploading, setIsUploading] = useState(false);
@@ -2178,6 +2179,8 @@ export default function WorkspacePage() {
                       key={docRow.id}
                       documentId={docRow.id}
                       title={openMaterial.title}
+                      initialPage={citationJump?.sourceId === openMaterial.id ? citationJump.page : null}
+                      jumpSeq={citationJump?.sourceId === openMaterial.id ? citationJump.seq : undefined}
                     />
                     {/* 🧪 امتحان ذاتي من صفحات الملف — نفس أداة الدرس */}
                     <details className="sheet-card p-5">
@@ -2283,7 +2286,38 @@ export default function WorkspacePage() {
                             model={m.model}
                             retrievalMode={m.retrievalMode}
                             totalChunksScanned={m.totalChunksScanned}
-                            onOpenSource={(sourceId) => openFile(sourceId)}
+                            onOpenSource={(sourceId, page) => {
+                              openFile(sourceId);
+                              if (typeof page === "number" && page >= 1) {
+                                setCitationJump((prev) => ({
+                                  sourceId,
+                                  page,
+                                  seq: (prev?.seq ?? 0) + 1,
+                                }));
+                                // Small delay to let the file open, then scroll smoothly
+                                const scrollPromise = new Promise((resolve) => {
+                                  const timeout = setTimeout(() => {
+                                    const explorer = document.getElementById("doc-page-explorer");
+                                    if (explorer) {
+                                      explorer.scrollIntoView({ behavior: "smooth", block: "start" });
+                                    }
+                                    clearTimeout(timeout);
+                                    resolve(true);
+                                  }, 100);
+                                });
+                                setTimeout(() => {
+                                  // Show brief status feedback
+                                  setCitationJump(prev => prev ? { ...prev, scrollId: Date.now() } : prev);
+                                  setTimeout(() => setCitationJump(prev => prev ? { ...prev, scrollId: undefined } : prev), 500);
+                                }, 150);
+                              } else if (page === 0) {
+                                // Page 1 requested, ensure we're at the top
+                                setTimeout(() => {
+                                  const explorer = document.getElementById("doc-page-explorer");
+                                  if (explorer) explorer.scrollTo({ top: 0, behavior: "smooth" });
+                                }, 50);
+                              }
+                            }}
                           />
                         ) : (
                           m.content

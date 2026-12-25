@@ -38,11 +38,11 @@ export interface NotebookRagResult {
 /** حجم الشريحة للاسترجاع الدقيق مع تداخل حتى لا تُقطع جملة على الحد. */
 export const RAG_CHUNK_CHARS = 1_400;
 export const RAG_CHUNK_OVERLAP = 220;
-export const RAG_MAX_TOTAL_CHUNKS = 240;
-export const RAG_DEFAULT_TOP_K = 6;
-export const RAG_MAX_CONTEXT_CHARS = 11_000;
+export const RAG_MAX_TOTAL_CHUNKS = 600;
+export const RAG_DEFAULT_TOP_K = 8;
+export const RAG_MAX_CONTEXT_CHARS = 18_000;
 /** سقف المرشحين الذين يُرسَلون للـ embeddings re-rank حمايةً للتكلفة. */
-const MAX_SEMANTIC_RERANK_CANDIDATES = 18;
+const MAX_SEMANTIC_RERANK_CANDIDATES = 24;
 
 function makeSnippet(text: string, maxChars = 300): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -87,8 +87,8 @@ export function splitSourcesIntoRagChunks(
         localIndex += 1;
       }
       if (end >= raw.length) break;
-      offset = Math.max(offset + 1, end - overlap);
-      if (offset < step && localIndex > 2) offset += step - overlap;
+      const nextOffset = Math.max(offset + 1, end - overlap);
+      offset = nextOffset < end ? nextOffset : Math.min(raw.length, offset + step);
     }
   }
   return chunks;
@@ -255,7 +255,12 @@ function finalizeRagResult(
     const text = item.chunk.text.slice(0, remaining);
     if (text.length < item.chunk.text.length) truncated = true;
     const index = passages.length + 1;
-    const pageLabel = item.chunk.page ? ` · ص/وحدة ${item.chunk.page}` : ` · مقطع ${item.chunk.chunkIndex}`;
+    //首选使用 documentId المطابق للصفحة، وإلا نستخدم chunkIndex
+    const pageLabel = item.chunk.page
+      ? ` · ص/وحدة ${item.chunk.page}`
+      : item.chunk.chunkIndex !== undefined
+        ? ` · مقطع ${item.chunk.chunkIndex}`
+        : "";
     passages.push({
       index,
       sourceId: item.chunk.sourceId,
@@ -273,6 +278,7 @@ function finalizeRagResult(
       title: item.chunk.title,
       snippet: makeSnippet(text),
       chunkIndex: item.chunk.chunkIndex,
+      page: item.chunk.page ?? null,
     });
     sections.push(`[${index}] ### ${item.chunk.title}${pageLabel}\n${text}`);
     usedChars += text.length;
@@ -322,20 +328,25 @@ export async function retrieveNotebookContext(input: {
   const { ranked, isOverview } = rankRagChunksLocally(chunks, query, topK);
 
   // 2) دمج نتائج knowledge_base المفهرسة (تشمل pgvector semantic إذا كان مفعّلًا).
+  //    نربط أولًا بـ documentId (أدق) ثم باسم الملف كبديل للمصادر القديمة.
+  const sourceByDocumentId = new Map<string, NotebookSource>();
   const sourceByNormalizedTitle = new Map<string, NotebookSource>();
   for (const s of sources) {
+    if (s.documentId) sourceByDocumentId.set(s.documentId, s);
     sourceByNormalizedTitle.set(normalizeArabic(s.title).trim(), s);
   }
   const kbItems: Array<{ chunk: IndexedChunk; score: number; via: "keyword" | "semantic" }> = [];
   let hasSemantic = false;
   try {
     const kbHits = await searchAcademicContent(supabase, userId, query, {
-      limit: 6,
+      limit: Math.max(6, topK),
       snippetChars: RAG_CHUNK_CHARS,
       semantic: true,
     });
     for (const hit of kbHits) {
-      const matchedSource = sourceByNormalizedTitle.get(normalizeArabic(hit.sourceName).trim());
+      const matchedSource =
+        (hit.documentId ? sourceByDocumentId.get(hit.documentId) : undefined) ??
+        sourceByNormalizedTitle.get(normalizeArabic(hit.sourceName).trim());
       if (!matchedSource) continue;
       if (hit.via === "semantic") hasSemantic = true;
       kbItems.push({
