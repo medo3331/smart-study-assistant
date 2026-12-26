@@ -19,6 +19,7 @@ import {
   PRINT_SCHEME,
   labelPosition,
   roughPathsFor,
+  textColorFor,
 } from "./rough-paths";
 import { approximateTextWidth, ruledLinesFor } from "./ruled";
 
@@ -76,7 +77,7 @@ export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: numb
           `<rect x="${pos.x - tw / 2 - 6}" y="${pos.y - size * 0.85}" width="${tw + 12}" height="${size * 1.7}" rx="8" fill="${PRINT_SCHEME.background}" opacity="0.88"/>`
         );
         parts.push(
-          `<text x="${pos.x}" y="${pos.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" font-weight="600" fill="${PRINT_SCHEME.ink}" direction="rtl">${escapeText(text)}</text>`
+          `<text x="${pos.x}" y="${pos.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" font-weight="600" fill="${textColorFor(PRINT_SCHEME, draw.color)}" direction="rtl">${escapeText(text)}</text>`
         );
       }
     }

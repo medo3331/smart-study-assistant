@@ -17,7 +17,7 @@
 
 import { WHITEBOARD_H, WHITEBOARD_W, type WhiteboardLesson } from "./types";
 import { buildWhiteboardTimeline, whiteboardStateAt, drawBounds, type WhiteboardTimeline } from "./timeline";
-import { PRINT_SCHEME, labelPosition, roughPathsFor } from "./rough-paths";
+import { PRINT_SCHEME, labelPosition, roughPathsFor, textColorFor } from "./rough-paths";
 import { approximateTextWidth, ruledLinesFor } from "./ruled";
 import {
   ensureChapterAudio,
@@ -218,7 +218,7 @@ function drawFrame(
       ctx.globalAlpha = 0.88;
       ctx.fillRect(pos.x - tw / 2 - 6, pos.y - size * 0.85, tw + 12, size * 1.7);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = PRINT_SCHEME.ink;
+      ctx.fillStyle = textColorFor(PRINT_SCHEME, draw.color);
       ctx.font = `600 ${size}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";

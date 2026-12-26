@@ -226,7 +226,7 @@ export default function StudioShell(props: StudioShellProps) {
 
   return (
     <div className="min-h-screen p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-10 font-sans text-[var(--text)]" dir="rtl">
-      <div className="mx-auto max-w-[1500px] space-y-4">
+      <div className="mx-auto max-w-[1500px] space-y-4 2xl:max-w-[1800px]">
         {/* ─── الشريط العلوي البسيط: رجوع · الاسم (قابل للتعديل) · التقدم · الحفظ ─── */}
         <header className="flex items-center gap-2 sm:gap-3 flex-wrap rounded-2xl border border-[var(--border)] bg-[var(--card-primary)]/70 backdrop-blur-xl px-3 py-2.5">
           <button

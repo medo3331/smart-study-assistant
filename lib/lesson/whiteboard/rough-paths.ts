@@ -18,6 +18,17 @@ export type PathInfo = { d: string; stroke: string; strokeWidth: number | undefi
 
 export type SemanticColor = "red" | "blue" | "green" | "amber";
 
+/**
+ * 🎨 لون النص/العنصر من draw.color — «ink» ⇒ الحبر، «accent» ⇒ لون
+ * التميز، والباقي من الـ palette الدلالي. بيمنع indexing خطر على مفاتيح
+ * مش موجودة في palette.
+ */
+export function textColorFor(scheme: ColorScheme, color: DrawElement["color"]): string {
+  if (!color || color === "ink") return scheme.ink;
+  if (color === "accent") return scheme.accent;
+  return scheme.palette[color];
+}
+
 export type ColorScheme = {
   ink: string;
   accent: string;
@@ -30,7 +41,7 @@ export type ColorScheme = {
 export const CSS_SCHEME: ColorScheme = {
   ink: "var(--wb-ink, #26203B)",
   accent: "var(--wb-accent, #C2410C)",
-  background: "var(--wb-bg, #F1E7CF)",
+  background: "var(--wb-bg, #FFFFFF)",
   palette: {
     red: "var(--wb-red, #DC2626)",
     blue: "var(--wb-blue, #2563EB)",
@@ -43,7 +54,7 @@ export const CSS_SCHEME: ColorScheme = {
 export const PRINT_SCHEME: ColorScheme = {
   ink: "#26203B",
   accent: "#C2410C",
-  background: "#F1E7CF",
+  background: "#FFFFFF",
   palette: {
     red: "#B91C1C",
     blue: "#1D4ED8",

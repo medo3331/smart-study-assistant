@@ -112,6 +112,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [chatOpen, setChatOpen] = useState(true);
   /** 🎛️ شريط الأمر تحت السبورة — نص الأمر بيتحول لدايلوج التوليد بالمصدر. */
   const [commandText, setCommandText] = useState("");
+  /** 💬 آخر سؤال اتكتب في شات السبورة — زرار «اشرحه على السبورة» بيستخدمه. */
+  const [lastBoardQuestion, setLastBoardQuestion] = useState("");
   /** 🛟 guard ضد تكرار fallback مصدر «ai» — مرة واحدة بس لكل طلب. */
   const aiFallbackRef = useRef(false);
   /** 🚦 generating كمرجع — يسمح بـ fallback داخلي من غير ما الحارس يمنع النداء. */
@@ -154,14 +156,14 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   /** 🎛️ شريط الأمر تحت السبورة — بيفتح دايلوج التوليد بالمصدر المختار
    *  والأمر مكتوب فيه كتركيز (مراجعة قبل الرسم زي ما هي). */
   const openCommandDialog = useCallback(
-    (source: SourceChoice) => {
+    (source: SourceChoice, textOverride?: string) => {
       setPending({
         force: true,
         source,
         lectureId: "",
         fileId: "",
         text: "",
-        voiceRequest: commandText.trim(),
+        voiceRequest: (textOverride ?? commandText).trim(),
       });
     },
     [commandText]
@@ -410,7 +412,11 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       }
       // 🎨 أمر رسم على السبورة.
       const cmd = matchWhiteboardCommand(text);
-      if (!cmd) return false; // سؤال عادي — يكمل للشات
+      if (!cmd) {
+        // سؤال عادي — يكمل للشات، وبيتحفظ عشان زرار «اشرحه على السبورة».
+        setLastBoardQuestion(text.trim().slice(0, 300));
+        return false;
+      }
       // «الجزئية دي» من غير تحديد في العارض ⇒ النص نفسه هو التركيز.
       const focus = cmd.deictic ? text.trim() : cmd.focus;
       setPending({
@@ -1014,7 +1020,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     <section
       dir="rtl"
       aria-label="الشرح المرئي على السبورة"
-      className="mt-4 rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)] p-4"
+      className="mt-4 rounded-2xl border border-[var(--rule)] bg-[var(--card-primary)] p-4 2xl:p-2"
     >
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -1344,6 +1350,18 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
             />
           </div>
+          {/* 🎨 من الشات للسبورة — آخر سؤال اتكتب بيشرح على اللوحة بزرار واحد */}
+          {lastBoardQuestion && (
+            <button
+              type="button"
+              onClick={() => openCommandDialog("lesson", lastBoardQuestion)}
+              disabled={generating}
+              className="btn btn-quiet shrink-0 self-start text-[11.5px] px-3 py-1.5 disabled:opacity-50"
+              title="هيتولّد شرح مرسوم على السبورة بالسؤال ده — بمراجعة قبل الرسم"
+            >
+              🎨 اشرح «{lastBoardQuestion.slice(0, 42)}{lastBoardQuestion.length > 42 ? "…" : ""}» على السبورة
+            </button>
+          )}
         </div>
       )}
 

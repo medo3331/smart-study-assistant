@@ -43,7 +43,7 @@ import {
   type TimedDraw,
   type WhiteboardTimeline,
 } from "@/lib/lesson/whiteboard/timeline";
-import { CSS_SCHEME, labelPosition, roughPathsFor } from "@/lib/lesson/whiteboard/rough-paths";
+import { CSS_SCHEME, labelPosition, roughPathsFor, textColorFor } from "@/lib/lesson/whiteboard/rough-paths";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
 import { approximateTextWidth, ruledLinesFor, writingUnits } from "@/lib/lesson/whiteboard/ruled";
@@ -1786,12 +1786,15 @@ function WritingText({
   y,
   fontSize,
   reveal,
+  fill = INK,
 }: {
   text: string;
   x: number;
   y: number;
   fontSize: number;
   reveal: number;
+  /** لون النص — من الألوان الدلالية (red/blue/green/amber) للوضوح. */
+  fill?: string;
 }) {
   const units = writingUnits(text);
   const n = Math.max(1, units.length);
@@ -1815,7 +1818,7 @@ function WritingText({
         dominantBaseline="central"
         fontSize={fontSize}
         fontWeight={700}
-        fill={INK}
+        fill={fill}
         style={{ direction: "rtl" }}
       >
         {units.map((u, i) => (
@@ -1859,8 +1862,10 @@ function WhiteboardElement({
   const handleClick = onClick ? () => onClick(draw) : undefined;
   const interactive = Boolean(onClick);
 
-  /* ✍️ الكلام بيكتب وحدة وحدة (كلمة/حرف) على سطر الدفتر — WritingText. */
+  /* ✍️ الكلام بيكتب وحدة وحدة (كلمة/حرف) على سطر الدفتر — WritingText.
+     🎨 النص بياخد اللون الدلالي للرسم (red/blue/green/amber) للوضوح. */
   const fontSize = draw.kind === "text" ? draw.size ?? 30 : 27;
+  const textFill = textColorFor(CSS_SCHEME, draw.color);
   const center = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
 
   const dashProps =
@@ -1941,10 +1946,10 @@ function WhiteboardElement({
           <path key={`f${i}`} d={path.d} fill="none" stroke={path.fill} strokeWidth={1} opacity={reveal < 1 ? 0 : 1} />
         ))}
       {draw.kind !== "text" && draw.label && center && (
-        <WritingText text={draw.label} x={center.x} y={center.y} fontSize={fontSize} reveal={reveal} />
+        <WritingText text={draw.label} x={center.x} y={center.y} fontSize={fontSize} reveal={reveal} fill={textFill} />
       )}
       {draw.kind === "text" && (
-        <WritingText text={draw.text} x={draw.x} y={draw.y} fontSize={fontSize} reveal={reveal} />
+        <WritingText text={draw.text} x={draw.x} y={draw.y} fontSize={fontSize} reveal={reveal} fill={textFill} />
       )}
     </g>
   );
