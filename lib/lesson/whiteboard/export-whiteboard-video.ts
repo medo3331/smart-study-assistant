@@ -18,7 +18,7 @@
 import { WHITEBOARD_H, WHITEBOARD_W, type WhiteboardLesson } from "./types";
 import { buildWhiteboardTimeline, whiteboardStateAt, drawBounds, type WhiteboardTimeline } from "./timeline";
 import { PRINT_SCHEME, labelPosition, roughPathsFor, textColorFor } from "./rough-paths";
-import { approximateTextWidth, ruledLinesFor } from "./ruled";
+import { ruledLinesFor } from "./ruled";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -212,17 +212,16 @@ function drawFrame(
     const pos = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPosition(draw);
     if (text && pos) {
       const size = draw.kind === "text" ? draw.size ?? 30 : 22;
-      /* ✍️ خلفية بلون البورد وراء النص — مقروء فوق الأشكال. */
-      const tw = approximateTextWidth(text, size);
-      ctx.fillStyle = PRINT_SCHEME.background;
-      ctx.globalAlpha = 0.88;
-      ctx.fillRect(pos.x - tw / 2 - 6, pos.y - size * 0.85, tw + 12, size * 1.7);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = textColorFor(PRINT_SCHEME, draw.color);
       ctx.font = `600 ${size}px system-ui, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.direction = "rtl";
+      /* 🖊️ هالة بلون البورد حول الحروف — من غير مستطيل بيغطي الرسم. */
+      ctx.strokeStyle = PRINT_SCHEME.background;
+      ctx.lineWidth = Math.max(3, size * 0.16);
+      ctx.lineJoin = "round";
+      ctx.strokeText(text, pos.x, pos.y);
+      ctx.fillStyle = textColorFor(PRINT_SCHEME, draw.color);
       ctx.fillText(text, pos.x, pos.y);
     }
     ctx.restore();

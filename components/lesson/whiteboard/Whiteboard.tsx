@@ -46,7 +46,7 @@ import {
 import { CSS_SCHEME, labelPosition, roughPathsFor, textColorFor } from "@/lib/lesson/whiteboard/rough-paths";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
-import { approximateTextWidth, ruledLinesFor, writingUnits } from "@/lib/lesson/whiteboard/ruled";
+import { ruledLinesFor, writingUnits } from "@/lib/lesson/whiteboard/ruled";
 import {
   ensureChapterAudio,
   measureAudioDuration,
@@ -384,7 +384,9 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
      بيرجّع نفس الكادر بالظبط. المستخدم يقدر يعمل zoom/سحب — والسحب
      بيوقف التتبع مؤقتًا (زر 🎯 بيرجّعه). */
   const [zoom, setZoom] = useState(1);
-  const [followPen, setFollowPen] = useState(true);
+  // 📌 التتبع **مقفول افتراضيًا** — البورد يفضل ثابت ومستقر؛ الطالب يفعّله
+  // من زرار 🎯 لو حابب. (كان مفعّل ⇒ الكاميرا كانت بتنط على كل رسمة.)
+  const [followPen, setFollowPen] = useState(false);
   const cameraRef = useRef({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
   const [camera, setCamera] = useState({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
   const targetRef = useRef({ x: WHITEBOARD_W / 2, y: WHITEBOARD_H / 2 });
@@ -402,12 +404,15 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
   }, [state.drawing, state.chapterIndex]);
   targetRef.current = cameraTarget;
   /** التتبع بيتقري في التشغيل بس — ref عشان حلقة rAF تقراه. */
-  const followPenRef = useRef(true);
+  const followPenRef = useRef(false);
   followPenRef.current = followPen;
+  const zoomRef = useRef(1);
+  zoomRef.current = zoom;
 
-  /* التنعيم بيحصل بره الرندر — snap لما واقفين، lerp جوه التشغيل. */
+  /* التنعيم بيحصل بره الرندر — snap لما واقفين **والتتبع مفعّل** بس،
+     عشان لو التتبع مقفول الكاميرا متتنطش مع كل رسمة. */
   useEffect(() => {
-    if (playing) return;
+    if (playing || !followPenRef.current) return;
     cameraRef.current = { ...cameraTarget };
     setCamera({ ...cameraTarget });
   }, [playing, cameraTarget]);
@@ -418,7 +423,6 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
   }, []);
   const resetView = useCallback(() => {
     setZoom(1);
-    setFollowPen(true);
     cameraRef.current = { ...targetRef.current };
     setCamera({ ...targetRef.current });
   }, []);
@@ -1062,16 +1066,24 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
           setT(next);
         }
       }
-      /* 🎥 تنعيم الكاميرا ورا القلم — lerp خفيف كل فريم (من t نفسه، مش CSS). */
+      /* 🎥 تنعيم الكاميرا — **تتبع ذكي**: يتحرك بس لما القلم يطلع من
+         المنطقة الوسطى للشاشة، مش بيتمركز على كل رسمة فالبورد ثابت. */
       if (followPenRef.current) {
         const target = targetRef.current;
         const cam = cameraRef.current;
-        const eased = {
-          x: cam.x + (target.x - cam.x) * 0.07,
-          y: cam.y + (target.y - cam.y) * 0.07,
-        };
-        cameraRef.current = eased;
-        setCamera(eased);
+        const z = zoomRef.current || 1;
+        const thresholdX = (WHITEBOARD_W / z) * 0.3;
+        const thresholdY = (WHITEBOARD_H / z) * 0.3;
+        const outside =
+          Math.abs(target.x - cam.x) > thresholdX || Math.abs(target.y - cam.y) > thresholdY;
+        if (outside) {
+          const eased = {
+            x: cam.x + (target.x - cam.x) * 0.07,
+            y: cam.y + (target.y - cam.y) * 0.07,
+          };
+          cameraRef.current = eased;
+          setCamera(eased);
+        }
       }
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -1790,8 +1802,8 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
 /* ───────────────────── عنصر واحد ───────────────────── */
 
 /**
- * ✍️ نص بيكتب وحدة وحدة على سطر الدفتر — مع **خلفية بلون البورد** عشان
- * الكلام يفضل مقروء فوق الأشكال المتظللّة (مش بيختفي جوه الـ hachure).
+ * ✍️ نص بيكتب وحدة وحدة على سطر الدفتر — بهالة بلون البورد حول الحروف
+ * (paint-order stroke) عشان مقروء فوق الأشكال من غير ما يغطيها.
  */
 function WritingText({
   text,
@@ -1811,19 +1823,7 @@ function WritingText({
 }) {
   const units = writingUnits(text);
   const n = Math.max(1, units.length);
-  const width = approximateTextWidth(text, fontSize);
-  const backdrop = Math.min(1, reveal * 4);
   return (
-    <>
-      <rect
-        x={x - width / 2 - 6}
-        y={y - fontSize * 0.85}
-        width={width + 12}
-        height={fontSize * 1.7}
-        rx={8}
-        fill={CSS_SCHEME.background}
-        opacity={0.88 * backdrop}
-      />
       <text
         x={x}
         y={y}
@@ -1832,7 +1832,12 @@ function WritingText({
         fontSize={fontSize}
         fontWeight={700}
         fill={fill}
-        style={{ direction: "rtl" }}
+        /* 🖊️ هالة بلون البورد حول الحروف نفسها (paint-order) — مقروء فوق
+           الأشكال من غير مستطيل بيغطي الرسم underneath. */
+        stroke={CSS_SCHEME.background}
+        strokeWidth={Math.max(3, fontSize * 0.16)}
+        strokeLinejoin="round"
+        style={{ direction: "rtl", paintOrder: "stroke" }}
       >
         {units.map((u, i) => (
           <tspan key={i} opacity={Math.min(1, Math.max(0, reveal * n - i))}>
@@ -1841,7 +1846,6 @@ function WritingText({
           </tspan>
         ))}
       </text>
-    </>
   );
 }
 

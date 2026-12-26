@@ -21,7 +21,7 @@ import {
   roughPathsFor,
   textColorFor,
 } from "./rough-paths";
-import { approximateTextWidth, ruledLinesFor } from "./ruled";
+import { ruledLinesFor } from "./ruled";
 
 const CANVAS_SCALE = 2; // 2000×1200 — حدة كافية للطباعة
 
@@ -71,13 +71,10 @@ export function whiteboardSvgString(lesson: WhiteboardLesson, uptoSeconds?: numb
       const pos = draw.kind === "text" ? { x: draw.x, y: draw.y } : labelPos;
       if (pos) {
         const size = draw.kind === "text" ? (draw.size ?? 24) : 22;
-        /* ✍️ خلفية بلون البورد وراء النص — مقروء فوق الأشكال المتظللّة. */
-        const tw = approximateTextWidth(text, size);
+        /* 🖊️ هالة بلون البورد حول الحروف (paint-order) — مقروء من غير
+           مستطيل بيغطي الرسم underneath. */
         parts.push(
-          `<rect x="${pos.x - tw / 2 - 6}" y="${pos.y - size * 0.85}" width="${tw + 12}" height="${size * 1.7}" rx="8" fill="${PRINT_SCHEME.background}" opacity="0.88"/>`
-        );
-        parts.push(
-          `<text x="${pos.x}" y="${pos.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" font-weight="600" fill="${textColorFor(PRINT_SCHEME, draw.color)}" direction="rtl">${escapeText(text)}</text>`
+          `<text x="${pos.x}" y="${pos.y}" text-anchor="middle" dominant-baseline="central" font-size="${size}" font-weight="600" fill="${textColorFor(PRINT_SCHEME, draw.color)}" stroke="${PRINT_SCHEME.background}" stroke-width="${Math.max(3, size * 0.16)}" stroke-linejoin="round" paint-order="stroke" direction="rtl">${escapeText(text)}</text>`
         );
       }
     }
