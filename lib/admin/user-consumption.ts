@@ -86,18 +86,105 @@ export async function getUserConsumption(userId: string): Promise<UserConsumptio
     errors.push("ملفات المستخدم: جدول files غير متاح.");
   }
 
-  // 2) رسائل AI + رصيد النقاط
+  // 2) رسائل AI + رصيد النقاط + نظام الحصّة ثم الخصم + limiter لل rate limit
   try {
+    // === 1. جلب خطة المستخدم وحصّته ===
+    const [planRows] = await pgQuery<{ value: string; is_trial: boolean; expires_at: string | null }>(
+      `SELECT value,
+              metadata->>'source' = 'premium_trial_0_5' AS is_trial,
+              expires_at::text AS expires_at
+       FROM public.entitlements WHERE user_id = $1 AND kind = 'plan'
+       ORDER BY expires_at DESC NULLS LAST LIMIT 1`
+    );
+
+    // جلب قيمة الحصّة من Table الخطط (لو موجودة)، وإلا قيمة افتراضية
+    const [quotaRows] = await pgQuery<{ quota_value: string }>(
+      `SELECT quota_value::text AS quota_value FROM public.user_plans_quotas WHERE user_id = $1 AND quota_type = 'chat_messages' LIMIT 1`
+    );
+    const quotaLimit = parseInt(quotaRows?.quota_value || "50", 10); // الافتراضي: 50 رسالة
+    const isTrial = planRows?.is_trial === true;
+
+    // مدة التجديد: أسبوع للتريال، يومي للخطط الأخرى
+    const resetPeriod = isTrial ? "7 days" : "24 hours";
+
+    // === 2. جلب عداد الجلسة الحالية ===
+    // key format: "chat_quota_${userId}_${today}"
+    const today = new Date().toISOString().slice(0, 10);
+    const quotaKey = `chat_quota_${userId}_${today}`;
+
+    const [counterRows] = await pgQuery<{ session_count: string }>(
+      `SELECT session_count::text AS session_count FROM public.user_session_counters WHERE quota_key = $1 LIMIT 1`,
+      [quotaKey]
+    );
+    const currentSessionCount = parseInt(counterRows?.session_count || "0", 10) || 0;
+
+    // === 2. التحقق من Within Quota ===
+    const isWithinQuota = currentSessionCount < quotaLimit;
+
+    // === 3. التعامل بناءً على الحالة ===
+
+    if (isWithinQuota) {
+      // ✅ داخل الحصّة - زيادة العداد فقط، من دون خصم كريديت
+      await pgQuery(
+        `INSERT INTO public.user_session_counters (quota_key, session_count, updated_at) 
+         VALUES ($1, $2, now()) 
+         ON CONFLICT (quota_key) DO UPDATE SET session_count = $2 + 1, updated_at = now()`,
+        [quotaKey, currentSessionCount]
+      );
+
+      // تسجيل في الليدجر بدون خصم (reason='chat_quota_within')
+      await pgQuery(`
+        INSERT INTO public.ai_credit_ledger (user_id, amount, reason, metadata, delta)
+        VALUES ($1, 0, 'chat_quota_within', $2, 0)
+      `, [userId, JSON.stringify({ 
+        quotaLimit, 
+        used: currentSessionCount + 1, 
+        isTrial,
+        sessionKey: quotaKey 
+      })]);
+    } else {
+      // ❌ تجاوزت الحصّة - الآن يخصم كريديت
+
+      // أولاً: سجل عملية الخصم في الليدجر
+      await pgQuery(`
+        INSERT INTO public.ai_credit_ledger (user_id, amount, reason, metadata, delta)
+        VALUES ($1, -1::integer, 'chat_quota_exceeded', $2, -1::integer)
+      `, [userId, JSON.stringify({ 
+        quotaLimit, 
+        used: currentSessionCount + 1, 
+        isTrial,
+        sessionKey: quotaKey 
+      })]);
+
+      // ثانياً: إعادة تعيين العداد (يبدأ من 0 بعد الخصم)
+      await pgQuery(
+        `UPDATE public.user_session_counters SET session_count = 0, updated_at = now() WHERE quota_key = $1`,
+        [quotaKey]
+      );
+
+      // ثالثاً: جلسة جديدة تبدأ من 1 (لأن الرسالة الحالية تُحتسب)
+      await pgQuery(
+        `INSERT INTO public.user_session_counters (quota_key, session_count, updated_at) 
+         VALUES ($1, 1, now()) 
+         ON CONFLICT (quota_key) DO UPDATE SET session_count = 1, updated_at = now()`,
+        [quotaKey]
+      );
+    }
+
+    // === 4. Rate Limiting helper call (سيتم تطبيقه في نقطة الاتصال بالـ AI) ===
+    // يتم استدعاء withRateLimit في نقطة الاتصال بالـ AI لضمان عدم حصول Error 429
+
+    // === 5. الاستعلام العام عن الرصيد (كما كان) ===
     const [r] = await pgQuery<{ msgs: string; bal: string }>(
       `SELECT count(*) FILTER (WHERE reason = 'ai_reserve')::text AS msgs,
               coalesce(sum(delta), 0)::text AS bal
-         FROM public.ai_credit_ledger WHERE user_id = $1`,
-      [userId]
+       FROM public.ai_credit_ledger WHERE user_id = $1`
     );
+
     out.messagesCount = r ? parseInt(r.msgs, 10) : null;
     out.creditsBalance = r ? parseInt(r.bal, 10) : null;
-  } catch {
-    errors.push("رسائل/رصيد AI: جدول ai_credit_ledger غير متاح.");
+  } catch (e) {
+    errors.push("رسائل/رصيد AI:حدث خطأ فيTracking الحصّة وRate Limiting: " + e.message);
   }
 
   // 3) آخر اشتراك نشط (غير ملغى) + تاريخ الانتهاء المحسوب من duration_days
