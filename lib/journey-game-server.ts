@@ -102,7 +102,26 @@ export async function readJourneyGameState(
   let levelNodes: Array<{ lectureId: string; title: string | null }> = [];
   let workspaceDayByLecture = new Map<string, string>();
   if (planLinked) {
-    levelNodes = [...dayBySource.keys()].map((id) => ({ lectureId: id, title: titles[id] ?? null }));
+    /* كل يوم محتوى في الخطة يبقى جزء من الرحلة:
+         • اليوم عنده محاضرة/ملف → مستوياته من المصدر (بولادة الدرس من المصدر).
+         • اليوم من غير مصدر → مستوى بيفتح درس الخطة نفسه، وشروحه بالذكاء
+           الاصطناعي من موضوع اليوم (بيستهلك كريدت — مكتوب على الزر).
+        يعني الخطة كاملة بتظهر، من غير ما الطالب يرفع حاجة. */
+    levelNodes = [];
+    for (const d of plan.days) {
+      if (d.kind !== "content") continue;
+      const srcIds = [...d.lectureIds, ...d.documentIds];
+      if (srcIds.length > 0) {
+        for (const id of srcIds) {
+          if (levelNodes.some((n) => n.lectureId === id)) continue;
+          levelNodes.push({ lectureId: id, title: titles[id] ?? null });
+        }
+      } else {
+        levelNodes.push({ lectureId: d.id, title: d.title });
+        // نفس معرّف اليوم في lectureId وdayId — الواجهة بتفهمها لرابط /lesson/[dayId].
+        dayBySource.set(d.id, { dayId: d.id, done: d.isDone });
+      }
+    }
   } else {
     /* ── مصدر المستويات الصادق — الاختيار الصريح بس، مفيش توليد تلقائي:
           ١) محاضرات اختارها الطالب صراحةً لرحلة المادة دي (journey.lecture_ids).
@@ -168,6 +187,21 @@ export async function readJourneyGameState(
         levelNodes.push({ lectureId: mat.id, title: mat.title });
         if (mat.workspace_day_id) workspaceDayByLecture.set(mat.id, mat.workspace_day_id);
       }
+    }
+  }
+
+  /* ── ٢ب) التبسيط: المستوى = يوم الدرس نفسه ──
+        لو الخطة من غير أي مصدر مربوطة (مفيش محاضرات/ملفات)، كل يوم محتوى
+        في الخطة يبقى مستوى بيفتح درس الخطة مباشرة — شرح اليوم بالذكاء
+        الاصطناعي من موضوعه (بيستهلك كريدت من الطالب، ومكتوب على الزر).
+        يعني الطالب يبدأ الرحلة بكلمة مادة بس، من غير رفع أي ملف.
+        ⚠️ المستوى اليومي بيستخدم نفس معرّف اليوم في lectureId وdayId —
+        والواجهة بتفهمها من التساوي ده لرابط /lesson/[dayId]. ── */
+  if (!planLinked && levelNodes.length === 0) {
+    for (const d of plan.days) {
+      if (d.kind !== "content") continue;
+      levelNodes.push({ lectureId: d.id, title: d.title });
+      workspaceDayByLecture.set(d.id, d.id);
     }
   }
 

@@ -332,7 +332,13 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
 
             {levels.map((level, i) => {
               const style = ORB_STYLE[level.status];
-              const href = `/workspace/lesson/${level.lectureId}`;
+              // مستوى من مصدر (محاضرة/ملف) → بوابة مساحة العمل.
+              // مستوى من يوم الخطة (lectureId === dayId) → درس الخطة نفسه،
+              // وشروحه بالذكاء الاصطناعي من موضوع اليوم.
+              const href =
+                level.dayId && level.lectureId === level.dayId
+                  ? `/lesson/${level.dayId}`
+                  : `/workspace/lesson/${level.lectureId}`;
               const title = level.title ?? "بلا عنوان — الملف لسه بيتعالج";
               const orbInner = (
                 <>

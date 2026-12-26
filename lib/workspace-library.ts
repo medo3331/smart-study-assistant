@@ -206,3 +206,93 @@ export async function ensureWorkspaceLessonDay(
 
   return { ok: true, dayId };
 }
+
+/* --------------------------------------------------------------------------
+   📅 أيام خطة الامتحان — درس حقيقي بنفس معرّف يوم الخطة
+   --------------------------------------------------------------------------
+   أيام exam_plan_days مش موجودة في study_days، وستوديو الدرس بيقرا من
+   study_days بس — يعني رابط يوم الخطة كان بيقع. الحل من غير migration:
+   أول ما الطالب يفتح يوم خطة، بنزرع له درس في study_days **بنفس معرّفه**
+   (id = يوم الخطة) داخل مكتبة الظل. النتيجة: نفس المعرّف في الخريطة
+   وفي الدرس وفي تقدم الكويزات — من غير أي جدول.mapping جديد.
+   -------------------------------------------------------------------------- */
+
+export interface PlanDayLike {
+  id: string;
+  day_number: number;
+  title: string;
+  description?: string | null;
+  is_done?: boolean;
+}
+
+/** يضمن درس في study_days ليوم خطة (id idempotent) — best-effort. */
+export async function ensureStudyDayForPlanDay(
+  supabase: SupabaseClient,
+  userId: string,
+  planDay: PlanDayLike
+): Promise<EnsureResult> {
+  // الدرس موجود؟ نرجّعه على طول.
+  const { data: existing } = await supabase
+    .from("study_days")
+    .select("id")
+    .eq("id", planDay.id)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (existing) return { ok: true, dayId: (existing as { id: string }).id };
+
+  // مكتبة الظل — config واحد لكل مستخدم (نفس منطق ensureWorkspaceLessonDay).
+  let configId: string | null = null;
+  const { data: existingConfig } = await supabase
+    .from("study_configs")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("category", WORKSPACE_LIBRARY_CATEGORY)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (existingConfig) {
+    configId = (existingConfig as { id: string }).id;
+  } else {
+    const { data: createdConfig, error: configError } = await supabase
+      .from("study_configs")
+      .insert({
+        user_id: userId,
+        subject: WORKSPACE_LIBRARY_SUBJECT,
+        category: WORKSPACE_LIBRARY_CATEGORY,
+        days_count: 0,
+        focus_topics: [],
+        curriculum_version: 1,
+      })
+      .select("id")
+      .single();
+    if (configError || !createdConfig) {
+      return { ok: false, error: configError?.message ?? "تعذّر تجهيز درس يوم الخطة." };
+    }
+    configId = (createdConfig as { id: string }).id;
+  }
+  if (!configId) return { ok: false, error: "مكتبة مساحة العمل غير متاحة." };
+
+  const title = (planDay.title ?? "درس").trim().slice(0, 200) || "درس";
+  const { error: dayError } = await supabase.from("study_days").upsert(
+    {
+      // ⚠️ نفس معرّف يوم الخطة — الخريطة والدرس والتقدم على نفس المفتاح.
+      id: planDay.id,
+      config_id: configId,
+      user_id: userId,
+      day_number: planDay.day_number,
+      title,
+      topic: title,
+      description: (planDay.description ?? "").trim().slice(0, MAX_DESCRIPTION_CHARS),
+      is_completed: Boolean(planDay.is_done),
+      xp_reward: WORKSPACE_LIBRARY_XP_REWARD,
+      learning_style: "practical",
+    },
+    { onConflict: "id" }
+  );
+  if (dayError) return { ok: false, error: dayError.message };
+
+  // مفتوح دايمًا داخل المكتبة — best-effort.
+  await supabase.rpc("grant_workspace_library_unlock", { p_day_id: planDay.id });
+
+  return { ok: true, dayId: planDay.id };
+}
