@@ -195,9 +195,21 @@ export async function POST(req: Request) {
           voice_settings: { stability: 0.45, similarity_boost: 0.8, speed: 1.1 },
         };
         let result = await postElevenTTS(voiceId, ttsBody);
+        // 🔒 Free tier: أصوات المكتبة (منها المصري) محجوبة — لو الخطأ من
+        // نوع الصلاحية ⇒ متجربش الصوت الافتراضي الأمريكي (Adam)، ونزل
+        // مباشرة لصوت Groq العربي المجاني في الـ fallback الموجود تحت.
+        const resultError = result.ok ? "" : (result.error ?? "");
+        const tierBlocked =
+          !result.ok && /free_users_not_allowed|payment_required|creator tier|paid_plan/i.test(resultError);
+        if (tierBlocked) {
+          console.warn(
+            "lesson-whiteboard-audio: ElevenLabs free tier blocked the Egyptian voice — falling back to Groq Arabic:",
+            resultError
+          );
+        }
         // صوت المكتبة أو صوت غير متاح للمفتاح بيرجّع 400/402/404.
         // نجرب الصوت الافتراضي الحر قبل ما نضطر لفallback Groq.
-        if (!result.ok && voiceId !== DEFAULT_WHITEBOARD_VOICE_ID && [400, 402, 404].includes(result.status)) {
+        if (!result.ok && !tierBlocked && voiceId !== DEFAULT_WHITEBOARD_VOICE_ID && [400, 402, 404].includes(result.status)) {
           console.warn("lesson-whiteboard-audio: retrying with default voice", result.status, result.error ?? "");
           result = await postElevenTTS(DEFAULT_WHITEBOARD_VOICE_ID, ttsBody);
         }
