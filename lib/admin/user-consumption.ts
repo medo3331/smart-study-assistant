@@ -184,7 +184,8 @@ export async function getUserConsumption(userId: string): Promise<UserConsumptio
     out.messagesCount = r ? parseInt(r.msgs, 10) : null;
     out.creditsBalance = r ? parseInt(r.bal, 10) : null;
   } catch (e) {
-    errors.push("رسائل/رصيد AI:حدث خطأ فيTracking الحصّة وRate Limiting: " + e.message);
+    const errorMessage = e instanceof Error ? e.message : String(e);
+    errors.push("رسائل/رصيد AI:حدث خطأ فيTracking الحصّة وRate Limiting: " + errorMessage);
   }
 
   // 3) آخر اشتراك نشط (غير ملغى) + تاريخ الانتهاء المحسوب من duration_days
