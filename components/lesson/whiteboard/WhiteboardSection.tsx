@@ -109,7 +109,9 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [creditBalance, setCreditBalance] = useState<number | null>(null);
   /** 💬 شات السبورة — الطالب يكلم Magic جوه العارض: سؤال عادي يجاوبه،
    *  وأمر «اشرح كذا على السبورة» بيرسم على اللوحة نفسها. */
-  const [chatOpen, setChatOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(true);
+  /** 🎛️ شريط الأمر تحت السبورة — نص الأمر بيتحول لدايلوج التوليد بالمصدر. */
+  const [commandText, setCommandText] = useState("");
   /** 🛟 guard ضد تكرار fallback مصدر «ai» — مرة واحدة بس لكل طلب. */
   const aiFallbackRef = useRef(false);
   /** 🚦 generating كمرجع — يسمح بـ fallback داخلي من غير ما الحارس يمنع النداء. */
@@ -148,6 +150,29 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     });
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
+
+  /** 🎛️ شريط الأمر تحت السبورة — بيفتح دايلوج التوليد بالمصدر المختار
+   *  والأمر مكتوب فيه كتركيز (مراجعة قبل الرسم زي ما هي). */
+  const openCommandDialog = useCallback(
+    (source: SourceChoice) => {
+      setPending({
+        force: true,
+        source,
+        lectureId: "",
+        fileId: "",
+        text: "",
+        voiceRequest: commandText.trim(),
+      });
+    },
+    [commandText]
+  );
+
+  /** 📌 السبورة ثابتة/موسّعة أول ما الدرس يجاهز (تحميل أو توليد). */
+  const prevLoadKindRef = useRef(state.kind);
+  useEffect(() => {
+    if (state.kind === "ready" && prevLoadKindRef.current !== "ready") setExpanded(true);
+    prevLoadKindRef.current = state.kind;
+  }, [state.kind]);
 
   /* ── 💬 شات جوه السبورة — الهاندلر بيتعرف بعد جسر النوتة (P2/P4) ── */
 
@@ -1144,44 +1169,6 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         </div>
       )}
 
-      {chatOpen && lesson && (
-        <div className="mt-3 flex h-96 flex-col gap-2">
-          {/* 👁 P6 — إجابة سؤال عن الرسم نفسه (الموديل شاف البورد) */}
-          {(askingBoard || boardAnswer) && (
-            <div
-              dir="rtl"
-              className="max-h-40 shrink-0 overflow-y-auto rounded-xl border border-[var(--rule)] bg-muted/30 p-3"
-              aria-live="polite"
-              aria-label="إجابة عن الرسم"
-            >
-              {askingBoard ? (
-                <p className="text-[12px] text-ink-soft">👁 Magic بيبص على الرسم دلوقتي…</p>
-              ) : boardAnswer ? (
-                <>
-                  <p className="text-[11px] font-bold text-ink-soft">❓ {boardAnswer.question}</p>
-                  <p className="mt-1 text-[12.5px] text-ink">{boardAnswer.answer}</p>
-                  <button
-                    type="button"
-                    onClick={() => setBoardAnswer(null)}
-                    className="mt-1 text-[11px] text-ink-soft underline"
-                  >
-                    قفل
-                  </button>
-                </>
-              ) : null}
-            </div>
-          )}
-          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--rule)]" aria-label="شات السبورة — اسأل Magic">
-            <UnifiedChat
-              compact
-              lesson={boardChatLesson}
-              beforeSend={boardChatBeforeSend}
-              inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
-            />
-          </div>
-        </div>
-      )}
-
       {state.kind === "error" && (
         <p className="mt-2 rounded-lg border border-[var(--danger)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
           {state.message}
@@ -1295,6 +1282,71 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               className="btn btn-quiet text-[11px] px-2.5 py-1.5"
             />
           </div>
+        </div>
+      )}
+
+      {/* 🎛️ Dock تحت السبورة — شريط الأمر + الشات دايمًا ظاهر */}
+      {lesson && (
+        <div className="mt-3 flex flex-col gap-2" aria-label="لوحة الأمر والشات تحت السبورة">
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--rule)] p-2" dir="rtl">
+            <input
+              type="text"
+              value={commandText}
+              onChange={(e) => setCommandText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") openCommandDialog("lesson"); }}
+              maxLength={300}
+              placeholder="اكتب أمرك… مثلاً: اشرحلي الدرس: دورة الدم"
+              aria-label="أمر السبورة"
+              className="min-w-48 flex-1 rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-3 py-1.5 text-[12.5px] text-ink"
+            />
+            <button type="button" onClick={() => openCommandDialog("lesson")} className="btn text-[12px] px-3 py-1.5" disabled={generating}>
+              🎨 اشرح على السبورة
+            </button>
+            <button type="button" onClick={() => openCommandDialog("lecture")} className="btn btn-quiet text-[11px] px-2.5 py-1.5" disabled={generating} title="اختر محاضرة من مساحة العمل">
+              🎙️ محاضرة
+            </button>
+            <button type="button" onClick={() => openCommandDialog("file")} className="btn btn-quiet text-[11px] px-2.5 py-1.5" disabled={generating} title="اختر ملف من مكتبتك">
+              📄 ملف
+            </button>
+          </div>
+      {chatOpen && (
+        <div className="mt-3 flex h-80 flex-col gap-2">
+          {/* 👁 P6 — إجابة سؤال عن الرسم نفسه (الموديل شاف البورد) */}
+          {(askingBoard || boardAnswer) && (
+            <div
+              dir="rtl"
+              className="max-h-40 shrink-0 overflow-y-auto rounded-xl border border-[var(--rule)] bg-muted/30 p-3"
+              aria-live="polite"
+              aria-label="إجابة عن الرسم"
+            >
+              {askingBoard ? (
+                <p className="text-[12px] text-ink-soft">👁 Magic بيبص على الرسم دلوقتي…</p>
+              ) : boardAnswer ? (
+                <>
+                  <p className="text-[11px] font-bold text-ink-soft">❓ {boardAnswer.question}</p>
+                  <p className="mt-1 text-[12.5px] text-ink">{boardAnswer.answer}</p>
+                  <button
+                    type="button"
+                    onClick={() => setBoardAnswer(null)}
+                    className="mt-1 text-[11px] text-ink-soft underline"
+                  >
+                    قفل
+                  </button>
+                </>
+              ) : null}
+            </div>
+          )}
+          <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--rule)]" aria-label="شات السبورة — اسأل Magic">
+            <UnifiedChat
+              compact
+              lesson={boardChatLesson}
+              beforeSend={boardChatBeforeSend}
+              inputPlaceholder="اسأل Magic عن الدرس… أو اكتب «اشرح ده على السبورة»"
+            />
+          </div>
+        </div>
+      )}
+
         </div>
       )}
 
