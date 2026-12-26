@@ -15,7 +15,13 @@
 //                  (مثال PISTON_VERSION_PYTHON)، وإلا يُكتشف من /runtimes
 //                  مع كاش — لا تُخترع إصدارات أبدًا.
 //                  ⚠️ لا يوجد افتراضي مخفي لرابط Piston العام — القناة العامة
-//                  لم تعد متاحة مجانًا، فالإعداد المطلوب وصريح.
+//                  لم تعد متاحة مجانًا (whitelist-only من 2026-02-15)،
+//                  فالإعداد المطلوب وصريح.
+//   • "paiza"    — مزود Paiza.io API العام (POST /runners/create ثم
+//                  get_status/get_details) — بدون مفتاح (api_key=guest
+//                  الموثق في API). القاعدة الافتراضية https://api.paiza.io
+//                  وقابلة للتجاوز عبر PAIZA_API_URL، والمفتاح عبر PAIZA_API_KEY
+//                  (اختياري). هذا هو المزود العام الجاهز للتشغيل الفوري.
 //
 // عقد النتيجة: stdout/stderr نصوص خام من المزود — هي بيانات غير موثوقة
 // دائمًا (قد يكتبها كود الطالب). تدخل البرومبت — إن دخل — داخل
@@ -395,6 +401,218 @@ export function createPistonExecutionProvider(options: PistonProviderOptions): L
 }
 
 /* -------------------------------------------------------------------------- */
+/* مزود Paiza.io API العام — تنفيذ معزول خارجي بدون مفتاح                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * القاعدة الافتراضية لمزود Paiza.io العام. الـ API يوثّق `api_key=guest`
+ * للاستخدام العام المجاني؛ قابلة للتجاوز عبر PAIZA_API_URL (proxy/نطاق خاص).
+ */
+export const PAIZA_DEFAULT_BASE_URL = "https://api.paiza.io";
+export const PAIZA_DEFAULT_API_KEY = "guest";
+
+/** ترجمة لغة المختبر إلى معرف لغة Paiza.io. */
+const PAIZA_LANGUAGES: Readonly<Record<string, string>> = {
+  python: "python3",
+  javascript: "javascript",
+  java: "java",
+  cpp: "cpp",
+  c: "c",
+};
+
+/** سقف حجم استجابة المزود — فوقه فشل بنية (حماية من فيضان الذاكرة). */
+const PAIZA_MAX_RESPONSE_BYTES = 512 * 1024;
+/** هامش مهلة النداء فوق مجموع مهل الترجمة والتشغيل. */
+const PAIZA_FETCH_GRACE_MS = 5_000;
+/** الفاصل بين نداءات get_status — صغير عشان زمن الاستجابة يفضل مقبول. */
+const PAIZA_DEFAULT_POLL_INTERVAL_MS = 300;
+
+export interface PaizaProviderOptions {
+  /** قاعدة API — الافتراضي https://api.paiza.io. */
+  baseUrl?: string;
+  /** api_key — الافتراضي guest (المفتاح العام الموثق). */
+  apiKey?: string;
+  /** حقن fetch للاختبارات (mocked network) — الافتراضي fetch العالمي. */
+  fetchImpl?: PistonFetch;
+  /** الفاصل بين الـ polls (ms) — للتخصيص/الاختبارات. */
+  pollIntervalMs?: number;
+  /** سقف انتظار اكتمال الجلسة (ms) — افتراضيًا compileTimeout + runTimeout + grace. */
+  pollDeadlineMs?: number;
+}
+
+interface PaizaDetails {
+  status?: unknown;
+  result?: unknown;
+  exit_code?: unknown;
+  stdout?: unknown;
+  stderr?: unknown;
+  build_result?: unknown;
+  build_exit_code?: unknown;
+  build_stdout?: unknown;
+  build_stderr?: unknown;
+}
+
+function parseExitCode(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number.parseInt(value, 10);
+    if (Number.isInteger(n)) return n;
+  }
+  return null;
+}
+
+/**
+ * خرائط استجابة get_details من Paiza.io إلى عقد LabExecutionResult.
+ * نقي وحتمي — قابل للاختبار بلا شبكة.
+ *
+ *   • build_result=failure/error ⇒ failurePhase "compile" مع build_stderr.
+ *   • result=timeout ⇒ timedOut مع failurePhase "runtime".
+ *   • result=error (عطل داخلي عند المزود) ⇒ PROVIDER_FAILED (refund).
+ *   • result=failure أو exit_code≠0 ⇒ failurePhase "runtime" مع exitCode الحقيقي.
+ *   • استجابة مشوهة/غير مكتملة ⇒ PROVIDER_FAILED.
+ */
+export function mapPaizaDetails(json: unknown): LabExecutionResult {
+  const d = json as PaizaDetails | null;
+  if (!d || typeof d !== "object") return providerFailedResult();
+  if (d.status !== "completed") return providerFailedResult();
+
+  const buildResult = typeof d.build_result === "string" ? d.build_result : null;
+  if (buildResult === "failure" || buildResult === "error") {
+    return {
+      ok: false,
+      stdout: stageText(d.build_stdout, LAB_LIMITS.maxStdoutChars),
+      stderr: stageText(d.build_stderr, LAB_LIMITS.maxStderrChars),
+      exitCode: parseExitCode(d.build_exit_code),
+      timedOut: false,
+      failurePhase: "compile",
+    };
+  }
+
+  const runResult = typeof d.result === "string" ? d.result : null;
+  if (runResult === "timeout") {
+    return {
+      ok: false,
+      stdout: stageText(d.stdout, LAB_LIMITS.maxStdoutChars),
+      stderr: stageText(d.stderr, LAB_LIMITS.maxStderrChars),
+      exitCode: parseExitCode(d.exit_code),
+      timedOut: true,
+      failurePhase: "runtime",
+    };
+  }
+  // "error" = عطل بنية عند المزود، وليس خطأ في كود الطالب.
+  if (runResult !== "success" && runResult !== "failure") return providerFailedResult();
+
+  const exitCode = parseExitCode(d.exit_code);
+  const failedRuntime = runResult === "failure" || (exitCode !== null && exitCode !== 0);
+  return {
+    ok: !failedRuntime,
+    stdout: stageText(d.stdout, LAB_LIMITS.maxStdoutChars),
+    stderr: stageText(d.stderr, LAB_LIMITS.maxStderrChars),
+    exitCode,
+    timedOut: false,
+    failurePhase: failedRuntime ? "runtime" : null,
+  };
+}
+
+function paizaJson(text: string): unknown | null {
+  if (!withinResponseCap(text)) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * مزود Paiza.io حقيقي — كل التنفيذ خارج سيرفر Next.js عبر HTTP:
+ *   POST /runners/create → polling GET /runners/get_status → GET /runners/get_details.
+ *   • المهلة الإجمالية bounded = compileTimeout + runTimeout + grace (يفرضها السيرفر).
+ *   • حجم كل استجابة مقيد بالمحارف وبالبايت؛ كود الطالب ومخرجاته لا تُسجَّل أبدًا.
+ *   • أي فشل بنية (شبكة/HTTP/استجابة مشوهة/جلسة لا تكتمل) ⇒ PROVIDER_FAILED
+ *     ⇒ الراوت يعمل refund ويعيد 502 لطيفًا.
+ */
+export function createPaizaExecutionProvider(options: PaizaProviderOptions = {}): LabExecutionProvider {
+  const baseUrl = (options.baseUrl?.trim() || PAIZA_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  const apiKey = options.apiKey?.trim() || PAIZA_DEFAULT_API_KEY;
+  const fetchImpl: PistonFetch = options.fetchImpl ?? ((url, init) => fetch(url, init));
+  const pollIntervalMs = Math.max(1, options.pollIntervalMs ?? PAIZA_DEFAULT_POLL_INTERVAL_MS);
+
+  return {
+    name: "paiza",
+    async execute(req: LabExecutionRequest): Promise<LabExecutionResult> {
+      if (!isCodeWithinLimits(req.code)) {
+        return { ok: false, stdout: "", stderr: "", exitCode: null, timedOut: false, error: "CODE_TOO_LARGE" };
+      }
+      const language = PAIZA_LANGUAGES[req.language];
+      if (!language) return providerFailedResult();
+
+      const budgetMs =
+        options.pollDeadlineMs ??
+        LAB_LIMITS.compileTimeoutMs + Math.max(1, Math.trunc(req.timeoutMs)) + PAIZA_FETCH_GRACE_MS;
+      const deadline = Date.now() + Math.max(1, budgetMs);
+      const remaining = () => Math.max(1, deadline - Date.now());
+
+      async function fetchJson(url: string, init?: RequestInit): Promise<unknown | null> {
+        try {
+          const res = await fetchImpl(url, {
+            ...init,
+            signal: AbortSignal.timeout(remaining()),
+          });
+          if (!res.ok) return null;
+          const contentLength = Number(res.headers.get("content-length") ?? 0);
+          if (contentLength > PAIZA_MAX_RESPONSE_BYTES) return null;
+          const text = await res.text();
+          return paizaJson(text);
+        } catch {
+          return null;
+        }
+      }
+
+      // 1) إنشاء جلسة تشغيل.
+      const created = await fetchJson(`${baseUrl}/runners/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_code: req.code,
+          language,
+          input: typeof req.stdin === "string" ? req.stdin : "",
+          api_key: apiKey,
+        }),
+      });
+      const createdObj = created as { id?: unknown; status?: unknown; error?: unknown } | null;
+      if (!createdObj || typeof createdObj.id !== "string" || createdObj.id.trim() === "") {
+        return providerFailedResult();
+      }
+      if (typeof createdObj.error === "string" && createdObj.error.trim() !== "") {
+        return providerFailedResult();
+      }
+      const sessionId = createdObj.id;
+
+      // 2) انتظار الاكتمال ضمن المهلة الإجمالية.
+      let status = typeof createdObj.status === "string" ? createdObj.status : "running";
+      const statusUrl = `${baseUrl}/runners/get_status?id=${encodeURIComponent(sessionId)}&api_key=${encodeURIComponent(apiKey)}`;
+      while (status === "running") {
+        if (Date.now() >= deadline) return providerFailedResult();
+        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        if (Date.now() >= deadline) return providerFailedResult();
+        const st = (await fetchJson(statusUrl)) as { status?: unknown; error?: unknown } | null;
+        if (!st || typeof st !== "object") return providerFailedResult();
+        if (typeof st.error === "string" && st.error.trim() !== "") return providerFailedResult();
+        if (st.status !== "running" && st.status !== "completed") return providerFailedResult();
+        status = st.status;
+      }
+      if (status !== "completed") return providerFailedResult();
+
+      // 3) تفاصيل الجلسة النهائية.
+      const detailsUrl = `${baseUrl}/runners/get_details?id=${encodeURIComponent(sessionId)}&api_key=${encodeURIComponent(apiKey)}`;
+      const details = await fetchJson(detailsUrl);
+      if (!details) return providerFailedResult();
+      return mapPaizaDetails(details);
+    },
+  };
+}
+
+/* -------------------------------------------------------------------------- */
 /* اختيار المزود — env فقط                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -402,11 +620,13 @@ export function createPistonExecutionProvider(options: PistonProviderOptions): L
  * هل بيئة التنفيذ مضبوطة؟ (نمط isWebSearchConfigured).
  *   • "mock" — دائمًا مضبوط.
  *   • "piston" — مضبوط فقط مع PISTON_API_URL صريح.
+ *   • "paiza" — دائمًا مضبوط (قاعدة عامة افتراضية + api_key=guest موثق).
  */
 export function isExecutionConfigured(): boolean {
   const kind = process.env.LAB_EXECUTION_PROVIDER?.trim();
   if (kind === "mock") return true;
   if (kind === "piston") return Boolean(process.env.PISTON_API_URL?.trim());
+  if (kind === "paiza") return true;
   return false;
 }
 
@@ -419,6 +639,12 @@ export function getExecutionProvider(): LabExecutionProvider | null {
     const baseUrl = process.env.PISTON_API_URL?.trim();
     if (!baseUrl) return null;
     return createPistonExecutionProvider({ baseUrl });
+  }
+  if (kind === "paiza") {
+    return createPaizaExecutionProvider({
+      baseUrl: process.env.PAIZA_API_URL?.trim() || PAIZA_DEFAULT_BASE_URL,
+      apiKey: process.env.PAIZA_API_KEY?.trim() || PAIZA_DEFAULT_API_KEY,
+    });
   }
   return null;
 }

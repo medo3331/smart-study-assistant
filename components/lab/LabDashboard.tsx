@@ -152,8 +152,9 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
           <p style={{ color: "var(--muted)" }}>
             المحرر والتمارين شغالين عادي، بس زر «شغّل الكود» هيرجع برسالة لطيفة
             لحد ما يتضبط مزوّد التنفيذ. للمشغّل: اضبط{" "}
-            <code className="font-mono" dir="ltr">LAB_EXECUTION_PROVIDER=piston</code>{" "}
-            و{" "}
+            <code className="font-mono" dir="ltr">LAB_EXECUTION_PROVIDER=paiza</code>{" "}
+            (مزوّد عام جاهز بدون مفتاح)، أو{" "}
+            <code className="font-mono" dir="ltr">piston</code> مع{" "}
             <code className="font-mono" dir="ltr">PISTON_API_URL</code>{" "}
             (أو <code className="font-mono" dir="ltr">mock</code> للتطوير فقط).
           </p>

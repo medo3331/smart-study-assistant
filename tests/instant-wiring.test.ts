@@ -72,11 +72,11 @@ describe("instant wiring — navigation", () => {
 });
 
 describe("instant wiring — /lab standalone page", () => {
-  it("page exports metadata + mounts LabDashboard with execution flag", () => {
+  it("page exports metadata + mounts LabDashboard with the shared execution flag", () => {
     expect(labPage).toContain("path: '/lab'");
-    expect(labPage).toContain("LabDashboard executionConfigured=");
-    expect(labPage).toContain("process.env.LAB_EXECUTION_PROVIDER");
-    expect(labPage).toContain("process.env.PISTON_API_URL");
+    expect(labPage).toContain("import { isExecutionConfigured } from '@/lib/lab/execution-provider'");
+    expect(labPage).toContain("LabDashboard executionConfigured={isExecutionConfigured()}");
+    expect(labPage).toContain("export const dynamic = 'force-dynamic'");
   });
 
   it("LabDashboard lists exercises, handles 401, and opens LabPanel", () => {

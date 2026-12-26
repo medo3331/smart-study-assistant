@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { JsonLd } from '@/components/JsonLd';
 import { SubPageShell } from '@/components/SubPageShell';
 import { LabDashboard } from '@/components/lab/LabDashboard';
+import { isExecutionConfigured } from '@/lib/lab/execution-provider';
 import { breadcrumbLd, pageMeta } from '@/lib/seo';
 
 export const metadata: Metadata = pageMeta({
@@ -13,12 +14,8 @@ export const metadata: Metadata = pageMeta({
   keywords: ['مختبر الكود', 'تمارين برمجة', 'تعلم البرمجة', 'Python', 'coding lab'],
 });
 
-function isExecutionConfigured(): boolean {
-  const provider = process.env.LAB_EXECUTION_PROVIDER?.trim();
-  if (provider === 'mock') return true;
-  if (provider === 'piston') return Boolean(process.env.PISTON_API_URL?.trim());
-  return false;
-}
+// قراءة حالة مزوّد التنفيذ وقت الطلب — عشان تغيير env يظهر من غير rebuild.
+export const dynamic = 'force-dynamic';
 
 export default function LabPage() {
   return (
