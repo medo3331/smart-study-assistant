@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { buildSuspectsPrompt, type SuspectedTerm } from "@/lib/ai/transcript-review";
-import { runAiTask } from "@/lib/ai/tasks/runner";
+import { runTranscriptReviewTask } from "@/lib/ai/transcript-review-ai";
 
 /* ==========================================================================
    🔍 /api/lectures/[id]/transcript/detect-suspects — كشف المصطلحات المشكوك فيها (Phase 2)
@@ -131,7 +131,7 @@ dictionaryTerms = dict.terms.filter(
       let lastErr: unknown = null;
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          response = await runAiTask("chat", {
+          response = await runTranscriptReviewTask({
             messages: [
               { role: "system", content: system },
               { role: "user", content: batchText },

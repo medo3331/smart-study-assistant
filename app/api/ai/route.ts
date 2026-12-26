@@ -88,7 +88,7 @@ function safeUserContext(raw: unknown): AiUserContext | undefined {
 export async function GET() {
   // فحص جاهزية بدون أي قيم حساسة — أسماء المهام وحالة التهيئة فقط (boolean).
   const providers = Object.fromEntries(
-    (["groq", "nvidia", "openrouter", "gemini"] as const).map((name) => [
+    (["groq", "nvidia", "openrouter", "gemini", "freeai"] as const).map((name) => [
       name,
       Boolean(
         name === "groq"
@@ -100,7 +100,9 @@ export async function GET() {
             ? process.env.NVIDIA_API_KEY?.trim()
             : name === "openrouter"
               ? process.env.OPENROUTER_API_KEY?.trim()
-              : process.env.GEMINI_API_KEY?.trim()
+              : name === "gemini"
+                ? process.env.GEMINI_API_KEY?.trim()
+                : process.env.FREEAI_API_KEY?.trim()
       ),
     ])
   );
