@@ -319,8 +319,16 @@ describe("اختيار المزود — paiza", () => {
     expect(getExecutionProvider()?.name).toBe("paiza");
   });
 
-  it("بدون env ⇒ غير مضبوط (الفشل اللطيف محفوظ)", () => {
-    expect(isExecutionConfigured()).toBe(false);
-    expect(getExecutionProvider()).toBeNull();
+  it("بدون env ⇒ paiza افتراضيًا (المختبر شغال فورًا بدون إعداد)", () => {
+    expect(isExecutionConfigured()).toBe(true);
+    expect(getExecutionProvider()?.name).toBe("paiza");
+  });
+
+  it("التعطيل الصريح (off/none/disabled/قيمة مجهولة) ⇒ غير مضبوط (الفشل اللطيف محفوظ)", () => {
+    for (const value of ["off", "none", "disabled", "judge0"]) {
+      process.env.LAB_EXECUTION_PROVIDER = value;
+      expect(isExecutionConfigured()).toBe(false);
+      expect(getExecutionProvider()).toBeNull();
+    }
   });
 });

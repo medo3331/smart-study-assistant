@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { LabPanel } from "@/components/lab/LabPanel";
+import { LabPlayground } from "@/components/lab/LabPlayground";
 import type { ClientSafeLabExercise } from "@/lib/lab/exercises";
 
 type LoadState = "loading" | "ready" | "error";
@@ -49,6 +50,7 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<ClientSafeLabExercise | null>(null);
+  const [mode, setMode] = useState<"exercises" | "playground">("exercises");
 
   const load = useCallback(async () => {
     setState("loading");
@@ -133,8 +135,9 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
           🧪 مختبر الكود
         </h1>
         <p className="text-sm leading-6" style={{ color: "var(--muted)" }}>
-          اختار تمرين، اكتب الحل في المحرر، وشغّله — النتيجة بتتحسب على السيرفر،
-          والاختبارات نفسها مش بتوصل للمتصفح. تقدر تطلب تلميح متدرّج لو وقفت.
+          اختار تمرين وحلّه، أو افتح <strong>المختبر الحر</strong> واكتب أي كود بأي لغة
+          (Python / JavaScript / Java / C++ / C) وشغّله فورًا مع مدخلات ومخرجات.
+          التمارين بتتصحح على السيرفر والاختبارات نفسها مش بتوصل للمتصفح.
         </p>
       </header>
 
@@ -148,12 +151,14 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
           }}
           role="status"
         >
-          <p className="font-bold">بيئة تنفيذ الكود لسه مش مفعّلة على السيرفر.</p>
+          <p className="font-bold">بيئة تنفيذ الكود معطّلة صريحًا على السيرفر.</p>
           <p style={{ color: "var(--muted)" }}>
-            المحرر والتمارين شغالين عادي، بس زر «شغّل الكود» هيرجع برسالة لطيفة
-            لحد ما يتضبط مزوّد التنفيذ. للمشغّل: اضبط{" "}
-            <code className="font-mono" dir="ltr">LAB_EXECUTION_PROVIDER=paiza</code>{" "}
-            (مزوّد عام جاهز بدون مفتاح)، أو{" "}
+            المحرر والتمارين شغالين عادي، بس زر «شغّل الكود» هيرجع برسالة لطيفة.
+            للحل: شيل{" "}
+            <code className="font-mono" dir="ltr">LAB_EXECUTION_PROVIDER=off</code>{" "}
+            (أو اضبطه على{" "}
+            <code className="font-mono" dir="ltr">paiza</code>{" "}
+            — المزوّد الافتراضي الجاهز بدون مفتاح)، أو{" "}
             <code className="font-mono" dir="ltr">piston</code> مع{" "}
             <code className="font-mono" dir="ltr">PISTON_API_URL</code>{" "}
             (أو <code className="font-mono" dir="ltr">mock</code> للتطوير فقط).
@@ -161,7 +166,45 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
         </div>
       )}
 
-      {selected ? (
+      <div
+        className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+        style={{ background: "var(--card-primary)", borderColor: "var(--rule)" }}
+        role="tablist"
+        aria-label="أقسام مختبر الكود"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "exercises"}
+          onClick={() => setMode("exercises")}
+          className="rounded-lg px-3 py-2 text-xs font-bold transition"
+          style={
+            mode === "exercises"
+              ? { background: "var(--accent)", color: "var(--on-accent)" }
+              : { background: "transparent", color: "var(--muted)" }
+          }
+        >
+          🎯 تمارين المختبر
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "playground"}
+          onClick={() => setMode("playground")}
+          className="rounded-lg px-3 py-2 text-xs font-bold transition"
+          style={
+            mode === "playground"
+              ? { background: "var(--accent)", color: "var(--on-accent)" }
+              : { background: "transparent", color: "var(--muted)" }
+          }
+        >
+          ⌨️ اكتب وشغّل كودك
+        </button>
+      </div>
+
+      {mode === "playground" ? (
+        <LabPlayground executionConfigured={executionConfigured} />
+      ) : selected ? (
         <section
           className="rounded-xl border p-4 space-y-3"
           style={{ background: "var(--card-primary)", borderColor: "var(--rule)" }}

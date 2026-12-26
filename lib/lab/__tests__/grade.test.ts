@@ -131,12 +131,19 @@ describe("mock provider — لا تنفيذ حقيقي", () => {
     expect(isCodeWithinLimits("print(1)")).toBe(true);
   });
 
-  it("غياب LAB_EXECUTION_PROVIDER ⇒ null وغير مضبوط (فشل لطيف)", () => {
+  it("غياب LAB_EXECUTION_PROVIDER ⇒ paiza افتراضيًا، والتعطيل الصريح off ⇒ null (فشل لطيف)", () => {
     const prev = process.env.LAB_EXECUTION_PROVIDER;
-    delete process.env.LAB_EXECUTION_PROVIDER;
-    expect(isExecutionConfigured()).toBe(false);
-    expect(getExecutionProvider()).toBeNull();
-    // استعادة
-    if (prev !== undefined) process.env.LAB_EXECUTION_PROVIDER = prev;
+    try {
+      delete process.env.LAB_EXECUTION_PROVIDER;
+      expect(isExecutionConfigured()).toBe(true);
+      expect(getExecutionProvider()?.name).toBe("paiza");
+      process.env.LAB_EXECUTION_PROVIDER = "off";
+      expect(isExecutionConfigured()).toBe(false);
+      expect(getExecutionProvider()).toBeNull();
+    } finally {
+      // استعادة
+      if (prev !== undefined) process.env.LAB_EXECUTION_PROVIDER = prev;
+      else delete process.env.LAB_EXECUTION_PROVIDER;
+    }
   });
 });

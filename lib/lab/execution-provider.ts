@@ -618,22 +618,26 @@ export function createPaizaExecutionProvider(options: PaizaProviderOptions = {})
 
 /**
  * هل بيئة التنفيذ مضبوطة؟ (نمط isWebSearchConfigured).
- *   • "mock" — دائمًا مضبوط.
+ *   • غير مضبوط (أو "paiza") — paiza هو الافتراضي الجاهز (قاعدة عامة + api_key=guest).
+ *   • "mock" — دائمًا مضبوط (تطوير/اختبارات).
  *   • "piston" — مضبوط فقط مع PISTON_API_URL صريح.
- *   • "paiza" — دائمًا مضبوط (قاعدة عامة افتراضية + api_key=guest موثق).
+ *   • "off"/"none"/"disabled" أو قيمة مجهولة — غير مضبوط (فشل لطيف 503).
  */
 export function isExecutionConfigured(): boolean {
-  const kind = process.env.LAB_EXECUTION_PROVIDER?.trim();
+  const kind = process.env.LAB_EXECUTION_PROVIDER?.trim().toLowerCase();
+  if (!kind || kind === "paiza") return true;
   if (kind === "mock") return true;
   if (kind === "piston") return Boolean(process.env.PISTON_API_URL?.trim());
-  if (kind === "paiza") return true;
   return false;
 }
 
-/** المزود النشط أو null — null يعني «غير مضبوط» والراوت يرجع فشلًا لطيفًا (503 + refund). */
+/**
+ * المزود النشط أو null — null يعني «معطّل/مجهول» والراوت يرجع فشلًا لطيفًا (503 + refund).
+ * ملاحظة: غياب env لا يعني تعطيلًا — المزود الافتراضي هو paiza عشان المختبر
+ * يشتغل فورًا بعد النشر من غير أي إعداد يدوي. للتعطيل الصريح: "off" (أو "none").
+ */
 export function getExecutionProvider(): LabExecutionProvider | null {
-  const kind = process.env.LAB_EXECUTION_PROVIDER?.trim();
-  if (!kind) return null;
+  const kind = (process.env.LAB_EXECUTION_PROVIDER?.trim() || "paiza").toLowerCase();
   if (kind === "mock") return createMockExecutionProvider();
   if (kind === "piston") {
     const baseUrl = process.env.PISTON_API_URL?.trim();

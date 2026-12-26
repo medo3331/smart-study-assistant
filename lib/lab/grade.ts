@@ -153,6 +153,27 @@ export function gradeRun(
   };
 }
 
+/**
+ * تقييم تشغيل حر (المختبر الحر — بلا test cases): بيرجّع حالة التشغيل
+ * وسرعة التنفيذ فقط، بلا أي اختبارات. `passed` هنا = التشغيل نفسه نجح
+ * (exit 0 من غير timeout/compile/runtime/provider error).
+ */
+export function gradePlaygroundRun(
+  result: LabExecutionResult,
+  execMs: number | null = null,
+): LabGradeSummary {
+  const { runStatus, failureSummary } = statusOf(result, false);
+  return {
+    runStatus,
+    passed: runStatus === "ok",
+    testsTotal: 0,
+    testsPassed: 0,
+    outcomes: [],
+    execMs,
+    failureSummary,
+  };
+}
+
 /** دمج تقييمات تنفيذات متعددة (اختبار لكل stdin) في ملخص واحد. */
 export function mergeGrades(grades: LabGradeSummary[]): LabGradeSummary {
   if (grades.length === 0) {
@@ -185,6 +206,8 @@ export interface ClientRunSummary {
   outcomes: LabTestOutcome[];
   execMs: number | null;
   failureSummary: string | null;
+  /** كود خروج العملية (null لو مش متاح/انتهى timeout). */
+  exitCode: number | null;
   /** مخرجات التشغيل مقصوصة — نص خام غير موثوق من المزود. */
   stdout: string;
   stderr: string;
@@ -208,6 +231,7 @@ export function buildClientRunSummary(grade: LabGradeSummary, result: LabExecuti
     outcomes: grade.outcomes.map((o) => ({ name: o.name, hidden: o.hidden, passed: o.passed })),
     execMs: grade.execMs,
     failureSummary: grade.failureSummary,
+    exitCode: result.exitCode ?? null,
     stdout: truncate(result.stdout ?? "", LAB_LIMITS.maxStdoutChars),
     stderr: truncate(result.stderr ?? "", LAB_LIMITS.maxStderrChars),
   };
