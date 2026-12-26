@@ -1298,7 +1298,7 @@ function SmartContentViewer({
               className="btn btn-marker text-xs px-4 py-2.5 flex-1"
               title="شرح من الموضوع والوصف — يبدأ فورًا"
             >
-              🤖 اشرحني بالذكاء الاصطناعي
+              🤖 اشرحني بالذكاء الاصطناعي · ١ كريدت
             </button>
             <button
               onClick={() => setGateMaterialView((v) => !v)}
@@ -1309,6 +1309,11 @@ function SmartContentViewer({
               📚 اشرح من محاضرة/مصدر
             </button>
           </div>
+          <p className="text-[11px] leading-relaxed opacity-70">
+            ⚡ «اشرحني بالذكاء الاصطناعي» بيولد الشرح من موضوع الدرس ووصفه من غير أي ملف —
+            **بيستهلك كريدت واحد من رصيدك** عند كل توليد جديد. شرح المصدر من محاضرتك/ملفك
+            بياخد كريدت حسب عدد النداءات برضه.
+          </p>
           {/* 📚 مسار المصدر: رفع/لصق · مكتبة مساحة العمل · المحاضرة المرتبطة */}
           {gateMaterialView && (
             <div className="space-y-2.5 rounded-[var(--r-sm)] border border-rule bg-paper p-3">

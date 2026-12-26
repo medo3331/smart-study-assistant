@@ -72,12 +72,37 @@ export default function LessonDetailPage() {
         return;
       }
 
-      const { data: day, error: dayError } = await supabase
+      let { data: day, error: dayError } = await supabase
         .from("study_days")
         .select("*")
         .eq("id", dayId)
         .eq("user_id", user.id)
         .maybeSingle();
+
+      // 📅 يوم خطة (exam_plan_days) مش موجود في study_days؟ نزرع له درس
+      // بنفس معرّفه داخل مكتبة الظل — من غير migration — ونعيد القراءة.
+      if ((dayError || !day) && !dayError) {
+        const { data: planDay } = await supabase
+          .from("exam_plan_days")
+          .select("id, day_number, title, description, is_done")
+          .eq("id", dayId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (planDay) {
+          const { ensureStudyDayForPlanDay } = await import("@/lib/workspace-library");
+          const ensured = await ensureStudyDayForPlanDay(supabase, user.id, planDay as never);
+          if (ensured.ok) {
+            const retry = await supabase
+              .from("study_days")
+              .select("*")
+              .eq("id", dayId)
+              .eq("user_id", user.id)
+              .maybeSingle();
+            day = retry.data;
+            dayError = retry.error;
+          }
+        }
+      }
 
       if (dayError || !day) {
         setNotFound(true);
