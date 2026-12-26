@@ -48,7 +48,7 @@ export const metadata: Metadata = {
 /* ═══════════════════════════ ستايل اللعبة ═══════════════════════════ */
 
 /** كور Duolingo: كل مستوى كورة دارية جواها عنوان الدرس. */
-const ORB_ROW = 190; // ارتفاع صف المستوى — المسار متبني عليه
+const ORB_ROW = 230; // ارتفاع صف المستوى — المسار متبني عليه
 /** مواقع الكور على المسار المتعرج (٪ من العرض): وسط ← يمين ← شمال. */
 const ORB_X = [50, 22, 78];
 
@@ -300,7 +300,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                 fill="none"
                 stroke="currentColor"
                 className="text-rule"
-                strokeWidth={3}
+                strokeWidth={4}
                 strokeDasharray="1 11"
                 strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
@@ -322,7 +322,7 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                     fill="none"
                     stroke="currentColor"
                     className="text-amber-400"
-                    strokeWidth={4}
+                    strokeWidth={5}
                     strokeLinecap="round"
                     vectorEffect="non-scaling-stroke"
                   />
@@ -344,13 +344,13 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                 <>
                   {level.status === "done" && <span className="block text-2xl leading-none" aria-hidden>✓</span>}
                   {level.status === "locked" && <span className="block text-2xl leading-none" aria-hidden>🔒</span>}
-                  <span className="mt-1 line-clamp-2 text-[13px] font-extrabold leading-tight">{title}</span>
+                  <span className="mt-1 line-clamp-3 text-sm font-extrabold leading-snug">{title}</span>
                 </>
               );
               return (
                 <div
                   key={level.lectureId}
-                  className="absolute w-44 -translate-x-1/2"
+                  className="absolute w-56 -translate-x-1/2"
                   style={{
                     top: i * ORB_ROW,
                     height: ORB_ROW,
@@ -378,9 +378,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         role="img"
                         aria-label={`مستوى ${level.number}: ${title} — مقفول`}
                         title={title}
-                        className={`relative grid size-36 place-items-center rounded-full border-4 p-3 text-center ${style.ring} ${style.text}`}
+                        className={`relative grid size-44 place-items-center rounded-full border-4 p-4 text-center ${style.ring} ${style.text}`}
                       >
-                        <span className="absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num" aria-hidden>
+                        <span className="absolute -right-1 -top-1 grid size-8 place-items-center rounded-full text-xs font-extrabold ltr-num" aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}
@@ -390,9 +390,9 @@ export default async function JourneyPage({ params }: { params: Promise<{ planId
                         href={href}
                         aria-label={`مستوى ${level.number}: ${title}${level.status === "done" ? " — مكتمل" : " — الحالي"}`}
                         title={title}
-                        className={`group relative grid size-36 place-items-center rounded-full border-4 p-3 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
+                        className={`group relative grid size-44 place-items-center rounded-full border-4 p-4 text-center transition hover:scale-105 ${style.ring} ${style.text} ${"glow" in style && style.glow ? style.glow : ""}`}
                       >
-                        <span className={`absolute -right-1 -top-1 grid size-7 place-items-center rounded-full text-[11px] font-extrabold ltr-num ${style.chip}`} aria-hidden>
+                        <span className={`absolute -right-1 -top-1 grid size-8 place-items-center rounded-full text-xs font-extrabold ltr-num ${style.chip}`} aria-hidden>
                           {toArabicNum(level.number)}
                         </span>
                         {orbInner}

@@ -221,7 +221,7 @@ export function ProfessorStyleFlow({ defaultSubject }: { defaultSubject?: string
 
           {/* 📤 رفع مصادر التدريب — تسجيل صوتي أو ملف PDF/سلايدات */}
           <div className="mt-4">
-            <SourceUploader onUploaded={addUploaded} />
+            <SourceUploader onUploaded={addUploaded} subject={subject} />
           </div>
 
           {lectures.length > 0 || materials.length > 0 ? (

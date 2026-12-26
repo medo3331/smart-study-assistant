@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { SourceUploader } from "./SourceUploader";
+import { GradePicker } from "./GradePicker";
 import { normalizeSubjectKey } from "@/lib/final-survival";
 
 type DayKind = "content" | "review" | "quiz";
@@ -82,8 +83,6 @@ const QUESTION_STEPS = ["subject", "date", "grade", "topics", "sources", "diagno
 type QuestionStep = (typeof QUESTION_STEPS)[number];
 
 /* اختيارات سريعة للدرجة المستهدفة — ضغطة واحدة تجاوب وتتكبّر. */
-const GRADE_CHOICES = ["95%+", "85%+", "70%+", "مادام أنا ناجح 🙏"];
-
 export function ExamPrepWizard() {
   const [formStepIndex, setFormStepIndex] = useState(-1); // -1 = شاشة الترحيب
   const [resuming, setResuming] = useState(true);
@@ -92,6 +91,8 @@ export function ExamPrepWizard() {
   // بيانات الرحلة
   const [subject, setSubject] = useState("");
   const [examDate, setExamDate] = useState("");
+  /** ساعات المذاكرة المتاحة يوميًا — بيضبط توزيع المحاضرات على الأيام. */
+  const [studyHoursPerDay, setStudyHoursPerDay] = useState("");
   const [targetGrade, setTargetGrade] = useState("");
   const [topics, setTopics] = useState("");
   const [includeDiagnostic, setIncludeDiagnostic] = useState(true);
@@ -307,6 +308,10 @@ export function ExamPrepWizard() {
           exam_date: examDate,
           target_grade: targetGrade.trim(),
           topics: topics.trim(),
+          study_hours_per_day:
+            studyHoursPerDay.trim() !== ""
+              ? Math.min(16, Math.max(1, Number(studyHoursPerDay)))
+              : null,
           lecture_ids: [...selectedLectures],
           document_ids: [...selectedDocuments],
           include_diagnostic: includeDiagnostic,
@@ -459,6 +464,24 @@ export function ExamPrepWizard() {
           تقدر تعدّل عناوين الأيام. ترتيب الأدوار (محتوى → مراجعة → اختبار نهائي) ثابت — ده عقد
           الخطة.
         </p>
+
+        {/* ⚠️ صدق الوقت: محاضرات أكتر من السعة؟ بنبهّك قبل ما تتفعّل الخطة */}
+        {(() => {
+          const hours = Number(studyHoursPerDay);
+          const totalSources = selectedLectures.size + selectedDocuments.size;
+          if (!Number.isFinite(hours) || hours <= 0 || totalSources === 0 || contentDays === 0) {
+            return null;
+          }
+          const capacity = contentDays * Math.max(1, Math.round(hours * 2));
+          if (totalSources <= capacity) return null;
+          return (
+            <p className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+              ⏰ **محاضراتك ({totalSources}) أكتر من وقتك** — السعة المتاحة {capacity} مصدر على{" "}
+              {contentDays} أيام محتوى بساعاتك. هتتقسّم على يومين، وزود ساعات المذاكرة أو شيل
+              مصادر أقل أهميّة لو محتاج.
+            </p>
+          );
+        })()}
 
         <ol className="space-y-2">
           {days.map((day) => (
@@ -673,40 +696,28 @@ export function ExamPrepWizard() {
                   لك بالعدل.
                 </p>
               )}
+              <label className="block">
+                <span className="text-sm font-bold">⏰ ساعات المذاكرة المتاحة يوميًا؟ <span className="font-normal opacity-60">(اختياري)</span></span>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  inputMode="numeric"
+                  className="mt-1.5 w-full rounded-2xl border bg-transparent px-4 py-3 text-base font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
+                  value={studyHoursPerDay}
+                  onChange={(e) => setStudyHoursPerDay(e.target.value)}
+                  placeholder="مثال: ٢ — يعني محاضرتين في اليوم"
+                  aria-label="ساعات المذاكرة اليومية"
+                />
+                <span className="mt-1 block text-[11px] opacity-60">
+                  بنفترض محاضرة ≈ نصف ساعة. لو محاضراتك أكتر من وقتك، بنقسّمها على يومين ونبهّك في المراجعة.
+                </span>
+              </label>
             </div>
           )}
 
           {currentStep === "grade" && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap gap-2">
-                {GRADE_CHOICES.map((choice) => (
-                  <button
-                    key={choice}
-                    onClick={() => {
-                      setTargetGrade(choice);
-                      setError(null);
-                      setFormStepIndex((i) => Math.min(i + 1, QUESTION_STEPS.length - 1));
-                    }}
-                    className={`rounded-2xl border px-4 py-2.5 text-sm font-semibold transition ${
-                      targetGrade === choice
-                        ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
-                        : "hover:border-emerald-500/50 hover:bg-black/5 dark:hover:bg-white/10"
-                    }`}
-                  >
-                    {choice}
-                  </button>
-                ))}
-              </div>
-              <input
-                className="w-full rounded-2xl border bg-transparent px-4 py-3 text-sm font-semibold outline-none transition focus:border-emerald-500/60 focus:ring-2 focus:ring-emerald-500/30"
-                value={GRADE_CHOICES.includes(targetGrade) ? "" : targetGrade}
-                onChange={(e) => setTargetGrade(e.target.value)}
-                onKeyDown={(e) => onEnter(e, nextStep)}
-                maxLength={30}
-                placeholder="أو اكتب درجتك بنفسك — مثال: 90%"
-                aria-label="درجة مخصصة"
-              />
-            </div>
+            <GradePicker value={targetGrade} onChange={setTargetGrade} />
           )}
 
           {currentStep === "topics" && (
@@ -725,6 +736,7 @@ export function ExamPrepWizard() {
           {currentStep === "sources" && (
             <div className="space-y-3">
               <SourceUploader
+                subject={subject}
                 onUploaded={(source) => {
                   if (source.kind === "audio") {
                     // تسجيل صوتي → محاضرة (مكتبة المحاضرات) — بتتختار تلقائيًا.
