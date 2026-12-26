@@ -19,6 +19,7 @@ import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
+import { elevenVoiceIds, nextElevenVoiceId } from "@/lib/voice/voices";
 import { synthesizeGroqSpeech } from "@/lib/voice/synthesize";
 import {
   ensureFileBucket,
@@ -177,11 +178,16 @@ export async function POST(req: Request) {
       try {
         /* 🎙️ الصوت المصري: جودة اللكنة في ElevenLabs بتتحدد بالصوت المختار
            مش بالموديل — eleven_multilingual_v2 بيميل للفصحى لو الصوت مش
-           tagged Egyptian. عشان كده نرشّح ELEVENLABS_TTS_VOICE_ID بصوت
-           Egyptian من مكتبة الأصوات — السكريبت نفسه بيجي مصري من
-           tutor-persona.ts (المصري المنطوق + المصطلح بالإنجليزية) وده
-           أنجح عامل في الطبيعية. */
-        const voiceId = process.env.ELEVENLABS_TTS_VOICE_ID || DEFAULT_WHITEBOARD_VOICE_ID;
+           tagged Egyptian. عشان كده بنستخدم الأصوات المصرية المتظبطة
+           (ELEVENLABS_TTS_VOICE_IDS) بالتناوب — لو مفيش أي صوت متظبط
+           بيطلع لوج تحذير واضح ويستخدم الصوت الافتراضي. */
+        const configuredVoices = elevenVoiceIds();
+        if (configuredVoices.length === 0) {
+          console.warn(
+            "lesson-whiteboard-audio: ⚠️ ELEVENLABS_TTS_VOICE_ID(S) مش موجود على السيرفر — بنستخدم الصوت الافتراضي. ضيفه على Vercel عشان الصوت المصري يشتغل."
+          );
+        }
+        const voiceId = nextElevenVoiceId() ?? DEFAULT_WHITEBOARD_VOICE_ID;
         const modelId = process.env.ELEVENLABS_TTS_MODEL_ID || "eleven_multilingual_v2";
         const ttsBody = {
           text: narration,

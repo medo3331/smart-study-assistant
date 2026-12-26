@@ -6,6 +6,7 @@ import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
 import { postElevenTTS, elevenKeyAttempts } from "@/lib/voice/eleven-keys";
+import { nextElevenVoiceId } from "@/lib/voice/voices";
 import { magicVoiceElevenId, styleDefaultVoiceElevenId } from "@/lib/magic/magic-styles";
 
 // Phase 3: Text-to-Speech — ElevenLabs الأساسي (صوت بشري طبيعي بينطق المصري)
@@ -85,7 +86,7 @@ export async function POST(req: Request) {
 
   // 🎭 صوت الطالب هو اللي بيتكلم — الأولوية: صوت من الطلب (allowlist) ←
   //    صوت الطالب المحفوظ في profiles ← صوت طباعه المحفوظة ← الافتراضي.
-  let elevenVoiceId = magicVoiceElevenId(body.voiceId) || process.env.ELEVENLABS_TTS_VOICE_ID || "";
+  let elevenVoiceId = magicVoiceElevenId(body.voiceId) || nextElevenVoiceId() || "";
   if (!elevenVoiceId) {
     try {
       const { data: pref } = await supabase
