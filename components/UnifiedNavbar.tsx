@@ -40,6 +40,8 @@ const OWN_CHROME_PREFIXES = [
   "/lecture-transcription",
   "/ai-study-assistant",
   "/programming",
+  "/language-academy",
+  "/lab",
   "/study-tools",
   "/subjects",
   "/demo",

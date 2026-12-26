@@ -34,6 +34,9 @@ export type NavIconName =
   | "dashboard"
   | "subjects"
   | "lessons"
+  | "programming"
+  | "languageAcademy"
+  | "lab"
   | "workspace"
   | "lectures"
   | "files"
@@ -133,6 +136,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { id: "hub", icon: "dashboard", label: "المركز التعليمي الموحد", latin: "Education Hub", href: "/dashboard/hub" },
       { id: "subjects", icon: "subjects", label: "المواد", latin: "Subjects", href: "/dashboard/hub?g=learning&t=courses" },
       { id: "lessons", icon: "lessons", label: "الدروس", latin: "Lessons", href: "/dashboard/hub?g=learning&t=lessons" },
+      { id: "programming", icon: "programming", label: "أكاديمية البرمجة", latin: "Programming", href: "/programming" },
+      { id: "languageAcademy", icon: "languageAcademy", label: "أكاديمية اللغة", latin: "Language Academy", href: "/language-academy" },
+      { id: "lab", icon: "lab", label: "مختبر الكود", latin: "Coding Lab", href: "/lab" },
     ],
   },
   {

@@ -45,6 +45,9 @@ export const HUB_CORE_GROUPS: HubLinkGroup[] = [
       { id: "lectures", label: "التسجيلات الصوتية", latin: "Audio Lectures", href: "/lectures", service: "مذاكرة" },
       { id: "final-survival", label: "زنقة الفاينل", latin: "Final Survival", href: "/final-survival", service: "امتحانات" },
       { id: "slides", label: "العروض", latin: "Slides", service: "مذاكرة" },
+      { id: "programming", label: "أكاديمية البرمجة", latin: "Programming", href: "/programming", service: "مهارات" },
+      { id: "language-academy", label: "أكاديمية اللغة", latin: "Language Academy", href: "/language-academy", service: "مهارات" },
+      { id: "lab", label: "مختبر الكود", latin: "Coding Lab", href: "/lab", service: "مهارات" },
     ],
   },
   {

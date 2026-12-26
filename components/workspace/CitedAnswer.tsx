@@ -4,6 +4,15 @@ import { useState } from "react";
 import { BookOpen, ExternalLink, X } from "lucide-react";
 import { parseCitationSegments, type NotebookCitation } from "@/lib/workspace/notebook-core";
 
+function parsePageNumber(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  // استخراج الرقم الأول من النص (يمكن أن يكون "ص/شريحة 5" أو "5" أو "page 3")
+  const match = raw.match(/(?:ص\/شريحة|page|شريحة)?\s*(\d+)/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+}
+
 export function CitedAnswer({
   content,
   citations = [],
@@ -21,7 +30,7 @@ export function CitedAnswer({
   model?: string;
   retrievalMode?: "semantic" | "hybrid" | "keyword" | "overview";
   totalChunksScanned?: number;
-  onOpenSource?: (sourceId: string) => void;
+  onOpenSource?: (sourceId: string, page?: number | null) => void;
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const byIndex = new Map<number, NotebookCitation>(citations.map((c) => [c.index, c]));
@@ -49,7 +58,11 @@ export function CitedAnswer({
               key={`c-${idx}`}
               type="button"
               onClick={() => setActiveIndex(isOpen ? null : seg.index)}
-              title={citation ? `${citation.title}${citation.chunkIndex ? ` · شريحة ${citation.chunkIndex}` : ""}` : `مصدر ${seg.index}`}
+              title={
+                citation
+                  ? `${citation.title}${citation.page ? ` · ص/شريحة ${citation.page}` : citation.chunkIndex ? ` · شريحة ${citation.chunkIndex}` : ""}${citation.page || citation.chunkIndex ? ` (${citation.title})` : ""}`
+                  : `مصدر ${seg.index}`
+              }
               aria-label={`عرض الاستشهاد ${seg.index}${citation ? `: ${citation.title}` : ""}`}
               aria-expanded={isOpen}
               className={`mx-0.5 inline-flex items-center justify-center rounded-md border px-1.5 py-0 text-[10px] font-black leading-4 align-baseline transition ltr-num ${
@@ -77,7 +90,11 @@ export function CitedAnswer({
               </span>
               <BookOpen size={13} className="shrink-0 text-ink-soft" aria-hidden />
               <span className="truncate text-xs font-bold text-ink">{activeCitation.title}</span>
-              {activeCitation.chunkIndex ? (
+              {activeCitation.page ? (
+                <span className="shrink-0 rounded-full border border-rule bg-paper-3 px-1.5 py-0 text-[10px] font-bold text-ink">
+                  ص/شريحة {activeCitation.page}
+                </span>
+              ) : activeCitation.chunkIndex ? (
                 <span className="shrink-0 rounded-full border border-rule bg-paper-3 px-1.5 py-0 text-[10px] text-ink-soft">
                   شريحة {activeCitation.chunkIndex}
                 </span>
@@ -98,11 +115,13 @@ export function CitedAnswer({
           {onOpenSource ? (
             <button
               type="button"
-              onClick={() => onOpenSource(activeCitation.sourceId)}
+              onClick={() => onOpenSource(activeCitation.sourceId, parsePageNumber(activeCitation.page))}
               className="inline-flex items-center gap-1 rounded-lg border border-rule bg-paper-3 px-2 py-1 text-[11px] font-bold text-ink transition hover:bg-paper-2"
             >
               <ExternalLink size={11} aria-hidden />
-              افتح المصدر
+              {parsePageNumber(activeCitation.page)
+                ? `افتح ص/شريحة ${parsePageNumber(activeCitation.page)}`
+                : "افتح المصدر"}
             </button>
           ) : null}
         </div>

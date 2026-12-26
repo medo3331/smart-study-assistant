@@ -31,6 +31,8 @@ const SPOKES_UPDATED = new Date('2026-08-12');
 const SEO_CONTENT_UPDATED = new Date('2026-08-20');
 /** إطلاق استوديو المحتوى (صور + مخططات + ملفات). */
 const AI_STUDIO_UPDATED = new Date('2026-09-11');
+/** أكاديميتا البرمجة واللغة ومختبر الكود (Phase 4/5 + تفعيل فوري). */
+const ACADEMIES_UPDATED = new Date('2026-12-26');
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
@@ -82,9 +84,21 @@ export default function sitemap(): MetadataRoute.Sitemap {
     },
     {
       url: `${SITE_URL}/programming`,
-      lastModified: SEO_CONTENT_UPDATED,
+      lastModified: ACADEMIES_UPDATED,
       changeFrequency: 'monthly',
       priority: 0.7,
+    },
+    {
+      url: `${SITE_URL}/language-academy`,
+      lastModified: ACADEMIES_UPDATED,
+      changeFrequency: 'monthly',
+      priority: 0.7,
+    },
+    {
+      url: `${SITE_URL}/lab`,
+      lastModified: ACADEMIES_UPDATED,
+      changeFrequency: 'monthly',
+      priority: 0.6,
     },
     {
       url: `${SITE_URL}/study-tools`,

@@ -25,6 +25,8 @@ export interface NotebookSource {
   id: string;
   title: string;
   content: string;
+  /** معرّف المستند المقابل في جدول documents (لربط صفحات knowledge_base مباشرةً). */
+  documentId?: string | null;
 }
 
 export interface NotebookChunk {
@@ -40,6 +42,8 @@ export interface NotebookCitation {
   title: string;
   snippet: string;
   chunkIndex?: number;
+  /** رقم الصفحة / الشريحة الأصلية في المستند (مثلاً "12" أو "3"). */
+  page?: string | null;
 }
 
 export interface NotebookHistoryMessage {

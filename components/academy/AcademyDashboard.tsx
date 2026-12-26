@@ -15,6 +15,7 @@
 //   - حالات loading / empty / error مع زر إعادة المحاولة لكل قسم.
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { LabPanel } from "@/components/lab/LabPanel";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import type { AcademyRoadmapLesson } from "@/lib/academy/curriculum";
@@ -151,7 +152,15 @@ export function AcademyDashboard() {
   return (
     <div dir="rtl" className="mx-auto max-w-3xl space-y-6 p-4">
       <header className="space-y-1">
-        <h1 className="text-xl font-extrabold">🐍 أكاديمية البرمجة — Python من الصفر</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-extrabold">🐍 أكاديمية البرمجة — Python من الصفر</h1>
+          <Link
+            href="/lab"
+            className="rounded-lg border border-rule px-3 py-1.5 text-xs font-bold text-ink-soft hover:bg-paper-3"
+          >
+            🧪 افتح مختبر الكود الكامل
+          </Link>
+        </div>
         <p className="text-sm text-ink-soft">
           مسار متسلسل: المتغيرات ← المدخلات ← الشرطيات ← التكرارات ← الدوال ← القوائم ← مشاريع.
           التمارين تعمل في مختبر الكود، وإتقانك يُحسب من أدلة تنفيذ حقيقية فقط.

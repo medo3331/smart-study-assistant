@@ -22,7 +22,11 @@ import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-cre
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { isPremiumUser } from "@/lib/ai/rate-limit";
-import { getExecutionProvider, isCodeWithinLimits } from "@/lib/lab/execution-provider";
+import {
+  getExecutionProvider,
+  isCodeWithinLimits,
+  type LabExecutionResult,
+} from "@/lib/lab/execution-provider";
 import {
   buildClientRunSummary,
   gradeRun,
@@ -45,6 +49,12 @@ import {
   LAB_RUN_DAILY_LIMIT_FREE,
   LAB_RUN_DAILY_LIMIT_PREMIUM,
 } from "@/lib/lab/limits";
+
+/** مهلة الدالة — كل اختبار نداء خارجي منفصل (تشغيل بالتوازي محدود). */
+export const maxDuration = 60;
+
+/** أقصى عدد اختبارات بتشتغل بالتوازي — يقلل زمن التشغيل من غير ضرب المزود. */
+const LAB_RUN_CONCURRENCY = 4;
 
 type RunBody = {
   exerciseId?: unknown;
@@ -115,31 +125,43 @@ export async function POST(req: Request) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_NOT_CONFIGURED", 503);
     }
+    const execProvider = provider;
 
-    // 8) تنفيذ لكل اختبار (stdin خاص بكل واحد) + تقييم نقي. (cases مُتحقَّق منه في 6b)
+    // 8) تنفيذ لكل اختبار (stdin خاص بكل واحد) بالتوازي المحدود + تقييم نقي.
+    //    (cases مُتحقَّق منه في 6b — كل اختبار = تنفيذ مستقل، والترتيب محفوظ.)
     const language = exercise.language || "python";
-    const grades: LabGradeSummary[] = [];
-    const results = [];
-    let execMsTotal = 0;
+    const results: LabExecutionResult[] = new Array(cases.length);
+    const execStartedAt = Date.now();
+    let nextIndex = 0;
+    let providerThrew = false;
 
-    for (const tc of cases) {
-      const startedAt = Date.now();
-      let result;
-      try {
-        result = await provider.execute({
-          language,
-          code,
-          stdin: tc.stdin,
-          timeoutMs: LAB_LIMITS.executionTimeoutMs,
-        });
-      } catch {
-        await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-        return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_PROVIDER_FAILED", 502);
+    async function runWorker(): Promise<void> {
+      while (!providerThrew) {
+        const i = nextIndex++;
+        if (i >= cases.length) return;
+        try {
+          results[i] = await execProvider.execute({
+            language,
+            code,
+            stdin: cases[i].stdin,
+            timeoutMs: LAB_LIMITS.executionTimeoutMs,
+          });
+        } catch {
+          providerThrew = true;
+          return;
+        }
       }
-      execMsTotal += Date.now() - startedAt;
-      results.push(result);
-      grades.push(gradeRun([tc], result, null));
     }
+
+    await Promise.all(
+      Array.from({ length: Math.min(LAB_RUN_CONCURRENCY, cases.length) }, () => runWorker()),
+    );
+    if (providerThrew) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson(LAB_ERRORS.NOT_CONFIGURED, "EXECUTION_PROVIDER_FAILED", 502);
+    }
+    const execMsTotal = Date.now() - execStartedAt;
+    const grades: LabGradeSummary[] = cases.map((tc, i) => gradeRun([tc], results[i], null));
 
     const merged = mergeGrades(grades);
     merged.execMs = execMsTotal;

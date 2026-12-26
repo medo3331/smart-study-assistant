@@ -195,14 +195,14 @@ export function LabPanel({
               ))}
             </ul>
           )}
+          {result.stdout.trim() && (
+            <pre className="m-0 p-2 rounded bg-black/80 text-[11px] leading-5 font-mono text-slate-200 whitespace-pre-wrap overflow-x-auto" dir="ltr">
+              {result.stdout}
+            </pre>
+          )}
           {result.stderr.trim() && (
             <pre className="m-0 p-2 rounded bg-black/80 text-[11px] leading-5 font-mono text-rose-300 whitespace-pre-wrap overflow-x-auto" dir="ltr">
               {result.stderr}
-            </pre>
-          )}
-          {!result.stderr.trim() && result.stdout.trim() && (
-            <pre className="m-0 p-2 rounded bg-black/80 text-[11px] leading-5 font-mono text-slate-200 whitespace-pre-wrap overflow-x-auto" dir="ltr">
-              {result.stdout}
             </pre>
           )}
           {result.failureSummary && (

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { extractDocument } from "@/lib/extract-text";
+import { MAX_FILE_BYTES as UNIFIED_MAX_FILE_BYTES, fileCategory } from "@/lib/files/limits";
 import { toMaterial, type MaterialRow } from "@/lib/pages-data";
 import {
   ingestExtractedDocument,
@@ -31,12 +32,10 @@ import {
    - الصفحات بتتخزّن **مرّة واحدة** بدل ما كل عميل يعيد الاستخراج.
    ========================================================================== */
 
-/** أقصى حجم ملف (نفس حد `/api/analyze-file`). */
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** أقصى حجم الصور. */
 const MAX_IMAGE_BYTES = 1024 * 1024;
-/** أقصى طول النص المدمج (نفس حد `/api/analyze-file`). */
-const MAX_TEXT_CHARS = 60_000;
+/** أقصى طول النص المدمج (موحد مع `/api/files/complete`). */
+const MAX_TEXT_CHARS = 200_000;
 
 export async function POST(request: Request) {
   try {
@@ -55,7 +54,16 @@ export async function POST(request: Request) {
     const file = formData.get("file") as File | null;
     if (!file) {
       return NextResponse.json(
-        { error: { message: "مفيش ملف اتبعت." } },
+        { error: { message: "مفيش ملف اتبعت، تأكد من اختيار ملف وإعادة الإرسال." } },
+        { status: 400 },
+      );
+    }
+
+    const allowedTypes = ["application/pdf", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "image/", "text/"];
+    const fileType = file.type;
+    if (fileType && !allowedTypes.some((t) => fileType.startsWith(t))) {
+      return NextResponse.json(
+        { error: { message: "نوع الملف غير مدعوم. يرجى رفع PDF، PowerPoint، أو صور." } },
         { status: 400 },
       );
     }
@@ -64,8 +72,10 @@ export async function POST(request: Request) {
     // البايتات تُقرأ مرة واحدة: checksum (dedupe) + الاستخراج من نفس الذاكرة.
     const bytes = new Uint8Array(await file.arrayBuffer());
     const uploadFile = new File([bytes], file.name, { type: file.type });
+    const category = fileCategory(file.name);
+    const maxFileBytes = category ? UNIFIED_MAX_FILE_BYTES[category] : UNIFIED_MAX_FILE_BYTES.pdf;
     const extracted = await extractDocument(uploadFile, {
-      maxFileBytes: MAX_FILE_BYTES,
+      maxFileBytes,
       maxImageBytes: MAX_IMAGE_BYTES,
       maxTextChars: MAX_TEXT_CHARS,
     });
@@ -109,7 +119,7 @@ export async function POST(request: Request) {
         `documents: فشل حفظ المادة [${materialError.code ?? "no-code"}]`,
       );
       return NextResponse.json(
-        { error: { message: "مقدرناش نحفظ الملف. جرّب تاني." } },
+        { error: { message: "مقدرناش نحفظ الملف. تأكد من أن الملف ليس ثقيلاً جداً وحاول تاني." } },
         { status: 500 },
       );
     }
@@ -147,6 +157,12 @@ export async function POST(request: Request) {
       throw ingestErr;
     }
 
+    const statusLabel = ingest.status === "ready"
+      ? "جاهز"
+      : ingest.status === "partial"
+        ? "مفهرس جزئيًا"
+        : "فشلت الفهرسة";
+
     return NextResponse.json({
       ok: true,
       deduplicated: ingest.deduplicated,
@@ -156,14 +172,18 @@ export async function POST(request: Request) {
         title: file.name,
         file_type: file.type || null,
         status: ingest.status,
+        status_label: statusLabel,
         page_count: ingest.pageCount,
         unread_pages: ingest.unreadPages,
-        ...(ingest.indexingError ? { indexing_error: ingest.indexingError } : {}),
+        indexing_error: ingest.indexingError,
       },
       page_count: ingest.pageCount,
       unread: ingest.unreadPages,
       pages_indexed: ingest.pagesIndexed,
-      classification: ingest.classification,
+      classification: ingest.classification ?? "غير مصنف",
+      message: ingest.status === "ready"
+        ? "تم الرفع بنجاح وبدأ الفهرسة"
+        : "تم الرفع والتخزين",
     });
   } catch (error) {
     console.error("documents: خطأ", error);

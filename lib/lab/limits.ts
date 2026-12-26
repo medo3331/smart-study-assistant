@@ -20,6 +20,8 @@ export const LAB_LIMITS = {
   maxStderrChars: 4_000,
   /** أقصى عدد تمارين في رد القائمة. */
   maxListSize: 30,
+  /** أقصى حجم للمدخل القياسي (stdin) في المختبر الحر — بايت. */
+  maxStdinBytes: 16_384,
 } as const;
 
 /** تشغيلات الكود لكل يوم — مجاني (مرجعية: FREE_DAILY_LIMIT في rate-limit.ts). */
@@ -37,6 +39,7 @@ export const LAB_ERRORS = {
   NOT_CONFIGURED: "مختبر الكود غير مفعّل بعد — EXECUTION_NOT_CONFIGURED.",
   GUEST: "مختبر الكود متاح للطالب المسجّل بس.",
   CODE_TOO_LARGE: "الكود أكبر من الحد المسموح (20KB) — جرب تقسمه.",
+  STDIN_TOO_LARGE: "المدخلات أكبر من الحد المسموح (16KB) — جرب تصغرها.",
   DAILY_LIMIT: "خلصت حد تشغيلات النهارده في المختبر — جرب بكرة.",
   BURST_LIMIT: "استنى شوية قبل تشغيل جديد.",
   NOT_FOUND: "التمرين مش موجود.",

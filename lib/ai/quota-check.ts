@@ -129,7 +129,17 @@ export async function checkSubscriptionQuota(
 
     if (error) throw error;
 
-    const result = data as { allowed: boolean; used: number; limit: number; reset_at: string | null; already_consumed: boolean } | null;
+    type RpcQuotaRow = {
+      allowed: boolean;
+      used: number;
+      limit?: number;
+      limit_?: number;
+      reset_at: string | null;
+      already_consumed: boolean;
+    };
+    // Postgres RETURNS TABLE(...) returns an array through PostgREST/Supabase RPC.
+    const raw = Array.isArray(data) ? data[0] : data;
+    const result = raw as RpcQuotaRow | null | undefined;
     if (!result) {
       throw new Error("consume_subscription_quota returned no data");
     }
@@ -150,8 +160,12 @@ export async function checkSubscriptionQuota(
       // plan stays "free" on error
     }
 
-    const limit = result.limit;
-    const used = result.used;
+    const limit = typeof result.limit === "number"
+      ? result.limit
+      : typeof result.limit_ === "number"
+        ? result.limit_
+        : -1;
+    const used = typeof result.used === "number" ? result.used : 0;
     const resetAt = result.reset_at ?? null;
 
     if (!result.allowed) {

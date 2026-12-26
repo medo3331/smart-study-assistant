@@ -64,6 +64,7 @@ export default function LanguageAcademyPage() {
             <h2 className="h3">استكشف Magicly</h2>
             <div className="flex flex-wrap gap-2">
               <Link href="/programming" className="btn btn-quiet btn-compact">أكاديمية البرمجة</Link>
+              <Link href="/lab" className="btn btn-quiet btn-compact">مختبر الكود</Link>
               <Link href="/ai-study-assistant" className="btn btn-quiet btn-compact">مساعد دراسة بالذكاء الاصطناعي</Link>
               <Link href="/subjects" className="btn btn-quiet btn-compact">كل المواد التعليمية</Link>
             </div>

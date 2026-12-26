@@ -50,4 +50,30 @@ describe("notebook hybrid RAG", () => {
     expect(cosineSimilarity([1, 2, 3], [2, 4, 6])).toBeCloseTo(1, 5);
     expect(cosineSimilarity([], [])).toBe(0);
   });
+
+  it("يحافظ على عدم فقدان أي نص عند التقطيع المتداخل للمحاضرات الطويلة", () => {
+    const markerA = "علامة_التحقق_رقم_١";
+    const markerB = "علامة_التحقق_رقم_٢";
+    const block = "فقرة دراسية تحتوي على شرح تفصيلي للدرس.\n".repeat(45);
+    const full = `${block}\n${markerA}\n${block}\n${markerB}\n${block}`;
+    const chunks = splitSourcesIntoRagChunks([{ id: "lec-1", title: "محاضرة طويلة", content: full }], 800, 150);
+    const combined = chunks.map((c) => c.text).join(" ");
+    expect(combined).toContain(markerA);
+    expect(combined).toContain(markerB);
+  });
+
+  it("يحافظ على العلامات عند أطراف التقاطع (الحد الأدنى/الأقصى)", () => {
+    const marker = "حافة_التحقق";
+    // اختبار عند exactly overlap boundary
+    const text = `نص قبل ${marker} نص بعد`;
+    const chunks = splitSourcesIntoRagChunks([{ id: "t1", title: "مقتطف", content: text }], 50, 10);
+    const combined = chunks.map((c) => c.text).join(" ");
+    // الكلمة يجب أن تظهر مرة على الأقل في النص المجمّع
+    expect(combined).toContain(marker);
+  });
+
+  it("يتعامل مع محتوى-empty gracefully", () => {
+    const chunks = splitSourcesIntoRagChunks([{ id: "e1", title: "فارغ", content: "" }], 100, 20);
+    expect(chunks).toHaveLength(0);
+  });
 });

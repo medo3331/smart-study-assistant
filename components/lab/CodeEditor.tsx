@@ -22,6 +22,7 @@ export function CodeEditor({
   maxLines = 24,
   readOnly = false,
   ariaLabel = "محرر الكود",
+  onRun,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -30,6 +31,8 @@ export function CodeEditor({
   maxLines?: number;
   readOnly?: boolean;
   ariaLabel?: string;
+  /** اختصار Ctrl/Cmd+Enter للتشغيل السريع. */
+  onRun?: () => void;
 }) {
   const lineCount = useMemo(() => Math.max(1, value.split("\n").length), [value]);
   const gutterLines = Math.min(Math.max(lineCount, minLines), maxLines);
@@ -39,6 +42,11 @@ export function CodeEditor({
   );
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      onRun?.();
+      return;
+    }
     if (e.key !== "Tab") return;
     e.preventDefault();
     const el = e.currentTarget;

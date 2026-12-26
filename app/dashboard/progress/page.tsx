@@ -25,6 +25,40 @@ import {
   type SkillMasteryViewItem,
   type UserWeaknessRow,
 } from "@/lib/skill-mastery-view";
+/* ربط الأكاديميات بملف الطالب: تسميات فقط (مصادرها ملفات نقية آمنة للعميل) */
+import { ACADEMY_LEVEL_LABELS, type AcademyLevel } from "@/lib/academy/curriculum";
+import { CEFR_LEVEL_LABELS } from "@/lib/language-academy/labels";
+
+interface AcaRoadmapJson {
+  lessons?: Array<{ id?: unknown; title?: unknown; status?: unknown }>;
+  currentLessonId?: unknown;
+  masteryItems?: unknown;
+  placementLevel?: unknown;
+  totalLessons?: unknown;
+}
+
+interface AcaLanguageJson {
+  profile?: { cefrLevel?: unknown } | null;
+  vocab?: { total?: unknown; due?: unknown; mastered?: unknown } | null;
+  skillProgress?: Array<{ percent?: unknown }>;
+}
+
+interface AcademiesSummary {
+  programming: {
+    levelLabel: string | null;
+    completedLessons: number;
+    totalLessons: number;
+    currentLessonTitle: string | null;
+    masteryCount: number;
+  } | null;
+  language: {
+    levelLabel: string | null;
+    vocabTotal: number;
+    vocabDue: number;
+    vocabMastered: number;
+    measuredSkills: number;
+  } | null;
+}
 
 /* ⚡ التحليلات (recharts) بتتحمّل كسول — مش محتاجينها في أول حزمة للصفحة */
 const AnalyticsSection = dynamic(
@@ -96,6 +130,98 @@ export default function ProgressExperiencePage() {
     state: "loading" | "ready" | "error" | "empty";
     items: SkillMasteryViewItem[];
   }>({ state: "loading", items: [] });
+  // 🎓 ربط الأكاديميات (البرمجة + اللغة) بملف الطالب — قراءة مستقلة لا تسقط
+  // تقدم الخطة لو فشلت، والعكس.
+  const [academies, setAcademies] = useState<{
+    state: "loading" | "ready" | "error";
+    data: AcademiesSummary | null;
+  }>({ state: "loading", data: null });
+
+  const loadAcademies = useCallback(async () => {
+    setAcademies((cur) => ({ ...cur, state: "loading" }));
+    try {
+      const results = await Promise.allSettled([
+        fetch("/api/academy/roadmap", { cache: "no-store" }),
+        fetch("/api/language-academy/dashboard", { cache: "no-store" }),
+      ]);
+      const readJson = async <T,>(res: PromiseSettledResult<Response> | undefined): Promise<T | null> => {
+        if (!res || res.status !== "fulfilled" || !res.value.ok) return null;
+        try {
+          return (await res.value.json()) as T;
+        } catch {
+          return null;
+        }
+      };
+      const [prog, lang] = await Promise.all([
+        readJson<AcaRoadmapJson>(results[0]),
+        readJson<AcaLanguageJson>(results[1]),
+      ]);
+      if (!prog && !lang) {
+        setAcademies({ state: "error", data: null });
+        return;
+      }
+
+      let programming: AcademiesSummary["programming"] = null;
+      if (prog) {
+        const lessons = Array.isArray(prog.lessons) ? prog.lessons : [];
+        const completedLessons = lessons.filter(
+          (l) => l && typeof l === "object" && l.status === "completed",
+        ).length;
+        const totalLessons =
+          typeof prog.totalLessons === "number" && Number.isFinite(prog.totalLessons)
+            ? Math.max(lessons.length, Math.floor(prog.totalLessons))
+            : lessons.length;
+        const current =
+          lessons.find((l) => l && l.id === prog.currentLessonId) ??
+          lessons.find((l) => l && l.status === "current") ??
+          null;
+        const rawLevel = typeof prog.placementLevel === "string" ? prog.placementLevel : null;
+        const levelLabel =
+          rawLevel && Object.prototype.hasOwnProperty.call(ACADEMY_LEVEL_LABELS, rawLevel)
+            ? ACADEMY_LEVEL_LABELS[rawLevel as AcademyLevel]
+            : null;
+        programming = {
+          levelLabel,
+          completedLessons,
+          totalLessons,
+          currentLessonTitle:
+            current && typeof current.title === "string" ? current.title : null,
+          masteryCount: Array.isArray(prog.masteryItems) ? prog.masteryItems.length : 0,
+        };
+      }
+
+      let language: AcademiesSummary["language"] = null;
+      if (lang) {
+        const rawCefr =
+          lang.profile && typeof lang.profile.cefrLevel === "string"
+            ? lang.profile.cefrLevel
+            : null;
+        const levelLabel =
+          rawCefr && Object.prototype.hasOwnProperty.call(CEFR_LEVEL_LABELS, rawCefr)
+            ? CEFR_LEVEL_LABELS[rawCefr as keyof typeof CEFR_LEVEL_LABELS]
+            : null;
+        const count = (v: unknown) =>
+          typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0;
+        language = {
+          levelLabel,
+          vocabTotal: count(lang.vocab?.total),
+          vocabDue: count(lang.vocab?.due),
+          vocabMastered: count(lang.vocab?.mastered),
+          measuredSkills: Array.isArray(lang.skillProgress)
+            ? lang.skillProgress.filter((s) => s && typeof s.percent === "number").length
+            : 0,
+        };
+      }
+
+      setAcademies({ state: "ready", data: { programming, language } });
+    } catch {
+      setAcademies({ state: "error", data: null });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAcademies();
+  }, [loadAcademies]);
 
   const load = useCallback(async () => {
     setState("loading");
@@ -460,6 +586,7 @@ export default function ProgressExperiencePage() {
         {state === "empty" && data && (
           <div className="space-y-4">
             <EmptyState subject={data.subject} />
+            <AcademiesSection academies={academies} onRetry={() => void loadAcademies()} />
             <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
           </div>
         )}
@@ -498,6 +625,9 @@ export default function ProgressExperiencePage() {
               <BreakdownCard breakdown={data.breakdown} hasCourses={data.hasCourses} />
               <HistoryCard weekly={data.weekly} />
             </div>
+
+            {/* 🎓 ربط الأكاديميات بملف الطالب — مستوى البرمجة/اللغة + روابط مباشرة */}
+            <AcademiesSection academies={academies} onRetry={() => void loadAcademies()} />
 
             {/* 🧠 Phase 3 — إتقان المهارات من أدلة مصححة سيرفر-سايد (user_weaknesses) */}
             <SkillMasterySection mastery={mastery} onRetry={() => void load()} />
@@ -952,6 +1082,158 @@ function EmptyState({ subject }: { subject: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/* ───────── ربط الأكاديميات (البرمجة + اللغة) بملف الطالب ───────── */
+
+function AcademiesSection({
+  academies,
+  onRetry,
+}: {
+  academies: { state: "loading" | "ready" | "error"; data: AcademiesSummary | null };
+  onRetry: () => void;
+}) {
+  const summary = academies.state === "ready" ? academies.data : null;
+  return (
+    <section
+      aria-label="أكاديمياتك"
+      className="rounded-[20px] border p-5 sm:p-6"
+      style={{ background: "var(--card-primary)", borderColor: "var(--rule)", boxShadow: "0 8px 28px var(--shade)" }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-extrabold tracking-[0.08em]" style={{ color: "var(--muted)" }}>
+          أكاديمياتك
+        </p>
+        <span className="font-mono text-[10px]" style={{ color: "var(--muted)" }}>
+          المصدر: تحديد المستوى + أدلة التنفيذ الحقيقية
+        </span>
+      </div>
+
+      {academies.state === "loading" && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-busy="true" aria-label="جاري تحميل الأكاديميات">
+          <div className="h-32 animate-pulse rounded-2xl" style={{ background: "var(--card-secondary)" }} />
+          <div className="h-32 animate-pulse rounded-2xl" style={{ background: "var(--card-secondary)" }} />
+        </div>
+      )}
+
+      {academies.state === "error" && (
+        <div className="mt-4 rounded-2xl border border-dashed p-4 text-center" style={{ borderColor: "var(--rule)" }} role="alert">
+          <p className="text-sm font-bold" style={{ color: "var(--text)" }}>تعذر تحميل ملخص الأكاديميات.</p>
+          <p className="mt-1 text-xs" style={{ color: "var(--muted)" }}>تقدم خطتك فوق سليم — جرّب تحميل الأكاديميات تاني.</p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 inline-flex items-center rounded-full px-4 py-1.5 text-xs font-bold transition hover:brightness-110"
+            style={{ background: "var(--card-secondary)", border: "1px solid var(--rule)", color: "var(--text)" }}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      )}
+
+      {summary && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div
+            className="space-y-3 rounded-2xl border p-4"
+            style={{
+              background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))",
+              borderColor: "var(--rule)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-black" style={{ color: "var(--text)" }}>🐍 أكاديمية البرمجة</p>
+              <Link href="/programming" className="text-xs font-bold underline" style={{ color: "var(--accent)" }}>
+                افتح ←
+              </Link>
+            </div>
+            {summary.programming ? (
+              <>
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
+                  المستوى: <b style={{ color: "var(--text)" }}>{summary.programming.levelLabel ?? "لم يتحدد بعد"}</b>
+                </p>
+                <div className="h-2 overflow-hidden rounded-full" style={{ background: "rgba(127,127,140,0.14)" }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${clampPct(
+                        summary.programming.totalLessons > 0
+                          ? (summary.programming.completedLessons / summary.programming.totalLessons) * 100
+                          : 0,
+                      )}%`,
+                      background: "var(--accent)",
+                    }}
+                  />
+                </div>
+                <p className="font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+                  {summary.programming.completedLessons} من {summary.programming.totalLessons} درس مكتمل
+                  {" · "}أدلة إتقان: {summary.programming.masteryCount}
+                </p>
+                {summary.programming.currentLessonTitle && (
+                  <p className="text-xs leading-5" style={{ color: "var(--muted)" }}>
+                    الدرس الحالي:{" "}
+                    <b style={{ color: "var(--text)" }}>{summary.programming.currentLessonTitle}</b>
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-xs leading-5" style={{ color: "var(--muted)" }}>
+                تعذر تحميل ملخص البرمجة حاليًا.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Link
+                href="/lab"
+                className="rounded-full px-3 py-1 text-[11px] font-bold"
+                style={{ background: "var(--card-primary)", border: "1px solid var(--rule)", color: "var(--text)" }}
+              >
+                🧪 مختبر الكود
+              </Link>
+            </div>
+          </div>
+
+          <div
+            className="space-y-3 rounded-2xl border p-4"
+            style={{
+              background: "color-mix(in srgb, var(--card-secondary) 60%, var(--card-primary))",
+              borderColor: "var(--rule)",
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-black" style={{ color: "var(--text)" }}>🌍 أكاديمية اللغة</p>
+              <Link href="/language-academy" className="text-xs font-bold underline" style={{ color: "var(--accent)" }}>
+                افتح ←
+              </Link>
+            </div>
+            {summary.language ? (
+              <>
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
+                  المستوى (CEFR):{" "}
+                  <b style={{ color: "var(--text)" }}>{summary.language.levelLabel ?? "لم يتحدد بعد"}</b>
+                </p>
+                <p className="font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+                  مفردات: {summary.language.vocabTotal}
+                  {" · "}مستحقة للمراجعة: {summary.language.vocabDue}
+                  {" · "}متقنة: {summary.language.vocabMastered}
+                </p>
+                <p className="text-xs" style={{ color: "var(--muted)" }}>
+                  مهارات عليها بيانات:{" "}
+                  <b style={{ color: "var(--text)" }}>{summary.language.measuredSkills}</b>
+                </p>
+              </>
+            ) : (
+              <p className="text-xs leading-5" style={{ color: "var(--muted)" }}>
+                تعذر تحميل ملخص اللغة حاليًا.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      <p className="mt-3 font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+        بيانات الأكاديميات من ملفاتك المحفوظة وأدلتك الفعلية — لا نسب مخترَعة.
+      </p>
+    </section>
   );
 }
 

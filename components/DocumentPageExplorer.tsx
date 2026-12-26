@@ -47,21 +47,43 @@ type ExplainResponse = {
 export default function DocumentPageExplorer({
   documentId,
   title,
+  initialPage,
+  jumpSeq,
 }: {
   documentId: string;
   title: string;
+  /** رقم صفحة/شريحة مبدئية للانتقال إليها (مثلاً عند الضغط على استشهاد في الشات). */
+  initialPage?: number | null;
+  /** عدّاد يتغيّر عند كل نقرة على استشهاد لإعادة القفز حتى لنفس الصفحة. */
+  jumpSeq?: number;
 }) {
   const [pages, setPages] = useState<PageRow[] | null>(null);
   const [pageCount, setPageCount] = useState(0);
   const [unreadPages, setUnreadPages] = useState<number[]>([]);
-  const [current, setCurrent] = useState(1);
+  const [current, setCurrent] = useState(() =>
+    typeof initialPage === "number" && Number.isFinite(initialPage) && initialPage >= 1
+      ? Math.floor(initialPage)
+      : 1,
+  );
+  const [initialPageInitialized, setInitialPageInitialized] = useState(false);
   const [jumpDraft, setJumpDraft] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // القفز المباشر للصفحة المطلوبة عند الضغط على استشهاد في شات الدفتر.
+  useEffect(() => {
+    if (!initialPageInitialized) return;
+    if (typeof initialPage !== "number" || !Number.isFinite(initialPage) || initialPage < 1) return;
+    const clamped = pageCount > 0 ? Math.min(pageCount, Math.floor(initialPage)) : Math.floor(initialPage);
+    setCurrent(clamped);
+  }, [initialPage, jumpSeq, pageCount, initialPageInitialized]);
 
   const [question, setQuestion] = useState("");
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explainedPage, setExplainedPage] = useState<number | null>(null);
   const [claims, setClaims] = useState<ExplainClaim[] | null>(null);
+  const [explainHistory, setExplainHistory] = useState<
+    Array<{ page: number; explanation: string; date: string }>
+  >([]);
   const [isExplaining, setIsExplaining] = useState(false);
   const [explainError, setExplainError] = useState<string | null>(null);
 
@@ -98,6 +120,8 @@ export default function DocumentPageExplorer({
         setPages(data.pages);
         setPageCount(data.pageCount);
         setUnreadPages(data.unreadPages);
+        // nachdem die Seiten geladen sind, initialPage anwenden (nachdem wir pageCount kennen).
+        setInitialPageInitialized(true);
       } catch {
         if (alive) setLoadError("تعذّر تحميل صفحات المستند.");
       }
@@ -123,6 +147,9 @@ export default function DocumentPageExplorer({
     [pageCount],
   );
 
+  // وضع التنقل السريع للصفحة على الجوال (رقم الصفحة يظهر في الأسفل)
+  const [mobilePageInput, setMobilePageInput] = useState("");
+
   async function handleExplain() {
     if (!currentRow || currentUnread || isExplaining) return;
     setIsExplaining(true);
@@ -145,6 +172,18 @@ export default function DocumentPageExplorer({
         setExplainError(message);
         return;
       }
+      // احفظ في التاريخ قبل تحديث الحالة الحالية
+      const entry = {
+        page: current,
+        explanation: data.explanation,
+        date: new Date().toLocaleDateString("ar-EG", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        }),
+      };
+      // احتفظ بأحدث 5 سجلات فقط
+      setExplainHistory((prev) => [entry, ...prev].slice(0, 5));
       setExplanation(data.explanation);
       setExplainedPage(data.page);
       setClaims(data.claims ?? null);
@@ -493,6 +532,56 @@ export default function DocumentPageExplorer({
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* قسم تاريخ الشرح */}
+          {explainHistory.length > 0 && (
+            <div className="mt-3 pt-3 border-t border-rule/60 text-xs text-ink-soft">
+              <span className="font-semibold">سجل الشرح:</span>
+              {explainHistory.map((h, idx) => (
+                <div key={idx} className="mt-1 cursor-pointer hover:text-ink transition-colors">
+                  صفحة {h.page} — {h.date}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* قسم التنقل السريع على الجوال */}
+          {pageCount > 1 && (
+            <div className="mt-3 p-2 border-t border-rule/60 bg-paper text-ink-soft md:hidden">
+              <span className="font-semibold text-xs">صفحة {current} من {pageCount}</span>
+              <div className="mt-1 flex items-center gap-2">
+                <input
+                  value={mobilePageInput}
+                  onChange={(e) => setMobilePageInput(e.target.value.replace(/[^\d]/g, ""))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && mobilePageInput) {
+                      go(Number(mobilePageInput));
+                      setMobilePageInput("");
+                    }
+                  }}
+                  placeholder="انتقل لصفحة"
+                  className="w-full rounded-[var(--r-sm)] border border-rule bg-paper p-2 text-sm outline-none text-ink"
+                  aria-label="انتقل لصفحة محددة"
+                  type="number"
+                  min="1"
+                  max={pageCount}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mobilePageInput) {
+                      go(Number(mobilePageInput));
+                      setMobilePageInput("");
+                    }
+                  }}
+                  className="btn btn-quiet text-xs shrink-0"
+                  aria-label="الذهاب للصفحة"
+                >
+                  اذهب
+                </button>
+              </div>
             </div>
           )}
 
