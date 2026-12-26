@@ -254,9 +254,13 @@ export type WhiteboardProps = {
   onUpdateLesson?: (lesson: WhiteboardLesson) => void;
   /** ▶️ كل تغيير > 0 بيبدأ التشغيل من الصفر — التوليد على مراحل بيحرك القلم أول ما أول جزء يجهز. */
   autoPlayNonce?: number;
+  /** 📌 الإضافة (append) — بيبدأ التشغيل من `appendTo` (بداية الجزء الجديد)
+   *  بدل الصفر، فالسبورة القديمة تفضل ظاهرّة والقلم يكمل عليها. */
+  appendNonce?: number;
+  appendTo?: number;
 };
 
-export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, autoPlayNonce }: WhiteboardProps) {
+export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, autoPlayNonce, appendNonce, appendTo }: WhiteboardProps) {
   /* ── الصوت ── */
   const [audioMode, setAudioMode] = useState(false);
   const [audioPreparing, setAudioPreparing] = useState(false);
@@ -317,6 +321,15 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     tRef.current = 0;
     setPlaying(true);
   }, [autoPlayNonce]);
+
+  /* 📌 seek للإضافة — بيبدأ من بداية الجزء الجديد من غير ما يعيد الشرح القديم. */
+  useEffect(() => {
+    if (!appendNonce || appendNonce < 1) return;
+    const target = Math.max(0, appendTo ?? 0);
+    setT(target);
+    tRef.current = target;
+    setPlaying(true);
+  }, [appendNonce]);
 
   /* ── ✏️ التحرير — تحريك العناصر والكتابة بالقلم ──
      نسخة محلية قابلة للتعديل: null = مفيش تعديل لسه (بنعرض المُرتَّب تلقائيًا).

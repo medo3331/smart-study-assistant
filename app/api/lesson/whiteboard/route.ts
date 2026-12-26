@@ -427,6 +427,10 @@ export async function POST(req: Request) {
     const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
     if (!dayId) return badRequest("مفيش معرّف درس.", "BAD_DAY");
     const force = body?.force === true;
+    /* 📌 وضع الإضافة (append) — الأمر بيشرح جزء جديد **ويتنضاف على
+       السبورة الموجودة** من غير ما يمسحها أو ي overwrite الدرس المحفوظ:
+       الراوت بيقص الفصول للمشرح المباشرة (2 كحد أقصى) وممنوع الـ upsert. */
+    const appendMode = body?.append === true;
 
     // 🎯 مصدر الشرح — الطالب بيختاره قبل التوليد (lesson/lecture/text/ai).
     const source = parseWhiteboardSource(body);
@@ -703,8 +707,9 @@ export async function POST(req: Request) {
         });
 
         // حفظ المرحلة 0 بس (مقاومة للانقطاع) — الدمج النهائي بيتحفظ بـ PATCH من الكلاينت.
+        // 📌 append: ممنوع الحفظ — السبورة الموجودة لازم تفضل زي ما هي.
         let saved = false;
-        if (stageIndex === 0) {
+        if (stageIndex === 0 && !appendMode) {
           const now = new Date().toISOString();
           const { error: saveError } = await supabase.from("lesson_content").upsert(
             { user_id: user.id, day_id: dayId, whiteboard: lesson, updated_at: now },
@@ -716,8 +721,9 @@ export async function POST(req: Request) {
 
         return NextResponse.json({
           ok: true,
-          whiteboard: lesson,
+          whiteboard: appendMode ? { ...lesson, chapters: lesson.chapters.slice(0, 2) } : lesson,
           cached: false,
+          ...(appendMode ? { appended: true } : {}),
           saved,
           cost: stageIndex === 0 ? cost : 0,
           tier,
@@ -881,8 +887,9 @@ export async function POST(req: Request) {
           if (imageCatalog) lesson.imageFileId = imageCatalog.fileId;
 
           // حفظ الفصل الأول (مقاومة للانقطاع) — الدمج النهائي بيتحفظ بـ PATCH من الكلاينت.
+          // 📌 append: ممنوع الحفظ.
           let saved = false;
-          if (stageIndex === 0) {
+          if (stageIndex === 0 && !appendMode) {
             const now = new Date().toISOString();
             const { error: saveError } = await supabase.from("lesson_content").upsert(
               { user_id: user.id, day_id: dayId, whiteboard: lesson, updated_at: now },
@@ -894,8 +901,9 @@ export async function POST(req: Request) {
 
           return NextResponse.json({
             ok: true,
-            whiteboard: lesson,
+            whiteboard: appendMode ? { ...lesson, chapters: lesson.chapters.slice(0, 2) } : lesson,
             cached: false,
+            ...(appendMode ? { appended: true } : {}),
             saved,
             cost: stageIndex === 0 ? cost : 0,
             tier,
@@ -1127,8 +1135,11 @@ export async function POST(req: Request) {
       // المحاسبة: كل نداء فصل (والمسار الموحد) اتسجل فوق — مفيش سجل إجمالي.
 
       // حفظ مع الدرس — إعادة التشغيل بعدين بلا أي تكلفة. فشل الحفظ ما يمنعش العرض.
+      // 📌 append: ممنوع الحفظ — الدرس المحفوظ يفضل زي ما هو.
       const now = new Date().toISOString();
-      const { error: saveError } = await supabase.from("lesson_content").upsert(
+      const { error: saveError } = appendMode
+        ? { error: null }
+        : await supabase.from("lesson_content").upsert(
         {
           user_id: user.id,
           day_id: dayId,
@@ -1143,8 +1154,9 @@ export async function POST(req: Request) {
 
       return NextResponse.json({
         ok: true,
-        whiteboard: lesson,
+        whiteboard: appendMode ? { ...lesson, chapters: lesson.chapters.slice(0, 2) } : lesson,
         cached: false,
+        ...(appendMode ? { appended: true } : {}),
         saved: !saveError,
         cost,
         tier,

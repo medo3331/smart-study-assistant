@@ -14,6 +14,7 @@ import { Whiteboard } from "./Whiteboard";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { matchNotebookCommand, matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import type { WhiteboardVersionSummary } from "@/lib/lesson/whiteboard/versions";
+import { buildWhiteboardTimeline } from "@/lib/lesson/whiteboard/timeline";
 import { readWhiteboardLesson, type DrawElement, type ImageDraw, type WhiteboardLesson } from "@/lib/lesson/whiteboard/types";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
 import { exportWhiteboardPdf, exportWhiteboardPng, whiteboardPngDataUrl } from "@/lib/lesson/whiteboard/export-whiteboard";
@@ -114,6 +115,10 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [commandText, setCommandText] = useState("");
   /** 💬 آخر سؤال اتكتب في شات السبورة — زرار «اشرحه على السبورة» بيستخدمه. */
   const [lastBoardQuestion, setLastBoardQuestion] = useState("");
+  /** 📌 الإضافة المباشرة — بتتسجل بعد تعريف الدالة (تجنب ترتيب الـ hooks). */
+  const appendExplainRef = useRef<((focus: string) => void) | null>(null);
+  const [seekNonce, setSeekNonce] = useState(0);
+  const [seekTo, setSeekTo] = useState(0);
   /** 🛟 guard ضد تكرار fallback مصدر «ai» — مرة واحدة بس لكل طلب. */
   const aiFallbackRef = useRef(false);
   /** 🚦 generating كمرجع — يسمح بـ fallback داخلي من غير ما الحارس يمنع النداء. */
@@ -148,6 +153,11 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   useEffect(() => {
     registerWhiteboardTrigger((focus) => {
       setActiveTab("whiteboard");
+      // 📌 لو فيه سبورة موجودة ⇒ إضافة مباشرة من غير دايلوج ومن غير مسح.
+      if (saveLessonRef.current) {
+        appendExplainRef.current?.(focus.trim());
+        return;
+      }
       setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus.trim() });
     });
     return () => registerWhiteboardTrigger(null);
@@ -419,6 +429,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       }
       // «الجزئية دي» من غير تحديد في العارض ⇒ النص نفسه هو التركيز.
       const focus = cmd.deictic ? text.trim() : cmd.focus;
+      // 📌 سبورة موجودة ⇒ إضافة مباشرة من غير دايلوج (السبورة ثابته).
+      if (saveLessonRef.current) {
+        appendExplainRef.current?.(focus || text);
+        setChatOpen(false);
+        return true;
+      }
       setPending({
         force: true,
         source: "lesson",
@@ -725,6 +741,80 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       alive = false;
     };
   }, [dayId]);
+
+  /* 📌 الإضافة المباشرة — الأمر (صوت/شات) بيشرح جزء جديد وبيتضاف على
+     السبورة الموجودة من غير دايلوج ومن غير مسح. لو مفيش سبورة ⇒ الدايلوج. */
+  const appendExplain = useCallback(
+    async (focusRaw: string) => {
+      const focus = focusRaw.trim().slice(0, 300);
+      const current = saveLessonRef.current;
+      if (!current || !dayId) {
+        setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus });
+        return;
+      }
+      if (!focus || generatingRef.current) return;
+      generatingRef.current = true;
+      setGenerating(true);
+      setNotice({ text: `🎨 Magic بيشرح «${focus.slice(0, 42)}» ويضيفه على السبورة…`, tone: "warn" });
+      try {
+        const res = await fetch("/api/lesson/whiteboard", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            dayId,
+            force: true,
+            source: { kind: "ai", text: focus },
+            steer: { focus },
+            append: true,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as
+          | { whiteboard?: unknown; cost?: number; error?: { message?: string } }
+          | null;
+        const partial = res.ok ? readWhiteboardLesson(data?.whiteboard) : null;
+        if (!partial || partial.chapters.length === 0) {
+          setNotice({ text: data?.error?.message ?? "الشرح فشل — جرّب تاني.", tone: "warn" });
+          return;
+        }
+        // 📌 الدمج: الفصول الجديدة بتتنضاف بعد القديمة — السبورة ثابته.
+        const merged: WhiteboardLesson = {
+          ...current,
+          chapters: [...current.chapters, ...partial.chapters],
+        };
+        const laidOut = layoutWhiteboardLesson(merged);
+        handleUpdateLesson(laidOut);
+        setState({ kind: "ready", lesson: laidOut });
+        setExpanded(true);
+        // القلم يكمل من بداية الجزء الجديد (مش من الصفر).
+        const timeline = buildWhiteboardTimeline(laidOut);
+        setSeekTo(timeline.chapters[current.chapters.length]?.start ?? 0);
+        setSeekNonce((n) => n + 1);
+        setNotice({
+          text:
+            `✅ اتضاف شرح «${focus.slice(0, 42)}» على السبورة` +
+            (typeof data?.cost === "number" ? ` — اتحسب ${data.cost} كريدت` : "") +
+            ".",
+          tone: "ok",
+        });
+        void saveVersionSnapshot(`إضافة ${new Date().toISOString().slice(0, 16).replace("T", " ")}`);
+      } catch {
+        setNotice({ text: "تعذر إضافة الشرح — جرّب تاني.", tone: "warn" });
+      } finally {
+        generatingRef.current = false;
+        setGenerating(false);
+      }
+    },
+    [dayId, handleUpdateLesson, saveVersionSnapshot]
+  );
+
+  useEffect(() => {
+    appendExplainRef.current = (focus) => {
+      void appendExplain(focus);
+    };
+    return () => {
+      appendExplainRef.current = null;
+    };
+  }, [appendExplain]);
 
   const generate = useCallback(
     async (p: Pending, steerOverride?: Steer) => {
@@ -1260,6 +1350,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             onElementClick={askAboutElement}
             onUpdateLesson={handleUpdateLesson}
             autoPlayNonce={autoPlayNonce}
+            appendNonce={seekNonce}
+            appendTo={seekTo}
           />
           {saveState === "saving" && (
             <p className="mt-1 text-[11px] text-ink-soft" aria-live="polite">
