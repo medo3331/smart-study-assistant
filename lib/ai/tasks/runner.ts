@@ -10,7 +10,7 @@ import { getAiTask } from "./chat";
  * ولا موديلات من هنا وتحيا: الراوتر هو اللي بيختار وبيعمل fallback.
  */
 export async function runAiTask(
-  taskId: "chat" | "explain" | "tutor" | "exam_generation" | "whiteboard_tutor",
+  taskId: "chat" | "explain" | "tutor" | "exam_generation" | "whiteboard_tutor" | "transcript_review",
   input: AiTaskInput
 ): Promise<AiTaskResult> {
   const task = getAiTask(taskId);

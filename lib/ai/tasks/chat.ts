@@ -83,6 +83,14 @@ export const WHITEBOARD_TUTOR_TASK: AiTaskDefinition = {
   temperature: 0.2,
 };
 
+/** مراجعة نص التفريغ بعد ASR — نيمترون أولًا عبر الراوتر، مع بدائل FreeAI. */
+export const TRANSCRIPT_REVIEW_TASK: AiTaskDefinition = {
+  id: "transcript_review",
+  label: "مراجعة تفريغ المحاضرة",
+  implemented: false,
+  temperature: 0.2,
+};
+
 /** السجل الكامل — أي مهمة جديدة بتتمركز هنا الأول قبل أي استخدام. */
 export const AI_TASK_REGISTRY = {
   chat: CHAT_TASK,
@@ -90,12 +98,14 @@ export const AI_TASK_REGISTRY = {
   tutor: TUTOR_TASK,
   exam_generation: EXAM_GENERATION_TASK,
   whiteboard_tutor: WHITEBOARD_TUTOR_TASK,
+  transcript_review: TRANSCRIPT_REVIEW_TASK,
 } as const satisfies Record<string, AiTaskDefinition>;
 
 export type ImplementedAiTaskId = keyof typeof AI_TASK_REGISTRY;
 
 export function isImplementedAiTask(value: unknown): value is ImplementedAiTaskId {
-  return typeof value === "string" && value in AI_TASK_REGISTRY;
+  if (typeof value !== "string" || !(value in AI_TASK_REGISTRY)) return false;
+  return AI_TASK_REGISTRY[value as ImplementedAiTaskId].implemented;
 }
 
 export function getAiTask(id: ImplementedAiTaskId): AiTaskDefinition {

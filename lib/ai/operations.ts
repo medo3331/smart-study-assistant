@@ -14,6 +14,8 @@ const USD_PER_MILLION_TOKENS: Record<AiProviderName, { prompt: number; completio
   nvidia: { prompt: 0, completion: 0 },
   // OpenRouter بيتسخدم بس بموديلات free متحقق منها (بوابة free-only)، فالتقدير صفر.
   openrouter: { prompt: 0, completion: 0 },
+  // FreeAI routes documented as $0 input/output.
+  freeai: { prompt: 0, completion: 0 },
 };
 
 /** توليد الصور بيتحسب بالصورة مش بالتوكن — تقدير تقريبي لكل صورة. */

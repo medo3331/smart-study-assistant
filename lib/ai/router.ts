@@ -2,6 +2,7 @@ import { GroqProvider } from "./groq";
 import { GeminiProvider } from "./gemini";
 import { NvidiaProvider } from "./nvidia";
 import { OpenRouterProvider } from "./openrouter";
+import { FreeAIProvider } from "./freeai";
 import { AiRouter } from "./routing";
 import { registerMediaExecutors } from "./media-router";
 
@@ -76,6 +77,7 @@ export const aiRouter = new AiRouter([
   new NvidiaProvider(),
   openRouterModule,
   geminiModule,
+  new FreeAIProvider(),
 ]);
 
 // Media Router executors — نفس الكائنات الحقيقية، بدون أي غلاف mock.

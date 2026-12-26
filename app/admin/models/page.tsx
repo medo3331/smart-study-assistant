@@ -37,7 +37,7 @@ import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap,
  * (PASS/FAIL/BLOCKED).
  */
 /** اشتقاق كارت المزوّد — بره نطاق الكومبوننت لأنه server component (الرندر لكل request) و Date.now() مش مسموح جوّه نطاق الكومبوننت بقواعد react-hooks/purity. */
-function deriveProviderCard(p: "groq" | "nvidia" | "openrouter" | "gemini"): { value: string; tone: AdminTone; hint: string } {
+function deriveProviderCard(p: "groq" | "nvidia" | "openrouter" | "gemini" | "freeai"): { value: string; tone: AdminTone; hint: string } {
   const st = providerConfigStatus(p);
   // Phase 2: الحالة التشغيلية اللحظية — مش نص ثابت
   const runtime = getProviderHealth(p);
@@ -87,7 +87,7 @@ export default async function AdminModelsPage({
 
       <AdminCard title="حالة المزوّدين (تهيئة + صحة تشغيلية لحظية)" description="المصدر: lib/ai/health.ts — providerConfigStatus() للتهيئة + getProviderHealth()/getProviderStats() للحالة التشغيلية بعد أول نتيجة فعلية." tone="purple">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {(["groq", "nvidia", "openrouter", "gemini"] as const).map((p) => {
+          {(["groq", "nvidia", "openrouter", "gemini", "freeai"] as const).map((p) => {
             const { value, tone, hint } = deriveProviderCard(p);
             return (
               <AdminStatCard

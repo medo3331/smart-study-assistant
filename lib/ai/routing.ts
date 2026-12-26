@@ -114,6 +114,8 @@ export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> =
    * (شوف TASK_MODEL_PREFERENCE.whiteboard_tutor).
    */
   whiteboard_tutor: "groq",
+  // مراجعة التفريغ بعد ASR: نيمترون عبر FreeAI، مع بدائل داخل المهمة.
+  transcript_review: "freeai",
 };
 
 /**
@@ -165,6 +167,8 @@ const TASK_CAPABILITIES: Readonly<Record<AiTaskType, AiCapability[]>> = {
    * structured_output القاسية، وده بيخلي موديل الاستدلال القوي متاح.
    */
   whiteboard_tutor: ["text"],
+  // خروجي مراجعة التفريغ JSON؛ النص الأصلي وtimestamps بيتحفظوا كما هم.
+  transcript_review: ["text", "structured_output"],
 };
 
 /**
@@ -194,6 +198,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   chat: [
     "openai/gpt-oss-120b",            // Groq — سريع + عربي جيد (قياس حي)
     "openai/gpt-oss-20b",             // Groq — بديل سريع ورخيص
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل بعد Groq
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     // ⛔ nemotron-3.5-lightning-30b-a3b و nemotron-3-ultra-550b-a55b اتشالوا:
     //    موديلات تفكير ⇒ content فاضي على الدردشة السريعة.
     // ⛔ Gemini مش في القائمة الثابتة (كوتة 2026-12-18) — لكن المحصلين
@@ -228,6 +234,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   explain: [
     "gemini-3.1-flash-lite",          // Gemini — سياق 1M + رؤية (1.1s قياس حي)
     "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل استدلال
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     // 🛟 ملاحظة سياسة (2026-12-18): explain **استثناء مقصود** — Gemini أساسي
@@ -239,11 +247,15 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // ⚠️ `deepseek-v4-flash` اتشال — معطّل (404 فعليًا، اتأكد مرتين).
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "openai/gpt-oss-120b",            // Groq كمان احتياطي
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل برمجي
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     "nvidia/nemotron-3-ultra-550b-a55b",
   ],
   agent: [
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
     "openai/gpt-oss-120b",
   ],
   // B4.0.2g-d1: تفضيلات المهام المنتقلة من gemini — مفيش أي موديل Gemini هنا.
@@ -296,6 +308,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   tutor: [
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "openai/gpt-oss-120b",            // Groq ثانياً حسب المصفوفة
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
     "nvidia/nemotron-3-ultra-550b-a55b",
   ],
   quiz: [
@@ -326,6 +340,12 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // (~20 طلب) فبتتكفي كطوارئ، والحد بيتفرض من جدول ai_models.
     "gemini-3.1-flash-lite",
   ],
+  // مراجعة التفريغ: نيمترون أولًا، ثم beam وglyph عند الأعطال المؤقتة.
+  transcript_review: [
+    "cheaperinference/nemotron-3.5-lightning-free",
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
+  ],
 };
 
 /**
@@ -341,6 +361,7 @@ export const TASK_TIMEOUT_FLOOR_MS: Partial<Record<AiTaskType, number>> = {
   whiteboard_tutor: 60_000,
   exam_generation: 60_000,
   lesson_analysis: 60_000,
+  transcript_review: 60_000,
 };
 
 export function capabilitiesForTask(task: AiTaskType): AiCapability[] {
@@ -657,8 +678,12 @@ export class AiRouter {
       );
     }
 
-    // سقف صريح ضد إعادة المحاولة اللانهائية حتى لو اتسعت القائمة مستقبلًا.
-    const MAX_ATTEMPTS = Math.min(candidates.length, 3);
+    // سقف صريح ضد إعادة المحاولة اللانهائية. لما FreeAI يكون مرشح،
+    // بنسمح بمحاولة رابعة حتى يكون glyph فعليًا بديلًا بعد beam.
+    const MAX_ATTEMPTS = Math.min(
+      candidates.length,
+      candidates.some((candidate) => candidate.provider === "freeai") ? 4 : 3,
+    );
 
     // مزوّدات استبعدناها نهائيًا بعد خطأ تهيئة (401/403/503) — لا نلمسها تاني.
     const excludedProviders = new Set<AiProviderName>();

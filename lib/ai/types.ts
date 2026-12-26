@@ -5,7 +5,7 @@ import type { AiUsageContext } from "./usage-context";
  * providers.  Provider SDKs and their response formats must not leak past
  * this boundary.
  */
-export type AiProviderName = "groq" | "nvidia" | "openrouter" | "gemini";
+export type AiProviderName = "groq" | "nvidia" | "openrouter" | "gemini" | "freeai";
 
 export type AiTaskType =
   | "chat"
@@ -49,7 +49,12 @@ export type AiTaskType =
    *    استدلال قوي أولًا (gpt-oss-120b) مع شخصية «مدرّس ماجيك» المخصوصة —
    *    مش موديلات الشات السريعة اللي بتقطع الـ JSON تحت الضغط.
    */
-  | "whiteboard_tutor";
+  | "whiteboard_tutor"
+  /**
+   * 🔍 مراجعة التفريغ بعد ASR — نيمترون أولًا ثم بدائل FreeAI.
+   * المهمة دي بتشتغل على النص المفرغ فقط، مش على الصوت.
+   */
+  | "transcript_review";
 
 export type AiChatMessageContentPart =
   | { type: "text"; text: string }
