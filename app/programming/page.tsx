@@ -57,6 +57,8 @@ export default function ProgrammingPage() {
             <div className="flex flex-wrap gap-2">
               <Link href="/ai-study-assistant" className="btn btn-quiet btn-compact">مساعد دراسة بالذكاء الاصطناعي</Link>
               <Link href="/subjects" className="btn btn-quiet btn-compact">كل المواد التعليمية</Link>
+              <Link href="/lab" className="btn btn-quiet btn-compact">مختبر الكود</Link>
+              <Link href="/language-academy" className="btn btn-quiet btn-compact">أكاديمية اللغة</Link>
               <Link href="/study-tools" className="btn btn-quiet btn-compact">أدوات الدراسة</Link>
               <Link href="/dashboard/progress" className="btn btn-quiet btn-compact">تقدمك وإتقانك</Link>
             </div>

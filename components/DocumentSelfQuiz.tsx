@@ -23,7 +23,6 @@ import {
   gradeExamAnswers,
   type ExamQuestion,
   type GradedQuestion,
-  type FlashcardAnswer,
 } from "@/lib/ai/ingest/exam-from-document";
 
 type ExamResponse = {
@@ -77,7 +76,7 @@ export default function DocumentSelfQuiz({
         setError(
           data && "error" in data && data.error?.message
             ? data.error.message
-            : "تعذّر توليد الامتحان Currently.",
+            : "تعذّر توليد الامتحان حاليًا.",
         );
         return;
       }
@@ -112,6 +111,7 @@ export default function DocumentSelfQuiz({
 
   const answeredCount =
     answers?.filter((a) => a !== null).length ?? 0;
+  const totalQuestions = questions?.length ?? 0;
 
   return (
     <div className="space-y-3 rounded-[var(--r-sm)] border border-rule bg-paper p-4">
@@ -140,11 +140,11 @@ export default function DocumentSelfQuiz({
       </div>
 
       <p className="text-xs text-ink-soft">
-        {answeredCount}
-          ? answeredCount >= questions?.length
+        {answeredCount
+          ? answeredCount >= totalQuestions
             ? "جرب الفلاش كارد من القائمة العلوية"
-            : `جاوبت على ${answeredCount} من ${questions?.length}`
-          : `ولّد امتحانًا من محاضرك — كل سؤال مرتبط بصفحة مصدره`
+            : `جاوبت على ${answeredCount} من ${totalQuestions}`
+          : `ولّد امتحانًا من محاضرك — كل سؤال مرتبط بصفحة مصدره`}
       </p>
 
       {!questions && (
@@ -198,7 +198,7 @@ export default function DocumentSelfQuiz({
                           <label
                             key={oi}
                             className={`flex items-center gap-2 rounded-[var(--r-sm)] border p-2 text-sm cursor-pointer transition-colors ${
-                              answers[qi] === oi
+                              answers?.[qi] === oi
                                 ? "border-emerald-500 bg-emerald-500/5"
                                 : "border-rule bg-paper"
                             }`}
@@ -206,7 +206,7 @@ export default function DocumentSelfQuiz({
                             <input
                               type="radio"
                               name={`q-${q.id}`}
-                              checked={answers[qi] === oi}
+                              checked={answers?.[qi] === oi}
                               onChange={() => setAnswer(qi, oi)}
                               className="accent-emerald-600"
                             />
@@ -220,7 +220,7 @@ export default function DocumentSelfQuiz({
                               key={v}
                               onClick={() => setAnswer(qi, v)}
                               className={`btn text-xs transition-colors ${
-                                answers[qi] === v ? "btn-marker" : "btn-quiet"
+                                answers?.[qi] === v ? "btn-marker" : "btn-quiet"
                               }`}
                             >
                               {v === 0 ? "صح ✓" : "خطأ ✗"}
@@ -229,7 +229,7 @@ export default function DocumentSelfQuiz({
                         </div>
                       )}
                   </div>
-                </div>
+                </li>
               ))}
             </ol>
           )}
@@ -261,24 +261,6 @@ export default function DocumentSelfQuiz({
             </div>
           )}
         </>
-      )}
-
-      {answeredCount > 0 && mode === "flashcards" && (
-        <div className="flex items-center gap-3 flex-wrap border-t border-rule pt-3">
-          <button
-            onClick={() => {
-              setGraded(
-                gradeExamAnswers(questions!, answers ?? new Array(questions?.length).fill(0))
-              );
-              setMode("mcq");
-              setCurrentFlashcardIndex(0);
-              setShowAnswer(false);
-            }}
-            className="btn btn-marker text-sm disabled:opacity-40"
-          >
-            سلّم وصحّح
-          </button>
-        </div>
       )}
 
       {graded && questions && (
@@ -341,7 +323,7 @@ export default function DocumentSelfQuiz({
                   >
                     صفحة {p}
                   </button>
-                ))
+                ))}
               </div>
             </div>
           )}
@@ -380,10 +362,10 @@ export default function DocumentSelfQuiz({
                           ? "صح"
                           : "خطأ"}
                     </p>
-                  </li>
-                )
-              );
-            })}
+                  )}
+                </li>
+                );
+              })}
           </ol>
         </>
       )}
@@ -408,103 +390,116 @@ function FlashcardMode({
 }) {
   const currentQuestion =
     questions[currentIndex] ?? null;
-  const isLast = currentIndex === questions.length - 1;
+  const total = questions.length;
+  const isLast = currentIndex >= total - 1;
+  const correctText = currentQuestion
+    ? currentQuestion.type === "mcq" && currentQuestion.options
+      ? currentQuestion.options[currentQuestion.correct] ?? "بلا إجابة"
+      : currentQuestion.correct === 0
+        ? "صح"
+        : "خطأ"
+    : null;
+  const reviewPages = currentQuestion?.sourcePages ?? [];
 
   return (
-    <div
-      className="relative w-full max-w-2xl mx-auto rounded-[var(--r-sm)] border border-rule bg-paper p-6 dark:bg-paper-950 shadow-lg transform transition-transform duration-500 ${
-        showAnswer ? "rotate-y-180" : "rotate-y-0"
-      }"
-      aria-label={showAnswer ? "ظهر الإجابة" : "แสดง السؤال"}
-      onClick={() => setShowAnswer(!showAnswer)}
-    >
-      {/* Front side: Question */}
-      <div className="absolute front side z-10 h-full flex flex-col justify-between p-4">
-        <p className="text-lg font-semibold text-ink leading-relaxed">
-          {currentQuestion?.text}
-        </p>
-        {currentQuestion?.type === "mcq" && currentQuestion?.options && (
-          <div className="mt-3 space-y-2">
-            {currentQuestion.options.map((opt, oi) => (
-              <label
-                key={oi}
-                className="btn btn-quiet text-sm w-full px-3 py-1.5 rounded-[var(--r-sm)] border border-rule transition-colors cursor-pointer"
-                style={{
-                  background:
-                    currentQuestion.correctAnswer === oi
-                      ? "bg-emerald-100"
-                      : "transparent",
-                  borderColor:
-                    currentQuestion.correctAnswer === oi
-                      ? "emerald-400"
-                      : "var(--border-rule)",
-                }}
-              >
-                <input
-                  type="radio"
-                  name={`fc-${currentQuestion.id}`}
-                  checked={false}
-                  className="hidden"
-                />
-                <span className="text-ink">{opt}</span>
-              </label>
-            ))}
-          </div>
+    <div className="space-y-3">
+      {/* البطاقة: وش = السؤال، ظهر = الإجابة — الضغط عليها يقلبها */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setShowAnswer(!showAnswer)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setShowAnswer(!showAnswer);
+          }
+        }}
+        className="relative mx-auto min-h-[260px] w-full max-w-2xl cursor-pointer rounded-[var(--r-sm)] border border-rule bg-paper p-6 shadow-lg dark:bg-paper-950"
+        aria-label={showAnswer ? "ظهر الإجابة — اضغط لقلب البطاقة" : "السؤال — اضغط لعرض الإجابة"}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-ink-soft">
+          <span className="ltr-num">
+            {currentIndex + 1} / {total}
+          </span>
+          <span>{showAnswer ? "الإجابة" : "السؤال"} — اضغط لقلب البطاقة</span>
         </div>
 
-        {/* Navigation hints */}
-        <div className="absolute bottom-3 left-0 right-0 flex justify-between px-2">
-          {currentIndex > 0 && (
-            <button
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-              className="btn btn-quiet text-xs px-2 py-1"
-              aria-label="البطاقة السابقة"
-            >
-              ‹
-            </button>
-          )}
-          {isLast ? null : (
-            <button
-              onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-              className="btn btn-quiet text-xs px-2 py-1"
-              aria-label="البطاقة التالية"
-            >
-              ›
-            </button>
-          )}
-        </div>
+        {!showAnswer ? (
+          <div className="mt-4 space-y-3">
+            <p className="text-lg font-semibold text-ink leading-relaxed">
+              {currentQuestion?.text}
+            </p>
+            {currentQuestion?.type === "mcq" && currentQuestion.options && (
+              <ul className="space-y-2">
+                {currentQuestion.options.map((opt, oi) => (
+                  <li
+                    key={oi}
+                    className="flex items-center gap-2 rounded-[var(--r-sm)] border border-rule px-3 py-2 text-sm text-ink"
+                  >
+                    <span className="ltr-num text-ink-soft">{oi + 1}.</span>
+                    <span>{opt}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {currentQuestion?.origin === "extracted" && (
+              <span className="tag text-emerald-600 dark:text-emerald-400">من المحاضرة</span>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <p className="text-lg font-bold text-emerald-600 dark:text-emerald-400 leading-relaxed">
+              الإجابة الصحيحة: {correctText}
+            </p>
+            <p className="text-sm text-ink-soft leading-6">{currentQuestion?.text}</p>
+            {reviewPages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-ink-soft">راجع الصفحة:</span>
+                {reviewPages.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onJumpToPage(p);
+                    }}
+                    className="tag ltr-num cursor-pointer hover:bg-paper-3"
+                  >
+                    صفحة {p}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Back side: Answer */}
-      <div
-        className="absolute back side z-10 h-full flex flex-col justify-between p-4 opacity-0 ${
-          showAnswer ? "opacity-100" : "opacity-0"
-        } transition-opacity duration-300"
-      >
-        <p className="text-lg font-medium text-emerald-600 leading-relaxed">
-          {currentQuestion?.type === "mcq" && currentQuestion.options
-            ? `الإجابة الصحيحة: ${currentQuestion.options[currentQuestion.correctAnswer]}`
-            : "صح"}
-        </p>
-        <p className="text-sm text-ink-soft mt-2">{currentQuestion?.text}</p>
-        {currentIndex > 0 && (
-          <button
-            onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-            className="btn btn-quiet text-xs mt-2"
-            aria-label="البطاقة السابقة"
-          >
-            ‹
-          </button>
-        )}
-        {isLast ? null : (
-          <button
-            onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-            className="btn btn-quiet text-xs mt-2"
-            aria-label="البطاقة التالية"
-          >
-            ›
-          </button>
-        )}
+      {/* التنقل بين البطاقات */}
+      <div className="mx-auto flex max-w-2xl items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setCurrentIndex(Math.max(0, currentIndex - 1));
+            setShowAnswer(false);
+          }}
+          disabled={currentIndex <= 0}
+          className="btn btn-quiet text-xs disabled:opacity-40"
+          aria-label="البطاقة السابقة"
+        >
+          ‹ السابق
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setCurrentIndex(Math.min(total - 1, currentIndex + 1));
+            setShowAnswer(false);
+          }}
+          disabled={isLast}
+          className="btn btn-marker text-xs disabled:opacity-40"
+          aria-label="البطاقة التالية"
+        >
+          التالي ›
+        </button>
       </div>
     </div>
   );

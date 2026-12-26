@@ -7,9 +7,10 @@
  *     1. Video     → reuses the EXISTING /api/lesson/video + LessonVideoPlayer
  *                    pipeline. No new YouTube IDs, no invented content. When the
  *                    search yields nothing, the player's own "no video" state shows.
- *     2. Upload    → VISIBLE PLACEHOLDER ONLY. `uploadFile()` in app/api/upload
- *                    is NOT called: its storage_path is a placeholder and no bytes
- *                    are stored, so calling it would promise a save that never happens.
+ *     2. Upload    → real uploads live in workspace/files (ticket → storage →
+ *                    complete pipeline). This tab is a hand-off to the real
+ *                    /dashboard/workspace?tab=files surface instead of a dead
+ *                    placeholder or a fake save.
  *     3. General AI → a link to /chat carrying the lesson context. We do NOT
  *                    render a second UnifiedChat instance: the lesson page already
  *                    renders one above, and a duplicate would double-count against
@@ -80,7 +81,7 @@ export function MedicalTools({ ctx }: { ctx: SpecializationContext }) {
       </div>
 
       {active === "video" && <MedicalVideo payload={videoPayload} subject={lesson.subject} lessonTopic={lesson.topic} />}
-      {active === "upload" && <UploadPlaceholder />}
+      {active === "upload" && <UploadHandoff subject={lesson.subject} topic={lesson.topic} />}
       {active === "chat" && <GeneralAiLink subject={lesson.subject} topic={lesson.topic} description={lesson.description} />}
     </section>
   );
@@ -133,17 +134,40 @@ function MedicalVideo({
 
 
 /**
- * Option 2 — intentionally non-functional.
- * Stated plainly so the student is not told a file was saved when nothing is.
+ * Option 2 — hand off to the REAL upload surface (workspace/files & lectures).
+ * The workspace already owns the ticket → storage → complete pipeline, so we
+ * send the student there instead of pretending to upload from this panel.
  */
-function UploadPlaceholder() {
+function UploadHandoff({ subject, topic }: { subject: string; topic: string }) {
+  const filesHref = useMemo(() => {
+    const p = new URLSearchParams();
+    p.set("tab", "files");
+    if (subject) p.set("subject", subject);
+    return `/dashboard/workspace?${p.toString()}`;
+  }, [subject]);
+
   return (
-    <div className="rounded-[var(--r-sm)] border border-dashed border-rule-strong bg-paper-2 p-6 text-center space-y-2">
-      <p className="text-sm font-bold text-ink">رفع مصدر — تحت التطوير</p>
-      <p className="text-xs leading-relaxed text-ink-soft max-w-md mx-auto">
-        رفع ملف (PDF أو صورة) لسه غير متاح النسخة دي، وأي ملف مرفوع مش بيتخزّن فعليًا.
-        استخدم «AI عام» في الوقت ده لو عندك مصدر عايز تسأل عنه.
+    <div className="rounded-[var(--r-sm)] border border-rule bg-paper-2 p-5 space-y-3">
+      <p className="text-sm font-bold text-ink">ارفع مصدرك من مساحة العمل</p>
+      <p className="text-xs leading-relaxed text-ink-soft">
+        رفع الملفات والتسجيلات بيتعمل من مساحة العمل: PDF أو صور أو سلايدات بتتفهرس كمصدر،
+        وتسجيلات المحاضرات بتتفريغ وتتحفظ في مكتبتك. ارفع الملف بتاع {topic ? `«${topic}»` : "الدرس"} هناك
+        وهيرجع متاح للمذاكرة والأسئلة.
       </p>
+      <div className="flex flex-wrap gap-2">
+        <Link
+          href={filesHref}
+          className="inline-flex items-center gap-2 rounded-[var(--r-sm)] bg-[var(--accent)] text-[var(--on-marker)] px-4 py-2.5 text-sm font-semibold transition hover:brightness-110"
+        >
+          ارفع ملف / مستند
+        </Link>
+        <Link
+          href="/lectures"
+          className="inline-flex items-center gap-2 rounded-[var(--r-sm)] border border-rule bg-paper px-4 py-2.5 text-sm font-semibold text-ink transition hover:bg-paper-3"
+        >
+          ارفع تسجيل محاضرة
+        </Link>
+      </div>
     </div>
   );
 }

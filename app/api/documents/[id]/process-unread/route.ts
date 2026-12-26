@@ -132,7 +132,7 @@ export async function POST(
           scale: 1.5,
         });
         const pngBytes = img instanceof Uint8Array ? img : new Uint8Array(img as ArrayBuffer);
-        const text = await transcribePageWithVision(pngBytes, page);
+        const text = await transcribePageWithVision(pngBytes, { pageNumber: page });
         if (text && text.trim().length > 0) {
           recovered.push({ page, text: text.trim() });
         } else {

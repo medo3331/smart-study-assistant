@@ -18,6 +18,7 @@
 //   - التحميل المتزامن: dashboard + أسئلة التحديد في Promise.allSettled.
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useMic, useSpeak } from "@/lib/speech";
 import type {
   CefrLevel,
@@ -70,11 +71,35 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "speaking", label: "التحدث" },
 ];
 
+const TAB_IDS: readonly Tab[] = ["home", "placement", "vocab", "exercises", "writing", "speaking"];
+
 export function LanguageAcademyDashboard() {
   const [tab, setTab] = useState<Tab>("home");
   const [dash, setDash] = useState<DashboardData | null>(null);
   const [dashState, setDashState] = useState<LoadState>("loading");
   const [authRequired, setAuthRequired] = useState(false);
+
+  // 🔗 روابط عميقة: /language-academy?tab=vocab … (بتُستخدم من أدوات الدرس وبطاقة التقدم)
+  useEffect(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (t && (TAB_IDS as readonly string[]).includes(t)) setTab(t as Tab);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === "home") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", next);
+      window.history.replaceState(null, "", url.toString());
+    } catch {
+      /* ignore */
+    }
+  };
 
   const loadDashboard = useCallback(async () => {
     setDashState("loading");
@@ -101,6 +126,12 @@ export function LanguageAcademyDashboard() {
     return (
       <div className="mx-auto max-w-3xl p-6 text-center space-y-3">
         <p className="text-lg font-bold">لازم تسجّل دخول الأول عشان تستخدم أكاديمية اللغة.</p>
+        <Link
+          href="/login?next=/language-academy"
+          className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white"
+        >
+          تسجيل الدخول
+        </Link>
       </div>
     );
   }
@@ -121,7 +152,7 @@ export function LanguageAcademyDashboard() {
         {TABS.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${
               tab === t.id ? "border-emerald-600 bg-emerald-50 text-emerald-700" : "border-rule"
             }`}
@@ -132,7 +163,7 @@ export function LanguageAcademyDashboard() {
       </nav>
 
       {tab === "home" && (
-        <HomeTab dash={dash} dashState={dashState} onRetry={loadDashboard} onGo={setTab} />
+        <HomeTab dash={dash} dashState={dashState} onRetry={loadDashboard} onGo={selectTab} />
       )}
       {tab === "placement" && <PlacementTab onDone={loadDashboard} />}
       {tab === "vocab" && <VocabTab level={dash?.profile?.cefrLevel ?? null} />}

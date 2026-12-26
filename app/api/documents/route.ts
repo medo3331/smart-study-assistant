@@ -158,10 +158,10 @@ export async function POST(request: Request) {
     }
 
     const statusLabel = ingest.status === "ready"
-      ? "جاري الفهرسة"
-      : ingest.status === "indexed"
-        ? "مؤلف successfully"
-        : ingest.status || "غير معروف";
+      ? "جاهز"
+      : ingest.status === "partial"
+        ? "مفهرس جزئيًا"
+        : "فشلت الفهرسة";
 
     return NextResponse.json({
       ok: true,

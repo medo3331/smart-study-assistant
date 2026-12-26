@@ -6,8 +6,6 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/admin";
-import { supabase } from "@/supabase/client";
-import type { Database } from "@/types/database.types";
 
 type PromoResult = {
   success: boolean;
@@ -21,6 +19,7 @@ type PromoResult = {
  */
 async function isRecentRegistration(userId: string, months: number = 1): Promise<boolean> {
   try {
+    const supabase = createServiceClient();
     // Check profiles creation date
     const { data: userData, error } = await supabase
       .from("profiles")
@@ -147,6 +146,7 @@ export async function processDecemberTrialBatch(): Promise<{
   errors: Array<{ userId: string; error: string }>;
 }> {
   // Get all users from profiles
+  const supabase = createServiceClient();
   const { data: users, error } = await supabase
     .from("profiles")
     .select("id")
