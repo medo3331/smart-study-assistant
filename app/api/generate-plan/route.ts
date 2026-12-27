@@ -49,11 +49,26 @@ export async function POST(req: Request) {
       );
     }
 
-    // Phase H: credit gate — التكلفة من CREDIT_COSTS مش رقم ثابت هنا.
+    // Phase H: credit gate — التكلفة من CREDIT_COSTS، مع استثناء المستخدم الجديد (0 خطط) عند نقص الرصيد.
     guard = await guardAiAccessAndReserve(supabase, user.id, "openai/gpt-oss-120b", {
       cost: getCreditCost("generate-plan"),
     });
-    if (!guard.ok) return guard.response;
+    if (!guard.ok) {
+      const isInsufficient = guard.response?.status === 402;
+      if (isInsufficient) {
+        const { count: existingPlans } = await supabase
+          .from("study_plans")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", user.id);
+        if ((existingPlans ?? 0) === 0) {
+          guard = { ok: true, reserved: false, reserveRef: null };
+        } else {
+          return guard.response;
+        }
+      } else {
+        return guard.response;
+      }
+    }
 
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object") {

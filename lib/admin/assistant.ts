@@ -2,6 +2,8 @@ import { getStudentsDirectory, getStudentFullProfile } from "@/lib/owner/student
 import { getOwnerOverview } from "@/lib/owner/overview";
 import { listPurchaseRequests, type PurchaseRequestAdminView } from "@/lib/admin/purchase-requests";
 import { fetchUserAiActivity, ledgerReasonAr, statusAr } from "@/lib/admin/user-ai-activity";
+import { isPgConfigured, pgQuery } from "@/lib/admin/pg";
+import { ERROR_CATALOG } from "@/lib/errors/error-codes";
 
 /**
  * 🤖 مساعد الأدمن الذكي — عقل المساعد لأي أدمن (users.read).
@@ -24,6 +26,7 @@ export type AssistantIntent =
   | "prepare_request"
   | "draft_reply"
   | "daily_brief"
+  | "top_consumers"
   | "general";
 
 export interface AssistantRouterResult {
@@ -42,6 +45,7 @@ const ROUTER_SYSTEM = [
   '- "prepare_request": تجهيز قبول/رفض طلب معين — الأدمن ذكر طالب أو طلب بالاسم (query = الاسم/الكود/الوصف).',
   '- "draft_reply": صياغة رد جاهز يتبعت لطالب بخصوص طلبه أو استفساره (query = وصف الموضوع + اسم الطالب لو ذُكر).',
   '- "daily_brief": ملخص اليوم — إيه اللي محتاج انتباه الأدمن وترتيب الأولويات.',
+  '- "top_consumers": أعلى المستخدمين استهلاكاً للذكاء الاصطناعي (AI) أو رفع الملفات ومساحة التخزين.',
   '- "general": أي سؤال تاني.',
   "لو الأدمن قال «جهّز قبول طلب فلان» استخدم prepare_request، ولو قال «اكتب رد لفلان» استخدم draft_reply.",
 ].join("\n");
@@ -60,6 +64,11 @@ const ANSWER_SYSTEM = [
   "5) في الردود على الطلاب: اكتب ردًا مهذبًا ومختصرًا بياناته من السياق فقط، ووضّح إن الأدمن هيراجعه قبل الإرسال.",
 ].join("\n");
 
+function messageCodeFromText(text: string): string | null {
+  const m = text.toUpperCase().match(/MAG-[A-Z]{2,3}-\d{3}/);
+  return m ? m[0] : null;
+}
+
 function extractJson(text: string): { intent?: string; query?: string } | null {
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) return null;
@@ -72,7 +81,7 @@ function extractJson(text: string): { intent?: string; query?: string } | null {
 
 const VALID_INTENTS = new Set<AssistantIntent>([
   "student_search", "student_profile", "student_activity", "pending_requests",
-  "prepare_request", "draft_reply", "daily_brief", "general",
+  "prepare_request", "draft_reply", "daily_brief", "top_consumers", "general",
 ]);
 
 /** مرحلة ١ — توجيه. فشل التوجيه = general (آمن). */
@@ -371,7 +380,80 @@ export async function executeAssistantIntent(
     };
   }
 
-  // general
+  if (intent === "top_consumers") {
+    if (!isPgConfigured()) {
+      return {
+        ...empty,
+        title: "أعلى المستخدمين استهلاكاً",
+        dataText: "DATABASE_URL غير متاح حالياً لقراءة ترتيب الاستهلاك.",
+      };
+    }
+    const fmtBytes = (b: number) => {
+      if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${b} B`;
+    };
+    const [topAi, topStorage] = await Promise.all([
+      pgQuery<{ id: string; name: string | null; code: string | null; total: string; fail: string }>(`
+        SELECT p.id::text AS id, p.display_name AS name, p.public_user_code AS code,
+               count(*)::text AS total,
+               count(*) FILTER (WHERE a.status IS DISTINCT FROM 'completed')::text AS fail
+        FROM public.ai_operations a
+        JOIN public.profiles p ON p.id = a.user_id
+        GROUP BY p.id, p.display_name, p.public_user_code
+        ORDER BY count(*) DESC
+        LIMIT 10
+      `).catch(() => []),
+      pgQuery<{ id: string; name: string | null; code: string | null; files_count: string; bytes: string }>(`
+        SELECT p.id::text AS id, p.display_name AS name, p.public_user_code AS code,
+               count(*)::text AS files_count,
+               coalesce(sum(f.file_size), 0)::text AS bytes
+        FROM public.files f
+        JOIN public.profiles p ON p.id = f.profile_id
+        GROUP BY p.id, p.display_name, p.public_user_code
+        ORDER BY coalesce(sum(f.file_size), 0) DESC
+        LIMIT 10
+      `).catch(() => []),
+    ]);
+
+    const lines: string[] = [
+      "أعلى مستخدمين في استهلاك AI:",
+      ...(topAi.length === 0
+        ? ["- لا توجد عمليات AI مسجلة."]
+        : topAi.map((u, i) => `${i + 1}. ${u.name || "بدون اسم"}${u.code ? ` [${u.code}]` : ""} — ${u.total} عملية (فشل: ${u.fail})`)),
+      "",
+      "أعلى مستخدمين في مساحة تخزين الملفات:",
+      ...(topStorage.length === 0
+        ? ["- لا توجد ملفات مسجلة."]
+        : topStorage.map((u, i) => `${i + 1}. ${u.name || "بدون اسم"}${u.code ? ` [${u.code}]` : ""} — ${fmtBytes(Number(u.bytes || 0))} (${u.files_count} ملف)`)),
+    ];
+    return {
+      title: "أعلى المستخدمين استهلاكاً (AI والتخزين)",
+      dataText: lines.join("\n"),
+      students: topAi.slice(0, 5).map((u) => ({ id: u.id, name: u.name || "بدون اسم", code: u.code })),
+      proposals: [],
+    };
+  }
+
+  // general — include error catalog reference so admin can ask about any MAG-* code
+  const codeMatch = messageCodeFromText(query ?? "");
+  if (codeMatch && ERROR_CATALOG[codeMatch]) {
+    const def = ERROR_CATALOG[codeMatch];
+    return {
+      title: `تشخيص كود العطل ${def.code}`,
+      dataText: [
+        `الكود: ${def.code}`,
+        `العنوان: ${def.titleAr}`,
+        `رسالة المستخدم: ${def.userMessageAr}`,
+        `تشخيص الدعم الفني: ${def.supportHintAr}`,
+        `يحتاج تصعيد: ${def.escalate ? "نعم" : "لا"}`,
+      ].join("\n"),
+      students: [],
+      proposals: [],
+    };
+  }
+
   const ov = await getOwnerOverview();
   return {
     title: "حالة المنصة",
