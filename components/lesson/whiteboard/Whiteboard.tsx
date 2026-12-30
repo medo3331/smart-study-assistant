@@ -900,13 +900,18 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
 
   /* ── تحضير صوت فصل واحد — يحدّث المراجع والحالة معًا ── */
   const prepareChapter = useCallback(
-    async (dayIdLocal: string, index: number): Promise<{ url: string | null; duration: number | null }> => {
+    async (dayIdLocal: string, index: number): Promise<{ url: string | null; duration: number | null; error?: string }> => {
       const info = await ensureChapterAudio(dayIdLocal, index);
-      if (!info.ok) return { url: null, duration: null };
+      if (!info.ok) {
+        // فشل فصل واحد ما يكملش بصمت — نعرض السبب بدل ما الطالب يفتكر الصوت عطل فجأة.
+        setAudioMessage(`⚠️ صوت الفصل ${index + 1} مش متاح: ${info.error}`);
+        return { url: null, duration: null, error: info.error };
+      }
       // شفافية التكلفة: كل فصل بيتولد بيعرض اتحسب كام كريدت (المخزَّن = مجاني).
       if (info.cost > 0) {
         setAudioMessage(`🔊 صوت الفصل ${index + 1} جهز — اتحسب ${info.cost} كريدت (${info.provider}).`);
       }
+      // null هنا معناه «ما اتقاستش المدة» مش «الصوت فشل» — الملف نفسه موجود وبيشتغل.
       const duration = await measureAudioDuration(info.url);
       // مراجع فورًا (التأثيرات بتقرأها) + حالة (إعادة بناء الـ timeline والواجهة).
       audioUrlsRef.current = audioUrlsRef.current ?? new Array(lesson.chapters.length).fill(null);
@@ -932,11 +937,15 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
     setPlaying(false);
     try {
       const first = await prepareChapter(dayId, 0);
-      if (!first.url || !first.duration) {
-        // فشل الـAPI تمامًا ⇒ صوت المتصفح محليًا — التعليق بيتنطق مع الرسم.
+      if (!first.url) {
+        // فشل توليد الملف نفسه ⇒ صوت المتصفح محليًا — التعليق بيتنطق مع الرسم.
+        // قياس المدة (duration: null) مش سبب للنزول لمتصفح: الملف موجود وبيشتغل.
         browserSpeechRef.current = true;
         spokenChapterRef.current = -1;
-        setAudioMessage("صوت السيرفر مش متاح — بنكمل بصوت المتصفح. 🔊 تاني هيجرب السيرفر.");
+        setAudioMode(false);
+        setAudioMessage(
+          `صوت السيرفر مش متاح (${first.error ?? "تعذر التوليد"}) — بنكمل بصوت المتصفح. 🔊 تاني هيجرب السيرفر.`
+        );
         setPlaying(true); // نصي مع نطق محلي — من غير حظر
         return;
       }
@@ -1003,9 +1012,19 @@ export function Whiteboard({ lesson, onElementClick, dayId, onUpdateLesson, auto
       } catch {
         /* ميتا لسه — المتصفح هيظبطها */
       }
-      audio.play().catch(() => {
-        setPlaying(false);
-        setAudioMessage("المتصفح منع تشغيل الصوت تلقائيًا — دوس ▶ تاني.");
+      audio.play().catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setPlaying(false);
+          setAudioMessage("المتصفح منع تشغيل الصوت تلقائيًا — دوس ▶ تاني.");
+          return;
+        }
+        // ملف الصوت نفسه فشل في التحميل/الفك ⇒ نكمل بصوت المتصفح للفصل الحالي
+        // بدل ما الصوت يقف فجأة والسبورة تكمّل في صمت.
+        browserSpeechRef.current = true;
+        spokenChapterRef.current = -1;
+        setAudioMode(false);
+        setAudioMessage("ملف صوت السيرفر مش قابل للتشغيل — بنكمل بصوت المتصفح.");
+        setSeekNonce((n) => n + 1);
       });
     };
     if (audio.readyState >= (audio.HAVE_METADATA ?? 1)) seekAndPlay();

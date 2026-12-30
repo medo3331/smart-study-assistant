@@ -64,10 +64,6 @@ export async function POST(req: Request) {
   const { user, supabase, response: authError } = await requireUser("message");
   if (authError) return authError;
 
-  // TTS مكلف على المزوّد (ElevenLabs بيتحاسب بالحرف) — حد 20 طلب/ساعة لكل مستخدم.
-  const limited = await checkRateLimit(`voice-speak:${user.id}`, 20, 3_600_000, "message");
-  if (limited) return limited;
-
   let body: { text?: unknown; voiceId?: unknown; style?: unknown } = {};
   try {
     body = await req.json();
@@ -82,7 +78,6 @@ export async function POST(req: Request) {
 
   // ---- ElevenLabs — الصوت الأساسي (طبيعي وبشري) — تدوير على كل المفاتيح ----
   const elevenAttempts = elevenKeyAttempts();
-  if (elevenAttempts.length === 0) return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: `tts-groq:${user.id}:${crypto.randomUUID()}` });
 
   // 🎭 صوت الطالب هو اللي بيتكلم — الأولوية: صوت من الطلب (allowlist) ←
   //    صوت الطالب المحفوظ في profiles ← صوت طباعه المحفوظة ← الافتراضي.
@@ -111,6 +106,15 @@ export async function POST(req: Request) {
       status: 200,
       headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-TTS-Cache": "hit" },
     });
+  }
+
+  // حد التوليد (20/ساعة) على الطلبات الجديدة فقط — الكاش مش بيستهلكه
+  // وإلا تكرار نفس الجملة كان هيقفل الصوت ويجبر الكلاينت على صوت المتصفح.
+  const limited = await checkRateLimit(`voice-speak:${user.id}`, 20, 3_600_000, "message");
+  if (limited) return limited;
+
+  if (elevenAttempts.length === 0) {
+    return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: `tts-groq:${user.id}:${crypto.randomUUID()}` });
   }
 
   // 💳 حجز قبل المزود المدفوع فقط — الكاش وGroq مجانيان بلا محاسبة
@@ -193,12 +197,10 @@ export async function POST(req: Request) {
       model: modelId,
       status: "error",
     });
-    // فشل المزود ⇒ استرجاع الحجز — لا خصم على عملية لم تحدث
+    // فشل المزود (شبكة/timeout/انقطاع أثناء قراءة الملف) ⇒ استرجاع الحجز
+    // ثم النزول لـ Groq زي ما بيحصل في ردود الخطأ — مش 502 مباشرة للمتصفح.
     await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
-    return NextResponse.json(
-      { error: { message: "تعذر الاتصال بخدمة الصوت.", code: "TTS_NETWORK_ERROR" } },
-      { status: 502 }
-    );
+    return speakWithGroq(text, { userId: user.id, operationId: null, idempotencyKey: meterBase });
   }
 }
 
