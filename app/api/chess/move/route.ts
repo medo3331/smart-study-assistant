@@ -13,7 +13,7 @@
  * الكتابة بـ service-role (بعد التحقق اليدوي من المشاركة) — RLS يمنع العميل.
  */
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   detectDraw, legalMoves, makeMove, replayMoves, status,
@@ -21,13 +21,6 @@ import {
 } from "@/lib/games/chess/engine";
 
 export const dynamic = "force-dynamic";
-
-function serviceClient() {
-  return createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  );
-}
 
 type GameRow = {
   id: string;
@@ -61,7 +54,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "بيانات النقلة غير صالحة.", code: "INVALID_MOVE" }, { status: 400 });
   }
 
-  const svc = serviceClient();
+  const svc = createServiceClient();
   const { data: game, error: loadErr } = await svc
     .from("chess_games")
     .select("id, white, black, category, increment_seconds, rated, status, state, moves, white_ms, black_ms, last_move_at, result")

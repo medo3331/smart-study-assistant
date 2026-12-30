@@ -28,26 +28,29 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { CHAT_WINDOW_LIMITS, CHAT_WINDOW_HOURS } from "@/lib/plans/plan-features";
+
 /** الحد الأقصى لرسايل الشات داخل النافذة المنزلقة — قيمة المجاني/الافتراضي (anti-abuse). */
-export const CHAT_ROLLING_LIMIT = 100;
-/** طول النافذة المنزلقة بالساعات. */
-export const CHAT_ROLLING_WINDOW_HOURS = 5;
+export const CHAT_ROLLING_LIMIT = CHAT_WINDOW_LIMITS.free;
+/** طول النافذة المنزلقة بالساعات — من مصدر الباقات الموحّد. */
+export const CHAT_ROLLING_WINDOW_HOURS = CHAT_WINDOW_HOURS;
 export const CHAT_ROLLING_WINDOW_SECONDS = CHAT_ROLLING_WINDOW_HOURS * 3600;
 
 /**
- * 💬 الحد حسب الباقة — مصدر الحقيقة الموافق له في db/181-chat-rolling-tier-limits.sql:
- *   ultra 500 · pro 200 · basic 150 · free 100. أي قيمة غير معروفة ⇒ 100.
- * الاستخدام: العرض (/api/me/plan-quota) والمسارات اللي محتاجة الحد قبل الـ RPC.
- * التنفيذ الذري الفعلي جوه consume_chat_message_slot — هنا للعرض والتقارير فقط.
+ * 💬 الحد حسب الباقة — الأرقام في lib/plans/plan-features (CHAT_WINDOW_LIMITS):
+ *   ultra 350 · pro 200 · basic 100 · free 50. أي قيمة غير معروفة ⇒ حد المجاني.
+ * التنفيذ الذري الفعلي جوه consume_chat_message_slot (migration 20261230000000)
+ * — هنا للعرض والتقارير فقط، ويجب أن يبقى متطابقاً مع الـ SQL.
  */
 export function chatRollingLimitForTier(tier: string | null | undefined): number {
   switch (tier) {
     case "ultra":
-      return 500;
+      return CHAT_WINDOW_LIMITS.ultra;
     case "pro":
-      return 200;
+    case "premium":
+      return CHAT_WINDOW_LIMITS.pro;
     case "basic":
-      return 150;
+      return CHAT_WINDOW_LIMITS.basic;
     default:
       return CHAT_ROLLING_LIMIT;
   }

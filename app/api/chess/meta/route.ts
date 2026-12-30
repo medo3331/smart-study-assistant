@@ -2,18 +2,11 @@
  * /api/chess/meta — بيانات لاعبي المباراة (الاسم + الـ Rating في الفئة) للمشاركين أو المشاهدين.
  */
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createServiceClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { ChessCategory } from "@/lib/games/chess/online";
 
 export const dynamic = "force-dynamic";
-
-function serviceClient() {
-  return createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  );
-}
 
 export async function GET(req: Request) {
   const supabase = await createClient();
@@ -27,7 +20,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: "معرّف المباراة مطلوب." }, { status: 400 });
   }
 
-  const svc = serviceClient();
+  const svc = createServiceClient();
   const { data: game } = await svc
     .from("chess_games")
     .select("id, white, black, category, spectate")

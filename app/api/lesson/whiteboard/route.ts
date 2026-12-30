@@ -54,7 +54,12 @@ import {
   type WhiteboardSourceSlide,
 } from "@/lib/lesson/whiteboard/sources";
 import { splitIntoStages, slidesFromStage, type WhiteboardStage } from "@/lib/lesson/whiteboard/stages";
-import { createStageToken, verifyStageToken, hashSourceText } from "@/lib/lesson/whiteboard/stage-token";
+import {
+  createStageToken,
+  verifyStageToken,
+  hashSourceText,
+  MissingWhiteboardStageSecretError,
+} from "@/lib/lesson/whiteboard/stage-token";
 import { buildImageCatalog, sanitizeWhiteboardImages } from "@/lib/lesson/whiteboard/catalog";
 import { buildWhiteboardTeachingPlan } from "@/lib/lesson/whiteboard/adaptive";
 import { layoutWhiteboardLesson } from "@/lib/lesson/whiteboard/layout";
@@ -1169,6 +1174,14 @@ export async function POST(req: Request) {
       throw e;
     }
   } catch (error) {
+    // غياب سرّ توقيع المراحل = تهيئة ناقصة: 503 واضح بدل 500 عامة (الكريدت اترجّع في الـcatch الداخلي).
+    if (error instanceof MissingWhiteboardStageSecretError) {
+      console.error("lesson-whiteboard POST error:", error.message);
+      return NextResponse.json(
+        { error: { message: "خدمة توليد المراحل غير مهيأة على الخادم — حاول لاحقًا.", code: "SERVICE_UNCONFIGURED" } },
+        { status: 503 }
+      );
+    }
     if (error instanceof AiRouteError) {
       // 🛟 الـ Fallback نفسه فشل — كل المزودين/المفاتيح مشغولين. رسالة واضحة
       // بدل 500 غامضة، والكريدت بيرجع تلقائي (الاسترجاع في الـ throw أعلاه).

@@ -1,5 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { createStageToken, hashSourceText, verifyStageToken } from "../stage-token";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  createStageToken,
+  hashSourceText,
+  verifyStageToken,
+  MissingWhiteboardStageSecretError,
+} from "../stage-token";
+
+// قيمة اختبار صريحة — ليست سرًّا حقيقيًّا ولا تُستخدم خارج الاختبارات.
+const TEST_STAGE_SECRET = "test-whiteboard-stage-secret-32chars!!";
+
+const originalStageSecret = process.env.WHITEBOARD_STAGE_SECRET;
+
+beforeEach(() => {
+  process.env.WHITEBOARD_STAGE_SECRET = TEST_STAGE_SECRET;
+});
+
+afterEach(() => {
+  if (originalStageSecret === undefined) delete process.env.WHITEBOARD_STAGE_SECRET;
+  else process.env.WHITEBOARD_STAGE_SECRET = originalStageSecret;
+});
 
 const payload = {
   userId: "user-1",
@@ -31,6 +50,14 @@ describe("stage token", () => {
     expect(verifyStageToken("not-a-token", payload)).toBe(false);
     expect(verifyStageToken("abc.def.ghi", payload)).toBe(false);
     expect(verifyStageToken(`999.${"a".repeat(64)}`, payload)).toBe(false); // منتهية زمنيًا
+  });
+
+  it("سرّ غايب ⇒ الإصدار يرمي خطأ واضح والتحقق false (فشل مغلق — لا fallback)", () => {
+    const token = createStageToken(payload);
+    delete process.env.WHITEBOARD_STAGE_SECRET;
+    expect(() => createStageToken(payload)).toThrow(MissingWhiteboardStageSecretError);
+    expect(() => createStageToken(payload)).toThrow(/WHITEBOARD_STAGE_SECRET/);
+    expect(verifyStageToken(token, payload)).toBe(false);
   });
 
   it("بصمة المصدر — بتحس بتغيير النص والطول", () => {

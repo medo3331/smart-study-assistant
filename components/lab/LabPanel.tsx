@@ -94,7 +94,7 @@ export function LabPanel({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setRunError(data?.error?.message || "تعذّر التشغيل — جرب تاني.");
+        setRunError(data?.error?.message || data?.error || "تعذّر التشغيل — جرب تاني.");
         return;
       }
       setAttemptId(typeof data?.attemptId === "string" ? data.attemptId : null);

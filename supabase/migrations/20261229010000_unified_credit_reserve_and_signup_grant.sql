@@ -9,7 +9,12 @@
 
 -- ---------------------------------------------------------------------------
 -- 1) Unified reserve_ai_credit (no hardcoded 10/3h cap)
+--    (DROP first: CREATE OR REPLACE keeps the OID, so cached plans from a
+--    previously installed version can survive and keep the old body.)
 -- ---------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS public.reserve_ai_credit(
+  uuid, text, integer, text, text, text, text
+);
 CREATE OR REPLACE FUNCTION public.reserve_ai_credit(
   p_user_id uuid,
   p_ref_id text,
@@ -55,8 +60,8 @@ BEGIN
     INSERT INTO public.ai_credit_ledger
       (user_id, reason, delta, ref_id, metadata)
     VALUES
-      (p_user_id, 'owner_usage', 0, p_ref_id,
-       jsonb_build_object('kind', p_kind, 'model', p_model, 'agent', p_agent, 'owner', true, 'nominal_cost', p_amount));
+      (p_user_id, 'owner_usage', -p_amount, p_ref_id,
+       jsonb_build_object('kind', p_kind, 'model', p_model, 'agent', p_agent, 'owner', true));
     RETURN QUERY SELECT true, false, 0;
     RETURN;
   END IF;

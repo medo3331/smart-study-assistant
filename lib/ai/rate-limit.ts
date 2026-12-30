@@ -69,6 +69,8 @@ export const GUEST_WINDOW_SECONDS = GUEST_WINDOW_HOURS * 3600;
 
 export type RateLimitOpts = {
   isVisionOrFile?: boolean;
+  /** لقطة طلب واحدة (اختيارية) لتجنّب تكرار قراءة الدفتر وhas_entitlement. */
+  snapshot?: RateLimitSnapshot;
 };
 
 export type RateLimitResult =
@@ -115,17 +117,59 @@ export async function isPremiumUser(supabase: SupabaseClient, userId: string | n
   return false;
 }
 
-export async function resolveAiWindowLimit(
+/**
+ * لقطة واحدة لكل طلب تُغني عن تكرار `has_entitlement` وقراءة `ai_credit_ledger`
+ * أربع مرات متسلسلة في نفس الطلب. كل فحوص الحدود تقرأ نفس الجدول بنفس الشرط
+ * (reason='ai_reserve') بأطول نافذة (24 ساعة) ثم تُصفّي محليًا حسب نافذتها.
+ * اختيارية بالكامل: الاستدعاء بدونها يحافظ على السلوك القديم (والاختبارات).
+ */
+export type LedgerReserveRow = { created_at: string; metadata: unknown };
+
+export type RateLimitSnapshot = {
+  premium: boolean;
+  /** null = فشل قراءة الدفتر ⇒ كل فحص يرجع degraded (503) كما كان. */
+  ledgerRows: LedgerReserveRow[] | null;
+};
+
+const SNAPSHOT_WINDOW_SECONDS = 24 * 3600;
+
+export async function loadRateLimitSnapshot(
   supabase: SupabaseClient,
-  userId: string | null,
-  isVisionOrFile: boolean
-): Promise<{ limit: number; windowHours: number; windowSeconds: number }> {
-  if (!userId) {
-    return isVisionOrFile
-      ? { limit: FREE_VISION_LIMIT, windowHours: FREE_VISION_WINDOW_HOURS, windowSeconds: FREE_VISION_WINDOW_SECONDS }
-      : { limit: FREE_TEXT_LIMIT, windowHours: FREE_TEXT_WINDOW_HOURS, windowSeconds: FREE_TEXT_WINDOW_SECONDS };
-  }
-  const premium = await isPremiumUser(supabase, userId);
+  userId: string,
+  opts?: { checkPremium?: boolean }
+): Promise<RateLimitSnapshot> {
+  const [premium, ledger] = await Promise.all([
+    opts?.checkPremium === false ? Promise.resolve(false) : isPremiumUser(supabase, userId),
+    supabase
+      .from("ai_credit_ledger")
+      .select("created_at, metadata")
+      .eq("user_id", userId)
+      .eq("reason", "ai_reserve")
+      .gte("created_at", new Date(Date.now() - SNAPSHOT_WINDOW_SECONDS * 1000).toISOString())
+      .order("created_at", { ascending: true })
+      .limit(500),
+  ]);
+  return {
+    premium,
+    ledgerRows: ledger.error ? null : ((ledger.data ?? []) as LedgerReserveRow[]),
+  };
+}
+
+/** فلترة صفوف اللقطة بنافذة الفحص + مفتاح metadata (إن وُجد) بنفس منطق الاستعلام القديم. */
+function rowsFromSnapshot(
+  snapshot: RateLimitSnapshot,
+  windowSeconds: number,
+  match?: (meta: Record<string, unknown> | null) => boolean
+): LedgerReserveRow[] | null {
+  if (snapshot.ledgerRows === null) return null;
+  const sinceMs = Date.now() - windowSeconds * 1000;
+  return snapshot.ledgerRows.filter((row) => {
+    if (new Date(row.created_at).getTime() < sinceMs) return false;
+    return match ? match(row.metadata as Record<string, unknown> | null) : true;
+  });
+}
+
+function windowLimitFor(premium: boolean, isVisionOrFile: boolean) {
   if (premium) {
     return isVisionOrFile
       ? { limit: PREMIUM_VISION_LIMIT, windowHours: FREE_VISION_WINDOW_HOURS, windowSeconds: FREE_VISION_WINDOW_SECONDS }
@@ -134,6 +178,15 @@ export async function resolveAiWindowLimit(
   return isVisionOrFile
     ? { limit: FREE_VISION_LIMIT, windowHours: FREE_VISION_WINDOW_HOURS, windowSeconds: FREE_VISION_WINDOW_SECONDS }
     : { limit: FREE_TEXT_LIMIT, windowHours: FREE_TEXT_WINDOW_HOURS, windowSeconds: FREE_TEXT_WINDOW_SECONDS };
+}
+
+export async function resolveAiWindowLimit(
+  supabase: SupabaseClient,
+  userId: string | null,
+  isVisionOrFile: boolean
+): Promise<{ limit: number; windowHours: number; windowSeconds: number }> {
+  if (!userId) return windowLimitFor(false, isVisionOrFile);
+  return windowLimitFor(await isPremiumUser(supabase, userId), isVisionOrFile);
 }
 
 // Legacy — للتوافق مع كود قديم يستدعيها
@@ -163,7 +216,9 @@ export async function checkAiRateLimit(
     return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, isVision };
   }
 
-  const cfg = await resolveAiWindowLimit(supabase, userId, isVision);
+  const cfg = opts?.snapshot
+    ? windowLimitFor(opts.snapshot.premium, isVision)
+    : await resolveAiWindowLimit(supabase, userId, isVision);
   const limit = cfg.limit;
   const windowHours = cfg.windowHours;
   const windowSeconds = cfg.windowSeconds;
@@ -173,30 +228,36 @@ export async function checkAiRateLimit(
   }
 
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
+  const matchKind = (meta: Record<string, unknown> | null) => {
+    const kind = meta?.kind as string | undefined;
+    return isVision ? isVisionKind(kind) : !isVisionKind(kind);
+  };
 
   try {
-    const { data, error } = await supabase
-      .from("ai_credit_ledger")
-      .select("created_at, metadata")
-      .eq("user_id", userId)
-      .eq("reason", "ai_reserve")
-      .gte("created_at", since)
-      .order("created_at", { ascending: true })
-      .limit(200);
+    let filtered: LedgerReserveRow[] | null;
+    if (opts?.snapshot) {
+      filtered = rowsFromSnapshot(opts.snapshot, windowSeconds, matchKind);
+    } else {
+      const { data, error } = await supabase
+        .from("ai_credit_ledger")
+        .select("created_at, metadata")
+        .eq("user_id", userId)
+        .eq("reason", "ai_reserve")
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(200);
 
-    if (error) {
-      console.error("[rate-limit] count failed:", error.message);
+      if (error) {
+        console.error("[rate-limit] count failed:", error.message);
+        return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours, isVision };
+      }
+      filtered = ((data ?? []) as LedgerReserveRow[]).filter((r) => matchKind(r.metadata as Record<string, unknown> | null));
+    }
+    if (filtered === null) {
+      console.error("[rate-limit] count failed: ledger snapshot unavailable");
       // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة، لا مزود AI
       return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours, isVision };
     }
-
-    const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
-    const filtered = rows.filter((r) => {
-      const meta = r.metadata as Record<string, unknown> | null;
-      const kind = meta?.kind as string | undefined;
-      if (isVision) return isVisionKind(kind);
-      return !isVisionKind(kind);
-    });
 
     const used = filtered.length;
 
@@ -233,7 +294,8 @@ export async function checkAiRateLimit(
 export async function checkModelRateLimit(
   supabase: SupabaseClient,
   userId: string | null,
-  modelId: string
+  modelId: string,
+  snapshot?: RateLimitSnapshot
 ): Promise<ModelRateLimitResult> {
   const cfg = MODEL_LIMITS[modelId];
   // لا يوجد limit لهذا الموديل → اسمح
@@ -246,7 +308,7 @@ export async function checkModelRateLimit(
     return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, modelId };
   }
   // Premium bypass
-  const premium = await isPremiumUser(supabase, userId);
+  const premium = snapshot ? snapshot.premium : await isPremiumUser(supabase, userId);
   if (premium) {
     return { allowed: true, limit: 1000, used: 0, remaining: 1000, windowHours: cfg.windowHours, modelId };
   }
@@ -255,27 +317,34 @@ export async function checkModelRateLimit(
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
 
   try {
-    const { data, error } = await supabase
-      .from("ai_credit_ledger")
-      .select("created_at, metadata")
-      .eq("user_id", userId)
-      .eq("reason", "ai_reserve")
-      .gte("created_at", since)
-      .order("created_at", { ascending: true })
-      .limit(200);
+    let filtered: LedgerReserveRow[] | null;
+    if (snapshot) {
+      filtered = rowsFromSnapshot(snapshot, windowSeconds, (meta) => meta?.model === modelId);
+    } else {
+      const { data, error } = await supabase
+        .from("ai_credit_ledger")
+        .select("created_at, metadata")
+        .eq("user_id", userId)
+        .eq("reason", "ai_reserve")
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(200);
 
-    if (error) {
-      console.error("[model-rate-limit] count failed:", error.message);
-      // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة
+      if (error) {
+        console.error("[model-rate-limit] count failed:", error.message);
+        return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, modelId };
+      }
+      const rows = (data ?? []) as LedgerReserveRow[];
+      // فلترة حسب metadata.model — الصفوف القديمة بدون model لا تُحتسب (backwards compat)
+      filtered = rows.filter((r) => {
+        const meta = r.metadata as Record<string, unknown> | null;
+        return meta?.model === modelId;
+      });
+    }
+    if (filtered === null) {
+      console.error("[model-rate-limit] count failed: ledger snapshot unavailable");
       return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, modelId };
     }
-
-    const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
-    // فلترة حسب metadata.model — الصفوف القديمة بدون model لا تُحتسب (backwards compat)
-    const filtered = rows.filter((r) => {
-      const meta = r.metadata as Record<string, unknown> | null;
-      return meta?.model === modelId;
-    });
 
     const used = filtered.length;
     if (used >= cfg.limit) {
@@ -314,7 +383,8 @@ export function isKnownAgentLimit(agentId: string): boolean {
 export async function checkAgentRateLimit(
   supabase: SupabaseClient,
   userId: string | null,
-  agentId: string
+  agentId: string,
+  snapshot?: RateLimitSnapshot
 ): Promise<AgentRateLimitResult> {
   const cfg = AGENT_LIMITS[agentId];
   if (!cfg) {
@@ -323,7 +393,7 @@ export async function checkAgentRateLimit(
   if (!userId) {
     return { allowed: true, limit: cfg.limit, used: 0, remaining: cfg.limit, windowHours: cfg.windowHours, agentId };
   }
-  const premium = await isPremiumUser(supabase, userId);
+  const premium = snapshot ? snapshot.premium : await isPremiumUser(supabase, userId);
   if (premium) {
     return { allowed: true, limit: 1000, used: 0, remaining: 1000, windowHours: cfg.windowHours, agentId };
   }
@@ -332,26 +402,33 @@ export async function checkAgentRateLimit(
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
 
   try {
-    const { data, error } = await supabase
-      .from("ai_credit_ledger")
-      .select("created_at, metadata")
-      .eq("user_id", userId)
-      .eq("reason", "ai_reserve")
-      .gte("created_at", since)
-      .order("created_at", { ascending: true })
-      .limit(200);
+    let filtered: LedgerReserveRow[] | null;
+    if (snapshot) {
+      filtered = rowsFromSnapshot(snapshot, windowSeconds, (meta) => meta?.agent === agentId);
+    } else {
+      const { data, error } = await supabase
+        .from("ai_credit_ledger")
+        .select("created_at, metadata")
+        .eq("user_id", userId)
+        .eq("reason", "ai_reserve")
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(200);
 
-    if (error) {
-      console.error("[agent-rate-limit] count failed:", error.message);
-      // fail-closed: تعذر التحقق ⇒ 503 عبر البوابة
+      if (error) {
+        console.error("[agent-rate-limit] count failed:", error.message);
+        return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, agentId };
+      }
+      const rows = (data ?? []) as LedgerReserveRow[];
+      filtered = rows.filter((r) => {
+        const meta = r.metadata as Record<string, unknown> | null;
+        return meta?.agent === agentId;
+      });
+    }
+    if (filtered === null) {
+      console.error("[agent-rate-limit] count failed: ledger snapshot unavailable");
       return { allowed: false, degraded: true, limit: cfg.limit, used: 0, remaining: 0, windowHours: cfg.windowHours, agentId };
     }
-
-    const rows = (data ?? []) as Array<{ created_at: string; metadata: unknown }>;
-    const filtered = rows.filter((r) => {
-      const meta = r.metadata as Record<string, unknown> | null;
-      return meta?.agent === agentId;
-    });
 
     const used = filtered.length;
     if (used >= cfg.limit) {
@@ -385,7 +462,8 @@ export async function checkAgentRateLimit(
 // ── Phase C: Guest Rate Limit ──
 export async function checkGuestRateLimit(
   supabase: SupabaseClient,
-  guestId: string
+  guestId: string,
+  snapshot?: RateLimitSnapshot
 ): Promise<GuestRateLimitResult> {
   const limit = GUEST_LIMIT;
   const windowHours = GUEST_WINDOW_HOURS;
@@ -393,23 +471,31 @@ export async function checkGuestRateLimit(
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
 
   try {
-    const { data, error } = await supabase
-      .from("ai_credit_ledger")
-      .select("created_at")
-      .eq("user_id", guestId)
-      .eq("reason", "ai_reserve")
-      .gte("created_at", since)
-      .order("created_at", { ascending: true })
-      .limit(200);
+    let rows: LedgerReserveRow[] | null;
+    if (snapshot) {
+      rows = rowsFromSnapshot(snapshot, windowSeconds);
+    } else {
+      const { data, error } = await supabase
+        .from("ai_credit_ledger")
+        .select("created_at")
+        .eq("user_id", guestId)
+        .eq("reason", "ai_reserve")
+        .gte("created_at", since)
+        .order("created_at", { ascending: true })
+        .limit(200);
 
-    if (error) {
-      // fail-closed: تعذر التحقق ⇒ لا مزود AI (البوابة ترجع 503) — و
-      // used=0 هنا إشارة "غير معروف"، ليست استهلاكًا ناجحًا.
-      console.error("[guest-rate-limit] count failed:", error.message);
+      if (error) {
+        // fail-closed: تعذر التحقق ⇒ لا مزود AI (البوابة ترجع 503) — و
+        // used=0 هنا إشارة "غير معروف"، ليست استهلاكًا ناجحًا.
+        console.error("[guest-rate-limit] count failed:", error.message);
+        return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours };
+      }
+      rows = (data ?? []) as LedgerReserveRow[];
+    }
+    if (rows === null) {
+      console.error("[guest-rate-limit] count failed: ledger snapshot unavailable");
       return { allowed: false, degraded: true, limit, used: 0, remaining: 0, windowHours };
     }
-
-    const rows = (data ?? []) as Array<{ created_at: string }>;
     const used = rows.length;
     if (used >= limit) {
       const oldest = rows[0]?.created_at;

@@ -29,6 +29,14 @@ import type { AiUsageContext } from "@/lib/ai/usage-context";
 import { MODEL_REGISTRY } from "@/lib/ai/models";
 import { untrustedEnvelope } from "@/lib/ai/prompt-architecture";
 import { resolveLanguage, detectHistoryLanguage } from "@/lib/ai/understanding";
+import { AiProviderError } from "@/lib/ai/types";
+import type { AiChatRequest, AiProviderName } from "@/lib/ai/types";
+import {
+  refundWeeklyModelQuota,
+  reserveWeeklyModelQuota,
+  settleWeeklyModelQuota,
+  weeklyQuotaIdempotencyKey,
+} from "@/lib/ai/weekly-model-quota";
 
 // Groq adapter — verified working (key from env, HTTP 200)
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -112,38 +120,47 @@ function payloadTooLargeMessage(info: { requestedTokens?: number; limitTokens?: 
  *    سلة rate-limit منفصلة (gpt-oss-20b)، وعند إنهاك Groq كله NVIDIA متاح.
  *    كل المرشحين من السجل + متحقَّق منهم حيًّا (بروب VALID) + freeEndpoint فقط.
  */
-function modelFallbackChain(primary: string): Array<{ provider: "groq" | "nvidia"; model: string }> {
+type UnifiedFallbackProvider = "groq" | "nvidia" | "openrouter";
+
+function modelFallbackChain(primary: string): Array<{ provider: UnifiedFallbackProvider; model: string }> {
   const primaryDef = MODEL_REGISTRY.find((m) => m.id === primary);
   const primaryProvider = primaryDef?.provider;
-  const chain: Array<{ provider: "groq" | "nvidia"; model: string }> = [];
-  const push = (provider: "groq" | "nvidia", model: string) => {
-    if (model !== primary && !chain.some((c) => c.model === model)) chain.push({ provider, model });
+  const sameProviderChain: Array<{ provider: UnifiedFallbackProvider; model: string }> = [];
+  const crossChain: Array<{ provider: UnifiedFallbackProvider; model: string }> = [];
+
+  const hasTextCapability = (model: (typeof MODEL_REGISTRY)[number]) =>
+    model.enabled && model.freeEndpoint && model.capabilities.includes("text") && !model.capabilities.includes("vision");
+  const hasKey = (provider: UnifiedFallbackProvider) => {
+    if (provider === "groq") return Boolean(process.env.GROQ_API_KEY?.trim());
+    if (provider === "nvidia") return Boolean(process.env.NVIDIA_API_KEY?.trim());
+    return Boolean(process.env.OPENROUTER_API_KEY?.trim());
   };
-  if (primaryProvider === "groq" || primaryProvider === "nvidia") {
-    for (const m of MODEL_REGISTRY) {
-      // موديلات الرؤية مستبعدة من fallback النص — أرخص موديل نصي متحقَّق أفضل
-      // من موديل رؤية (واحد منهم متقاعد من Groq فبرجّع 404 مضيّع للوقت).
-      if (m.provider === primaryProvider && m.enabled && m.freeEndpoint && m.capabilities.includes("text") && !m.capabilities.includes("vision")) {
-        push(primaryProvider, m.id);
+  const addProvider = (target: Array<{ provider: UnifiedFallbackProvider; model: string }>, provider: UnifiedFallbackProvider) => {
+    if (!hasKey(provider)) return;
+    for (const model of MODEL_REGISTRY) {
+      if (model.provider === provider && hasTextCapability(model)) {
+        const candidate = { provider, model: model.id };
+        if (model.id !== primary && !target.some((item) => item.provider === provider && item.model === model.id)) {
+          target.push(candidate);
+        }
       }
     }
+  };
+
+  if (primaryProvider === "groq" || primaryProvider === "nvidia" || primaryProvider === "openrouter") {
+    addProvider(sameProviderChain, primaryProvider);
   }
-  // عبور المزوّدين: Groq ⟷ NVIDIA — بشرط وجود المفتاح (isConfigured يدويًا هنا
-  // لأن unified-ai مش ماشي عبر الراوتر — الراوتر اختار primary خلاص).
-  const crossProvider = primaryProvider === "groq" ? "nvidia" : "groq";
-  const crossKey = crossProvider === "nvidia" ? (process.env.NVIDIA_API_KEY?.trim() || "") : (process.env.GROQ_API_KEY?.trim() || "");
-  const crossChain: Array<{ provider: "groq" | "nvidia"; model: string }> = [];
-  if (crossKey) {
-    for (const m of MODEL_REGISTRY) {
-      if (m.provider === crossProvider && m.enabled && m.freeEndpoint && m.capabilities.includes("text") && !m.capabilities.includes("vision")) {
-        crossChain.push({ provider: crossProvider, model: m.id });
-      }
-    }
-  }
-  // 🛡️ السقف الإجمالي 3 محاولات fallback، ومع وجود بديل عابر للمزوّد آخر خانة
-  //    محجوزة ليه — تفعيل موديل Groq جديد (qwen) ما يقدرش يطرد الـ cross-provider
-  //    من السلسلة (regression اتصلح 2026-12-18).
-  return [...chain.slice(0, 2), ...crossChain].slice(0, 3);
+  const crossProviders: UnifiedFallbackProvider[] = primaryProvider === "groq"
+    ? ["nvidia", "openrouter"]
+    : primaryProvider === "nvidia"
+      ? ["groq", "openrouter"]
+      : primaryProvider === "openrouter"
+        ? ["groq", "nvidia"]
+        : ["groq", "nvidia", "openrouter"];
+  for (const provider of crossProviders) addProvider(crossChain, provider);
+
+  // نحافظ على خانة cross-provider كما كانت، ونضيف OpenRouter كبديل مجاني.
+  return [...sameProviderChain.slice(0, 2), ...crossChain].slice(0, 3);
 }
 
 export async function callGroqWithModel(
@@ -528,6 +545,90 @@ async function attemptNvidiaFallback(
   }
 }
 
+// ═══ Gemini adapter — نفس بنية attemptNvidiaFallback (مطلوب لو كان
+// الموديل الأساسي gemini.*) ═══
+async function attemptGemini(
+  prompt: string,
+  model: string,
+  _language: string,
+  system?: string,
+  history?: UnifiedChatTurn[],
+  usage?: AiUsageContext,
+  attemptSeq?: { n: number }
+): Promise<{ ok: true; content: string; model: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string }> {
+  const startedAt = Date.now();
+  // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزنة.
+  const picked: UnifiedChatTurn[] = [];
+  let used = 0;
+  const list = history ?? [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const len = Math.min(list[i].content.length, HISTORY_TURN_CAP);
+    if (picked.length > 0 && used + len > HISTORY_TOTAL_BUDGET) break;
+    picked.unshift({ role: list[i].role, content: list[i].content.slice(0, HISTORY_TURN_CAP) });
+    used += len;
+  }
+  try {
+    const provider = new GeminiProvider();
+    const res = await provider.completeChat({
+      model,
+      messages: [
+        ...(system ? [{ role: "system" as const, content: system }] : []),
+        ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
+        { role: "user", content: prompt },
+      ],
+      maxTokens: 2048,
+    });
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "gemini",
+          model,
+          status: "completed",
+          units: 1,
+          promptTokens: res.usage?.promptTokens ?? null,
+          completionTokens: res.usage?.completionTokens ?? null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
+    return {
+      ok: true,
+      content: res.content,
+      model: res.model || model,
+      promptTokens: res.usage?.promptTokens,
+      completionTokens: res.usage?.completionTokens,
+    };
+  } catch (e: unknown) {
+    console.error("Gemini fallback failed:", e instanceof Error ? e.message : String(e));
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "gemini",
+          model,
+          status: "failed_no_response",
+          units: 1,
+          promptTokens: null,
+          completionTokens: null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
+    return { ok: false, error: "AI provider temporarily unavailable. Please try again." };
+  }
+}
+
 // ═══ Phase 1 (context-unlock) — الدرس والمرفقات بيانات مرجعية، لا قيود ═══
 // القديم: lessonPrefix («أجب بناءً على محتوى هذا الدرس فقط») كان يُحقن في موضع
 // رسالة الطالب — أقوى موضع recency — فتحوّل السياق إلى قفل يرفض أي سؤال خارج
@@ -621,6 +722,173 @@ export function composePromptWithContext(args: {
     system: blocks.length ? `${args.baseSystem}\n\n${blocks.join("\n\n")}` : args.baseSystem,
     prompt: args.prompt,
   };
+}
+
+async function attemptOpenRouterFallback(
+  prompt: string,
+  model: string,
+  system?: string,
+  history?: UnifiedChatTurn[],
+  usage?: AiUsageContext,
+  attemptSeq?: { n: number },
+  onDelta?: (delta: string) => void,
+  timeoutMs: number = 60_000,
+): Promise<
+  | { ok: true; content: string; model: string; promptTokens?: number | null; completionTokens?: number | null }
+  | { ok: false; error: string }
+> {
+  const startedAt = Date.now();
+  const picked: UnifiedChatTurn[] = [];
+  let used = 0;
+  for (let index = (history?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const turn = history?.[index];
+    if (!turn) continue;
+    const length = turn.content.length;
+    if (picked.length > 0 && used + length > HISTORY_TOTAL_BUDGET) break;
+    picked.unshift({ role: turn.role, content: turn.content.slice(0, HISTORY_TURN_CAP) });
+    used += length;
+  }
+
+  try {
+    const provider = new OpenRouterProvider();
+    const response = await provider.completeChat({
+      model,
+      messages: [
+        ...(system ? [{ role: "system" as const, content: system }] : []),
+        ...picked.map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content })),
+        { role: "user" as const, content: prompt },
+      ],
+      maxTokens: 2048,
+      timeoutMs,
+      retryOnRateLimit: false,
+    });
+    if (onDelta && response.content.trim()) {
+      try { onDelta(response.content); } catch { /* callback غير حرج */ }
+    }
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "openrouter",
+          model: response.model,
+          status: "completed",
+          units: 1,
+          promptTokens: response.usage?.promptTokens ?? null,
+          completionTokens: response.usage?.completionTokens ?? null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
+    return {
+      ok: true,
+      content: response.content,
+      model: response.model || model,
+      promptTokens: response.usage?.promptTokens ?? null,
+      completionTokens: response.usage?.completionTokens ?? null,
+    };
+  } catch (error) {
+    console.error("OpenRouter fallback failed:", error instanceof Error ? error.message : String(error));
+    if (usage) {
+      await scheduleUsageRecording(() =>
+        recordAiUsage({
+          userId: usage.userId ?? null,
+          feature: usage.feature ?? "chat",
+          operationId: usage.operationId,
+          idempotencyKey: usage.idempotencyKey,
+          attemptNo: attemptSeq ? attemptSeq.n++ : 0,
+          provider: "openrouter",
+          model,
+          status: "failed_no_response",
+          units: 1,
+          promptTokens: null,
+          completionTokens: null,
+          latencyMs: Date.now() - startedAt,
+          metadata: { path: "unified_ai", source: usage.source, ...usage.diagnostics },
+        }),
+      );
+    }
+    return { ok: false, error: "AI provider temporarily unavailable. Please try again." };
+  }
+}
+
+/**
+ * Shape returned by withWeeklyQuota when quota is exceeded — so the route can
+ * distinguish quota exhaustion from a real provider failure (and avoid
+ * misclassifying it as MAG-AI-500).
+ */
+type QuotaExceededResult = {
+  ok: false;
+  error: "QUOTA_EXCEEDED";
+  code: "QUOTA_EXCEEDED";
+  quotaInfo: {
+    resetAt: string | null;
+    remainingUnits: number | undefined;
+    remainingRequests: number | undefined;
+  };
+};
+
+/**
+ * Wrap one unified-AI provider attempt with the weekly free-provider quota.
+ * The exported Groq helper remains unchanged for callers without a user context.
+ */
+async function withWeeklyQuota<T extends { ok: boolean }>(args: {
+  provider: AiProviderName;
+  model: string;
+  usage?: AiUsageContext;
+  attemptSeq?: { n: number };
+  input: AiChatRequest;
+  execute: () => Promise<T>;
+}): Promise<T | QuotaExceededResult> {
+  const usage = args.usage;
+  if (!usage?.userId) return args.execute();
+  const attempt = args.attemptSeq?.n ?? 0;
+  const quota = await reserveWeeklyModelQuota({
+    userId: usage.userId,
+    modelId: args.model,
+    idempotencyKey: weeklyQuotaIdempotencyKey(
+      `${usage.operationId}:${usage.idempotencyKey}:${attempt}`,
+      args.provider,
+      args.model,
+      attempt,
+    ),
+    input: args.input,
+  });
+  if (!quota.allowed) {
+    if (quota.degraded) {
+      throw new AiProviderError("Weekly model quota is unavailable", 503, args.provider);
+    }
+    return {
+      ok: false,
+      error: "QUOTA_EXCEEDED",
+      code: "QUOTA_EXCEEDED",
+      quotaInfo: {
+        resetAt: quota.resetAt ?? null,
+        remainingUnits: quota.remainingUnits,
+        remainingRequests: quota.remainingRequests,
+      },
+    };
+  }
+  try {
+    const result = await args.execute();
+    if (result.ok) {
+      const tokens = result as { promptTokens?: number | null; completionTokens?: number | null };
+      await settleWeeklyModelQuota(quota.reservation, {
+        promptTokens: tokens.promptTokens ?? undefined,
+        completionTokens: tokens.completionTokens ?? undefined,
+      });
+    } else {
+      await refundWeeklyModelQuota(quota.reservation);
+    }
+    return result;
+  } catch (error) {
+    await refundWeeklyModelQuota(quota.reservation);
+    throw error;
+  }
 }
 
 export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult> {
@@ -908,6 +1176,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     let providerResult: Extract<ProviderAttempt, { ok: true }> | null = null;
     let lastFailure = "";
     let lastPayloadTooLarge = false;
+    let lastQuotaInfo: { resetAt: string | null; remainingUnits: number | undefined; remainingRequests: number | undefined } | null = null;
     // 🔢 عدّاد محاولات مشترك — كل محاولة مزوّد (نجاح أو فشل) بياخد رقم
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
@@ -916,16 +1185,67 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     //    server-side فقط — العميل لا يرسل شيئًا. معلنة هنا ليبقى الـ fallback
     //    قادرًا يشيل منها سقف 60s.
     const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 90_000, 25_000), 120_000);
-    const primary = await callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
-    usageAttempts.push(
-      primary.ok
-        ? { provider: "groq", model: modelToUse, ok: true, promptTokens: primary.promptTokens ?? null, completionTokens: primary.completionTokens ?? null }
-        : { provider: "groq", model: modelToUse, ok: false, error: primary.error },
-    );
-    if (primary.ok) providerResult = primary;
-    else {
-      lastFailure = primary.error;
-      lastPayloadTooLarge = Boolean(primary.payloadTooLarge);
+    const quotaInput: AiChatRequest = {
+      messages: [
+        ...(systemWithSegmentsAndContext
+          ? [{ role: "system" as const, content: systemWithSegmentsAndContext }]
+          : []),
+        ...(input.history ?? []).map((turn) => ({ role: turn.role, content: turn.content })),
+        { role: "user" as const, content: combinedPrompt },
+      ],
+    };
+    const primaryProvider = MODEL_REGISTRY.find((model) => model.id === modelToUse)?.provider;
+    // 🧭 Dispatch حسب المزوّد الفعلي للـ model الأساسي (groq/nvidia/openrouter/gemini)
+    // — قبل كان كل المزوّدات غير-openrouter بتُنفَّذ عبر Groq (model id بتاع زراعي آخر ⇒ 404).
+    const primaryExecute = (): ReturnType<typeof callGroqWithModel> | ReturnType<typeof attemptNvidiaFallback> | ReturnType<typeof attemptOpenRouterFallback> | ReturnType<typeof attemptGemini> => {
+      if (primaryProvider === "openrouter") {
+        return attemptOpenRouterFallback(
+          combinedPrompt,
+          modelToUse,
+          systemWithSegmentsAndContext,
+          input.history,
+          input.usage,
+          attemptSeq,
+          input.onDelta,
+          primaryTimeout,
+        );
+      }
+      if (primaryProvider === "nvidia") {
+        return attemptNvidiaFallback(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
+      }
+      if (primaryProvider === "gemini") {
+        return attemptGemini(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
+      }
+      return callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+    };
+    const primary = await withWeeklyQuota({
+      provider: primaryProvider ?? "groq",
+      model: modelToUse,
+      usage: input.usage,
+      attemptSeq,
+      input: quotaInput,
+      execute: primaryExecute,
+    });
+    if ("code" in primary && primary.code === "QUOTA_EXCEEDED") {
+      usageAttempts.push({
+        provider: primaryProvider ?? "groq",
+        model: modelToUse,
+        ok: false,
+        error: "QUOTA_EXCEEDED",
+      });
+      lastFailure = "QUOTA_EXCEEDED";
+      lastQuotaInfo = primary.quotaInfo;
+    } else {
+      usageAttempts.push(
+        primary.ok
+          ? { provider: primaryProvider ?? "groq", model: modelToUse, ok: true, promptTokens: primary.promptTokens ?? null, completionTokens: primary.completionTokens ?? null }
+          : { provider: primaryProvider ?? "groq", model: modelToUse, ok: false, error: primary.error },
+      );
+      if (primary.ok) providerResult = primary;
+      else {
+        lastFailure = primary.error;
+        lastPayloadTooLarge = Boolean((primary as { payloadTooLarge?: boolean }).payloadTooLarge);
+      }
     }
     // 📦 فشل 413 = مشكلة في حجم الطلب نفسه — الـ fallback لموديل تاني مش هيحلّها
     //    (الحد على التوكنز مش على المزوّد)، والتقليص التكيفي جرّب كل المستويات جوه
@@ -933,14 +1253,42 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     if (!providerResult && !lastPayloadTooLarge) {
       for (const candidate of chain) {
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
-        const r =
-          candidate.provider === "groq"
-            ? await callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
-            : await attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
+        const r = await withWeeklyQuota({
+          provider: candidate.provider,
+          model: candidate.model,
+          usage: input.usage,
+          attemptSeq,
+          input: quotaInput,
+          execute: () => candidate.provider === "groq"
+            ? callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
+            : candidate.provider === "nvidia"
+              ? attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq)
+              : attemptOpenRouterFallback(
+                  combinedPrompt,
+                  candidate.model,
+                  systemWithSegmentsAndContext,
+                  input.history,
+                  input.usage,
+                  attemptSeq,
+                  undefined,
+                  Math.min(primaryTimeout, 60_000),
+                ),
+        });
         if (r.ok) {
           usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: true, promptTokens: (r as { promptTokens?: number }).promptTokens ?? null, completionTokens: (r as { completionTokens?: number }).completionTokens ?? null });
           providerResult = r;
           break;
+        }
+        if ("code" in r && r.code === "QUOTA_EXCEEDED") {
+          usageAttempts.push({
+            provider: candidate.provider,
+            model: candidate.model,
+            ok: false,
+            error: "QUOTA_EXCEEDED",
+          });
+          lastFailure = "QUOTA_EXCEEDED";
+          lastQuotaInfo = r.quotaInfo;
+          continue;
         }
         usageAttempts.push({ provider: candidate.provider, model: candidate.model, ok: false, error: r.error });
         lastFailure = r.error;
@@ -948,6 +1296,25 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       }
     }
     if (!providerResult) {
+      if (lastFailure === "QUOTA_EXCEEDED") {
+        return {
+          ok: false,
+          agentUsed: decision.agentId,
+          answer: "",
+          error: "QUOTA_EXCEEDED",
+          code: "QUOTA_EXCEEDED",
+          quotaInfo: lastQuotaInfo ?? undefined,
+          extractedText: extractedText || undefined,
+          metadata: {
+            ocrEngine: ocrMeta.engineUsed,
+            confidence: ocrMeta.confidence,
+            languageDetected: lang === "ar" ? "ar" : lang === "en" ? "en" : "mixed",
+            imageProcessed: hasImage,
+            visionFallback,
+          },
+          reasoning: decision.reason,
+        };
+      }
       return {
         ok: false,
         agentUsed: decision.agentId,

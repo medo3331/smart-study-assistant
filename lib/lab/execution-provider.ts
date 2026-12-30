@@ -653,6 +653,39 @@ export function getExecutionProvider(): LabExecutionProvider | null {
   return null;
 }
 
+/**
+ * تنفيذ مع fallback آمن: لو المزود المختار فشل بنية، نعيد المحاولة عبر Paiza
+ * العام الافتراضي مرة واحدة. mock/off/Piston غير المضبوطين لا يتغير سلوكهم.
+ * الفشل الناتج عن كود الطالب (compile/runtime/timeout) لا يفعّل الـfallback.
+ */
+export async function executeLabCode(
+  req: LabExecutionRequest,
+  primary: LabExecutionProvider | null = getExecutionProvider(),
+): Promise<{ provider: LabExecutionProvider | null; result: LabExecutionResult }> {
+  if (!primary) return { provider: null, result: executionNotConfiguredResult() };
+
+  let result: LabExecutionResult;
+  try {
+    result = await primary.execute(req);
+  } catch {
+    result = providerFailedResult();
+  }
+  if (result.error !== "PROVIDER_FAILED" || primary.name === "mock") {
+    return { provider: primary, result };
+  }
+
+  const fallback = createPaizaExecutionProvider({
+    baseUrl: PAIZA_DEFAULT_BASE_URL,
+    apiKey: PAIZA_DEFAULT_API_KEY,
+  });
+  try {
+    result = await fallback.execute(req);
+  } catch {
+    result = providerFailedResult();
+  }
+  return { provider: fallback, result };
+}
+
 /** نتيجة جاهزة لغياب المزود — تُستخدم في الراوت ومسار action-runner. */
 export function executionNotConfiguredResult(): LabExecutionResult {
   return { ok: false, stdout: "", stderr: "", exitCode: null, timedOut: false, error: "EXECUTION_NOT_CONFIGURED" };

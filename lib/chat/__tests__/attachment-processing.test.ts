@@ -96,8 +96,24 @@ describe("التوكن الداخلي (HMAC)", () => {
     expect(verifyAttachmentToken("att-1", "", SECRET)).toBe(false);
   });
 
-  it("attachmentProcessSecret: يقرأ متغيّر الخدمة الموجود (إن توفر) — لا يرمي", () => {
-    expect(typeof attachmentProcessSecret()).toBe("string");
+  it("attachmentProcessSecret: ATTACHMENT_TOKEN_SECRET فقط (trim) — لا fallback لمفتاح الخدمة، وغيابه ⇒ ''", () => {
+    const envKeys = ["ATTACHMENT_TOKEN_SECRET", "SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"] as const;
+    const saved = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    try {
+      // حتى مع ضبط مفاتيح الخدمة: غياب السرّ المستقل ⇒ "" (باب مقفول، بلا رمي).
+      process.env.SUPABASE_SECRET_KEY = "test-service-key-must-not-be-used";
+      process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-must-not-be-used";
+      delete process.env.ATTACHMENT_TOKEN_SECRET;
+      expect(attachmentProcessSecret()).toBe("");
+
+      process.env.ATTACHMENT_TOKEN_SECRET = "  test-attachment-token-secret  ";
+      expect(attachmentProcessSecret()).toBe("test-attachment-token-secret");
+    } finally {
+      for (const k of envKeys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
   });
 });
 

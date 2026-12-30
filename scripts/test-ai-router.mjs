@@ -14,7 +14,7 @@ const { MODEL_REGISTRY } = await import("../lib/ai/models.ts");
 
 const expected = {
   chat: "groq",
-  explain: "groq",
+  explain: "gemini",
   summarize: "groq",
   content: "groq",
   marketing_copy: "groq",
@@ -38,6 +38,8 @@ const expected = {
   video_generation: "gemini",
   rag_embeddings: "nvidia",
   exam_generation: "groq",
+  whiteboard_tutor: "groq",
+  transcript_review: "freeai",
 };
 
 assert.deepEqual(AI_PROVIDER_BY_TASK, expected);
@@ -75,7 +77,7 @@ const router = new AiRouter([provider("groq"), provider("nvidia"), provider("gem
  */
 const routablePrimary = {
   chat: "groq",
-  explain: "groq",
+  explain: "gemini",
   summarize: "groq",
   content: "groq",
   marketing_copy: "groq",
@@ -113,13 +115,12 @@ for (const task of Object.keys(expected)) {
   }
 }
 
-// RAG: embed-1b القديم اختفى من حساب NVIDIA (تأكيد 2026-11-06) والبديل 3.5
-// معطّل لحين بروب ناجح على /v1/embeddings — فيرجّع المرشّح العام للمزوّد
-// (default عند nvidia.ts) وده السلوك الصح لحد التفعيل.
+// RAG: embed-1b القديم اختفى من حساب NVIDIA (تأكيد 2026-11-06)، والبديل
+// nemotron-3.5-embed-1b مُفعّل بعد بروب ناجح على /v1/embeddings (2026-12-18).
 const ragCandidates = routeCandidates("rag_embeddings");
 assert.equal(ragCandidates.length, 1);
 assert.equal(ragCandidates[0].provider, "nvidia");
-assert.equal(ragCandidates[0].model, undefined);
+assert.equal(ragCandidates[0].model, "nvidia/nemotron-3.5-embed-1b");
 
 delete process.env.GROQ_API_KEY;
 delete process.env.NVIDIA_API_KEY;

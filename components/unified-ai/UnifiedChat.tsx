@@ -13,6 +13,7 @@ import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingB
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatHeader, type ChatStudyMode } from "@/components/unified-ai/ChatHeader";
+import { WeeklyQuotaBar, refreshWeeklyQuotaBar } from "@/components/unified-ai/WeeklyQuotaBar";
 import { MessageContent } from "@/components/unified-ai/MessageContent";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
 import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
@@ -266,6 +267,7 @@ export function UnifiedChat({
     daily: { messages: number; creditsConsumed: number };
     creditsBalance: number;
     storage?: { usedBytes: number; capBytes: number } | null;
+    edition?: { id: string; title: string; version: string } | null;
   } | null>(null);
   const loadChatUsage = useCallback(async () => {
     try {
@@ -1035,6 +1037,7 @@ export function UnifiedChat({
         }
         setStreamText(null);
         if (!doneData || !doneData.ok) {
+          refreshWeeklyQuotaBar();
           setMessages((m) => [...m, {
             role: "assistant",
             content: (doneData?.error as string) || "حدث خطأ غير متوقع. جرّب تاني.",
@@ -1042,6 +1045,7 @@ export function UnifiedChat({
           return;
         }
         await applySuccess(doneData);
+        refreshWeeklyQuotaBar();
         return;
       }
 
@@ -1097,6 +1101,30 @@ export function UnifiedChat({
             kind: "access" as const,
           };
           setRateLimitInfo(info);
+          return;
+        }
+
+        // 📊 كوتا أسبوعية مستنفدة (QUOTA_EXCEEDED) — قبل الـ 429 العام:
+        //    رسالة واضحة بموعد التجديد + تحديث فوري لشريط الكوتا، مش «عطل فني».
+        if (code === "QUOTA_EXCEEDED") {
+          refreshWeeklyQuotaBar();
+          const qReset = (data?.quotaInfo as { resetAt?: string | null } | undefined)?.resetAt;
+          const resetText = qReset
+            ? ` الكوتا بتتجدد ${new Date(qReset).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" })}.`
+            : "";
+          const info = {
+            error: isAr ? "الكوتا الأسبوعية المجانية خلصت للموديل ده" : "Weekly free quota exhausted.",
+            message: (isAr
+              ? `استهلكت حدّك الأسبوعي المجاني.${resetText} جرّب موديل مجاني تاني من اختيار النموذج، أو اشحن كريدت وكمّل دلوقتي.`
+              : `You reached your weekly free quota.${resetText} Try another free model or buy credits.`),
+            actions: [
+              { label: isAr ? "شراء كريدت" : "Buy Credits", href: "/store" },
+              supportAction,
+            ],
+            kind: "limit" as const,
+          };
+          setRateLimitInfo(info);
+          setMessages((m) => [...m, { role: "assistant", content: `${info.error}\n\n${info.message}` }]);
           return;
         }
 
@@ -1162,6 +1190,7 @@ export function UnifiedChat({
 
       //                                         
       await applySuccess(data);
+      refreshWeeklyQuotaBar();
     } catch {
       setLoading(false);
       setStageNote(null);
@@ -1302,7 +1331,7 @@ export function UnifiedChat({
 
           الـ composer **مش** جوه الـ scroller: لو كان جواها كان لازم
           تعمل scroll لحد ما توصله، فكان بيختفي تحت الـ fold. */}
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_auto_minmax(0,1fr)_auto]">
         <ChatHeader
           mode={studyMode}
           onModeChange={setStudyMode}
@@ -1312,7 +1341,13 @@ export function UnifiedChat({
           sidebarOpen={sidebarOpen}
           usage={chatUsage?.rolling ?? null}
           credits={creditBalance ?? chatUsage?.creditsBalance ?? null}
+          edition={chatUsage?.edition?.title ?? "Magic"}
+          editionLocked={chatUsage?.edition?.id === "v1"}
         />
+        {/* 📊 شريط الكوتا الأسبوعية — ثابت تحت الهيدر، يتحدث بعد كل رد */}
+        <div className={`mx-auto w-full px-4 pt-3 ${compact ? "max-w-none px-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`}>
+          <WeeklyQuotaBar compact={compact} />
+        </div>
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
         <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">

@@ -1,3 +1,5 @@
+import { MODEL_REGISTRY } from "./models";
+
 /**
  * Model Access Policy — Phase G + H
  *
@@ -24,6 +26,11 @@ export type ModelAccessPolicy = {
 // هذه هي النماذج التي يراها أي مستخدم بدون شراء. أي موديل ليس هنا
 // إما مقفل (في GATED_MODELS) أو غير معروف (افتراضياً مقفل لمنع bypass).
 const FREE_MODELS = new Set<string>([
+  // الموديلات المجانية المسجّلة في REGISTRY هي مصدر الحقيقة؛ القائمة اليدوية
+  // تحتها للتوافق مع الموديلات الخارجية غير المسجّلة في MODEL_REGISTRY.
+  ...MODEL_REGISTRY
+    .filter((model) => model.freeEndpoint && model.tier === "free")
+    .map((model) => model.id),
   // Groq — الأساس المجاني
   "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",

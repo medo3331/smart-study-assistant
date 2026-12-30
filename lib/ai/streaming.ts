@@ -2,13 +2,17 @@ import { GoogleGenAI } from "@google/genai";
 import { GEMINI_MODELS, GROQ_MODELS } from "../ai-config";
 import { orderedGroqKeys, reportGroqKeyOutcome } from "./groq";
 import { nvidiaApiKey, NVIDIA_TIMEOUT_MS } from "./nvidia";
-import { openrouterApiKey, OPENROUTER_TIMEOUT_MS } from "./openrouter";
+import { openrouterApiKey, OPENROUTER_TIMEOUT_MS, DEFAULT_OPENROUTER_MODEL } from "./openrouter";
 import {
   DEFAULT_FREEAI_MODEL,
   FREEAI_CHAT_URL,
   freeaiApiKey,
   resolveFreeAiTimeoutMs,
 } from "./freeai";
+import {
+  isOpenRouterModelQuotaBlocked,
+  recordOpenRouterQuotaResponse,
+} from "./openrouter-quota";
 import type { AiChatMessage, AiChatRequest, AiProviderName, AiTokenUsage } from "./types";
 import { AiProviderError } from "./types";
 
@@ -326,7 +330,10 @@ export class OpenRouterStreamingAdapter implements AiStreamingProvider {
       throw new AiProviderError("OpenRouter is not configured", 503, this.name);
     }
     // الموديل بيتحدد من الراوتر من السجل المركزي — القيمة هنا احتياط فقط.
-    const model = input.model ?? "nvidia/nemotron-3.5-lightning:free";
+    const model = input.model ?? DEFAULT_OPENROUTER_MODEL;
+    if (isOpenRouterModelQuotaBlocked(model)) {
+      throw new AiProviderError("OpenRouter model quota cooldown", 429, this.name, "RATE_LIMIT");
+    }
 
     let response: Response;
     try {
@@ -353,6 +360,8 @@ export class OpenRouterStreamingAdapter implements AiStreamingProvider {
       console.error("ai/openrouter-stream: request failed", error);
       throw new AiProviderError("OpenRouter request failed", 502, this.name);
     }
+
+    recordOpenRouterQuotaResponse(model, response);
 
     if (!response.ok || !response.body) {
       const detail = await response.text().catch(() => "");

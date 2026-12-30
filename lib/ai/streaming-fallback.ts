@@ -6,6 +6,12 @@ import { AiProviderError } from "./types";
 import { isFallbackEligibleError } from "./errors";
 import { streamingAdapterFor, type AiStreamChunk, type AiStreamingProvider } from "./streaming";
 import { routeCandidates } from "./routing";
+import {
+  refundWeeklyModelQuota,
+  reserveWeeklyModelQuota,
+  settleWeeklyModelQuota,
+  weeklyQuotaIdempotencyKey,
+} from "./weekly-model-quota";
 
 type AdapterLookup = (provider: AiProviderName) => AiStreamingProvider | undefined;
 let adapterLookup: AdapterLookup = streamingAdapterFor;
@@ -25,29 +31,60 @@ export async function* streamWithFallback(
   usage?: AiUsageContext,
 ): AsyncGenerator<AiStreamChunk, void, undefined> {
   const candidates = routeCandidates(task);
-  const seen = new Set<AiProviderName>();
+  const seen = new Set<string>();
   let lastError: Error | null = null;
   let attemptsMade = 0;
 
-  const ordered: AiProviderName[] = [];
+  const ordered: Array<{ provider: AiProviderName; model?: string }> = [];
+  const excludedProviders = new Set<AiProviderName>();
   for (const c of candidates) {
-    if (!seen.has(c.provider)) {
-      seen.add(c.provider);
-      ordered.push(c.provider);
+    // Keep model-level candidates so a weekly quota skip can try the next
+    // model. A real provider failure still excludes the rest of that provider
+    // (except OpenRouter's existing per-model 429 fallback).
+    const key = `${c.provider}:${c.model ?? ""}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push({ provider: c.provider, model: c.model });
     }
   }
   if (ordered.length === 0) {
     // ⚠️ **من غير `gemini`** (2026-11-12): المفتاح باطل (`API_KEY_INVALID`)
     //    ⇒ نداءه بيضيّع الوقت وبيطلّع 400. شيله من سلسلة الـ fallback.
     //    (قرار المستخدم: «شيله لو مفيش مفتاح جديد» — ومفيش.)
-    ordered.push("groq", "nvidia", "openrouter");
+    ordered.push({ provider: "groq" }, { provider: "nvidia" }, { provider: "openrouter" });
   }
 
-  for (const provider of ordered) {
+  for (const candidate of ordered) {
+    const provider = candidate.provider;
+    if (excludedProviders.has(provider)) continue;
     const adapter = adapterLookup(provider);
     // 🚫 التخطي قبل أي نداء: مزوّد مش مُهيّأ / cooldown.
     //    **مش** بيستهلك رقم محاولة — وده شرط "محاولة فعلية = سطر".
     if (!adapter) continue;
+
+    const quotaUserId = usage?.userId;
+    const quotaModel = candidate.model ?? input.model;
+    const quota = quotaUserId && quotaModel
+      ? await reserveWeeklyModelQuota({
+          userId: quotaUserId,
+          modelId: quotaModel,
+          idempotencyKey: weeklyQuotaIdempotencyKey(
+            usage.idempotencyKey,
+            provider,
+            quotaModel,
+            attemptsMade,
+          ),
+          input: { ...input, model: quotaModel },
+        })
+      : { allowed: true as const, reservation: null };
+    if (!quota.allowed) {
+      if (quota.degraded) {
+        throw new AiProviderError("Weekly model quota is unavailable", 503, provider);
+      }
+      lastError = new AiProviderError("Weekly model quota exceeded", 429, provider, "RATE_LIMIT");
+      continue;
+    }
+    const quotaReservation = quota.reservation;
 
     // 🔒 `attemptNo` ثابت للطبقة دي من هنا لحد ما المحاولة تنتهي.
     //
@@ -73,7 +110,7 @@ export async function* streamWithFallback(
           idempotencyKey: usage.idempotencyKey,
           attemptNo,
           provider,
-          model: candidates.find((c) => c.provider === provider)?.model ?? input.model ?? null,
+          model: candidate.model ?? input.model ?? null,
           status,
           units: 1,
           latencyMs: Date.now() - startedAt,
@@ -82,13 +119,19 @@ export async function* streamWithFallback(
       );
     };
     try {
-      yield* adapter.streamChat({
+      let streamUsage: { promptTokens?: number; completionTokens?: number } | undefined;
+      for await (const chunk of adapter.streamChat({
         ...input,
-        model: candidates.find((c) => c.provider === provider)?.model ?? input.model,
-      });
+        model: candidate.model ?? input.model,
+      })) {
+        if (chunk.type === "end") streamUsage = chunk.usage;
+        yield chunk;
+      }
+      await settleWeeklyModelQuota(quotaReservation, streamUsage);
       await recordAttempt("completed");
       return;
     } catch (err) {
+      await refundWeeklyModelQuota(quotaReservation);
       await recordAttempt(
         err instanceof AiProviderError && err.reasonCode === "EMPTY_RESPONSE"
           ? "failed_after_response"
@@ -101,6 +144,7 @@ export async function* streamWithFallback(
       // B4.0.2g-d2: 400 «API key not valid» بيتعدى retryable — السلسلة تكمل
       // على مزوّد تاني بدل ما تقف. سياسة واحدة مشتركة مع راوتر النصوص.
       if (!isFallbackEligibleError(status, err instanceof Error ? err.message : undefined)) throw err;
+      if (provider !== "openrouter") excludedProviders.add(provider);
       const safeMsg = lastError.message.replace(/sk-[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 80);
       console.warn(`[Stream Fallback] ${provider} failed (${status || safeMsg}), trying next…`);
     }

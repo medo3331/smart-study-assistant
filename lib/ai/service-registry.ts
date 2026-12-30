@@ -66,19 +66,19 @@ export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
     id: "file_docx",
     labelAr: "تحميل ملفات Word",
     dailyLimits: { free: 0, basic: 8, pro: 20, ultra: 50 },
-    upgradeHintAr: "تصدير Word متاح في باقة Pro وباقة Ultra.",
+    upgradeHintAr: "تصدير Word متاح من باقة Basic فأعلى.",
   },
   file_xlsx: {
     id: "file_xlsx",
     labelAr: "تحميل ملفات Excel",
     dailyLimits: { free: 0, basic: 8, pro: 20, ultra: 50 },
-    upgradeHintAr: "تصدير Excel متاح في باقة Pro وباقة Ultra.",
+    upgradeHintAr: "تصدير Excel متاح من باقة Basic فأعلى.",
   },
   file_pptx: {
     id: "file_pptx",
     labelAr: "تحميل عروض PowerPoint",
     dailyLimits: { free: 0, basic: 4, pro: 10, ultra: 25 },
-    upgradeHintAr: "تصدير PowerPoint متاح في باقة Pro وباقة Ultra.",
+    upgradeHintAr: "تصدير PowerPoint متاح من باقة Basic فأعلى.",
   },
   // ⚠️ **العرض التقديمي من مستند** — خدمة مستقلة عن `file_pptx`:
   //    دي بتولّد من مستند مرفوع (استخراج + توليد + تصدير)، مش مجرد
@@ -88,7 +88,7 @@ export const SERVICE_REGISTRY: Record<AiServiceId, ServiceDefinition> = {
     labelAr: "توليد عرض تقديمي من مستند",
     dailyLimits: { free: 0, basic: 4, pro: 10, ultra: 25 },
     upgradeHintAr:
-      "توليد العروض التقديمية من ملفاتك متاح في باقة Pro وباقة Ultra.",
+      "توليد العروض التقديمية من ملفاتك متاح من باقة Basic فأعلى.",
   },
   // Magic Assistant — مشمول في الاشتراك (OPERATION_CATALOG.magic_assistant =
   // SUBSCRIPTION_INCLUDED، بلا خصم Credits). free/basic: 0 لأن الكاتالوج

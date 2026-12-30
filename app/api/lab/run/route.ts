@@ -23,6 +23,7 @@ import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { CURRENT_AI_MODEL } from "@/lib/ai/model-access";
 import { isPremiumUser } from "@/lib/ai/rate-limit";
 import {
+  executeLabCode,
   getExecutionProvider,
   isCodeWithinLimits,
   type LabExecutionResult,
@@ -111,6 +112,11 @@ export async function POST(req: Request) {
       await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
       return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
     }
+    // التمارين المولّدة لحسابات أخرى ممنوعة حتى لو عرف الطالب معرّفها.
+    if (exercise.user_id && exercise.user_id !== user.id) {
+      await refundAiCreditIfNeeded(supabase, user.id, guard.refId);
+      return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
+    }
 
     // 6b) تمرين بلا اختبارات ⇒ خطأ تحقق آمن مع refund — وليس 502 مزيف.
     const cases: LabTestCase[] = (exercise.test_cases ?? []).slice(0, LAB_LIMITS.maxTestsPerExercise);
@@ -140,12 +146,12 @@ export async function POST(req: Request) {
         const i = nextIndex++;
         if (i >= cases.length) return;
         try {
-          results[i] = await execProvider.execute({
+          results[i] = (await executeLabCode({
             language,
             code,
             stdin: cases[i].stdin,
             timeoutMs: LAB_LIMITS.executionTimeoutMs,
-          });
+          }, execProvider)).result;
         } catch {
           providerThrew = true;
           return;

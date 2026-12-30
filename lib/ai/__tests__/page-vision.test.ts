@@ -14,6 +14,7 @@ import {
 } from "@/lib/ai/ingest/page-vision";
 import { isPlausibleGeminiKey } from "@/lib/ai/gemini";
 import { analyzePageRegion } from "@/lib/ai/ingest/page-vision";
+import { __resetOpenRouterQuotaForTests } from "@/lib/ai/openrouter-quota";
 
 const LONG_TEXT =
   "Types of e-commerce include B2B transactions between companies and B2C sales to end consumers with clear definitions";
@@ -27,6 +28,10 @@ function openRouterResponse(content: string): Response {
 
 const PNG = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
 
+beforeEach(() => {
+  __resetOpenRouterQuotaForTests();
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env.OPENROUTER_API_KEY;
@@ -34,6 +39,7 @@ afterEach(() => {
   delete process.env.PAGE_VISION_DISABLED;
   delete process.env.PAGE_VISION_MAX_PAGES;
   clearVisionCacheForTests();
+  __resetOpenRouterQuotaForTests();
 });
 
 /* ═══════════ البوابة والسقف والمفتاح ═══════════ */

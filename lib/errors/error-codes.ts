@@ -106,7 +106,7 @@ export function classifyError(input: {
   if (status === 413 || rawCode === "PAYLOAD_TOO_LARGE") {
     return ERROR_CATALOG["MAG-PLD-413"];
   }
-  if (status === 429 || rawCode.includes("RATE_LIMIT")) {
+  if (status === 429 || rawCode.includes("RATE_LIMIT") || rawCode.includes("QUOTA")) {
     return ERROR_CATALOG["MAG-AI-429"];
   }
   if (status === 507 || msg.includes("storage") || msg.includes("bucket") || msg.includes("quota exceeded")) {

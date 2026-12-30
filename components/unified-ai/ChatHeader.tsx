@@ -1,6 +1,7 @@
 "use client";
 
-import { LayoutDashboard, Menu, Plus, Sparkles, X } from "lucide-react";
+import Link from "next/link";
+import { LayoutDashboard, Lock, Menu, Plus, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { UsageStatus, type UsageStatusData } from "./UsageStatus";
 
@@ -15,7 +16,10 @@ interface ChatHeaderProps {
   sidebarOpen?: boolean;
   usage?: UsageStatusData | null;
   credits?: number | null;
+  /** 🎭 إصدار ماجيك النشط للباقة (من /api/chat/usage) — يظهر في الهيدر بدل «Magic» العام. */
   edition?: string;
+  /** 🔒 الإصدار الحالي هو الأسفل (V1) والاعلى (V2.2) مقفل على الباقات المدفوعة. */
+  editionLocked?: boolean;
   className?: string;
 }
 
@@ -37,6 +41,7 @@ export function ChatHeader({
   usage,
   credits,
   edition = "Magic",
+  editionLocked = false,
   className,
 }: ChatHeaderProps) {
   return (
@@ -59,7 +64,18 @@ export function ChatHeader({
             </span>
             <div className="min-w-0">
               <p className="truncate text-sm font-bold text-[var(--text)]">{edition}</p>
-              <p className="text-[10px] text-[var(--text-muted)]">مساعد المذاكرة بتاعك</p>
+              {editionLocked ? (
+                <Link
+                  href="/pricing"
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--accent-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                  title="النسخة الأقوى MAGIC V2.2 GEMINI HIGH متاحة في باقة Pro وباقة Ultra"
+                >
+                  <Lock size={10} aria-hidden />
+                  V2.2 GEMINI HIGH لباقتي Pro وUltra — رقّي
+                </Link>
+              ) : (
+                <p className="text-[10px] text-[var(--text-muted)]">مساعد المذاكرة بتاعك</p>
+              )}
             </div>
           </div>
 

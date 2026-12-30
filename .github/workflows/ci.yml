@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [fix/env-reproducibility]
+    branches: [main, fix/env-reproducibility]
   pull_request:
 
 jobs:
@@ -23,6 +23,17 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Lint
+        # No "lint" script in package.json; eslint is a devDependency and
+        # eslint.config.mjs is at the repo root, so run it directly.
+        run: npx eslint .
+
+      # Non-blocking: known transitive vulnerabilities should surface in the
+      # CI report without breaking the build.
+      - name: Audit dependencies
+        continue-on-error: true
+        run: npm audit --audit-level=high
 
       - name: Tests
         run: npm run test:all

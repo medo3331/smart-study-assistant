@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/admin";
+import { requireAdminSessionActor } from "@/lib/admin/service-guard";
 import { isPgConfigured, pgQuery } from "@/lib/admin/pg";
 import {
   grantStatus,
@@ -139,6 +140,7 @@ async function resolveUserIdsForQuery(query: string): Promise<string[] | null> {
 }
 
 export async function listGrants(filters: GrantsFilters = {}): Promise<Grant[]> {
+  await requireAdminSessionActor();
   const supabase = createServiceClient();
   const nowIso = new Date().toISOString();
 
@@ -179,6 +181,7 @@ export async function listGrants(filters: GrantsFilters = {}): Promise<Grant[]> 
 }
 
 export async function getExpiringSoon(days = 7, limit = 50): Promise<Grant[]> {
+  await requireAdminSessionActor();
   const supabase = createServiceClient();
   const now = new Date();
   const horizon = new Date(now.getTime() + Math.max(0, days) * 24 * 60 * 60 * 1000);
@@ -199,6 +202,7 @@ export async function getExpiringSoon(days = 7, limit = 50): Promise<Grant[]> {
 }
 
 export async function getGrantsOverview(): Promise<GrantsOverview> {
+  await requireAdminSessionActor();
   if (isPgConfigured()) {
     try {
       const rows = await pgQuery<GrantsOverview>(

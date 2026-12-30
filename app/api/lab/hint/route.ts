@@ -50,7 +50,9 @@ export async function POST(req: Request) {
   // التمرين كاملًا — hints/test_cases سيرفر-فقط، و**service role حصرًا** بعد
   // المنح العمودي (Phase 4 M1): عميل المستخدم لا يقرأ هذه الأعمدة.
   const exercise = await getLabExerciseForRun(createServiceClient(), exerciseId);
-  if (!exercise) return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
+  if (!exercise || (exercise.user_id && exercise.user_id !== user.id)) {
+    return errorJson(LAB_ERRORS.NOT_FOUND, "EXERCISE_NOT_FOUND", 404);
+  }
 
   const hintsTotal = Array.isArray(exercise.hints) ? exercise.hints.length : 0;
   if (hintsTotal === 0) return errorJson(LAB_ERRORS.HINTS_EXHAUSTED, "HINTS_EXHAUSTED", 404);
