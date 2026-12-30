@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { recordAiUsageTelemetry, scheduleTelemetryRecording } from "@/lib/ai/usage-telemetry";
 import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
@@ -306,6 +307,29 @@ export async function POST(req: Request) {
     }
 
     const url = await readFileUrl(finalPath);
+    // recording telemetry (fire-and-forget, no response latency)
+    // generate operationId based on the actual provider used
+    // meterBase is defined inside the ElevenLabs block; fall back to a new UUID-based id
+    const telemetryOpId = `wb-tts:${user.id}:${Date.now()}`;
+    await scheduleTelemetryRecording(() => recordAiUsageTelemetry({
+      userId: user.id,
+      feature: "whiteboard_audio",
+      operationId: telemetryOpId,
+      attemptNo: 0,
+      route: "/api/lesson/whiteboard/audio",
+      stageIndex: chapterIndex,
+      // lesson type (WhiteboardLesson) does not have 'id' field in schema; 
+      // telemetry field is nullable, so we store null for now (can be enhanced later).
+      lessonId: null,
+      creditsReserved: ttsCreditCost(narration.length),
+      ttsChars: narration.length,
+      sttSeconds: 0,
+      imageMode: null,
+      cacheHit: false,
+      estimatedCostUsd: 0,
+      refund: false,
+      status: "completed",
+    }));
     // التفاصيل للكلاينت — بيتعرض للمستخدم جوه رسالة عملية الصوت.
     return NextResponse.json({
       ok: true,
