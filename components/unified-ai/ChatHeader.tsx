@@ -68,10 +68,10 @@ export function ChatHeader({
                 <Link
                   href="/pricing"
                   className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--accent-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                  title="النسخة الأقوى MAGIC V2.2 GEMINI HIGH متاحة في باقة Pro وباقة Ultra"
+                  title="النسخة الأقوى MAG_GEMINI متاحة في باقة Pro وباقة Ultra"
                 >
                   <Lock size={10} aria-hidden />
-                  V2.2 GEMINI HIGH لباقتي Pro وUltra — رقّي
+                  <span dir="ltr">MAG_GEMINI</span> لباقتي Pro وUltra — رقّي
                 </Link>
               ) : (
                 <p className="text-[10px] text-[var(--text-muted)]">مساعد المذاكرة بتاعك</p>

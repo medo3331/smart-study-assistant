@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/api-guard";
 import { createServiceClient } from "@/lib/supabase/admin";
 import { getWeeklyQuotaStatus } from "@/lib/ai/weekly-model-quota";
+import { resolveServiceTier } from "@/lib/ai/service-registry";
+import { magicEditionForPlan } from "@/lib/ai/magic-editions";
 
 /**
  * GET /api/me/weekly-quota — حالة الكوتا الأسبوعية للموديلات المجانية (للعرض في الشات).
@@ -19,11 +21,28 @@ export async function GET() {
   if (!user) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
+  const service = createServiceClient();
   let status;
   try {
-    status = await getWeeklyQuotaStatus({ userId: user.id, supabase: createServiceClient() });
+    status = await getWeeklyQuotaStatus({ userId: user.id, supabase: service });
   } catch {
     return NextResponse.json({ error: "quota unavailable" }, { status: 503 });
   }
-  return NextResponse.json(status, { headers: { "Cache-Control": "no-store" } });
+  // 🏷️ اسم ماجيك التجاري حسب الباقة — الواجهة تعرضه فقط، بلا أسماء موديلات خام.
+  let editionBrand: string | null = null;
+  let editionModelId: string | null = null;
+  try {
+    const tier = await resolveServiceTier(service, user.id);
+    const ed = magicEditionForPlan(tier);
+    if (ed) {
+      editionBrand = ed.brand;
+      editionModelId = ed.modelId;
+    }
+  } catch {
+    editionBrand = null;
+  }
+  return NextResponse.json(
+    { ...status, editionBrand, editionModelId },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }

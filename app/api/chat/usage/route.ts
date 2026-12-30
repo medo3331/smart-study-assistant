@@ -52,11 +52,11 @@ export async function GET() {
   }
 
   // 🎭 إصدار ماجيك النشط حسب باقة المستخدم — يُعرض في هيدر الشات (V1.1/V2.2).
-  let edition: { id: string; title: string; version: string } | null = null;
+  let edition: { id: string; title: string; version: string; brand: string } | null = null;
   try {
     const tier = await resolveServiceTier(supabase, user.id);
     const ed = magicEditionForPlan(tier);
-    if (ed) edition = { id: ed.id, title: ed.title, version: ed.version };
+    if (ed) edition = { id: ed.id, title: ed.title, version: ed.version, brand: ed.brand };
   } catch {
     edition = null;
   }

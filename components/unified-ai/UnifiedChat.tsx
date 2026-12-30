@@ -267,7 +267,7 @@ export function UnifiedChat({
     daily: { messages: number; creditsConsumed: number };
     creditsBalance: number;
     storage?: { usedBytes: number; capBytes: number } | null;
-    edition?: { id: string; title: string; version: string } | null;
+    edition?: { id: string; title: string; version: string; brand: string } | null;
   } | null>(null);
   const loadChatUsage = useCallback(async () => {
     try {
@@ -1341,7 +1341,7 @@ export function UnifiedChat({
           sidebarOpen={sidebarOpen}
           usage={chatUsage?.rolling ?? null}
           credits={creditBalance ?? chatUsage?.creditsBalance ?? null}
-          edition={chatUsage?.edition?.title ?? "Magic"}
+          edition={chatUsage?.edition?.brand ?? "Magic"}
           editionLocked={chatUsage?.edition?.id === "v1"}
         />
         {/* 📊 شريط الكوتا الأسبوعية — ثابت تحت الهيدر، يتحدث بعد كل رد */}

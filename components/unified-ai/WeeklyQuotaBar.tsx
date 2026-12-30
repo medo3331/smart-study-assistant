@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Flame, Gauge, Sparkles } from "lucide-react";
+import { Flame, Gauge, Sparkles } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export interface WeeklyQuotaModelStatus {
@@ -22,6 +22,10 @@ export interface WeeklyQuotaStatusData {
   models: WeeklyQuotaModelStatus[];
   headlineModelId: string | null;
   degraded: boolean;
+  /** 🏷️ اسم ماجيك التجاري حسب الباقة (MAG_GPT / MAG_GEMINI) — الوحيد الظاهر للمستخدم. */
+  editionBrand?: string | null;
+  /** موديل الإصدار الأساسي (للاختيار الداخلي فقط — لا يُعرض أبدًا). */
+  editionModelId?: string | null;
 }
 
 export type WeeklyQuotaLevel = "normal" | "warning" | "critical" | "exhausted";
@@ -34,17 +38,21 @@ export function weeklyQuotaLevel(percentUsed: number): WeeklyQuotaLevel {
   return "normal";
 }
 
-/** اسم قصير مقروء للموديل في الواجهة. */
-export function shortModelName(modelId: string): string {
-  return modelId
-    .replace(/^openai\//, "")
-    .replace(/^nvidia\//, "")
-    .replace(/:free$/, "")
-    .replace(/-reasoning$/, "");
-}
-
-function formatCompact(value: number): string {
-  return new Intl.NumberFormat("ar-EG", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+/**
+ * يختار صف الموديل الذي يمثّل المستخدم في الشريط الواحد:
+ * موديل إصدار الباقة أولاً (editionModelId)، وإلا الأقرب للاستنفاد.
+ * أسماء الموديلات الخام لا تخرج للواجهة أبدًا — الاسم الظاهر هو brand الإصدار.
+ */
+export function pickHeadlineModel(
+  models: WeeklyQuotaModelStatus[],
+  editionModelId?: string | null,
+): WeeklyQuotaModelStatus | null {
+  if (models.length === 0) return null;
+  if (editionModelId) {
+    const byEdition = models.find((m) => m.modelId === editionModelId);
+    if (byEdition) return byEdition;
+  }
+  return models.reduce((worst, m) => (m.percentUsed > worst.percentUsed ? m : worst), models[0]);
 }
 
 function formatCount(value: number): string {
@@ -95,16 +103,15 @@ interface WeeklyQuotaBarProps {
 }
 
 /**
- * شريط استهلاك الكوتا الأسبوعية (الموديلات المجانية) في واجهة الشات.
- * - يجلب الحالة من /api/me/weekly-quota ويتحدث كل ٦٠ ثانية وبعد كل رد
- *   (حدث `magicly:weekly-quota-refresh` من UnifiedChat).
- * - الشريط الرئيسي = الموديل الأقرب للاستنفاد؛ التفاصيل لكل موديل قابلة للتوسيع.
+ * شريط استهلاك الكوتا الأسبوعية في واجهة الشات — مبسّط للمستخدم:
+ * يظهر اسم ماجيك التجاري حسب الباقة (MAG_GPT / MAG_GEMINI) ونسبة الاستهلاك
+ * والمتبقي بالطلبات فقط. أسماء الموديلات الفعلية والوحدات الداخلية لا تظهر أبداً.
+ * - يجلب الحالة من /api/me/weekly-quota ويتحدث كل ٦٠ ثانية وبعد كل رد.
  * - عند degraded/غير مسجّل ⇒ يختفي تمامًا (لا إنذارات كاذبة للضيوف).
  */
-export function WeeklyQuotaBar({ compact = false, className }: WeeklyQuotaBarProps) {
+export function WeeklyQuotaBar({ className }: WeeklyQuotaBarProps) {
   const [status, setStatus] = useState<WeeklyQuotaStatusData | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [, setTick] = useState(0);
 
   const refresh = useCallback(async () => {
@@ -141,14 +148,14 @@ export function WeeklyQuotaBar({ compact = false, className }: WeeklyQuotaBarPro
   }
   if (!status) return null;
 
-  const headline =
-    status.models.find((m) => m.modelId === status.headlineModelId) ?? status.models[0];
+  const headline = pickHeadlineModel(status.models, status.editionModelId);
   if (!headline) return null;
 
   const level = weeklyQuotaLevel(headline.percentUsed);
   const styles = LEVEL_STYLES[level];
   const countdown = formatResetCountdown(status.resetAt);
   const exhausted = level === "exhausted";
+  const brand = status.editionBrand?.trim() ? status.editionBrand : "MAG_GPT";
 
   return (
     <section
@@ -176,7 +183,7 @@ export function WeeklyQuotaBar({ compact = false, className }: WeeklyQuotaBarPro
           <div
             className="h-2.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--border)]"
             role="progressbar"
-            aria-label={`نسبة استهلاك الكوتا الأسبوعية للموديل ${shortModelName(headline.modelId)}`}
+            aria-label={`نسبة استهلاك الكوتا الأسبوعية لموديل ${brand}`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(headline.percentUsed)}
@@ -193,11 +200,13 @@ export function WeeklyQuotaBar({ compact = false, className }: WeeklyQuotaBarPro
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
           <span>
-            متبقي <b className="text-[var(--text)]">{formatCount(headline.remainingRequests)}</b> طلب
-            {compact ? "" : <> · <b className="text-[var(--text)]">{formatCompact(headline.remainingUnits)}</b> وحدة</>}
+            موديلك:{" "}
+            <span dir="ltr" className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 font-bold text-[var(--text)]">
+              {brand}
+            </span>
           </span>
-          <span dir="ltr" className="rounded-full bg-[var(--surface-2)] px-2 py-0.5 font-semibold">
-            {shortModelName(headline.modelId)}
+          <span>
+            متبقي لك <b className="text-[var(--text)]">{formatCount(headline.remainingRequests)}</b> طلب هذا الأسبوع
           </span>
           {(level === "critical" || exhausted) && (
             <Link
@@ -208,52 +217,14 @@ export function WeeklyQuotaBar({ compact = false, className }: WeeklyQuotaBarPro
               اشحن كريدت / رقّي باقتك
             </Link>
           )}
-          {status.models.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              aria-expanded={expanded}
-              className="ms-auto inline-flex items-center gap-1 font-semibold text-[var(--accent-ink)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            >
-              تفاصيل كل موديل
-              <ChevronDown size={13} aria-hidden className={cn("transition-transform", expanded && "rotate-180")} />
-            </button>
-          )}
         </div>
 
         {exhausted && (
           <p className="mt-2 text-[11px] font-semibold text-[var(--danger-ink)]">
-            وصلت لحد الكوتا المجانية للموديل ده — الشات هينتقل تلقائيًا لموديل مجاني غيره لو متاح، أو استنى التجديد الأسبوعي.
+            وصلت لحد الكوتا المجانية — الشات هينتقل تلقائيًا لبديل مجاني لو متاح، أو استنى التجديد الأسبوعي.
           </p>
         )}
       </div>
-
-      {expanded && status.models.length > 1 && (
-        <ul className="space-y-2 border-t border-[var(--border)] bg-[var(--surface-2)] px-4 py-3">
-          {status.models.map((m) => {
-            const mLevel = weeklyQuotaLevel(m.percentUsed);
-            return (
-              <li key={m.modelId} className="flex items-center gap-2 text-[11px]">
-                <span dir="ltr" className="w-36 shrink-0 truncate font-semibold text-[var(--text)]" title={m.modelId}>
-                  {shortModelName(m.modelId)}
-                </span>
-                <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--border)]" aria-hidden>
-                  <span
-                    className="block h-full rounded-full transition-[width] duration-500"
-                    style={{ width: `${Math.min(100, m.percentUsed)}%`, background: LEVEL_STYLES[mLevel].bar }}
-                  />
-                </span>
-                <span className="shrink-0 text-[var(--text-muted)]">
-                  {formatCount(m.remainingRequests)}/{formatCount(m.weeklyRequestsLimit)} طلب
-                </span>
-                <span className="w-10 shrink-0 text-left font-bold tabular-nums" dir="ltr">
-                  {Math.round(m.percentUsed)}%
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </section>
   );
 }
