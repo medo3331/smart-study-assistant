@@ -68,6 +68,16 @@ export default function NotebookPanel() {
       ariaLabel="النوتة المرتبطة بالدرس"
       headerExtra={
         <>
+          {/* ⤢ تاب كامل — نفس النوتة في صفحة كاملة (P2: توحيد السطحين) */}
+          <a
+            href="/notes"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+            title="افتح نفس النوتة في تاب كامل"
+          >
+            ⤢ تاب كامل
+          </a>
           {/* 🎨 السبورة جوه النوتة — يفتح تاب السبورة والنوتة تفضل جنبه */}
           <button
             type="button"

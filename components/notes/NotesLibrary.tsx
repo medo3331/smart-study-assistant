@@ -110,7 +110,14 @@ export default function NotesLibrary() {
     void load(repo).then((list) => {
       // Latch once, from the first resolved load — never from a stale render.
       if (initialGuideOpen.current === null && list !== null) {
-        initialGuideOpen.current = list.length === 0;
+        // P3 — جولة تعريف أول زيارة: الدليل يفتح لو مفيش نوتات OR الطالب ماحدهوش قبل كده.
+        let seen = false;
+        try {
+          seen = localStorage.getItem("notes:guide-seen") === "1";
+        } catch {
+          /* تجاهل */
+        }
+        initialGuideOpen.current = list.length === 0 || !seen;
       }
     });
   }, [repo, load]);
@@ -307,6 +314,14 @@ export default function NotesLibrary() {
       <NotesGuide
         variant="library"
         defaultOpen={initialGuideOpen.current ?? false}
+        onToggle={() => {
+          // P3 — أول تفاعل مع الدليل ⇒ يعتبر الطالب شاف الجولة ومش هيتفتح أوتوماتيكي تاني.
+          try {
+            localStorage.setItem("notes:guide-seen", "1");
+          } catch {
+            /* تجاهل */
+          }
+        }}
       />
       {/* eslint-enable react-hooks/refs */}
 

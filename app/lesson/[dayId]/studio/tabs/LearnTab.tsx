@@ -13,8 +13,6 @@ import { ExplanationSlidePager } from "@/components/lesson/ExplanationSlidePager
 import type { LessonCitedExplanation, TimedSegment } from "@/lib/lesson/citations";
 import { LectureCitationProvider, useLectureCitation } from "@/components/lectures/lecture-citation-context";
 import { LectureAudioPlayer } from "@/components/lectures/LectureAudioPlayer";
-import OpenNotesBeside from "@/components/notes/OpenNotesBeside";
-import NotesSplitToggle from "@/components/notes/NotesSplitPanel";
 import AddToNotebookMenu from "../tools/AddToNotebookMenu";
 import { extractOutline, outlineSectionId } from "@/lib/lesson/outline";
 import { readPartsDone, setPartDone } from "@/lib/lesson/parts-done";
@@ -1560,14 +1558,16 @@ function SmartContentViewer({
                   summary={studio.lessonSummaries?.quick ?? null}
                   summaryLabel={studio.lessonSummaries?.quick ? SUMMARY_KIND_LABELS.quick : null}
                 />
-                <NotesSplitToggle
+                {/* 📝 النوتة — مدخل واحد موحّد (P2): اللوحة المقسومة جنب الشرح،
+                    من غير نافذة منبثقة أو سطح تقسيم تاني. */}
+                <button
+                  type="button"
+                  onClick={() => studio.openNotebook()}
                   className="btn btn-quiet text-xs px-2.5 py-1.5"
-                  label="🖥️ نوت جانبية — تقسيم الشاشة"
-                />
-                <OpenNotesBeside
-                  className="btn btn-quiet text-xs px-2.5 py-1.5"
-                  label="📝 نوت في نافذة"
-                />
+                  title="افتح نوتتك جنب الشرح — نفس اللوحة من كل مداخل النوتة"
+                >
+                  📝 افتح النوتة
+                </button>
               </div>
             </div>
           )}

@@ -42,6 +42,11 @@ export default function NotesTab() {
         <button onClick={() => openNotebook()} className="btn btn-marker w-full text-sm px-6 py-3.5">
           📖 افتح نوتتي
         </button>
+        <p className="text-center -mt-2">
+          <a href="/notes" target="_blank" rel="noreferrer" className="text-[11px] text-ink-soft underline">
+            أو افتح النوتة في تاب كامل ↗
+          </a>
+        </p>
 
         {/* ─── الأقسام الثلاثة —fromين تبدأ حسب اللي محتاجه ─── */}
         <div className="grid gap-3 sm:grid-cols-3">

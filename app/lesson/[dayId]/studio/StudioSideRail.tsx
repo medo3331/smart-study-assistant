@@ -26,7 +26,7 @@ export default function StudioSideRail() {
       id: "notebook",
       icon: "📝",
       label: "النوتة",
-      active: dockId === "notebook",
+      active: dockId === "notebook" || activeTab === "notes",
       title: "النوتة المرتبطة بالدرس — تفتح جنب الشرح",
       onClick: () => toggleDock("notebook"),
     },
