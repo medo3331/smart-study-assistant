@@ -76,6 +76,22 @@ export function estimateSegmentSeconds(narration: string): number {
 }
 
 /**
+ * تطبيع النص لمطابقة الـ cues — الموديل بيغير أحيانًا همزات/تشكيل،
+ * فالحرف الحرفي بيخسر التزامن. التطبيع بيوحّد أشكال الألف وال ياء
+ * ويشيل التشكيل والتطويل **على الطرفين معًا** فالمطابقة تفضل عادلة.
+ */
+export function normalizeForCue(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "") // تشكيل + تطويل
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/[ىی]/g, "ي") // ياء عربية/فارسية
+    .replace(/ة/g, "ه")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * نصيب العنصر من مدة المقطع: موضع الـ cue داخل الـ narration (نسبة حرفية)
  * × مدة المقطع. من غير cue ⇒ توزيع متساوٍ على باقي العناصر.
  */
@@ -88,11 +104,11 @@ function drawStartsInSegment(
 ): TimedDraw[] {
   if (draws.length === 0) return [];
 
-  const lower = narration.toLowerCase();
+  const lower = normalizeForCue(narration);
   const positions: number[] = draws.map((draw) => {
-    const cue = draw.cue?.trim().toLowerCase();
+    const cue = draw.cue?.trim();
     if (cue) {
-      const index = lower.indexOf(cue.toLowerCase());
+      const index = lower.indexOf(normalizeForCue(cue));
       if (index >= 0) return index;
     }
     return -1;
@@ -102,7 +118,7 @@ function drawStartsInSegment(
   const noCueCount = positions.filter((p) => p < 0).length;
   // العناصر من غير cue بتتوزع بعد آخر عنصر مُعنوَن (أو من أول المقطع).
   const fallbackBase = withCue.length
-    ? (Math.max(...withCue) / Math.max(1, narration.length)) * segmentDuration
+    ? (Math.max(...withCue) / Math.max(1, lower.length)) * segmentDuration
     : 0;
 
   let fallbackSeen = 0;
@@ -110,7 +126,7 @@ function drawStartsInSegment(
     const pos = positions[i];
     let fraction: number;
     if (pos >= 0) {
-      fraction = pos / Math.max(1, narration.length);
+      fraction = pos / Math.max(1, lower.length);
     } else {
       // بعد آخر عنصر مُعنوَن — التوزيع المتساوي في المساحة المتبقية.
       const baseFrac = Math.min(0.9, fallbackBase / Math.max(0.001, segmentDuration));

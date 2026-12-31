@@ -117,6 +117,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [lastBoardQuestion, setLastBoardQuestion] = useState("");
   /** 📌 الإضافة المباشرة — بتتسجل بعد تعريف الدالة (تجنب ترتيب الـ hooks). */
   const appendExplainRef = useRef<((focus: string) => void) | null>(null);
+  /** ⚡ التنفيذ المباشر من خطوة واحدة — بيتهيأ بعد تعريف generate. */
+  const runCommandDirectRef = useRef<((text: string) => void) | null>(null);
   const [seekNonce, setSeekNonce] = useState(0);
   const [seekTo, setSeekTo] = useState(0);
   /** 🛟 guard ضد تكرار fallback مصدر «ai» — مرة واحدة بس لكل طلب. */
@@ -158,7 +160,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         appendExplainRef.current?.(focus.trim());
         return;
       }
-      setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus.trim() });
+      // ⚡ ولا سبورة ⇒ توليد مباشر من خطوة واحدة من غير دايلوج.
+      runCommandDirectRef.current?.(focus.trim());
     });
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
@@ -435,14 +438,8 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         setChatOpen(false);
         return true;
       }
-      setPending({
-        force: true,
-        source: "lesson",
-        lectureId: "",
-        fileId: "",
-        text: "",
-        voiceRequest: (focus || text).trim().slice(0, 300),
-      });
+      // ⚡ ولا سبورة ⇒ توليد مباشر من خطوة واحدة من غير دايلوج.
+      runCommandDirectRef.current?.(focus || text);
       setChatOpen(false);
       return true; // اتاخد الأمر — متبعتش للشات
     },
@@ -1036,6 +1033,31 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     [dayId, generating, steer, reviewEnabled, saveVersionSnapshot]
   );
 
+  /* ⚡ الإدخال من خطوة واحدة — الطالب بيقول «اشرحلي كذا» ⇒ التنفيذ فورًا:
+     سبورة موجودة ⇒ إضافة مباشرة؛ ولا ⇒ توليد كامل من المصدر التلقائي
+     (lesson ⇒ لو فاضي fallback لـ ai تلقائيًا) من غير أي دايلوج. */
+  const runCommandDirect = useCallback(
+    (text: string) => {
+      const clean = text.trim();
+      if (!clean || generatingRef.current) return;
+      if (saveLessonRef.current) {
+        void appendExplain(clean);
+        return;
+      }
+      void generate({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: clean });
+    },
+    [appendExplain, generate]
+  );
+
+  useEffect(() => {
+    runCommandDirectRef.current = (text) => {
+      runCommandDirect(text);
+    };
+    return () => {
+      runCommandDirectRef.current = null;
+    };
+  }, [runCommandDirect]);
+
   /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
   const whiteboardNoteDraft = useCallback((): NotebookDraft | null => {
     if (state.kind !== "ready") return null;
@@ -1391,13 +1413,13 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               type="text"
               value={commandText}
               onChange={(e) => setCommandText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") openCommandDialog("lesson"); }}
+              onKeyDown={(e) => { if (e.key === "Enter") runCommandDirect(commandText); }}
               maxLength={300}
               placeholder="اكتب أمرك… مثلاً: اشرحلي الدرس: دورة الدم"
               aria-label="أمر السبورة"
               className="min-w-48 flex-1 rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-3 py-1.5 text-[12.5px] text-ink"
             />
-            <button type="button" onClick={() => openCommandDialog("lesson")} className="btn text-[12px] px-3 py-1.5" disabled={generating}>
+            <button type="button" onClick={() => runCommandDirect(commandText)} className="btn text-[12px] px-3 py-1.5" disabled={generating}>
               🎨 اشرح على السبورة
             </button>
             <button type="button" onClick={() => openCommandDialog("lecture")} className="btn btn-quiet text-[11px] px-2.5 py-1.5" disabled={generating} title="اختر محاضرة من مساحة العمل">
@@ -1446,7 +1468,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           {lastBoardQuestion && (
             <button
               type="button"
-              onClick={() => openCommandDialog("lesson", lastBoardQuestion)}
+              onClick={() => runCommandDirect(lastBoardQuestion)}
               disabled={generating}
               className="btn btn-quiet shrink-0 self-start text-[11.5px] px-3 py-1.5 disabled:opacity-50"
               title="هيتولّد شرح مرسوم على السبورة بالسؤال ده — بمراجعة قبل الرسم"
@@ -1861,16 +1883,30 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
 
       {state.kind !== "ready" && !pending && !generating && (
         <div className="mt-2">
-          <button
-            type="button"
-            onClick={() => setPending({ force: false, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })}
-            disabled={state.kind === "loading"}
-            className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
-          >
-            {state.kind === "loading" ? "…" : "🎨 ولّد الشرح المرئي"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              /* ⚡ خطوة واحدة: Magic يجيب المصدر ويشرح على طول —
+                 لو ملفات الدرس فاضية بيشتغل بـ AI تلقائيًا. */
+              onClick={() =>
+                void generate({ force: false, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })
+              }
+              disabled={state.kind === "loading"}
+              className="btn btn-marker text-[12px] px-4 py-2 disabled:opacity-50"
+            >
+              {state.kind === "loading" ? "…" : "🎨 ولّد الشرح المرئي"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending({ force: false, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: "" })}
+              className="btn btn-quiet text-[11px] px-3 py-2"
+              title="اختيار المصدر يدويًا: محاضرة، ملف، نص، أو AI"
+            >
+              ⚙️ اختار المصدر
+            </button>
+          </div>
           <p className="mt-1 text-[11px] text-ink-soft">
-            قبل التوليد بتختار المصدر: ملفات الدرس، محاضرة من مساحة العمل، نص تكتبه، أو شرح بالذكاء الاصطناعي.
+            دوس «ولّد» وMagic يشرح على طول — أو «اختار المصدر» لو عايز تحدد محاضرة/ملف/nص.
           </p>
         </div>
       )}
