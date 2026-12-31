@@ -10,7 +10,7 @@ import { FileText, Loader2 } from "lucide-react";
 
 type FileRow = {
   message_id: string;
-  kind: "image" | "audio" | "file" | null;
+  kind: "image" | "audio" | "file" | "video" | null;
   url: string | null;
   name: string | null;
   size: number | null;
@@ -68,6 +68,11 @@ export default function RoomFiles({ roomId }: { roomId: string }) {
             {f.kind === "audio" && f.url && (
               <div className="p-3">
                 <audio controls src={f.url} className="h-9 w-full" preload="metadata" />
+              </div>
+            )}
+            {f.kind === "video" && f.url && (
+              <div className="p-3">
+                <video controls src={f.url} className="max-h-48 w-full rounded-lg" preload="metadata" />
               </div>
             )}
             {f.kind === "file" && f.url && (

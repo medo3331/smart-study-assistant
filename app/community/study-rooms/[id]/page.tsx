@@ -7,11 +7,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Crown, Loader2, Send, Timer, Users, X, Paperclip, ImagePlus, Mic, Square, FileText, Copy, Check } from "lucide-react";
+import { Crown, Loader2, Send, Timer, Users, X, Paperclip, ImagePlus, Mic, Square, FileText, Copy, Check, Clapperboard } from "lucide-react";
 import type { StudyRoomMessageRow, StudyRoomMode, StudyRoomState } from "@/lib/community/types";
 import RoomVoiceCall, { type SpeakerMap } from "@/components/community/RoomVoiceCall";
 import RoomHostPanel from "@/components/community/RoomHostPanel";
 import RoomFiles from "@/components/community/RoomFiles";
+import { createClient } from "@/lib/supabase/client";
 
 const MODE_AR: Record<StudyRoomMode, { label: string; emoji: string }> = {
   silent: { label: "صامتة — تركيز", emoji: "🤫" },
@@ -52,7 +53,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
   // C35 — وسائط الشات: صور/ملفات/رسايل صوتية
   const [pendingMedia, setPendingMedia] = useState<{
     file: File;
-    kind: "image" | "audio" | "file";
+    kind: "image" | "audio" | "file" | "video";
     previewUrl: string | null;
     duration?: number;
   } | null>(null);
@@ -237,10 +238,15 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     recorderRef.current = null;
   };
 
-  const pickMedia = (file: File | undefined, kind: "image" | "file") => {
+  const pickMedia = (file: File | undefined, kind: "image" | "file" | "video") => {
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) {
-      setError("الملف كبير — الحد الأقصى 10 MB للملفات و5 MB للصور.");
+    const maxBytes = kind === "image" ? 5 * 1024 * 1024 : kind === "video" ? 100 * 1024 * 1024 : 10 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setError(
+        kind === "video"
+          ? "الفيديو كبير — الحد الأقصى 100 MB (تسجيل شاشة قصير كفاية)."
+          : "الملف كبير — الحد الأقصى 10 MB للملفات و5 MB للصور.",
+      );
       return;
     }
     setPendingMedia({ file, kind, previewUrl: kind === "image" ? URL.createObjectURL(file) : null });
@@ -267,16 +273,34 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     try {
       if (pendingMedia) {
         setUploadingMedia(true);
-        const fd = new FormData();
-        fd.append("file", pendingMedia.file);
-        const upRes = await fetch(`/api/community/study-rooms/${roomId}/upload`, { method: "POST", body: fd });
-        const upData = await upRes.json().catch(() => null);
-        if (!upRes.ok || !upData?.success) {
-          setError(upData?.error || "تعذّر رفع الملف.");
-          setDraft(text);
-          return;
+        if (pendingMedia.kind === "video" && myId) {
+          // C42 — فيديو (تسجيل شاشة الموبايل): رفع مباشر من المتصفح للتخزين
+          // (بيypass حدود حجم الطلب على السيرفر — الباكت بيسمح لمجلد المستخدم)
+          const supabase = createClient();
+          const ext = pendingMedia.file.name.includes(".") ? pendingMedia.file.name.split(".").pop() : "mp4";
+          const path = `${myId}/rooms/${roomId}/${crypto.randomUUID()}.${(ext || "mp4").replace(/[^a-zA-Z0-9]/g, "").slice(0, 8)}`;
+          const { error: upError } = await supabase.storage.from("community").upload(path, pendingMedia.file, {
+            contentType: pendingMedia.file.type || "video/mp4",
+          });
+          if (upError) {
+            setError("تعذّر رفع الفيديو — جرّب تسجيل أقصر أو شبكة أحسن.");
+            setDraft(text);
+            return;
+          }
+          const { data: pub } = supabase.storage.from("community").getPublicUrl(path);
+          mediaPayload = { url: pub.publicUrl, kind: "video" };
+        } else {
+          const fd = new FormData();
+          fd.append("file", pendingMedia.file);
+          const upRes = await fetch(`/api/community/study-rooms/${roomId}/upload`, { method: "POST", body: fd });
+          const upData = await upRes.json().catch(() => null);
+          if (!upRes.ok || !upData?.success) {
+            setError(upData?.error || "تعذّر رفع الملف.");
+            setDraft(text);
+            return;
+          }
+          mediaPayload = { url: upData.url as string, kind: upData.kind as string };
         }
-        mediaPayload = { url: upData.url as string, kind: upData.kind as string };
       }
       const res = await fetch(`/api/community/study-rooms/${roomId}/messages`, {
         method: "POST",
@@ -565,6 +589,9 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                       {m.media_kind === "audio" && m.media_url && (
                         <audio controls src={m.media_url} className="mt-1 h-9 w-56" preload="metadata" />
                       )}
+                      {m.media_kind === "video" && m.media_url && (
+                        <video controls src={m.media_url} className="mt-1 max-h-64 w-full rounded-lg" preload="metadata" />
+                      )}
                       {m.media_kind === "file" && m.media_url && (
                         <a
                           href={m.media_url}
@@ -601,13 +628,17 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                     <img src={pendingMedia.previewUrl} alt="" className="h-10 w-10 rounded object-cover" />
                   ) : pendingMedia.kind === "audio" ? (
                     <Mic className="h-4 w-4 text-marker" />
+                  ) : pendingMedia.kind === "video" ? (
+                    <Clapperboard className="h-4 w-4 text-marker" />
                   ) : (
                     <FileText className="h-4 w-4 text-marker" />
                   )}
                   <span className="min-w-0 flex-1 truncate text-xs text-ink">
                     {pendingMedia.kind === "audio"
                       ? `🎙️ تسجيل صوتي — ${pendingMedia.duration ?? 0} ثانية`
-                      : pendingMedia.file.name}
+                      : pendingMedia.kind === "video"
+                        ? `🎬 ${pendingMedia.file.name}`
+                        : pendingMedia.file.name}
                   </span>
                   <button
                     onClick={() => {
@@ -654,17 +685,18 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                   }}
                   aria-label="اختر صورة"
                 />
-                {/* ملفات */}
+                {/* ملفات + فيديوهات (تسجيل شاشة الموبايل) */}
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pdf,.txt,.doc,.docx"
+                  accept=".pdf,.txt,.doc,.docx,video/*"
                   className="hidden"
                   onChange={(e) => {
-                    pickMedia(e.target.files?.[0], "file");
+                    const f = e.target.files?.[0];
+                    pickMedia(f, f && f.type.startsWith("video/") ? "video" : "file");
                     e.target.value = "";
                   }}
-                  aria-label="اختر ملف"
+                  aria-label="اختر ملف أو فيديو"
                 />
                 <button
                   onClick={() => imageInputRef.current?.click()}

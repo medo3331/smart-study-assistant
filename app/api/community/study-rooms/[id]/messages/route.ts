@@ -115,7 +115,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
-    const mediaKind = typeof body?.mediaKind === "string" && ["image", "audio", "file"].includes(body.mediaKind) ? body.mediaKind : null;
+    const mediaKind = typeof body?.mediaKind === "string" && ["image", "audio", "file", "video"].includes(body.mediaKind) ? body.mediaKind : null;
     const mediaUrl = typeof body?.mediaUrl === "string" && body.mediaUrl.length < 1000 ? body.mediaUrl : null;
     const mediaName = typeof body?.mediaName === "string" ? body.mediaName.slice(0, 120) : null;
     const mediaSize = Number.isFinite(body?.mediaSize) ? Math.max(0, Math.floor(Number(body.mediaSize))) : null;
