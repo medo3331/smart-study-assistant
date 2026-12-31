@@ -21,8 +21,19 @@ export const metadata: Metadata = {
   description: "نفس تجربة درس الخطة كاملة: الشرح، Magic، المصادر، والاختبارات.",
 };
 
-export default async function WorkspaceLessonGatePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function WorkspaceLessonGatePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ whiteboard?: string | string[] }>;
+}) {
   const { id } = await params;
+  const sp = await searchParams;
+  // 🎨 «اشرح على السبورة» من Workspace — نمرّر الباراميتر للدرس بعد ضمانه.
+  const autoWhiteboard =
+    sp.whiteboard === "auto" ||
+    (Array.isArray(sp.whiteboard) && sp.whiteboard.includes("auto"));
   const supabase = await createClient();
 
   const {
@@ -51,7 +62,7 @@ export default async function WorkspaceLessonGatePage({ params }: { params: Prom
 
   const result = await ensureWorkspaceLessonDay(supabase, user.id, kind, id);
   if (result.ok) {
-    redirect(`/lesson/${result.dayId}`);
+    redirect(`/lesson/${result.dayId}${autoWhiteboard ? "?whiteboard=auto" : ""}`);
   }
 
   // فشل ضمان الدرس — صفحة هادئة بشرح السبب بدل انهيار المسار.

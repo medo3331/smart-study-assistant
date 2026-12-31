@@ -2021,6 +2021,14 @@ export default function WorkspacePage() {
                 >
                   🚀 مساحة الدرس الكاملة
                 </Link>
+                {/* 🎨 ربط Workspace ⇒ السبورة التعليمية: يفتح درس الملف ويولّد السبورة أوتوماتيك من محتواه */}
+                <Link
+                  href={`/workspace/lesson/${openMaterial.id}?whiteboard=auto`}
+                  className="btn btn-marker text-xs"
+                  title="يفتح درس الملف في الستوديو — والسبورة التعليمية تولّد وتشرح من محتواه فورًا"
+                >
+                  🎨 اشرح على السبورة
+                </Link>
               </div>
 
               {/* 🎬 العرض التقديمي من الملف */}

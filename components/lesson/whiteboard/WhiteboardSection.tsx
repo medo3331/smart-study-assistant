@@ -169,6 +169,32 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
 
+  /* 🔗 رابط «اشرح على السبورة» من Workspace —
+     /lesson/[dayId]?whiteboard=auto ⇒ يفتح تاب السبورة ويولّد من مصدر الدرس
+     (نص الملف المزروع في الدرس الظل) من غير أي زرار تاني.
+     لو سبورة محفوظة ⇒ يفتحها بس من غير توليد جديد. */
+  const autoWhiteboardDayRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.kind === "loading") return;
+    if (autoWhiteboardDayRef.current === dayId) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("whiteboard") !== "auto") return;
+    autoWhiteboardDayRef.current = dayId;
+    // نظّف الباراميتر من الـ URL من غير reload.
+    params.delete("whiteboard");
+    const qs = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      qs ? `${window.location.pathname}?${qs}` : window.location.pathname,
+    );
+    setActiveTab("whiteboard");
+    if (state.kind === "ready") return; // سبورة محفوظة — تفتح بس
+    // ⚡ ولا سبورة ⇒ توليد مباشر من مصدر الدرس (الملف المزروع).
+    runCommandDirectRef.current?.("اشرح محتوى الملف ده على السبورة");
+  }, [state.kind, setActiveTab, dayId]);
+
   /** 📌 السبورة ثابتة/موسّعة أول ما الدرس يجاهز (تحميل أو توليد). */
   const prevLoadKindRef = useRef(state.kind);
   useEffect(() => {
