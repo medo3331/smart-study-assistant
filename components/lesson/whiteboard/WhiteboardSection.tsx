@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Whiteboard } from "./Whiteboard";
+import { SplitFileViewer, type SplitFileInfo } from "./SplitFileViewer";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { matchNotebookCommand, matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import type { WhiteboardVersionSummary } from "@/lib/lesson/whiteboard/versions";
@@ -42,7 +43,7 @@ const SOURCE_OPTIONS: { kind: SourceChoice; label: string; hint: string }[] = [
 ];
 
 type LectureOption = { id: string; title: string; hasTranscript: boolean };
-type WorkspaceFileOption = { id: string; name: string };
+type WorkspaceFileOption = { id: string; name: string; fileType?: string; pageCount?: number };
 
 /** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ.
  *  voiceRequest: تسجيل صوتي اترفصّل — طلب الطالب (مثلاً «اشرحلي الجزء
@@ -530,20 +531,31 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   const [fileOptions, setFileOptions] = useState<WorkspaceFileOption[] | null>(null);
   const [filesLoading, setFilesLoading] = useState(false);
   const [uploadStep, setUploadStep] = useState<string | null>(null);
+  /** 📄 لوحة اختيار ملف للشرح — من الزرار «اشرح من ملف» في الهيدر أو الـ Dock. */
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  /** 🖥️ Split Screen — الملف مفتوح جنبه السبورة وMagic بيشرح من محتواه. */
+  const [splitFile, setSplitFile] = useState<SplitFileInfo | null>(null);
   useEffect(() => {
-    if (pending?.source !== "file" || fileOptions || filesLoading) return;
+    if ((pending?.source !== "file" && !filePickerOpen) || fileOptions || filesLoading) return;
     setFilesLoading(true);
     fetch("/api/files")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((data: { files?: { id: string; original_name: string }[] }) => {
-        setFileOptions((data?.files ?? []).map((f) => ({ id: f.id, name: f.original_name })));
+      .then((data: { files?: { id: string; original_name: string; file_type?: string; page_count?: number }[] }) => {
+        setFileOptions(
+          (data?.files ?? []).map((f) => ({
+            id: f.id,
+            name: f.original_name,
+            fileType: f.file_type ?? undefined,
+            pageCount: typeof f.page_count === "number" ? f.page_count : undefined,
+          })),
+        );
       })
       .catch(() => setFileOptions([]))
       .finally(() => setFilesLoading(false));
-  }, [pending?.source, fileOptions, filesLoading, dayId]);
+  }, [pending?.source, filePickerOpen, fileOptions, filesLoading, dayId]);
 
-  /** 📤 رفع ملف جديد من اللوحة — نفس خط مساحة العمل: تذكرة → PUT → تأكيد. */
-  const uploadAndPick = useCallback(async (file: File) => {
+  /** 📤 رفع ملف جديد لمكتبة الطالب — نفس خط مساحة العمل: تذكرة → PUT → تأكيد. */
+  const uploadFileRaw = useCallback(async (file: File): Promise<string | null> => {
     setUploadStep("بيجهّز الرفع…");
     try {
       const ticketRes = await fetch("/api/files/upload-ticket", {
@@ -556,7 +568,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         | null;
       if (!ticketRes.ok || !ticket?.ok || !ticket.signedUrl) {
         setNotice({ text: ticket?.error?.message ?? "فشل تجهيز الرفع — جرّب تاني.", tone: "warn" });
-        return;
+        return null;
       }
       setUploadStep("بيرفع الملف…");
       const put = await fetch(ticket.signedUrl, {
@@ -566,7 +578,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       });
       if (!put.ok) {
         setNotice({ text: "فشل رفع الملف للتخزين — جرّب تاني.", tone: "warn" });
-        return;
+        return null;
       }
       setUploadStep("بيقرا الملف…");
       const completeRes = await fetch("/api/files/complete", {
@@ -579,17 +591,27 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         | null;
       if (!completeRes.ok || !complete?.ok) {
         setNotice({ text: complete?.error?.message ?? "الملف اترفع بس التأكيد فشل — جرّب تاني.", tone: "warn" });
-        return;
+        return null;
       }
-      setFileOptions(null); // يعاد الجلب المرة الجاية
-      setPending((prev) => (prev ? { ...prev, fileId: ticket.fileId ?? "" } : prev));
-      setNotice({ text: "✅ الملف اترفع واتقرا — دوس «أكّد وولّد».", tone: "ok" });
+      return ticket.fileId ?? null;
     } catch {
       setNotice({ text: "حصل خطأ في الاتصال أثناء الرفع — جرّب تاني.", tone: "warn" });
+      return null;
     } finally {
       setUploadStep(null);
     }
   }, []);
+
+  const uploadAndPick = useCallback(
+    async (file: File) => {
+      const fileId = await uploadFileRaw(file);
+      if (!fileId) return;
+      setFileOptions(null); // يعاد الجلب المرة الجاية
+      setPending((prev) => (prev ? { ...prev, fileId } : prev));
+      setNotice({ text: "✅ الملف اترفع واتقرا — دوس «أكّد وولّد».", tone: "ok" });
+    },
+    [uploadFileRaw]
+  );
 
   /* ── 🎙️ التسجيل من المايك — MediaRecorder ثم تفريغ تلقائي ── */
   const [recordState, setRecordState] = useState<"idle" | "recording" | "transcribing">("idle");
@@ -737,11 +759,16 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   /* 📌 الإضافة المباشرة — الأمر (صوت/شات) بيشرح جزء جديد وبيتضاف على
      السبورة الموجودة من غير دايلوج ومن غير مسح. لو مفيش سبورة ⇒ الدايلوج. */
   const appendExplain = useCallback(
-    async (focusRaw: string) => {
-      const focus = focusRaw.trim().slice(0, 300);
+    async (focusRaw: string, fileSource?: { fileId: string; name: string }) => {
+      // 📄 مع المصدر «ملف» — التركيز هو اسم الملف نفسه والشرح بيجي من محتواه.
+      const focus = (fileSource ? `اشرح محتوى ملف «${fileSource.name}»` : focusRaw.trim()).slice(0, 300);
       const current = saveLessonRef.current;
       if (!current || !dayId) {
-        setPending({ force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus });
+        setPending(
+          fileSource
+            ? { force: true, source: "file", lectureId: "", fileId: fileSource.fileId, text: "", voiceRequest: focus }
+            : { force: true, source: "lesson", lectureId: "", fileId: "", text: "", voiceRequest: focus }
+        );
         return;
       }
       if (!focus || generatingRef.current) return;
@@ -755,7 +782,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           body: JSON.stringify({
             dayId,
             force: true,
-            source: { kind: "ai", text: focus },
+            source: fileSource ? { kind: "file", fileId: fileSource.fileId } : { kind: "ai", text: focus },
             steer: { focus },
             append: true,
           }),
@@ -1053,6 +1080,48 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     };
   }, [runCommandDirect]);
 
+  /** 📄 «اشرح من ملف» — يفتح Split Screen (الملف جنبه السبورة) ويبدأ الشرح فورًا:
+   *  سبورة موجودة ⇒ بيتضاف شرح من محتواه؛ ولا ⇒ توليد كامل من الملف. */
+  const startFileExplain = useCallback(
+    (file: WorkspaceFileOption) => {
+      setSplitFile({ id: file.id, name: file.name, fileType: file.fileType, pageCount: file.pageCount });
+      setFilePickerOpen(false);
+      setExpanded(true);
+      if (saveLessonRef.current) {
+        void appendExplain("", { fileId: file.id, name: file.name });
+      } else {
+        void generate({ force: true, source: "file", fileId: file.id, lectureId: "", text: "", voiceRequest: "" });
+      }
+    },
+    [appendExplain, generate]
+  );
+
+  /** 📤 رفع ملف جديد ثم بدء الشرح منه مباشرة — من غير ما يسيب لوحة الملف. */
+  const uploadAndSplit = useCallback(
+    async (file: File) => {
+      const fileId = await uploadFileRaw(file);
+      if (!fileId) return;
+      setFileOptions(null);
+      // نجيب بيانات الملف بعد ما الاتقرا خلص (page_count / file_type).
+      try {
+        const res = await fetch("/api/files");
+        const data = (await res.json().catch(() => null)) as
+          | { files?: { id: string; original_name: string; file_type?: string; page_count?: number }[] }
+          | null;
+        const rec = data?.files?.find((f) => f.id === fileId);
+        startFileExplain({
+          id: fileId,
+          name: rec?.original_name ?? file.name,
+          fileType: rec?.file_type ?? (file.type === "application/pdf" ? "pdf" : undefined),
+          pageCount: typeof rec?.page_count === "number" ? rec.page_count : undefined,
+        });
+      } catch {
+        startFileExplain({ id: fileId, name: file.name });
+      }
+    },
+    [uploadFileRaw, startFileExplain]
+  );
+
   /** 📝 شرح السبورة كنوتة — نفس مسار «أضف للنوتة» (معاينة ⇒ موافقة ⇒ إدراج). */
   const whiteboardNoteDraft = useCallback((): NotebookDraft | null => {
     if (state.kind !== "ready") return null;
@@ -1146,6 +1215,16 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         )}
         <span className="text-[11px] text-ink-soft">شرح مرسوم خطوة بخطوة — بالصوت والتفاعل.</span>
         <div className="ms-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFilePickerOpen((v) => !v)}
+            aria-pressed={filePickerOpen}
+            disabled={generating || uploadStep !== null}
+            className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-50"
+            title="ارفع ملف أو اختار من مكتبتك — Magic يشرح من محتواه على السبورة والملف يفتح جنبها (Split Screen)"
+          >
+            {uploadStep ? `📤 ${uploadStep}` : "📄 اشرح من ملف"}
+          </button>
           {lesson && (
             <>
               <button
@@ -1224,6 +1303,56 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
           )}
         </div>
       </div>
+
+      {/* 📄 لوحة «اشرح من ملف» — اختيار من مكتبة Workspace أو رفع ملف جديد،
+          واختيار أي ملف بيبدأ الشرح فورًا ويفتح Split Screen. */}
+      {filePickerOpen && (
+        <div dir="rtl" className="mt-3 rounded-xl border border-[var(--rule)] p-3" aria-label="اختيار ملف للشرح">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[12.5px] font-bold text-ink">📄 اشرح من ملف — اختار من مكتبتك أو ارفع جديد</p>
+            <label className="btn btn-quiet cursor-pointer text-[11px] px-2.5 py-1.5">
+              ⬆️ رفع ملف جديد
+              <input
+                type="file"
+                className="hidden"
+                accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md,image/*,audio/*,video/*"
+                disabled={uploadStep !== null}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void uploadAndSplit(f);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+          {filesLoading || fileOptions === null ? (
+            <p className="mt-2 text-[11.5px] text-ink-soft">… بنجيب ملفات مكتبتك</p>
+          ) : fileOptions.length === 0 ? (
+            <p className="mt-2 text-[11.5px] text-ink-soft">مكتبتك فاضية — ارفع ملف من الزرار فوق وهنشرح منه على طول.</p>
+          ) : (
+            <select
+              value=""
+              onChange={(e) => {
+                const opt = fileOptions.find((f) => f.id === e.target.value);
+                if (opt) startFileExplain(opt);
+              }}
+              aria-label="اختار ملف من مكتبتك للشرح"
+              className="mt-2 w-full rounded-lg border border-[var(--rule)] bg-transparent px-2 py-1.5 text-[12px] text-ink"
+            >
+              <option value="">— دوس على ملف عشان Magic يشرحه على السبورة —</option>
+              {fileOptions.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                  {f.pageCount ? ` (${f.pageCount} صفحة)` : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          <p className="mt-2 text-[11px] text-ink-soft">
+            💡 الملف هيتفتح جنبه السبورة (Split Screen) وMagic بيقرأه ويشرح منه — وتقدر تكلمه من الشات بعد كده.
+          </p>
+        </div>
+      )}
 
       {versionsOpen && lesson && (
         <div
@@ -1361,15 +1490,31 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               </div>
             </div>
           )}
-          <Whiteboard
-            lesson={displayLesson ?? lesson}
-            dayId={dayId}
-            onElementClick={askAboutElement}
-            onUpdateLesson={handleUpdateLesson}
-            autoPlayNonce={autoPlayNonce}
-            appendNonce={seekNonce}
-            appendTo={seekTo}
-          />
+          {splitFile ? (
+            /* 🖥️ Split Screen — الملف جنبه السبورة على الشاشات الكبيرة، وفوقها على الموبايل. */
+            <div className="grid items-start gap-3 xl:grid-cols-2">
+              <SplitFileViewer key={splitFile.id} file={splitFile} onClose={() => setSplitFile(null)} />
+              <Whiteboard
+                lesson={displayLesson ?? lesson}
+                dayId={dayId}
+                onElementClick={askAboutElement}
+                onUpdateLesson={handleUpdateLesson}
+                autoPlayNonce={autoPlayNonce}
+                appendNonce={seekNonce}
+                appendTo={seekTo}
+              />
+            </div>
+          ) : (
+            <Whiteboard
+              lesson={displayLesson ?? lesson}
+              dayId={dayId}
+              onElementClick={askAboutElement}
+              onUpdateLesson={handleUpdateLesson}
+              autoPlayNonce={autoPlayNonce}
+              appendNonce={seekNonce}
+              appendTo={seekTo}
+            />
+          )}
           {saveState === "saving" && (
             <p className="mt-1 text-[11px] text-ink-soft" aria-live="polite">
               ✏️ بيتحفظ التعديل…
@@ -1423,6 +1568,15 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
             {recordState === "transcribing" && (
               <p className="text-[11.5px] text-ink-soft" aria-live="polite">🎙️ بيرفّص صوتك…</p>
             )}
+            <button
+              type="button"
+              onClick={() => setFilePickerOpen((v) => !v)}
+              aria-pressed={filePickerOpen}
+              className="btn btn-quiet text-[11.5px] px-3 py-1.5"
+              title="ارفع ملف أو اختار من مكتبتك — Magic يشرح من محتواه والملف يفتح جنبه السبورة"
+            >
+              📄 اشرح من ملف
+            </button>
             {recordError && <p className="text-[11.5px] text-[var(--danger-ink)]">{recordError}</p>}
           </div>
       {chatOpen && (
