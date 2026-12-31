@@ -1,0 +1,41 @@
+// ===========================================================================
+// MAGICLY — Community C44: كافيه المذاكرة — scene + مشروبات + حركة
+// ===========================================================================
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+describe("C44 — كافيه المذاكرة", () => {
+  it("مايجريشن 144: عمود المشروب", () => {
+    const sql = readFileSync("db/144-cafe-drinks.sql", "utf8");
+    expect(sql).toContain("add column if not exists drink");
+    expect(sql).toContain("'qahwa','shay','nescafe','orange','water'");
+  });
+
+  it("المسارات: drink في اللوحة والانضمام", () => {
+    const src = readFileSync("app/api/community/workstation/route.ts", "utf8");
+    expect(src).toContain("DRINKS");
+    expect(src).toContain("drink: r.drink");
+    expect(src).toContain("drink, last_seen_at");
+  });
+
+  it("الصفحة: scene كافيه بشخصيات متحركة + ويتر + بيانو + مشروبات", () => {
+    const src = readFileSync("app/community/workstation/page.tsx", "utf8");
+    expect(src).toContain("كافيه المذاكرة");
+    expect(src).toContain("cafe-bob");
+    expect(src).toContain("cafe-waiter");
+    expect(src).toContain("cafe-note");
+    expect(src).toContain("cafe-steam");
+    expect(src).toContain("🧑‍🍳");
+    expect(src).toContain("🎹");
+    expect(src).toContain("DRINKS");
+    expect(src).toContain("الملف الشخصي");
+    expect(src).toContain("تحدي أسئلة");
+    expect(src).toContain("إضافة صديق");
+  });
+
+  it("التنقل مسمّيها كافيه المذاكرة", () => {
+    const src = readFileSync("app/community/page.tsx", "utf8");
+    expect(src).toContain("كافيه المذاكرة");
+    expect(src).toContain('href="/community/workstation"');
+  });
+});

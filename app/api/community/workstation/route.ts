@@ -27,7 +27,9 @@ type SocialRow = {
   university: string | null;
   show_academic_info: boolean;
 };
-type PresenceRow = { user_id: string; subject: string; status: string; joined_at: string; last_seen_at: string };
+type PresenceRow = { user_id: string; subject: string; status: string; drink: string; joined_at: string; last_seen_at: string };
+
+const DRINKS = ["qahwa", "shay", "nescafe", "orange", "water"];
 
 export async function GET() {
   try {
@@ -77,6 +79,7 @@ export async function GET() {
         university: showAcademic ? s?.university || p?.university_name || null : null,
         subject: r.subject,
         status: r.status,
+        drink: r.drink,
         joined_at: r.joined_at,
       };
     });
@@ -88,7 +91,7 @@ export async function GET() {
       success: true,
       students,
       online: students.length,
-      me: me ? { subject: me.subject, status: me.status } : null,
+      me: me ? { subject: me.subject, status: me.status, drink: me.drink } : null,
     });
   } catch (e) {
     console.error("[workstation] Unexpected:", e);
@@ -105,6 +108,7 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => null);
     const subject = typeof body?.subject === "string" ? body.subject.trim() : "عام";
     const status = body?.status === "break" ? "break" : "studying";
+    const drink = typeof body?.drink === "string" && DRINKS.includes(body.drink) ? body.drink : "qahwa";
 
     if (subject.length < 1 || subject.length > 40) {
       return NextResponse.json({ success: false, error: "المادة من 1 لـ 40 حرف." }, { status: 400 });
@@ -121,7 +125,7 @@ export async function POST(req: Request) {
     }
 
     const { error } = await auth.client.from("workstation_presence").upsert(
-      { user_id: auth.user.id, subject, status, last_seen_at: new Date().toISOString() },
+      { user_id: auth.user.id, subject, status, drink, last_seen_at: new Date().toISOString() },
       { onConflict: "user_id" },
     );
     if (error) {
