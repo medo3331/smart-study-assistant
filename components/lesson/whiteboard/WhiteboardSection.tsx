@@ -111,10 +111,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
   /** 💬 شات السبورة — الطالب يكلم Magic جوه العارض: سؤال عادي يجاوبه،
    *  وأمر «اشرح كذا على السبورة» بيرسم على اللوحة نفسها. */
   const [chatOpen, setChatOpen] = useState(true);
-  /** 🎛️ شريط الأمر تحت السبورة — نص الأمر بيتحول لدايلوج التوليد بالمصدر. */
-  const [commandText, setCommandText] = useState("");
   /** 💬 آخر سؤال اتكتب في شات السبورة — زرار «اشرحه على السبورة» بيستخدمه. */
   const [lastBoardQuestion, setLastBoardQuestion] = useState("");
+  /** 🎙️ طلب صوتي متحول لنص — بيتبعت للشات بنفس قناة الكتابة. */
+  const [voicePrompt, setVoicePrompt] = useState<{ text: string; nonce: number } | null>(null);
+  /** 🎙️ تسجيل بيشتغل في سياقين: الدايلوج أو الشات — بيحدد فين يروح النص. */
+  const recordTargetRef = useRef<"dialog" | "chat">("dialog");
   /** 📌 الإضافة المباشرة — بتتسجل بعد تعريف الدالة (تجنب ترتيب الـ hooks). */
   const appendExplainRef = useRef<((focus: string) => void) | null>(null);
   /** ⚡ التنفيذ المباشر من خطوة واحدة — بيتهيأ بعد تعريف generate. */
@@ -165,22 +167,6 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     });
     return () => registerWhiteboardTrigger(null);
   }, [registerWhiteboardTrigger, setActiveTab]);
-
-  /** 🎛️ شريط الأمر تحت السبورة — بيفتح دايلوج التوليد بالمصدر المختار
-   *  والأمر مكتوب فيه كتركيز (مراجعة قبل الرسم زي ما هي). */
-  const openCommandDialog = useCallback(
-    (source: SourceChoice, textOverride?: string) => {
-      setPending({
-        force: true,
-        source,
-        lectureId: "",
-        fileId: "",
-        text: "",
-        voiceRequest: (textOverride ?? commandText).trim(),
-      });
-    },
-    [commandText]
-  );
 
   /** 📌 السبورة ثابتة/موسّعة أول ما الدرس يجاهز (تحميل أو توليد). */
   const prevLoadKindRef = useRef(state.kind);
@@ -624,21 +610,30 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         | { transcript?: { text?: string }; error?: { message?: string } }
         | null;
       const text = typeof data?.transcript?.text === "string" ? data.transcript.text.trim() : "";
-      if (!res.ok || text.length < 40) {
+      // الشات بيقبل أوامر قصيرة («اشرحلي الكاش») — الدايلوج محتاج نص أطول.
+      const minLen = recordTargetRef.current === "chat" ? 3 : 40;
+      if (!res.ok || text.length < minLen) {
         setRecordError(data?.error?.message ?? "التفريغ طلع قصير أو فاضي — سجّل تاني واتكلم أوطى.");
         setRecordState("idle");
         return;
       }
       setRecordState("idle");
-      setPending((prev) => (prev ? { ...prev, voiceRequest: text } : prev));
-      setNotice({ text: "✅ سجّلت طلبك — الشرح هيركّز على اللي طلبته فوق المصدر المختار.", tone: "ok" });
+      if (recordTargetRef.current === "chat") {
+        // 📬 الصوت بيروح لقناة الكتابة — الأوامر بتنفّذ مباشرة والأسئلة بتتجاوب في الشات.
+        setVoicePrompt({ text, nonce: Date.now() });
+        setNotice({ text: "✅ وصلك طلبك بالصوت — بيتنفّذ دلوقتي.", tone: "ok" });
+      } else {
+        setPending((prev) => (prev ? { ...prev, voiceRequest: text } : prev));
+        setNotice({ text: "✅ سجّلت طلبك — الشرح هيركّز على اللي طلبته فوق المصدر المختار.", tone: "ok" });
+      }
     } catch {
       setRecordError("التفريغ فشل — جرّب تسجّل تاني.");
       setRecordState("idle");
     }
   }, []);
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (target: "dialog" | "chat" = "dialog") => {
+    recordTargetRef.current = target;
     setRecordError(null);
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setRecordError("المتصفح ده مش بيدعم التسجيل — استخدم كروم.");
@@ -1405,29 +1400,30 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
         </div>
       )}
 
-      {/* 🎛️ Dock تحت السبورة — شريط الأمر + الشات دايمًا ظاهر */}
+      {/* 💬 Dock تحت السبورة الثابتة — نظام رسايل واحد: اكتب أو سجّل */}
       {lesson && (
-        <div className="mt-3 flex flex-col gap-2" aria-label="لوحة الأمر والشات تحت السبورة">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--rule)] p-2" dir="rtl">
-            <input
-              type="text"
-              value={commandText}
-              onChange={(e) => setCommandText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") runCommandDirect(commandText); }}
-              maxLength={300}
-              placeholder="اكتب أمرك… مثلاً: اشرحلي الدرس: دورة الدم"
-              aria-label="أمر السبورة"
-              className="min-w-48 flex-1 rounded-lg border border-[var(--wb-bg-edge)] bg-transparent px-3 py-1.5 text-[12.5px] text-ink"
-            />
-            <button type="button" onClick={() => runCommandDirect(commandText)} className="btn text-[12px] px-3 py-1.5" disabled={generating}>
-              🎨 اشرح على السبورة
-            </button>
-            <button type="button" onClick={() => openCommandDialog("lecture")} className="btn btn-quiet text-[11px] px-2.5 py-1.5" disabled={generating} title="اختر محاضرة من مساحة العمل">
-              🎙️ محاضرة
-            </button>
-            <button type="button" onClick={() => openCommandDialog("file")} className="btn btn-quiet text-[11px] px-2.5 py-1.5" disabled={generating} title="اختر ملف من مكتبتك">
-              📄 ملف
-            </button>
+        <div className="mt-3 flex flex-col gap-2" aria-label="التواصل مع السبورة — كتابة أو صوت">
+          {/* 🎙️ تسجيل صوتي — نظام رسايل واحد مع الكتابة */}
+          <div className="flex flex-wrap items-center gap-2" dir="rtl">
+            {recordState === "idle" && (
+              <button type="button" onClick={() => void startRecording("chat")} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                ⏺️ سجّل بصوتك — زي «اشرحلي الـ Cache»
+              </button>
+            )}
+            {recordState === "recording" && (
+              <>
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] px-2.5 py-1 text-[11.5px] font-bold text-[var(--danger-ink)]" aria-live="polite">
+                  ⏺️ بيسجّل… {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, "0")}
+                </span>
+                <button type="button" onClick={stopRecording} className="btn btn-quiet text-[11.5px] px-3 py-1.5">
+                  ⏹️ وقف التسجيل
+                </button>
+              </>
+            )}
+            {recordState === "transcribing" && (
+              <p className="text-[11.5px] text-ink-soft" aria-live="polite">🎙️ بيرفّص صوتك…</p>
+            )}
+            {recordError && <p className="text-[11.5px] text-[var(--danger-ink)]">{recordError}</p>}
           </div>
       {chatOpen && (
         <div className="mt-3 flex h-80 flex-col gap-2">
