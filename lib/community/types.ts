@@ -139,7 +139,7 @@ export type StudyRoomMessageRow = {
   author_id: string;
   author_name: string | null;
   author_avatar: string | null;
-  media_kind: "image" | "audio" | "file" | null;
+  media_kind: "image" | "audio" | "file" | "video" | null;
   media_url: string | null;
   media_name: string | null;
   media_size: number | null;
