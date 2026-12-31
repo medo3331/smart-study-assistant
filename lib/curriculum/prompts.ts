@@ -276,6 +276,53 @@ export function parseOutline(raw: string, input: CurriculumGenerationInput): Out
 }
 
 /* --------------------------------------------------------------------------
+   عناوين الطالب اليدوية — الاسم اللي كتبه هو مصدر الحقيقة
+   -------------------------------------------------------------------------- */
+
+export function buildManualOutline(input: CurriculumGenerationInput): OutlineLesson[] {
+  const topics = input.manualTopics ?? [];
+  const startDay = input.startDay ?? 1;
+
+  if (topics.length !== input.lessonCount) {
+    throw new CurriculumGenerationError(
+      `كتبت ${topics.length} أسماء دروس، والمطلوب ${input.lessonCount}.`,
+      { retryable: false, status: 400, code: "COUNT_MISMATCH" }
+    );
+  }
+
+  const seen = new Set<string>(
+    (input.existingTopics ?? []).map((topic) => normalizeTopic(topic))
+  );
+
+  return topics.map((raw, index) => {
+    const topic = clamp(raw, 220);
+    if (!topic) {
+      throw new CurriculumGenerationError("اسم الدرس لا يكون فاضي.", {
+        retryable: false,
+        status: 400,
+        code: "INVALID_MANUAL_TOPIC",
+      });
+    }
+    const key = normalizeTopic(topic);
+    if (seen.has(key)) {
+      throw new CurriculumGenerationError("في أسماء دروس مكررة في المنهج.", {
+        retryable: false,
+        status: 400,
+        code: "DUPLICATE_TOPICS",
+      });
+    }
+    seen.add(key);
+
+    return {
+      day: startDay + index,
+      title: topic,
+      topic,
+      kind: "content",
+    };
+  });
+}
+
+/* --------------------------------------------------------------------------
    الإثراء — وصف كل درس في دفعة
    -------------------------------------------------------------------------- */
 

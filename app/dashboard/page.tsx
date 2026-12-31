@@ -302,6 +302,9 @@ export default function DashboardPage() {
      جنب عنوان المادة في StudySections. */
   const [showSubjectModal, setShowSubjectModal] = useState(false);
   const [newSubjectInput, setNewSubjectInput] = useState("");
+  const [showManualLessonModal, setShowManualLessonModal] = useState(false);
+  const [manualLessonInput, setManualLessonInput] = useState("");
+  const [isAddingManualLesson, setIsAddingManualLesson] = useState(false);
   const [showShopModal, setShowShopModal] = useState(false);
   const [showParentReport, setShowParentReport] = useState(false);
   const [isEmergencyMode, setIsEmergencyMode] = useState(false);
@@ -1111,6 +1114,53 @@ export default function DashboardPage() {
       alert(error instanceof Error ? error.message : "تعذر إضافة الخطوة. حاول مرة أخرى.");
     } finally {
       setIsAddingPlanStep(false);
+    }
+  };
+
+  const addManualPlanStep = async () => {
+    const topic = manualLessonInput.trim().slice(0, 220);
+    if (!authUser || !configId || !config || !topic || isAddingManualLesson) return;
+    setIsAddingManualLesson(true);
+    try {
+      const nextDay = Math.max(0, ...days.map((day) => day.day)) + 1;
+      const newDay: StudyDay = {
+        day: nextDay,
+        title: topic,
+        topic,
+        description: "درس أضفته بنفسك من منهجك.",
+        isCompleted: false,
+        xpReward: STUDY_DAY_XP_REWARD,
+        learningStyle: "practical",
+      };
+      const { data, error } = await supabase
+        .from("study_days")
+        .insert({
+          config_id: configId,
+          user_id: authUser.id,
+          day_number: newDay.day,
+          title: newDay.title,
+          topic: newDay.topic,
+          description: newDay.description,
+          is_completed: false,
+          xp_reward: newDay.xpReward,
+          learning_style: newDay.learningStyle,
+        })
+        .select()
+        .single();
+      if (error || !data) throw error || new Error("تعذر حفظ الدرس.");
+
+      const savedDay = { ...newDay, id: data.id };
+      const newDays = [...days, savedDay];
+      setDays(newDays);
+      setConfig({ ...config, daysCount: newDays.length });
+      await supabase.from("study_configs").update({ days_count: newDays.length }).eq("id", configId);
+      setManualLessonInput("");
+      setShowManualLessonModal(false);
+    } catch (error) {
+      console.error("addManualPlanStep failed:", error);
+      alert(error instanceof Error ? error.message : "تعذر إضافة الدرس. حاول مرة أخرى.");
+    } finally {
+      setIsAddingManualLesson(false);
     }
   };
 
@@ -1968,6 +2018,8 @@ export default function DashboardPage() {
           onOpenAiLesson={(day) => openUnifiedChat(day)}
           onAddPlanStep={addPlanStep}
           isAddingPlanStep={isAddingPlanStep}
+          onAddManualPlanStep={() => setShowManualLessonModal(true)}
+          isAddingManualPlanStep={isAddingManualLesson}
           chapters={chapters}
           onOpenBossFight={(chapterNumber) => setActiveBossChapter(chapterNumber)}
           userNote={userNote}
@@ -2143,6 +2195,45 @@ export default function DashboardPage() {
                 className="btn btn-marker text-sm"
               >
                 {isChangingSubject ? "بيحفظ" : "حفظ"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showManualLessonModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 backdrop-blur-sm p-4">
+          <div className="sheet-card card-lift p-6 w-full max-w-md space-y-4">
+            <div>
+              <p className="eyebrow eyebrow-flush mb-1.5">منهجك</p>
+              <h3 className="h3">أضف درس باسمك</h3>
+            </div>
+            <p className="text-xs text-ink-soft m-0">
+              اكتب اسم الدرس زي ما هو في كتاب مدرستك — مش هنغيره.
+            </p>
+            <input
+              type="text"
+              value={manualLessonInput}
+              onChange={(e) => setManualLessonInput(e.target.value)}
+              maxLength={220}
+              placeholder="مثال: العوامل المؤثرة على المناخ"
+              className="field"
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowManualLessonModal(false)}
+                disabled={isAddingManualLesson}
+                className="btn btn-quiet text-sm"
+              >
+                إلغاء
+              </button>
+              <button
+                onClick={() => void addManualPlanStep()}
+                disabled={isAddingManualLesson || !manualLessonInput.trim()}
+                className="btn btn-marker text-sm disabled:opacity-50"
+              >
+                {isAddingManualLesson ? "بيحفظ" : "إضافة الدرس"}
               </button>
             </div>
           </div>

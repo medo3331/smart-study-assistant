@@ -94,6 +94,8 @@ interface StudySectionsProps {
   onOpenAiLesson: (day: StudyDay) => void;
   onAddPlanStep: () => void;
   isAddingPlanStep: boolean;
+  onAddManualPlanStep: () => void;
+  isAddingManualPlanStep: boolean;
 
   // Boss Fight
   chapters: Chapter[];
@@ -132,6 +134,8 @@ export function StudySections({
   onOpenAiLesson,
   onAddPlanStep,
   isAddingPlanStep,
+  onAddManualPlanStep,
+  isAddingManualPlanStep,
   chapters,
   onOpenBossFight,
   userNote,
@@ -389,14 +393,24 @@ export function StudySections({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={onAddPlanStep}
-          disabled={isAddingPlanStep}
-          className="btn btn-quiet btn-block text-sm disabled:opacity-60"
-        >
-          {isAddingPlanStep ? "بنجهّز الخطوة التالية…" : "＋ أضف خطوة جديدة للخطة"}
-        </button>
+        <div className="grid sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onAddManualPlanStep}
+            disabled={isAddingManualPlanStep}
+            className="btn btn-quiet btn-block text-sm disabled:opacity-60"
+          >
+            {isAddingManualPlanStep ? "بنحفظ الدرس…" : "＋ أضف درس باسمك"}
+          </button>
+          <button
+            type="button"
+            onClick={onAddPlanStep}
+            disabled={isAddingPlanStep}
+            className="btn btn-quiet btn-block text-sm disabled:opacity-60"
+          >
+            {isAddingPlanStep ? "بنجهّز الخطوة التالية…" : "＋ أضف خطوة بالـ AI"}
+          </button>
+        </div>
         <p className="text-center text-xs text-ink-soft m-0">الخطة مفتوحة: أضف خطوة جديدة وقت ما تحتاج، حتى بعد إكمال كل الخطوات.</p>
       </div>
 

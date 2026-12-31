@@ -46,6 +46,8 @@ export interface CurriculumGenerationInput {
   startDay?: number;
   /** موضوعات موجودة مسبقاً — التوسيع ما يكرّرهاش. */
   existingTopics?: string[];
+  /** أسماء الدروس اللي كتبها الطالب بنفسه — لو موجودة، الـ AI ما يغيّرهاوش. */
+  manualTopics?: string[];
 }
 
 export interface CurriculumGenerationMeta {
@@ -57,8 +59,8 @@ export interface CurriculumGenerationMeta {
   focusTopics: string[];
   /** عدد نداءات الإثراء (بدون نداء الـ outline). */
   batches: number;
-  /** رقم درس المراجعة النهائية — دايمًا آخر درس. */
-  reviewDay: number;
+  /** رقم درس المراجعة النهائية — null لما الطالب يكتب أسماء الدروس بنفسه. */
+  reviewDay: number | null;
 }
 
 export interface CurriculumGenerationResult {

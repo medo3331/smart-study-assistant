@@ -16,6 +16,7 @@ import type { AiUsageContext } from "@/lib/ai/usage-context";
 import {
   buildCurriculumDays,
   buildEnrichmentMessages,
+  buildManualOutline,
   buildOutlineMessages,
   chunkOutline,
   parseEnrichment,
@@ -83,10 +84,12 @@ export async function generateCurriculum(
   input: CurriculumGenerationInput,
   usage: AiUsageContext
 ): Promise<CurriculumGenerationResult> {
-  const outline = await withOneRetry(async () => {
-    const raw = await callModel(buildOutlineMessages(input), usage, 0.42);
-    return parseOutline(raw, input);
-  });
+  const outline = input.manualTopics?.length
+    ? buildManualOutline(input)
+    : await withOneRetry(async () => {
+        const raw = await callModel(buildOutlineMessages(input), usage, 0.42);
+        return parseOutline(raw, input);
+      });
 
   if (outline.length !== input.lessonCount) {
     throw new CurriculumGenerationError(
@@ -135,7 +138,7 @@ export async function generateCurriculum(
       level: input.level,
       focusTopics: input.focusTopics,
       batches: batches.length,
-      reviewDay: startDay + input.lessonCount - 1,
+      reviewDay: input.manualTopics?.length ? null : startDay + input.lessonCount - 1,
     },
   };
 }

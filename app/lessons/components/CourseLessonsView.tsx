@@ -23,6 +23,7 @@ import { fetchCourseLessons, type CourseLesson, type CourseLessonsData } from "@
 import { buildLessonSequence } from "@/lib/learning/lesson-sequence";
 import { curriculumCreditCost } from "@/lib/ai/credit-pricing";
 import { CURRICULUM_MAX_LESSONS } from "@/lib/curriculum/types";
+import { STUDY_DAY_XP_REWARD } from "@/lib/shop/economy";
 
 /* ==========================================================================
    دروس مادة واحدة
@@ -56,6 +57,10 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
   const [reloadToken, setReloadToken] = useState(0);
 
   const [showExpand, setShowExpand] = useState(false);
+  const [showManual, setShowManual] = useState(false);
+  const [manualTopic, setManualTopic] = useState("");
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [expandCount, setExpandCount] = useState<number>(EXPAND_OPTIONS[0]);
   const [expanding, setExpanding] = useState(false);
   const [expandError, setExpandError] = useState<string | null>(null);
@@ -124,6 +129,49 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
   const expandOptions = EXPAND_OPTIONS.filter((count) => count <= remainingSlots);
   const eligibleForExpansion =
     total > 0 && completed * 5 >= total * 4 && expandOptions.length > 0;
+
+  async function handleManualAdd() {
+    if (!data || session.status !== "ready" || manualSaving) return;
+    const topic = manualTopic.trim().slice(0, 220);
+    if (!topic) {
+      setManualError("اكتب اسم الدرس الأول.");
+      return;
+    }
+
+    setManualSaving(true);
+    setManualError(null);
+    try {
+      const nextDay = Math.max(0, ...data.lessons.map((lesson) => lesson.dayNumber)) + 1;
+      const { error } = await supabase.from("study_days").insert({
+        config_id: data.id,
+        user_id: session.user.id,
+        day_number: nextDay,
+        title: topic,
+        topic,
+        description: "درس أضفته بنفسك من منهجك.",
+        is_completed: false,
+        xp_reward: STUDY_DAY_XP_REWARD,
+        learning_style: "practical",
+      });
+      if (error) throw error;
+
+      const { error: configError } = await supabase
+        .from("study_configs")
+        .update({ days_count: total + 1 })
+        .eq("id", data.id);
+      if (configError) console.error("Manual lesson days_count update failed:", configError);
+
+      setManualTopic("");
+      setShowManual(false);
+      setNotice("تمت إضافة الدرس باسمك.");
+      setReloadToken((value) => value + 1);
+    } catch (failure) {
+      console.error("Manual lesson add failed:", failure);
+      setManualError("مقدرناش نضيف الدرس. حاول تاني.");
+    } finally {
+      setManualSaving(false);
+    }
+  }
 
   function openExpandModal() {
     const first = expandOptions[0] ?? EXPAND_OPTIONS[0];
@@ -240,15 +288,41 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
         <EmptyState
           icon="📖"
           title="مفيش دروس في المادة دي"
-          body="ابدأ مادة جديدة أو ارجع للمواد واختار مادة تانية."
+          body={
+            data
+              ? "اكتب أول درس باسمك زي ما هو في كتاب مدرستك."
+              : "ابدأ مادة جديدة أو ارجع للمواد واختار مادة تانية."
+          }
           action={
-            <button
-              type="button"
-              onClick={() => router.push("/onboarding?step=assess")}
-              className="btn btn-marker text-sm"
-            >
-              مادة جديدة
-            </button>
+            data ? (
+              <div className="w-full max-w-md space-y-2">
+                <input
+                  type="text"
+                  value={manualTopic}
+                  onChange={(e) => setManualTopic(e.target.value)}
+                  maxLength={220}
+                  placeholder="اسم الدرس"
+                  className="field"
+                />
+                {manualError && <p className="text-xs text-redpen m-0">{manualError}</p>}
+                <button
+                  type="button"
+                  onClick={() => void handleManualAdd()}
+                  disabled={manualSaving || !manualTopic.trim()}
+                  className="btn btn-marker text-sm disabled:opacity-50"
+                >
+                  {manualSaving ? "بيحفظ…" : "أضف الدرس"}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => router.push("/onboarding?step=assess")}
+                className="btn btn-marker text-sm"
+              >
+                مادة جديدة
+              </button>
+            )
           }
         />
       </PageShell>
@@ -293,6 +367,17 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
             <span className="tag tag-quiet">
               <span className="ltr-num">{xpEarned}</span> XP
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setManualError(null);
+                setShowManual(true);
+              }}
+              className="btn btn-quiet text-sm inline-flex items-center gap-1.5"
+            >
+              <Plus size={14} aria-hidden />
+              أضف درس باسمك
+            </button>
             {eligibleForExpansion && (
               <button
                 type="button"
@@ -387,7 +472,7 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
                       {lesson.topic}
                     </h3>
 
-                    {lesson.title && (
+                    {lesson.title && lesson.title !== lesson.topic && (
                       <p className="text-[11px] text-ink-soft mt-0.5 mb-0">
                         {lesson.title}
                       </p>
@@ -535,6 +620,59 @@ export function CourseLessonsView({ configId }: CourseLessonsViewProps) {
                 onClick={() => setShowExpand(false)}
                 disabled={expanding}
                 className="btn btn-quiet text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showManual && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/45 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manual-lesson-title"
+        >
+          <div className="sheet-card card-lift p-6 w-full max-w-md space-y-4" dir="rtl">
+            <div>
+              <p className="eyebrow eyebrow-flush mb-1.5">منهجك</p>
+              <h3 id="manual-lesson-title" className="h3 m-0">
+                أضف درس باسمك
+              </h3>
+            </div>
+            <p className="text-xs text-ink-soft leading-relaxed m-0">
+              اكتب اسم الدرس زي ما هو في كتاب مدرستك — مش هنغيره.
+            </p>
+            <input
+              type="text"
+              value={manualTopic}
+              onChange={(e) => setManualTopic(e.target.value)}
+              maxLength={220}
+              placeholder="مثال: العوامل المؤثرة على المناخ"
+              className="field"
+              autoFocus
+            />
+            {manualError && (
+              <div className="notice notice-error">
+                <p className="m-0">{manualError}</p>
+              </div>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => void handleManualAdd()}
+                disabled={manualSaving || !manualTopic.trim()}
+                className="btn btn-marker text-sm flex-1 disabled:opacity-50"
+              >
+                {manualSaving ? "بيحفظ…" : "إضافة الدرس"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowManual(false)}
+                disabled={manualSaving}
+                className="btn btn-quiet text-sm disabled:opacity-50"
               >
                 إلغاء
               </button>

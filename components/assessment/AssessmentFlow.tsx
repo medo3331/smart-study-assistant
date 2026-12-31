@@ -113,6 +113,14 @@ const STYLE_LABEL: Record<LearningStyle, string> = {
 /** اختيارات سريعة لعدد الدروس. الإدخال المخصص بيسمح من 3 لـ 50. */
 const LESSON_PRESETS = [5, 10, 20, 30] as const;
 
+/** أسماء الدروس اليدوية: درس في كل سطر، وعلامات القائمة بتتشال. */
+function parseManualTopics(draft: string): string[] {
+  return draft
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^[-•*]\s*/, "").slice(0, 220))
+    .filter(Boolean);
+}
+
 /** كروت العمق — كل واحد فيه وصف يوضح الفرق مش مجرد اسم. */
 const DEPTH_OPTIONS: { id: CurriculumLevel; label: string; description: string }[] = [
   {
@@ -163,6 +171,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [curriculumLevel, setCurriculumLevel] = useState<CurriculumLevel>("intermediate");
   const [focusTopics, setFocusTopics] = useState<string[]>([]);
   const [topicDraft, setTopicDraft] = useState("");
+  const [manualTopicsDraft, setManualTopicsDraft] = useState("");
   const [preview, setPreview] = useState<CurriculumGenerationResult | null>(null);
   const [creditsCharged, setCreditsCharged] = useState<number | null>(null);
   const [generationError, setGenerationError] = useState<string | null>(null);
@@ -170,6 +179,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
   const [saving, setSaving] = useState(false);
   const generatingRef = React.useRef(false);
   const savingRef = React.useRef(false);
+  const manualTopicCount = parseManualTopics(manualTopicsDraft).length;
 
   const [result, setResult] = useState<{ level: SkillLevel; style: LearningStyle; days: number } | null>(null);
   // Education context (student only) — minimal addition to existing Assessment
@@ -691,7 +701,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
     setPreview(null);
 
     const profile = computeProfile(finalAnswers);
-    setResult({ level: profile.level, style: profile.style, days: lessonCount });
+    const manualTopics = parseManualTopics(manualTopicsDraft);
+    const requestedLessonCount = manualTopics.length > 0 ? manualTopics.length : lessonCount;
+    setResult({ level: profile.level, style: profile.style, days: requestedLessonCount });
 
     try {
       const response = await fetch("/api/curriculum/generate", {
@@ -701,8 +713,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
           subject: subject.trim(),
           category,
           level: curriculumLevel,
-          lessonCount,
+          lessonCount: requestedLessonCount,
           focusTopics,
+          ...(manualTopics.length > 0 ? { manualTopics } : {}),
           personaContext: buildPersonaContext(persona, studentLevel, field),
         }),
       });
@@ -718,7 +731,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
       }
 
       const generated = payload.data as CurriculumGenerationResult;
-      if (generated.days.length !== lessonCount) {
+      if (generated.days.length !== requestedLessonCount) {
         throw new Error("عدد الدروس الراجع مختلف عن المطلوب. جرّب توليد تاني.");
       }
 
@@ -1352,6 +1365,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                     <button
                       key={count}
                       type="button"
+                      disabled={manualTopicCount > 0}
                       onClick={() => setLessonCount(count)}
                       aria-pressed={lessonCount === count}
                       className={`mono p-3 rounded-[var(--r-sm)] border transition ${
@@ -1371,6 +1385,7 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                 <input
                   id="lesson-count-input"
                   type="number"
+                  disabled={manualTopicCount > 0}
                   min={CURRICULUM_MIN_LESSONS}
                   max={CURRICULUM_MAX_LESSONS}
                   value={lessonCount || ""}
@@ -1387,7 +1402,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                   aria-describedby="lesson-count-hint"
                 />
                 <p id="lesson-count-hint" className="mt-1.5 text-[11px] text-ink-soft">
-                  المنهج بيتبني على عدد الدروس ده، وتقدر توسّعه بعد ما تخلّصه.
+                  {manualTopicCount > 0
+                    ? `عدد الدروس اتحدد من أسمائك: ${manualTopicCount} دروس.`
+                    : "المنهج بيتبني على عدد الدروس ده، وتقدر توسّعه بعد ما تخلّصه."}
                 </p>
               </div>
 
@@ -1417,6 +1434,30 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="manual-topics-input" className="field-label block">
+                  أسماء الدروس كما تريدها أنت (اختياري)
+                </label>
+                <textarea
+                  id="manual-topics-input"
+                  value={manualTopicsDraft}
+                  onChange={(e) => {
+                    const draft = e.target.value;
+                    setManualTopicsDraft(draft);
+                    const count = parseManualTopics(draft).length;
+                    if (count > 0) setLessonCount(count);
+                  }}
+                  rows={5}
+                  maxLength={5000}
+                  placeholder={"مثال:\nالموصّلات وانواعها\nالعوامل المؤثرة على المناخ\nمراجعة عامة"}
+                  className="field text-sm w-full leading-relaxed"
+                />
+                <p className="mt-1.5 text-[11px] text-ink-soft">
+                  اكتب درس في كل سطر. لو كتبت أسماء، عدد الدروس هيتحدد منهم والـ AI هيكتب الوصف فقط
+                  من غير تغيير الأسماء.
+                </p>
               </div>
 
               <div>
@@ -1657,7 +1698,9 @@ export default function AssessmentFlow({ embedded = false }: { embedded?: boolea
                                   </span>
                                 )}
                               </div>
-                              <p className="text-[11px] text-ink-soft mt-1 mb-0">{day.title}</p>
+                              {day.title !== day.topic && (
+                                <p className="text-[11px] text-ink-soft mt-1 mb-0">{day.title}</p>
+                              )}
                               <p className="text-xs text-ink-soft leading-relaxed mt-2 mb-0">
                                 {day.description}
                               </p>

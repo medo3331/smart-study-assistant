@@ -4,6 +4,7 @@ import {
   buildCurriculumDays,
   buildEducationalContext,
   buildEnrichmentMessages,
+  buildManualOutline,
   buildOutlineMessages,
   chunkOutline,
   parseEnrichment,
@@ -114,6 +115,34 @@ describe("curriculum expansion", () => {
         startDay: 4,
         existingTopics: ["OSI Model", "Routing"],
       })
+    ).toThrow(CurriculumGenerationError);
+  });
+});
+
+describe("manual lesson names from the student", () => {
+  it("keeps the student's topics exactly and does not force a review lesson", () => {
+    const parsed = buildManualOutline({
+      ...input(3),
+      manualTopics: ["الموصّلات", "العوامل المؤثرة على المناخ", "التغير المناخي"],
+    });
+    expect(parsed.map((lesson) => lesson.topic)).toEqual([
+      "الموصّلات",
+      "العوامل المؤثرة على المناخ",
+      "التغير المناخي",
+    ]);
+    expect(parsed.map((lesson) => lesson.day)).toEqual([1, 2, 3]);
+    expect(parsed.every((lesson) => lesson.kind === "content")).toBe(true);
+  });
+
+  it("rejects duplicate student topics", () => {
+    expect(() =>
+      buildManualOutline({ ...input(2), manualTopics: ["الديناميكا", "الديناميكا"] })
+    ).toThrow(CurriculumGenerationError);
+  });
+
+  it("rejects a count that does not match the requested lessons", () => {
+    expect(() =>
+      buildManualOutline({ ...input(3), manualTopics: ["درس واحد", "درس اتنين"] })
     ).toThrow(CurriculumGenerationError);
   });
 });

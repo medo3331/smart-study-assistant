@@ -6,6 +6,7 @@ import Groq from "groq-sdk";
 import { checkRateLimit, clampText, requireUser } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
+import { loadEducationalContext } from "@/lib/curriculum/educational-context";
 import { GROQ_MODELS } from "@/lib/ai-config";
 
 const MAX_TEXT = 220;
@@ -33,6 +34,8 @@ export async function POST(req: Request) {
     const learningStyle = clampText(body?.learningStyle, 40).trim();
     if (!subject) return NextResponse.json({ success: false, error: "المادة مطلوبة." }, { status: 400 });
 
+    const educationalContext = await loadEducationalContext(__hSupabase, user.id);
+
     const apiKey = [process.env.GROQ_API_KEY_1, process.env.GROQ_API_KEY_2, process.env.GROQ_API_KEY_3, process.env.GROQ_API_KEY]
       .map((key) => key?.trim())
       .find((key): key is string => Boolean(key));
@@ -48,8 +51,8 @@ export async function POST(req: Request) {
       max_tokens: 300,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: "أنت معلم. اقترح خطوة الدراسة التالية فقط بدون تكرار ما سبق. أعد JSON فقط بالشكل: {\"title\":\"عنوان قصير\",\"topic\":\"عنوان الدرس\",\"description\":\"وصف قصير عملي\"}." },
-        { role: "user", content: `المادة: ${subject}\nأسلوب التعلم: ${learningStyle || "عملي"}\nالموضوعات المنجزة أو المضافة سابقاً: ${previousTopics || "لا يوجد"}` },
+        { role: "system", content: "أنت معلم. اقترح خطوة الدراسة التالية فقط بدون تكرار ما سبق. التزم بالمادة والسياق التعليمي، وممنوع إدخال دروس بعيدة عنهم. أعد JSON فقط بالشكل: {\"title\":\"عنوان قصير\",\"topic\":\"عنوان الدرس\",\"description\":\"وصف قصير عملي\"}." },
+        { role: "user", content: `المادة: ${subject}\nالسياق التعليمي: ${educationalContext || "غير محدد"}\nأسلوب التعلم: ${learningStyle || "عملي"}\nالموضوعات المنجزة أو المضافة سابقاً: ${previousTopics || "لا يوجد"}` },
       ],
     })
       .catch(async (err) => {

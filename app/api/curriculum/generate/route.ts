@@ -125,6 +125,33 @@ function parseRequest(body: Record<string, unknown>):
     if (focusTopics.length >= CURRICULUM_MAX_FOCUS_TOPICS) break;
   }
 
+  let manualTopics: string[] = [];
+  if (body.manualTopics !== undefined) {
+    if (!Array.isArray(body.manualTopics)) {
+      return { ok: false, message: "أسماء الدروس لازم تكون قائمة نصية." };
+    }
+    manualTopics = body.manualTopics.map((raw) =>
+      typeof raw === "string" ? raw.trim().slice(0, 220) : ""
+    );
+    if (manualTopics.some((topic) => !topic)) {
+      return { ok: false, message: "كل درس لازم له اسم غير فاضي." };
+    }
+    if (manualTopics.length !== lessonCount) {
+      return {
+        ok: false,
+        message: `عدد أسماء الدروس (${manualTopics.length}) لازم يساوي عدد الدروس المطلوب (${lessonCount}).`,
+      };
+    }
+    const manualKeys = new Set<string>();
+    for (const topic of manualTopics) {
+      const key = topic.toLowerCase();
+      if (manualKeys.has(key)) {
+        return { ok: false, message: "في أسماء دروس مكررة." };
+      }
+      manualKeys.add(key);
+    }
+  }
+
   const personaContext = clampText(
     body.personaContext,
     CURRICULUM_MAX_PERSONA_CONTEXT_CHARS
@@ -139,6 +166,7 @@ function parseRequest(body: Record<string, unknown>):
       lessonCount,
       focusTopics,
       personaContext,
+      ...(manualTopics.length > 0 ? { manualTopics } : {}),
     },
   };
 }

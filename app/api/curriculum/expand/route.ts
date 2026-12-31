@@ -18,6 +18,7 @@ import { curriculumCreditCost } from "@/lib/ai/credit-pricing";
 import { GROQ_MODELS } from "@/lib/ai-config";
 import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { generateCurriculum } from "@/lib/curriculum/service";
+import { loadEducationalContext } from "@/lib/curriculum/educational-context";
 import {
   CURRICULUM_MAX_LESSONS,
   CURRICULUM_MIN_LESSONS,
@@ -184,7 +185,7 @@ export async function POST(req: Request) {
         level: normalizeLevel(config.curriculum_level),
         lessonCount: additionalCount,
         focusTopics: parseFocusTopics(config.focus_topics),
-        personaContext: "",
+        personaContext: await loadEducationalContext(db, user.id),
         startDay: maxDay + 1,
         existingTopics,
       },
