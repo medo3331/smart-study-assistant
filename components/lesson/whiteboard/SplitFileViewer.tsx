@@ -3,7 +3,9 @@
 /**
  * SplitFileViewer — عارض ملف الطالب جوه وضع «Split Screen» جنب السبورة.
  *
- * - PDF ⇒ صفحات مرسومة من /api/files/[id]/pages/[page]/image مع تنقل بين الصفحات.
+ * - PDF ⇒ عدد الصفحات بيتحسب على الكلاينت بـ pdfjs من الرابط الموقّع (نفس نمط
+ *   FileManager — من غير أي عمود جديد في جدول files)، والصفحات بتترسم من
+ *   /api/files/[id]/pages/[page]/image مع تنقل بين الصفحات.
  * - أي نوع تاني ⇒ رابط موقّع لفتح الملف في تاب جديد (الموديل بيشرح من نصه على أي حال).
  */
 
@@ -13,21 +15,18 @@ export type SplitFileInfo = {
   id: string;
   name: string;
   fileType?: string;
-  pageCount?: number;
 };
 
 export function SplitFileViewer({ file, onClose }: { file: SplitFileInfo; onClose: () => void }) {
   const [page, setPage] = useState(1);
+  const [pageCount, setPageCount] = useState(0);
   const [signedUrl, setSignedUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  const pageCount = file.pageCount ?? 0;
   const isPdf = file.fileType === "pdf";
-  const canRenderPages = isPdf && pageCount > 0;
 
-  // أنواع مش PDF (أو PDF من غير عدّ صفحات) ⇒ رابط موقّع للفتح.
+  // رابط موقّع (ساعة) — needed لحساب صفحات PDF وللفتح الخارجي لأي نوع.
   useEffect(() => {
-    if (canRenderPages) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -46,7 +45,34 @@ export function SplitFileViewer({ file, onClose }: { file: SplitFileInfo; onClos
     return () => {
       cancelled = true;
     };
-  }, [file.id, canRenderPages]);
+  }, [file.id]);
+
+  // 📄 PDF: عدّ الصفحات بـ pdfjs (نفس الـ worker بتاع النوتة) — best-effort.
+  useEffect(() => {
+    if (!isPdf || !signedUrl) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const pdfjs = await import("pdfjs-dist");
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
+        const data = new Uint8Array(await (await fetch(signedUrl)).arrayBuffer());
+        const loaded = await pdfjs.getDocument({ data }).promise;
+        if (cancelled) {
+          void loaded.destroy();
+          return;
+        }
+        setPageCount(loaded.numPages);
+        void loaded.destroy();
+      } catch {
+        if (!cancelled) setPageCount(0);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isPdf, signedUrl]);
+
+  const canRenderPages = isPdf && pageCount > 0;
 
   return (
     <div
@@ -107,7 +133,9 @@ export function SplitFileViewer({ file, onClose }: { file: SplitFileInfo; onClos
         ) : signedUrl ? (
           <div className="flex flex-col items-center gap-3 p-6 text-center">
             <p className="text-[12.5px] text-ink-soft">
-              الملف بيُشرح من محتواه على السبورة — تقدر تفتحه جنبه تشوف النص بنفسه:
+              {isPdf && pageCount === 0
+                ? "… بنعدّ صفحات الـ PDF"
+                : "الملف بيُشرح من محتواه على السبورة — تقدر تفتحه جنبه تشوف النص بنفسه:"}
             </p>
             <a href={signedUrl} target="_blank" rel="noreferrer" className="btn text-[12px] px-4 py-2">
               🔗 افتح «{file.name}» في تاب جديد
