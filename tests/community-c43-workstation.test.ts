@@ -36,7 +36,7 @@ describe("C43 — ورشة العمل", () => {
 
   it("صفحة الورشة: كروت الطلاب + إجراءات (ملف/تحدي/صداقة)", () => {
     const src = readFileSync("app/community/workstation/page.tsx", "utf8");
-    expect(src).toContain("ورشة العمل");
+    expect(src).toContain("كافيه المذاكرة");
     expect(src).toContain("الملف الشخصي");
     expect(src).toContain("تحدي أسئلة");
     expect(src).toContain("إضافة صديق");
@@ -48,6 +48,6 @@ describe("C43 — ورشة العمل", () => {
   it("لينك الورشة في تنقل المجتمع", () => {
     const src = readFileSync("app/community/page.tsx", "utf8");
     expect(src).toContain('href="/community/workstation"');
-    expect(src).toContain("ورشة العمل");
+    expect(src).toContain("كافيه المذاكرة");
   });
 });

@@ -487,10 +487,10 @@ export default function CommunityHubPage() {
             <Brain className="h-4 w-4" />
             غرف المذاكرة
           </Link>
-          {/* C43 — ورشة العمل: لوحة الحضور الحيّة */}
+          {/* C43/C44 — كافيه المذاكرة: لوحة الحضور الحيّة */}
           <Link href="/community/workstation" className={NAV_LINK_CLS}>
             <Coffee className="h-4 w-4" />
-            ورشة العمل
+            كافيه المذاكرة
           </Link>
           <Link href="/community/competitions" className={NAV_LINK_CLS}>
             <Trophy className="h-4 w-4" />
