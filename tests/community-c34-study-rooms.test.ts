@@ -82,7 +82,7 @@ describe("C34 — الواجهة", () => {
     expect(src).toContain("heartbeat");
     expect(src).toContain("60_000");
     expect(src).toContain("5_000");
-    expect(src).toContain("4_000");
+    expect(src).toContain("2_000");
     expect(src).toContain("durationMinutes: 25");
     expect(src).toContain("durationMinutes: 50");
   });

@@ -120,7 +120,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     void loadState(roomId).then(() => setLoading(false));
     void loadMessages(roomId);
     const st = setInterval(() => void loadState(roomId), 5_000);
-    const mt = setInterval(() => void loadMessages(roomId), 4_000);
+    const mt = setInterval(() => void loadMessages(roomId), 2_000);
     const tt = setInterval(() => setNow(Date.now()), 1_000);
     return () => {
       clearInterval(st);
@@ -149,9 +149,17 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
     return () => clearInterval(t);
   }, [roomId, isMember]);
 
-  // تمرير الشات لآخر رسالة
+  // تمرير الشات لآخر رسالة — بس لو المستخدم قريب من الآخر أو هو اللي بعت
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
+  const justSentRef = useRef(false);
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const box = chatBoxRef.current;
+    if (!box) return;
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    if (nearBottom || justSentRef.current) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      justSentRef.current = false;
+    }
   }, [messages.length]);
 
   const doAction = async (url: string, body?: Record<string, unknown>) => {
@@ -289,6 +297,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
       } else {
         if (pendingMedia?.previewUrl) URL.revokeObjectURL(pendingMedia.previewUrl);
         setPendingMedia(null);
+        justSentRef.current = true;
         void loadMessages(roomId);
       }
     } catch {
@@ -321,6 +330,25 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
 
   const modeInfo = MODE_AR[state.room.mode];
   const closed = state.room.status === "closed";
+
+  // C41 — تجميع الرسايل: نفس الكاتب خلال 5 دقايق = فقرة واحدة + فاصل أيام
+  const chatItems = (() => {
+    const items: { m: StudyRoomMessageRow; showDay: boolean; showHeader: boolean }[] = [];
+    let lastDay = "";
+    let prevAuthor: string | null = null;
+    let prevTime = 0;
+    for (const m of messages) {
+      const day = new Date(m.created_at).toDateString();
+      const showDay = day !== lastDay;
+      lastDay = day;
+      const t = new Date(m.created_at).getTime();
+      const showHeader = showDay || m.author_id !== prevAuthor || t - prevTime > 5 * 60_000;
+      items.push({ m, showDay, showHeader });
+      prevAuthor = m.author_id;
+      prevTime = t;
+    }
+    return items;
+  })();
 
   return (
     <main className="mx-auto w-full max-w-3xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
@@ -494,7 +522,7 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
         {/* الشات */}
         <section className="rounded-2xl border border-rule bg-paper-2">
           <h2 className="border-b border-rule px-4 py-2.5 text-sm font-bold text-ink">شات الغرفة</h2>
-          <div className="h-72 space-y-2.5 overflow-y-auto px-4 py-3">
+          <div ref={chatBoxRef} className="h-96 overflow-y-auto px-4 py-3">
             {messages.length === 0 ? (
               <p className="pt-8 text-center text-xs text-ink-soft">
                 {state.room.mode === "silent"
@@ -502,48 +530,65 @@ export default function StudyRoomPage({ params }: { params: Promise<{ id: string
                   : "ابدأ الكلام — سؤال، تشجيع، أو ملخص سريع."}
               </p>
             ) : (
-              messages.map((m) => (
-                <div key={m.message_id} className={`flex items-start gap-2 ${m.author_id === myId ? "flex-row-reverse" : ""}`}>
-                  {m.author_avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={m.author_avatar} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
-                  ) : (
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-marker/10 text-xs font-bold text-marker">
-                      {(m.author_name || "؟").slice(0, 1)}
-                    </span>
-                  )}
-                  <div className={`max-w-[75%] rounded-xl px-3 py-1.5 ${m.author_id === myId ? "bg-marker/10" : "bg-paper"}`}>
-                    <p className="text-[11px] font-bold text-ink-soft">
-                      {m.author_id === myId ? "أنت" : m.author_name || "طالب"} · {timeAgo(m.created_at)}
+              chatItems.map(({ m, showDay, showHeader }) => (
+                <div key={m.message_id}>
+                  {showDay && (
+                    <p className="my-3 text-center text-[10px] font-bold text-ink-soft">
+                      <span className="rounded-full bg-paper px-3 py-1">
+                        {new Date(m.created_at).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" })}
+                      </span>
                     </p>
-                    {m.media_kind === "image" && m.media_url && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={m.media_url} alt={m.media_name || "صورة"} className="mt-1 max-h-64 rounded-lg object-contain" />
-                    )}
-                    {m.media_kind === "audio" && m.media_url && (
-                      <audio controls src={m.media_url} className="mt-1 h-9 w-56" preload="metadata" />
-                    )}
-                    {m.media_kind === "file" && m.media_url && (
-                      <a
-                        href={m.media_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 flex items-center gap-2 rounded-lg border border-rule bg-paper-2 px-2.5 py-2 transition hover:border-marker"
-                      >
-                        <FileText className="h-4 w-4 shrink-0 text-marker" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-semibold text-ink">{m.media_name || "ملف"}</span>
-                          <span className="block text-[10px] text-ink-soft">
-                            {m.media_size ? `${(m.media_size / 1024 / 1024).toFixed(1)} MB` : "اضغط للتحميل"}
-                          </span>
+                  )}
+                  <div className={`flex items-end gap-2 ${m.author_id === myId ? "flex-row-reverse" : ""} ${showHeader ? "mt-2" : "mt-0.5"}`}>
+                    {showHeader ? (
+                      m.author_avatar ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={m.author_avatar} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-marker/10 text-xs font-bold text-marker">
+                          {(m.author_name || "؟").slice(0, 1)}
                         </span>
-                      </a>
+                      )
+                    ) : (
+                      <span className="w-7 shrink-0" aria-hidden="true" />
                     )}
-                    {m.body && <p className="break-words text-sm text-ink">{m.body}</p>}
+                    <div className={`max-w-[78%] rounded-2xl px-3 py-1.5 ${m.author_id === myId ? "rounded-ee-sm bg-marker/10" : "rounded-es-sm bg-paper"}`}>
+                      {showHeader && (
+                        <p className="text-[11px] font-bold text-ink-soft">
+                          {m.author_id === myId ? "أنت" : m.author_name || "طالب"}
+                        </p>
+                      )}
+                      {m.media_kind === "image" && m.media_url && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={m.media_url} alt={m.media_name || "صورة"} className="mt-1 max-h-64 rounded-lg object-contain" />
+                      )}
+                      {m.media_kind === "audio" && m.media_url && (
+                        <audio controls src={m.media_url} className="mt-1 h-9 w-56" preload="metadata" />
+                      )}
+                      {m.media_kind === "file" && m.media_url && (
+                        <a
+                          href={m.media_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 flex items-center gap-2 rounded-lg border border-rule bg-paper-2 px-2.5 py-2 transition hover:border-marker"
+                        >
+                          <FileText className="h-4 w-4 shrink-0 text-marker" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold text-ink">{m.media_name || "ملف"}</span>
+                            <span className="block text-[10px] text-ink-soft">
+                              {m.media_size ? `${(m.media_size / 1024 / 1024).toFixed(1)} MB` : "اضغط للتحميل"}
+                            </span>
+                          </span>
+                        </a>
+                      )}
+                      {m.body && <p className="break-words text-sm text-ink">{m.body}</p>}
+                      <p className="mt-0.5 text-end text-[10px] text-ink-soft">{timeAgo(m.created_at)}</p>
+                    </div>
                   </div>
                 </div>
               ))
             )}
+
             <div ref={chatEndRef} />
           </div>
           {isMember && !closed ? (
