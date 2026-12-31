@@ -32,6 +32,7 @@ import DockPanel from "../DockPanel";
 
 type ToolId =
   | "notebook"
+  | "whiteboard"
   | "summaries"
   | "flashcards"
   | "matching"
@@ -48,6 +49,7 @@ type ToolId =
 
 const TOOLS: { id: ToolId; label: string; icon: string; hint: string; /** الظهور الذكي (المرحلة 3) — الطريقة اللي suitableFor بتستبعد من المادة المش مناسبة. */ method?: TeachingMethodId }[] = [
   { id: "notebook", label: "النوتة", icon: "📝", hint: "افتح نوتتك الجنب الشرح" },
+  { id: "whiteboard", label: "السبورة التعليمية", icon: "🎨", hint: "سبورة Magic ترسم وتشرح بالصوت — والنوتة تفضل جنبها" },
   { id: "sources", label: "مصادري", icon: "📚", hint: "ملفاتك وتسجيلاتك لمادة الدرس — في مركز المصادر" },
   { id: "summaries", label: "الملخصات", icon: "📋", hint: "ملخص الدرس بأشكاله — جاهز للمراجعة" },
   { id: "flashcards", label: "كروت المراجعة", icon: "🃏", hint: "كروت سؤال وجواب من الشرح" },
@@ -355,6 +357,13 @@ export default function StudyToolsDock({
     if (id === "notebook") {
       setActiveTool(null);
       openNotebook();
+      return;
+    }
+    /* 🎨 السبورة التعليمية — تاب السبورة الكامل (نفس نظام السبورة الحالي). */
+    if (id === "whiteboard") {
+      setActiveTool(null);
+      closeDock();
+      studio.setActiveTab("whiteboard");
       return;
     }
     if (id === "study-session") {

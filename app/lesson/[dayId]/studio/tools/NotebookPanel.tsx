@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef } from "react";
-import { useNotebook, MAX_NOTE_DRAFT_CHARS } from "../LessonStudioProvider";
+import { useLessonStudio, useNotebook, MAX_NOTE_DRAFT_CHARS } from "../LessonStudioProvider";
 import DockPanel from "../DockPanel";
 import { TutorEchoBanner } from "./TutorPanel";
 
@@ -18,6 +18,7 @@ import { TutorEchoBanner } from "./TutorPanel";
 
 export default function NotebookPanel() {
   const { notebook, closeNotebook, approvePendingDraft, dismissPendingDraft, undoLastAppend } = useNotebook();
+  const { setActiveTab } = useLessonStudio();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
 
   /** إرسال حدث للنوتة — نفس الأوريجين فقط، بلا هدف ⇒ تجاهل صامت. */
@@ -66,15 +67,26 @@ export default function NotebookPanel() {
       onClose={closeNotebook}
       ariaLabel="النوتة المرتبطة بالدرس"
       headerExtra={
-        <button
-          type="button"
-          onClick={handleUndo}
-          disabled={!notebook.lastAppended}
-          className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
-          title="رجّع آخر إضافة اتضافت للنوتة"
-        >
-          ↩️ تراجع
-        </button>
+        <>
+          {/* 🎨 السبورة جوه النوتة — يفتح تاب السبورة والنوتة تفضل جنبه */}
+          <button
+            type="button"
+            onClick={() => setActiveTab("whiteboard")}
+            className="btn btn-quiet text-[11px] px-2.5 py-1.5"
+            title="افتح نظام السبورة — Magic يرسم ويشرح على اللوحة"
+          >
+            🎨 السبورة
+          </button>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!notebook.lastAppended}
+            className="btn btn-quiet text-[11px] px-2.5 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            title="رجّع آخر إضافة اتضافت للنوتة"
+          >
+            ↩️ تراجع
+          </button>
+        </>
       }
     >
       <div className="h-full flex flex-col overflow-y-auto">
