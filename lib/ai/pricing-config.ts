@@ -60,6 +60,12 @@ export const PROVIDER_COST_RATES: Record<AiProviderName, Record<string, number |
     audio: null,
     image: null,
   },
+  freeai: {
+    input_tokens: null,
+    output_tokens: null,
+    audio: null,
+    image: null,
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────

@@ -404,15 +404,16 @@ describe("العدّاد المشترك — 3 مداخل، مخزن واحد", (
   });
 });
 
-describe("chatRollingLimitForTier — الحد حسب الباقة (موافق db/181)", () => {
-  it("ultra 500 · pro 200 · basic 150 · free/غير معروف 100", () => {
-    expect(chatRollingLimitForTier("ultra")).toBe(500);
+describe("chatRollingLimitForTier — الحد حسب الباقة (موافق migration 20261230000000)", () => {
+  it("ultra 350 · pro 200 · basic 100 · free/غير معروف 50", () => {
+    expect(chatRollingLimitForTier("ultra")).toBe(350);
     expect(chatRollingLimitForTier("pro")).toBe(200);
-    expect(chatRollingLimitForTier("basic")).toBe(150);
-    expect(chatRollingLimitForTier("free")).toBe(100);
-    expect(chatRollingLimitForTier(null)).toBe(100);
-    expect(chatRollingLimitForTier("unknown-tier")).toBe(100);
-    // قيمة المجاني/الافتراضي = الثابت القديم — تعادل الميجريشن
+    expect(chatRollingLimitForTier("premium")).toBe(200);
+    expect(chatRollingLimitForTier("basic")).toBe(100);
+    expect(chatRollingLimitForTier("free")).toBe(50);
+    expect(chatRollingLimitForTier(null)).toBe(50);
+    expect(chatRollingLimitForTier("unknown-tier")).toBe(50);
+    // قيمة المجاني/الافتراضي = الثابت — تعادل الميجريشن
     expect(chatRollingLimitForTier("free")).toBe(CHAT_ROLLING_LIMIT);
   });
 });

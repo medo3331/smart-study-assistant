@@ -25,6 +25,8 @@ export interface MagicEdition {
   order: number;
   version: string;
   name: string;
+  /** 🏷️ الاسم التجاري الظاهر للمستخدم في الشات — بدون كشف الموديل الفعلي خلفه. */
+  brand: string;
   title: string;
   modelId: string;
   provider: "groq" | "gemini" | "nvidia";
@@ -52,6 +54,7 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     order: 1,
     version: "V1.1",
     name: "GPT NORMAL",
+    brand: "MAG_GPT",
     title: "MAGIC V1.1 GPT NORMAL",
     modelId: "openai/gpt-oss-120b",
     provider: "groq",
@@ -74,6 +77,7 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     order: 2,
     version: "V2.2",
     name: "GEMINI HIGH",
+    brand: "MAG_GEMINI",
     title: "MAGIC V2.2 GEMINI HIGH",
     modelId: "gemini-3.1-flash-lite",
     provider: "gemini",
@@ -96,6 +100,7 @@ export const MAGIC_EDITIONS: readonly MagicEdition[] = [
     order: 3,
     version: "V3.3",
     name: "SUPER",
+    brand: "MAG_SUPER",
     title: "MAGIC V3.3 SUPER",
     modelId: "nvidia/nemotron-3-ultra-550b-a55b",
     provider: "nvidia",

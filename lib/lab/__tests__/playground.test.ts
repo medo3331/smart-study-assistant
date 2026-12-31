@@ -98,7 +98,7 @@ describe("عقود راوت /api/lab/playground", () => {
 
   it("ينفّذ عبر المزوّد المعزول فقط — بلا تنفيذ محلي", () => {
     expect(route).toContain("getExecutionProvider()");
-    expect(route).toContain("provider.execute({");
+    expect(route).toContain("executeLabCode({");
     expect(route).not.toContain("child_process");
     expect(route).not.toContain("eval(");
   });

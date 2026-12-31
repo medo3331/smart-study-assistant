@@ -138,6 +138,15 @@ export interface UnifiedAIResult {
   error?: string;
   code?: string;
   errorCode?: string;
+  /**
+   * 📊 معلومات الكوتا عندما يكون الفشل بسبب استنفاد الكوتا الأسبوعية (QUOTA_EXCEEDED).
+   * تُستخدم من الواجهة لعرض remainingUnits / remainingRequests / resetAt للعميل.
+   */
+  quotaInfo?: {
+    resetAt: string | null;
+    remainingUnits: number | undefined;
+    remainingRequests: number | undefined;
+  };
   /** When PDF extraction fails, frontend shows specific message. */
 }
 

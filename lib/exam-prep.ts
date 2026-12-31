@@ -43,6 +43,8 @@ export interface ExamPrepInput {
   lectureIds: string[];
   documentIds: string[];
   includeDiagnostic: boolean;
+  /** ساعات المذاكرة المتاحة يوميًا (اختياري) — بيضبط سعة توزيع المصادر على الأيام. */
+  studyHoursPerDay?: number | null;
 }
 
 export type ExamPrepInputResult =
@@ -111,6 +113,13 @@ export function normalizeExamPrepInput(
   const documents = uuidList(raw.document_ids, "معرّفات المستندات غير صالحة.");
   if (!documents.ok) return { ok: false, error: documents.error };
 
+  // ساعات المذاكرة اليومية — اختياري، ١..١٦ ساعة. لو فات، التوزيع عادي بلا سعة.
+  const rawHours = raw.study_hours_per_day;
+  const studyHoursPerDay =
+    typeof rawHours === "number" && Number.isFinite(rawHours) && rawHours >= 1 && rawHours <= 16
+      ? Math.round(rawHours)
+      : null;
+
   return {
     ok: true,
     daysCount: diff + 1,
@@ -122,6 +131,7 @@ export function normalizeExamPrepInput(
       lectureIds: lectures.ids,
       documentIds: documents.ids,
       includeDiagnostic: raw.include_diagnostic === true,
+      studyHoursPerDay,
     },
   };
 }
@@ -271,21 +281,62 @@ const PLAN_COLUMNS =
  * لا تُقبل من العميل إطلاقاً — العميل يرسل المصادر مرة واحدة عند
  * التوليد، والخريطة يوم↔مصدر تُشتق هنا بقرار واحد قابل للاختبار.
  */
+/** محاضرة ≈ ٣٠ دقيقة مذاكرة — يعني ساعتين ≈ محاضرتين في اليوم. */
+export const LECTURES_PER_HOUR = 2;
+
 export function distributeSourceRefs(
   days: PrepDraftDay[],
   lectureIds: string[],
-  documentIds: string[]
+  documentIds: string[],
+  hoursPerDay?: number | null
 ): Array<{ lectureIds: string[]; documentIds: string[] }> {
   const contentIndexes = days
     .map((d, i) => (d.kind === "content" ? i : -1))
     .filter((i) => i >= 0);
   const targets = contentIndexes.length > 0 ? contentIndexes : days.length > 0 ? [0] : [];
 
+  // السعة اليومية للمصادر — لو ساعات المذاكرة محدودة، اليوم مياخدش أكتر من كده.
+  const capacity =
+    typeof hoursPerDay === "number" && hoursPerDay > 0
+      ? Math.max(1, Math.round(hoursPerDay * LECTURES_PER_HOUR))
+      : Number.POSITIVE_INFINITY;
+
   const spread = (ids: string[]): string[][] => {
     const out: string[][] = days.map(() => []);
-    ids.forEach((id, k) => {
-      if (targets.length > 0) out[targets[Math.floor((k * targets.length) / ids.length)]].push(id);
-    });
+    // ⚠️ من غير ساعات محدودة — الخوارزمية القديمة بالحرف: كتل متتالية
+    // والترتيب العام للمصادر محفوظ (عقد مختبر).
+    if (!Number.isFinite(capacity)) {
+      ids.forEach((id, k) => {
+        if (targets.length > 0) out[targets[Math.floor((k * targets.length) / ids.length)]].push(id);
+      });
+      return out;
+    }
+    const load = days.map(() => 0);
+    for (const id of ids) {
+      // أقل يوم حمل عنده سعة فاضية — توزيع متساوي ومنضبط بالسعة.
+      let best = -1;
+      for (const t of targets) {
+        if (load[t] >= capacity) continue;
+        if (best === -1 || load[t] < load[best]) best = t;
+      }
+      if (best >= 0) {
+        out[best].push(id);
+        load[best] += 1;
+        continue;
+      }
+      // ⚠️ السعة خلصت (محاضرات أكتر من الوقت) — بنقسّم المصدر على يومين
+      // بأقل حمل (نفس المعرّف في يومين = تقسيم المحاضرة على يومين).
+      // التحذير الصادق للطالب بيظهر في شاشة مراجعة الخطة.
+      const sorted = targets.slice().sort((a, b) => load[a] - load[b]);
+      const first = sorted[0];
+      if (first === undefined) continue;
+      out[first].push(id);
+      load[first] += 1;
+      if (sorted.length > 1) {
+        out[sorted[1]].push(id);
+        load[sorted[1]] += 1;
+      }
+    }
     return out;
   };
 
@@ -323,6 +374,7 @@ export async function savePrepProposal(
           lecture_ids: input.lectureIds,
           document_ids: input.documentIds,
           include_diagnostic: input.includeDiagnostic,
+          study_hours_per_day: input.studyHoursPerDay,
         },
       })
       .select(PLAN_COLUMNS)
@@ -333,8 +385,9 @@ export async function savePrepProposal(
     planId = (plan as PrepPlanRow).id;
 
     const start = todayISO();
-    // توزيع المصادر على الأيام قبل الحفظ (db/172) — قرار سيرفري واحد.
-    const refs = distributeSourceRefs(days, input.lectureIds, input.documentIds);
+    // توزيع المصادر على الأيام قبل الحفظ (db/172) — قرار سيرفري واحد،
+    // ومنضبط بساعات المذاكرة اليومية لو الطالبحددها.
+    const refs = distributeSourceRefs(days, input.lectureIds, input.documentIds, input.studyHoursPerDay);
     const rows = days.map((day, i) => ({
       plan_id: planId,
       user_id: userId,

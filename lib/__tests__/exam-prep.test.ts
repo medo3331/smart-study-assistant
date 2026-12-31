@@ -485,6 +485,25 @@ describe("distributeSourceRefs — توزيع المحاضرات على أيام
     expect(refs.every((r) => r.lectureIds.length === 0 && r.documentIds.length === 0)).toBe(true);
   });
 
+  it("بساعات مذاكرة محدودة — السعة اليومية بتتقيد (١ ساعة = محاضرتين)", () => {
+    const days = shape(6); // ٤ أيام content + review + quiz
+    const refs = distributeSourceRefs(days, ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"], [], 1);
+    // السعة = ٢ في اليوم ⇒ ٨ مصادر على ٤ أيام content بالظبط من غير تقسيم
+    const contentRefs = refs.filter((_, i) => days[i].kind === "content");
+    expect(contentRefs.map((r) => r.lectureIds.length)).toEqual([2, 2, 2, 2]);
+  });
+
+  it("بساعات محدودة والمحاضرات أكتر من السعة ⇒ التقسيم على يومين", () => {
+    const days = shape(4); // يومين content — سعتهم ٢×٢ = ٤ و٦ محاضرات فاضلة
+    const refs = distributeSourceRefs(days, ["L1", "L2", "L3", "L4", "L5", "L6"], [], 1);
+    // كل مصدر اترفع مرة على الأقل، والزايد اتقسم على يومين
+    const all = refs.flatMap((r) => r.lectureIds);
+    for (const id of ["L1", "L2", "L3", "L4", "L5", "L6"]) {
+      expect(all).toContain(id);
+    }
+    expect(all.length).toBeGreaterThan(6); // في تقسيم على يومين
+  });
+
   it("نفس المدخلات ⇒ نفس النتيجة دايماً (deterministic)", () => {
     const days = shape(7);
     const a = distributeSourceRefs(days, ["L1", "L2", "L3", "L4"], ["D1", "D2"]);

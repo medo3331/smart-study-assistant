@@ -118,8 +118,24 @@ export async function POST(req: Request) {
         { status: 403 }
       );
     }
-    const guard = await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b");
-    if (!guard.ok) return guard.response;
+    let guard: Awaited<ReturnType<typeof guardAiAccessAndReserve>> | { ok: true; refId: string } =
+      await guardAiAccessAndReserve(supabase, user.id, accessible[0]?.model ?? "openai/gpt-oss-120b");
+    if (!guard.ok) {
+      const isInsufficient = guard.response?.status === 402;
+      if (isInsufficient) {
+        const { count: existingPlans } = await supabase
+          .from("study_plans")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", user.id);
+        if ((existingPlans ?? 0) === 0) {
+          guard = { ok: true, refId: "" };
+        } else {
+          return guard.response;
+        }
+      } else {
+        return guard.response;
+      }
+    }
 
     let planData: Record<string, unknown>;
     try {

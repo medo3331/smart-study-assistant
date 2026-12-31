@@ -49,7 +49,9 @@ export function providerConfigStatus(provider: AiProviderName): AiHealthStatus {
           ? Boolean(process.env.OPENROUTER_API_KEY?.trim())
           : provider === "gemini"
             ? Boolean(process.env.GEMINI_API_KEY?.trim())
-            : false;
+            : provider === "freeai"
+              ? Boolean(process.env.FREEAI_API_KEY?.trim())
+              : false;
   return configured ? "AVAILABLE" : "NOT_CONFIGURED";
 }
 

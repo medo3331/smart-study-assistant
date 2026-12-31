@@ -12,6 +12,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { requireAdminSessionActor } from "@/lib/admin/service-guard";
 
 export type UserAiAttempt = {
   createdAt: string;
@@ -106,6 +107,7 @@ function errFromMetadata(md: unknown): string | null {
 }
 
 export async function fetchUserAiActivity(userId: string): Promise<UserAiActivity> {
+  await requireAdminSessionActor();
   const service = createServiceClient();
   const since30d = new Date(Date.now() - 30 * 86400_000).toISOString();
 

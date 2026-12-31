@@ -4,6 +4,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/admin";
+import { requireAdminSessionActor } from "@/lib/admin/service-guard";
 import type { PurchaseRequestRow } from "@/lib/store/purchase-requests";
 
 export type PurchaseRequestAdminView = PurchaseRequestRow & {
@@ -24,6 +25,7 @@ export type PurchaseRequestsOverview = {
 };
 
 export async function listPurchaseRequests(limit = 200, kind?: "credits" | "plan" | "coins"): Promise<PurchaseRequestAdminView[]> {
+  await requireAdminSessionActor();
   const db = createServiceClient();
   let query = db
     .from("purchase_requests")
@@ -75,6 +77,7 @@ export async function listPurchaseRequests(limit = 200, kind?: "credits" | "plan
 export async function getTicketMessages(requestId: string): Promise<
   Array<{ id: string; author_role: string; body: string; created_at: string }>
 > {
+  await requireAdminSessionActor();
   const db = createServiceClient();
   const { data: request } = await db
     .from("purchase_requests")
@@ -93,6 +96,7 @@ export async function getTicketMessages(requestId: string): Promise<
 }
 
 export async function getPurchaseRequestsOverview(): Promise<PurchaseRequestsOverview> {
+  await requireAdminSessionActor();
   const db = createServiceClient();
   const { data, error } = await db
     .from("purchase_requests")

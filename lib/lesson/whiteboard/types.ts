@@ -306,6 +306,8 @@ export type WhiteboardLesson = {
   missingChapters?: string[];
   /** ✍️ كتابة الطالب — بيتحفظ مع الدرس (PATCH). */
   annotations?: WhiteboardAnnotation[];
+  /** 📝 ملاحظات الطالب — ملاحظاته الشخصية على العناصر (تُحفظ مع الدرس) */
+  studentNotes?: StudentNote[];
   /** 🩺 علامات مدرّس ماجيك على كتابة الطالب — نتيجة آخر تصحيح (ذاكرة اللوحة). */
   tutorMarks?: TutorMark[];
   /** ✏️ رسوم توضيحية المدرّس ضافها على اللوحة أثناء التصحيح. */
@@ -329,6 +331,15 @@ export type TutorMark = {
   index: number;
   verdict: "correct" | "wrong" | "hint";
   note?: string;
+};
+
+/** رسم توضيحي المدرّس بيضيفه فوق اللوحة — نفس عالم إحداثيات البورد 1000×600. */
+
+
+/** ملاحظة الطالب الشخصية على عنصر الكتابة — بتحفظ مع annotation */
+export type StudentNote = {
+  index: number; // رقم العنصر في annotations
+  note: string; // نص الملاحظة
 };
 
 /** رسم توضيحي المدرّس بيضيفه فوق اللوحة — نفس عالم إحداثيات البورد 1000×600. */

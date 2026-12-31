@@ -7,7 +7,7 @@ import type {
   SuspectedTerm,
 } from "@/lib/ai/transcript-review";
 import { buildReviewedText, termIdFromSuspected } from "@/lib/ai/transcript-review";
-import { runAiTask } from "@/lib/ai/tasks/runner";
+import { runTranscriptReviewTask } from "@/lib/ai/transcript-review-ai";
 
 /* ============================================================================
    📝 /api/lectures/[id]/transcript/submit-review — إرسال قرارات المراجعة (Phase 3)
@@ -181,7 +181,7 @@ const transcriptForBuild = transcriptData
         let fbResp = null;
         for (let a = 0; a < 3; a++) {
           try {
-            fbResp = await runAiTask("chat", {
+            fbResp = await runTranscriptReviewTask({
               messages: [
                 { role: "system", content: fallbackSystem },
                 { role: "user", content: fallbackUser },

@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { recordAiUsageTelemetry, scheduleTelemetryRecording } from "@/lib/ai/usage-telemetry";
 import { recordShadowUsage } from "@/lib/ai/shadow-meter";
 import { ttsCreditCost } from "@/lib/ai/credit-pricing";
 import { cleanTextForSpeech } from "@/lib/voice/clean";
@@ -107,9 +108,6 @@ export async function POST(req: Request) {
     const { user, supabase, response: authError } = await requireUser("message");
     if (authError) return authError;
 
-    const limited = await checkRateLimit(`lesson-whiteboard-audio:${user.id}`, 12, 600_000, "message");
-    if (limited) return limited;
-
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const dayId = typeof body?.dayId === "string" ? clampText(body.dayId, 64).trim() : "";
     const chapterIndex =
@@ -140,7 +138,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: { message: "الفصل غير موجود.", code: "NOT_FOUND" } }, { status: 404 });
     }
 
-    // كاش دائم: صوت الفصل متخزَّن من قبل ⇒ رابط موقَّع فورًا بلا أي تكلفة.
+    // كاش دائم: صوت الفصل متخزَّن من قبل ⇒ رابط موقَّع فورًا بلا أي تكلفة
+    // وبلا ما يستهلك من حد التوليد (12/10د) — الفحص قبل الـ rate limit عشان
+    // إعادة فتح الدرس ما تقفلش الصوت فجأة بعد عدة فصول.
     if (chapter.audio && !force) {
       try {
         const url = await readFileUrl(chapter.audio.path);
@@ -150,6 +150,10 @@ export async function POST(req: Request) {
         console.warn("lesson-whiteboard-audio: صوت مخزَّن مش مقروء — إعادة توليد:", chapter.audio.path);
       }
     }
+
+    // حد التوليد بيُطبّق على طلبات التوليد الفعلية فقط (كاش + zero-cost ميعدّوش).
+    const limited = await checkRateLimit(`lesson-whiteboard-audio:${user.id}`, 12, 600_000, "message");
+    if (limited) return limited;
 
     const narration = cleanTextForSpeech(
       chapter.segments.map((s) => s.narration).join(" ")
@@ -303,6 +307,29 @@ export async function POST(req: Request) {
     }
 
     const url = await readFileUrl(finalPath);
+    // recording telemetry (fire-and-forget, no response latency)
+    // generate operationId based on the actual provider used
+    // meterBase is defined inside the ElevenLabs block; fall back to a new UUID-based id
+    const telemetryOpId = `wb-tts:${user.id}:${Date.now()}`;
+    await scheduleTelemetryRecording(() => recordAiUsageTelemetry({
+      userId: user.id,
+      feature: "whiteboard_audio",
+      operationId: telemetryOpId,
+      attemptNo: 0,
+      route: "/api/lesson/whiteboard/audio",
+      stageIndex: chapterIndex,
+      // lesson type (WhiteboardLesson) does not have 'id' field in schema; 
+      // telemetry field is nullable, so we store null for now (can be enhanced later).
+      lessonId: null,
+      creditsReserved: ttsCreditCost(narration.length),
+      ttsChars: narration.length,
+      sttSeconds: 0,
+      imageMode: null,
+      cacheHit: false,
+      estimatedCostUsd: 0,
+      refund: false,
+      status: "completed",
+    }));
     // التفاصيل للكلاينت — بيتعرض للمستخدم جوه رسالة عملية الصوت.
     return NextResponse.json({
       ok: true,

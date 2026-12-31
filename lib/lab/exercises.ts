@@ -27,6 +27,8 @@ export interface LabTestCaseRow {
 
 export interface LabExerciseRow {
   id: string;
+  /** null للتمارين العامة، وuser_id للتمارين المولّدة لحساب معين. */
+  user_id?: string | null;
   domain_id: string | null;
   topic_name: string | null;
   difficulty: number | null;
@@ -199,13 +201,27 @@ export async function getLabExerciseForRun(
   supabase: SupabaseClient,
   exerciseId: string,
 ): Promise<LabExerciseRow | null> {
+  // اقرأ الأعمدة القديمة أولًا عشان مسار Run يفضل شغال حتى قبل تطبيق
+  // مايجريشن user_id. التمارين المولّدة (source=llm) بتقرأ مالكها في خطوة
+  // ثانية، ولو العمود مش موجود نفشل قفل بدل السماح بوصول غير مصرح.
   const { data, error } = await supabase
     .from("lab_exercises")
     .select("id, domain_id, topic_name, difficulty, language, title, brief, starter_code, test_cases, hints, source, version")
     .eq("id", exerciseId)
     .maybeSingle();
   if (error || !data) return null;
-  return data as LabExerciseRow;
+  const row = data as LabExerciseRow;
+  if (row.source === "llm") {
+    const { data: owner, error: ownerError } = await supabase
+      .from("lab_exercises")
+      .select("user_id")
+      .eq("id", exerciseId)
+      .maybeSingle();
+    const ownerId = (owner as { user_id?: string | null } | null)?.user_id;
+    if (ownerError || typeof ownerId !== "string" || !ownerId) return null;
+    row.user_id = ownerId;
+  }
+  return row;
 }
 
 /** تلميح المستوى المطلوب — null لو غير موجود (لا يفضح مستويات لاحقة). */

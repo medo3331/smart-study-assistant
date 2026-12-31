@@ -12,6 +12,8 @@ export interface MaterialSyncInput {
   fileType: string | null;
   fileSize?: number | null;
   content: string | null;
+  /** تصنيف المادة (اختياري) — عمود materials.subject. */
+  subject?: string | null;
 }
 
 export type MaterialSyncResult =
@@ -56,6 +58,10 @@ export async function syncMaterialToWorkspace(
       if (content && !(match.content ?? "").trim()) patch.content = content;
       if (input.fileType) patch.file_type = input.fileType;
       if (typeof input.fileSize === "number" && input.fileSize > 0) patch.file_size = input.fileSize;
+      // التصنيف: لو اتبعت مادة — نحدّثها (التصنيف الصريح من الطالب له الأولوية).
+      if (input.subject !== undefined && input.subject !== null && input.subject.trim()) {
+        patch.subject = input.subject.trim().slice(0, 120);
+      }
       if (Object.keys(patch).length === 0) return { ok: true, id: match.id, merged: true };
       // ⚠️ فلتر المالك صريح في الـ UPDATE — RLS alone is not a design.
       const { error: updateError } = await supabase
@@ -75,6 +81,7 @@ export async function syncMaterialToWorkspace(
         file_type: input.fileType,
         file_size: typeof input.fileSize === "number" && input.fileSize > 0 ? input.fileSize : null,
         content: content || "",
+        ...(input.subject && input.subject.trim() ? { subject: input.subject.trim().slice(0, 120) } : {}),
       })
       .select("id")
       .single();

@@ -108,6 +108,18 @@ export async function GET() {
     // fail-open — الأرقام تبقى صفر والواجهة تعرض الحالة بدل إنذار كاذب
   }
 
+  const AGENT_LABELS: Record<string, string> = {
+    chat: "دردشة ماجيك",
+    quiz: "اختبارات",
+    quiz_generator: "اختبارات",
+    image_generator: "توليد صور",
+    diagram: "مخططات",
+    file: "ملفات",
+    planner: "خطط",
+    research: "بحث إنترنت",
+    other: "أدوات تانية",
+  };
+
   // 📊 توزيع استهلاك النهارده لكل ميزة — من دفتر الكريديت نفسه:
   //    كل حجز (reason='ai_reserve', delta<0) عليه metadata.agent بيهوي الميزة
   //    (chat / quiz / image ...). تجميع صفري التكلفة على فهرس موجود.
@@ -134,17 +146,6 @@ export async function GET() {
       cur.requests += 1;
       byAgent.set(agent, cur);
     }
-    const AGENT_LABELS: Record<string, string> = {
-      chat: "دردشة ماجيك",
-      quiz: "اختبارات",
-      quiz_generator: "اختبارات",
-      image_generator: "توليد صور",
-      diagram: "مخططات",
-      file: "ملفات",
-      planner: "خطط",
-      research: "بحث إنترنت",
-      other: "أدوات تانية",
-    };
     todayBreakdown = [...byAgent.entries()]
       .map(([agent, v]) => ({ agent, label: AGENT_LABELS[agent] ?? agent, credits: v.credits, requests: v.requests }))
       .sort((a, b) => b.credits - a.credits)
@@ -189,11 +190,98 @@ export async function GET() {
     /* fail-open — القسم بيختفي من الواجهة من غير ما تسقط الصفحة */
   }
 
+  // 🗓️ آخر ٧ أيام — إجمالي يومي (UTC) + توزيع المميزات + آخر العمليات من الدفتر.
+  //    الاستهلاك = حجوزات ai_reserve (delta<0) بنفس تعريف todayBreakdown فوق،
+  //    والعمليات الأخيرة = أحدث ٢٠ حركة بأي سبب (حجز/استرداد/منحة/شراء).
+  let history7d: Array<{ day: string; credits: number; requests: number }> = [];
+  let last7Breakdown: Array<{ agent: string; label: string; credits: number; requests: number }> = [];
+  let recentTransactions: Array<{ delta: number; reason: string; label: string; createdAt: string }> = [];
+  try {
+    const service = createServiceClient();
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    start.setUTCDate(start.getUTCDate() - 6);
+    const since7 = start.toISOString();
+
+    const { data: reserves7 } = await service
+      .from("ai_credit_ledger")
+      .select("delta, metadata, created_at")
+      .eq("user_id", user.id)
+      .eq("reason", "ai_reserve")
+      .lt("delta", 0)
+      .gte("created_at", since7)
+      .limit(5000);
+    const byDay = new Map<string, { credits: number; requests: number }>();
+    const byAgent7 = new Map<string, { credits: number; requests: number }>();
+    for (const row of (reserves7 ?? []) as Array<{ delta: number; metadata?: Record<string, unknown> | null; created_at?: string }>) {
+      const cost = Math.abs(Number(row.delta ?? 0));
+      const day = String(row.created_at ?? "").slice(0, 10);
+      if (day) {
+        const cur = byDay.get(day) ?? { credits: 0, requests: 0 };
+        cur.credits += cost;
+        cur.requests += 1;
+        byDay.set(day, cur);
+      }
+      const agent = typeof row.metadata?.agent === "string" && row.metadata.agent ? row.metadata.agent : "other";
+      const curA = byAgent7.get(agent) ?? { credits: 0, requests: 0 };
+      curA.credits += cost;
+      curA.requests += 1;
+      byAgent7.set(agent, curA);
+    }
+    history7d = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start);
+      d.setUTCDate(start.getUTCDate() + i);
+      const day = d.toISOString().slice(0, 10);
+      const v = byDay.get(day) ?? { credits: 0, requests: 0 };
+      return { day, credits: v.credits, requests: v.requests };
+    });
+    last7Breakdown = [...byAgent7.entries()]
+      .map(([agent, v]) => ({ agent, label: AGENT_LABELS[agent] ?? agent, credits: v.credits, requests: v.requests }))
+      .sort((a, b) => b.credits - a.credits)
+      .slice(0, 5);
+
+    const REASON_LABELS: Record<string, string> = {
+      ai_reserve: "استهلاك ذكاء اصطناعي",
+      ai_refund: "استرداد كريدت",
+      settle_ai_credit: "تسوية استهلاك",
+      refund_ai_credit: "استرداد كريدت",
+      signup_grant: "كريدت ترحيبي",
+      admin_grant: "كريدت هدية من الإدارة",
+      purchase: "شراء كريدت",
+      credit_purchase: "شراء كريدت",
+      subscription_grant: "كريدت الباقة الشهري",
+      clawback: "خصم تصحيحي",
+    };
+    const { data: recent } = await service
+      .from("ai_credit_ledger")
+      .select("delta, reason, metadata, created_at")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    recentTransactions = ((recent ?? []) as Array<{ delta: number; reason: string; metadata?: Record<string, unknown> | null; created_at?: string }>)
+      .map((row) => {
+        const agent = typeof row.metadata?.agent === "string" ? row.metadata.agent : null;
+        const agentLabel = agent ? (AGENT_LABELS[agent] ?? null) : null;
+        return {
+          delta: Number(row.delta ?? 0),
+          reason: String(row.reason ?? ""),
+          label: agentLabel ?? REASON_LABELS[String(row.reason ?? "")] ?? String(row.reason ?? "حركة كريدت"),
+          createdAt: String(row.created_at ?? ""),
+        };
+      })
+      .filter((t) => t.createdAt);
+  } catch {
+    // fail-open — أقسام التاريخ تختفي والصفحة تفضل شغالة بباقي البيانات
+  }
+
   return NextResponse.json(
     {
       tier,
       planPeriod,
       credits,
+      history7d,
+      last7Breakdown,
+      recentTransactions,
       providersToday,
       messages: { used: messagesUsed, limit: messagesLimit },
       chat: {

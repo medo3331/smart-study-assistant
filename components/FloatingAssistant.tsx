@@ -877,7 +877,7 @@ export function FloatingAssistant() {
                       ))}
                     </span>
                   )}
-                  {typeof msg.creditsUsed === "number" && (
+                  {typeof msg.creditsUsed === "number" && msg.creditsUsed > 0 && (
                     <span className="mt-1 block text-[9px] text-ink-soft">⚡ {msg.creditsUsed} credit</span>
                   )}
                   {msg.role === "assistant" && i === lastAssistantIdx && !loading && (

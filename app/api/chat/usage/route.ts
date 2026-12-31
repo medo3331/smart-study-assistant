@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { requireUser } from "@/lib/api-guard";
 import { getChatUsageStatus } from "@/lib/ai/chat-usage";
+import { resolveServiceTier } from "@/lib/ai/service-registry";
+import { magicEditionForPlan } from "@/lib/ai/magic-editions";
 
 /**
  * GET /api/chat/usage — حالة استخدام الشات للـ UI (server-authoritative).
@@ -49,8 +51,18 @@ export async function GET() {
     // null = الواجهة بتخفي سطر التخزين بدل إنذار كاذب.
   }
 
+  // 🎭 إصدار ماجيك النشط حسب باقة المستخدم — يُعرض في هيدر الشات (V1.1/V2.2).
+  let edition: { id: string; title: string; version: string; brand: string } | null = null;
+  try {
+    const tier = await resolveServiceTier(supabase, user.id);
+    const ed = magicEditionForPlan(tier);
+    if (ed) edition = { id: ed.id, title: ed.title, version: ed.version, brand: ed.brand };
+  } catch {
+    edition = null;
+  }
+
   return NextResponse.json(
-    { ...status, creditsBalance, storage },
+    { ...status, creditsBalance, storage, edition },
     { headers: { "Cache-Control": "no-store" } }
   );
 }

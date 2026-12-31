@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/admin";
+import { requireAdminSessionActor } from "@/lib/admin/service-guard";
 
 type InsightError = { source: string; message: string };
 
@@ -43,6 +44,7 @@ export type UserProfileInsights = {
 
 /** Reads student study and AI records, always scoped by the canonical auth UUID. */
 export async function getUserProfileInsights(userId: string): Promise<UserProfileInsights> {
+  await requireAdminSessionActor();
   const supabase = createServiceClient();
   const errors: InsightError[] = [];
   const [configsResult, daysResult, workspaceSubjectsResult, lecturesResult, examsResult, aiCountResult, aiCompletedResult, aiFailedResult, aiRecentResult, profileResult] = await Promise.all([

@@ -18,7 +18,10 @@ const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 /** أقصى عدد صفحات في المشاركة. */
 const MAX_SHARE_PAGES = 60;
 
-const PAGE_RE = /^\d+-\d+-\d+-[0-9a-f]{12}$/i;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** عمر لينك المشاركة الجديد: 30 يوماً من الإنشاء. */
+const SHARE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export async function POST(request: NextRequest) {
   try {
@@ -74,7 +77,13 @@ export async function POST(request: NextRequest) {
     const admin = createServiceClient();
     const { data, error } = await admin
       .from("shared_notebooks")
-      .insert({ owner_id: user.id, title, payload: { pages, pageFormat }, page_count: pageCount })
+      .insert({
+        owner_id: user.id,
+        title,
+        payload: { pages, pageFormat },
+        page_count: pageCount,
+        expires_at: new Date(Date.now() + SHARE_TTL_MS).toISOString(),
+      })
       .select("id")
       .single();
     if (error || !data) {
@@ -102,19 +111,21 @@ export async function DELETE(request: NextRequest) {
     const { user, response: authError } = await requireUser("message");
     if (authError) return authError;
     const shareId = new URL(request.url).searchParams.get("shareId") ?? "";
-    if (!PAGE_RE.test(shareId)) {
+    if (!UUID_RE.test(shareId)) {
       return NextResponse.json(
         { error: { code: "BAD_REQUEST", message: "معرّف المشاركة غير صالح." } },
         { status: 400 },
       );
     }
     const admin = createServiceClient();
-    // الحذف بيتحقق إن صف المشاركة بتاع المستخدم ده فعلاً.
+    // إلغاء ناعم: بنعلّم revoked_at بدل حذف الصف — فلتر القراءة العام
+    // بيستبعد الملغي. التحديث بيتحقق إن صف المشاركة بتاع المستخدم ده فعلاً.
     const { error } = await admin
       .from("shared_notebooks")
-      .delete()
+      .update({ revoked_at: new Date().toISOString() })
       .eq("id", shareId)
-      .eq("owner_id", user.id);
+      .eq("owner_id", user.id)
+      .is("revoked_at", null);
     if (error) {
       console.error("notes/share delete:", error);
       return NextResponse.json(

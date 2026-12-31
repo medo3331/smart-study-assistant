@@ -26,10 +26,16 @@ export async function GET(
     const limited = await checkRateLimit(`notes-share-read:${id}`, 60, 60_000, "message");
     if (limited) return limited;
     const admin = createServiceClient();
+    // فلترة الانتهاء/الإلغاء: روابط ملغاة أو منتهية بترجع 404 زي غير الموجودة.
+    // ملحوظة انتقالية: expires_at IS NULL مسموح مؤقتاً عشان الروابط القديمة
+    // اللي اتعملت قبل إضافة العمود تفضل شغالة — الروابط الجديدة بتحصل على
+    // expires_at عند الإنشاء (انظر POST /api/notes/share).
     const { data, error } = await admin
       .from("shared_notebooks")
       .select("title, payload, page_count")
       .eq("id", id)
+      .is("revoked_at", null)
+      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
       .single();
     if (error || !data) {
       return NextResponse.json(

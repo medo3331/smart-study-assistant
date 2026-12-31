@@ -16,6 +16,7 @@ import { checkRateLimit, requireUser } from "@/lib/api-guard";
 import { isPremiumUser } from "@/lib/ai/rate-limit";
 import {
   codeByteLength,
+  executeLabCode,
   getExecutionProvider,
   isCodeWithinLimits,
 } from "@/lib/lab/execution-provider";
@@ -99,12 +100,12 @@ export async function POST(req: Request) {
   const startedAt = Date.now();
   let result;
   try {
-    result = await provider.execute({
+    result = (await executeLabCode({
       language,
       code,
       stdin,
       timeoutMs: LAB_LIMITS.executionTimeoutMs,
-    });
+    }, provider)).result;
   } catch {
     return errorJson("فشل نداء بيئة التنفيذ — جرب تاني.", "EXECUTION_PROVIDER_FAILED", 502);
   }

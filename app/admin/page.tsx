@@ -1,26 +1,14 @@
 import Link from "next/link";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ShieldCheck, BarChart3, Bot, FolderOpen } from "lucide-react";
 import { requireAdminPermission } from "@/lib/admin/auth-check";
 import { hasPermission } from "@/lib/auth-roles";
 import { ADMIN_HOME_PERMISSION, ADMIN_NAV, getAllowedNavItems } from "@/lib/admin/nav";
 import { getPlatformOverview } from "@/lib/admin/overview";
 import { isPgConfigured } from "@/lib/admin/pg";
 import { AdminCard, AdminNotice, AdminPageHeader, AdminStatCard, AdminTableWrap } from "@/components/admin/ui";
+import { OnlineUsersCard } from "@/components/admin/OnlineUsersCard";
 
-/**
- * 🏠 الصفحة الرئيسية للوحة الأدمن (المرحلة 1 — تفكيك الصفحة الموحّدة).
- *
- * محتواها مقصود إنه: (١) إحصائيات عامة، (٢) التنقل السريع.
- * كل الأقسام التفصيلية انتقلت لصفحات مستقلة تحت /admin/*:
- * users, subscriptions, plans, models, rewards, audit-log, files, settings.
- *
- * ⚠️ أي رقم مش جاي من استعلام حقيقي بيظهر "N/A — يحتاج ..." ومش رقم وهمي.
- */
-export default async function AdminHomePage({
-  searchParams,
-}: {
-  searchParams: Promise<{ success?: string; error?: string }>;
-}) {
+export default async function AdminHomePage({ searchParams }: { searchParams: Promise<{ success?: string; error?: string }> }) {
   const sp = await searchParams;
   const { user, role, isOwner, permissions, supabase } = await requireAdminPermission(ADMIN_HOME_PERMISSION);
 
@@ -46,6 +34,42 @@ export default async function AdminHomePage({
         badge="لوحة الأدمن"
         permissionKey={ADMIN_HOME_PERMISSION}
       />
+
+      <OnlineUsersCard />
+
+      {/* أبرز 3 أدوات يومية منظمة في الواجهة */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Link
+          href="/admin/users/analytics"
+          className="flex items-center gap-3 p-4 rounded-xl border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/15 transition"
+        >
+          <BarChart3 className="text-purple-300 shrink-0" size={22} />
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-slate-100">تحليلات المستخدمين</div>
+            <div className="text-[11px] text-slate-300/80">الترتيب، الرسوم البيانية، الصور، استهلاك AI والملفات</div>
+          </div>
+        </Link>
+        <Link
+          href="/admin/ai-assistant"
+          className="flex items-center gap-3 p-4 rounded-xl border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/15 transition"
+        >
+          <Bot className="text-blue-300 shrink-0" size={22} />
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-slate-100">المساعد الذكي للأدمن</div>
+            <div className="text-[11px] text-slate-300/80">اسأله عن أي طالب، طلبات، استهلاك، أو حالة المنصة</div>
+          </div>
+        </Link>
+        <Link
+          href="/admin/files"
+          className="flex items-center gap-3 p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/15 transition"
+        >
+          <FolderOpen className="text-amber-300 shrink-0" size={22} />
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-slate-100">إدارة الملفات والتخزين</div>
+            <div className="text-[11px] text-slate-300/80">مراجعة ملفات المستخدمين وتصنيفها أو حذفها</div>
+          </div>
+        </Link>
+      </div>
 
       {sp.success ? <AdminNotice tone="emerald">تم: {sp.success}</AdminNotice> : null}
       {sp.error ? <AdminNotice tone="rose">خطأ: {sp.error}</AdminNotice> : null}
@@ -117,7 +141,7 @@ export default async function AdminHomePage({
 
       <AdminCard
         title="نظرة عامة على المنصة — إحصائيات حقيقية (المرحلة 4.3)"
-        description="كل رقم من استعلام DB فعلي. مشتركو الخطط من subscription_activations (غير ملغاة)؛ الملفات من files.created_at؛ رسائل اليوم من ai_credit_ledger (reason='ai_reserve') ثم ai_operations كبديل. رقم غير متاح → N/A بسبب المذكور."
+        description="كل رقم من استعلام DB فعلي. مشتركو الخطط من subscription_activations (غير ملغاة)؛ الملفات من files.created_at؛ رسائل اليوم من ai_credit_ledger (reason='ai_reserve') ثم ai_operations كبديل. رقم غير متاح → N/A بسببmentioned."
         tone="purple"
       >
         {overview.error ? (
@@ -144,7 +168,7 @@ export default async function AdminHomePage({
                 {ov!.activationsByPlan.map((a) => (
                   <AdminStatCard
                     key={a.plan_key}
-                    label={`مشتركو ${a.plan_key}`}
+                    label={`مشترو ${a.plan_key}`}
                     value={a.users}
                     hint="المصدر: subscription_activations (revoked_at IS NULL)"
                     tone="amber"
@@ -217,7 +241,7 @@ export default async function AdminHomePage({
                                 ? "bg-emerald-500/10 text-emerald-300"
                                 : "bg-purple-500/10 text-purple-300"
                               : "bg-slate-800 text-slate-400")
-                          }
+                        }
                         >
                           {u.is_premium ? (u.on_trial ? "Premium (تجربة)" : "Premium") : "مجاني"}
                         </span>

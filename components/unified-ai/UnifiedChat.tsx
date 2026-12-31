@@ -13,6 +13,7 @@ import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingB
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatHeader, type ChatStudyMode } from "@/components/unified-ai/ChatHeader";
+import { WeeklyQuotaBar, refreshWeeklyQuotaBar } from "@/components/unified-ai/WeeklyQuotaBar";
 import { MessageContent } from "@/components/unified-ai/MessageContent";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
 import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
@@ -32,6 +33,7 @@ import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
 import { PlanApproveCard } from "./PlanApproveCard";
 import { progressStepsForPrompt } from "@/lib/ai/progress";
+import { classifyError, buildSupportErrorMessage } from "@/lib/errors/error-codes";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
 const STYLE_CHIPS = [
   { id: "simpler", label: "🪄 أبسط" },
@@ -265,6 +267,7 @@ export function UnifiedChat({
     daily: { messages: number; creditsConsumed: number };
     creditsBalance: number;
     storage?: { usedBytes: number; capBytes: number } | null;
+    edition?: { id: string; title: string; version: string; brand: string } | null;
   } | null>(null);
   const loadChatUsage = useCallback(async () => {
     try {
@@ -1034,6 +1037,7 @@ export function UnifiedChat({
         }
         setStreamText(null);
         if (!doneData || !doneData.ok) {
+          refreshWeeklyQuotaBar();
           setMessages((m) => [...m, {
             role: "assistant",
             content: (doneData?.error as string) || "حدث خطأ غير متوقع. جرّب تاني.",
@@ -1041,6 +1045,7 @@ export function UnifiedChat({
           return;
         }
         await applySuccess(doneData);
+        refreshWeeklyQuotaBar();
         return;
       }
 
@@ -1082,30 +1087,59 @@ export function UnifiedChat({
           return;
         }
 
-        // ??               (403)              ??
+        // 403 — صلاحية الموديل
         if (res.status === 403 || code === "MODEL_ACCESS_REQUIRED") {
           const info = {
-            error: rawError || "Model access required.",
-            message: "محتاج ترقية باقتك للوصول للموديل ده. زور صفحة الباقات.",
+            error: isAr ? "النموذج ده غير متاح على باقتك الحالية." : (rawError || "Model access required."),
+            message: isAr
+              ? "محتاج ترقية باقتك للوصول للموديل ده، أو اختار نموذج متاح مجاناً."
+              : "Upgrade your plan to access this model, or pick a free model.",
             actions: [
-              { label: "ترقية الباقة", href: "/pricing" },
+              { label: isAr ? "ترقية الباقة" : "Upgrade Plan", href: "/pricing" },
               supportAction,
             ],
             kind: "access" as const,
+          };
+          setRateLimitInfo(info);
+          return;
+        }
+
+        // 📊 كوتا أسبوعية مستنفدة (QUOTA_EXCEEDED) — قبل الـ 429 العام:
+        //    رسالة واضحة بموعد التجديد + تحديث فوري لشريط الكوتا، مش «عطل فني».
+        if (code === "QUOTA_EXCEEDED") {
+          refreshWeeklyQuotaBar();
+          const qReset = (data?.quotaInfo as { resetAt?: string | null } | undefined)?.resetAt;
+          const resetText = qReset
+            ? ` الكوتا بتتجدد ${new Date(qReset).toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long" })}.`
+            : "";
+          const info = {
+            error: isAr ? "الكوتا الأسبوعية المجانية خلصت للموديل ده" : "Weekly free quota exhausted.",
+            message: (isAr
+              ? `استهلكت حدّك الأسبوعي المجاني.${resetText} جرّب موديل مجاني تاني من اختيار النموذج، أو اشحن كريدت وكمّل دلوقتي.`
+              : `You reached your weekly free quota.${resetText} Try another free model or buy credits.`),
+            actions: [
+              { label: isAr ? "شراء كريدت" : "Buy Credits", href: "/store" },
+              supportAction,
+            ],
+            kind: "limit" as const,
           };
           setRateLimitInfo(info);
           setMessages((m) => [...m, { role: "assistant", content: `${info.error}\n\n${info.message}` }]);
           return;
         }
 
-        // ?? Rate Limit        (429) ??
+        // 429 — تجاوز حد الاستخدام المؤقت
         if (res.status === 429 || code === "RATE_LIMIT_EXCEEDED" || code === "GUEST_RATE_LIMIT") {
           const info = {
-            error: rawError,
-            message: data?.message || "خد نفسك وقفة قصيرة وجرّب تاني — أو قسّم طلبك لأجزاء أصغر.",
+            error: isAr ? "وصلت للحد المؤقت للرسائل." : (rawError || "Rate limit reached."),
+            message:
+              data?.message ||
+              (isAr
+                ? "خد نفسك وقفة قصيرة وجرّب تاني — أو قسّم طلبك لأجزاء أصغر."
+                : "Take a short break and try again, or split your request into smaller parts."),
             actions: (data?.actions as { label: string; href: string }[]) || [
-              { label: "ترقية الباقة", href: "/pricing" },
-              { label: "شراء كريدت", href: "/store" },
+              { label: isAr ? "ترقية الباقة" : "Upgrade Plan", href: "/pricing" },
+              { label: isAr ? "شراء كريدت" : "Buy Credits", href: "/store" },
               supportAction,
             ],
             retryAfterHours: data?.retryAfterHours as number | undefined,
@@ -1115,7 +1149,6 @@ export function UnifiedChat({
             kind: "limit" as const,
           };
           setRateLimitInfo(info);
-          //                                                   setMessages((m) => [...m, { role: "assistant", content: `${info.error}\n\n${info.message}` }]);
           return;
         }
 
@@ -1131,21 +1164,24 @@ export function UnifiedChat({
           return;
         }
 
-        // ??         (500/502/503    PROVIDER_ERROR/RESERVE_FAILED/INTERNAL_ERROR) ??
+        // 5xx / technical error — pure local classification (0 credits consumed)
         const incidentId = (data?.incidentId as string | undefined) || "";
+        const errorDef = classifyError({ status: res.status, rawCode: code, message: rawError });
         const supportPhone = getSupportPhone();
-        const waMessage = buildWhatsAppReport({
-          incidentId,
-          errorCode: code || "UNKNOWN_INTERNAL_ERROR",
-          httpStatus: res.status,
-          timestamp: new Date().toISOString(),
-        });
+        const waMessage =
+          buildSupportErrorMessage({
+            def: errorDef,
+            page: typeof window !== "undefined" ? window.location.pathname : undefined,
+          }) + (incidentId ? `\nمعرّف البلاغ: ${incidentId}` : "");
         const technicalInfo = {
-          error: "حصل عطل فني مؤقت",
-          message: `حدثت مشكلة أثناء معالجة طلبك. كود العطل: ${code}${incidentId ? ` | معرّف البلاغ: ${incidentId}` : ""}`,
-          actions: supportPhone
-            ? [{ label: "الإبلاغ عبر واتساب", href: buildWhatsAppUrl(supportPhone, waMessage), external: true }]
-            : [],
+          error: errorDef.titleAr,
+          message: `${errorDef.userMessageAr}\nكود العطل: ${errorDef.code}${incidentId ? ` | معرّف البلاغ: ${incidentId}` : ""}`,
+          actions: [
+            ...(supportPhone
+              ? [{ label: "الإبلاغ عبر واتساب", href: buildWhatsAppUrl(supportPhone, waMessage), external: true }]
+              : []),
+            supportAction,
+          ],
           kind: "technical" as const,
         };
         setRateLimitInfo(technicalInfo);
@@ -1154,6 +1190,7 @@ export function UnifiedChat({
 
       //                                         
       await applySuccess(data);
+      refreshWeeklyQuotaBar();
     } catch {
       setLoading(false);
       setStageNote(null);
@@ -1294,7 +1331,7 @@ export function UnifiedChat({
 
           الـ composer **مش** جوه الـ scroller: لو كان جواها كان لازم
           تعمل scroll لحد ما توصله، فكان بيختفي تحت الـ fold. */}
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto]">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_auto_minmax(0,1fr)_auto]">
         <ChatHeader
           mode={studyMode}
           onModeChange={setStudyMode}
@@ -1304,7 +1341,13 @@ export function UnifiedChat({
           sidebarOpen={sidebarOpen}
           usage={chatUsage?.rolling ?? null}
           credits={creditBalance ?? chatUsage?.creditsBalance ?? null}
+          edition={chatUsage?.edition?.brand ?? "Magic"}
+          editionLocked={chatUsage?.edition?.id === "v1"}
         />
+        {/* 📊 شريط الكوتا الأسبوعية — ثابت تحت الهيدر، يتحدث بعد كل رد */}
+        <div className={`mx-auto w-full px-4 pt-3 ${compact ? "max-w-none px-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`}>
+          <WeeklyQuotaBar compact={compact} />
+        </div>
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
         <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">
@@ -1364,7 +1407,7 @@ export function UnifiedChat({
               {msg.attachmentName && (
                 <span className="inline-block mt-2 text-[10px] opacity-80 bg-[var(--tag-bg)] rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
               )}
-              {(msg.sourceTitle || typeof msg.creditsUsed === "number" || (msg.persona && msg.persona !== "magic")) && (
+              {(msg.sourceTitle || (typeof msg.creditsUsed === "number" && msg.creditsUsed > 0) || (msg.persona && msg.persona !== "magic")) && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft">
                   {msg.persona && msg.persona !== "magic" && isMagicPersonaId(msg.persona) && (
                     <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">
@@ -1374,7 +1417,7 @@ export function UnifiedChat({
                   {msg.sourceTitle && (
                     <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
                   )}
-                  {typeof msg.creditsUsed === "number" && (
+                  {typeof msg.creditsUsed === "number" && msg.creditsUsed > 0 && (
                     <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
                   )}
                 </div>

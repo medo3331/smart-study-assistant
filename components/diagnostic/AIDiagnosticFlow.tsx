@@ -162,7 +162,7 @@ export function AIDiagnosticFlow({
 
         {/* 📤 رفع مصادر التشخيص — تسجيل صوتي أو ملف PDF/سلايدات، بيتختار تلقائيًا */}
         <div className="mt-5">
-          <SourceUploader onUploaded={addUploaded} />
+          <SourceUploader onUploaded={addUploaded} subject={subject} />
         </div>
 
         {(lectures.length > 0 || materials.length > 0) && (

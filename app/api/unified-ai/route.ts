@@ -86,6 +86,7 @@ import {
   checkGuestRateLimit,
   buildGuestRateLimitBody,
   isKnownAgentLimit,
+  loadRateLimitSnapshot,
 } from "@/lib/ai/rate-limit";
 import { findModel } from "@/lib/ai/models";
 import { isModelRuntimeEnabled, refreshModelStateCache } from "@/lib/ai/model-state";
@@ -766,9 +767,15 @@ export async function POST(req: Request) {
     // Determine bucket: vision/file → 6/5h, text → 10/3h
     const isVisionOrFile = Boolean(imageInput || fileInput);
 
+    // ⚡ لقطة واحدة للحدود تُشارك بين كل فحوص ai_credit_ledger وhas_entitlement
+    // في نفس الطلب (بدل ~8 جولات قاعدة متسلسلة) — نفس القواعد ونفس fail-closed.
+    const rateSnapshot = userId && supabase
+      ? await loadRateLimitSnapshot(supabase, userId, { checkPremium: !isAnonymous })
+      : undefined;
+
     // ---- Phase C: Guest Rate Limit (Anonymous 5/24h) — BEFORE Phase A, 0 credit ----
     if (isAnonymous && userId && supabase) {
-      const guestRate = await checkGuestRateLimit(supabase, userId);
+      const guestRate = await checkGuestRateLimit(supabase, userId, rateSnapshot);
       if (!guestRate.allowed) {
         // فشل بنية تحتية ⇒ 503 (ليس 429) — لا استدعاء لمزود AI
         if ("degraded" in guestRate) {
@@ -796,7 +803,7 @@ export async function POST(req: Request) {
     // 💬 المحادثة (chat/tutor/explain بلا مرفقات) تفرض حدها المنزلق المشترك
     //    (100/5h — تحت قبل الحجز) بدل حد النافذة العام هنا — لا تعارض حدود.
     if (userId && supabase && !isAnonymous && !conversationalTask) {
-      const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile });
+      const rate = await checkAiRateLimit(supabase, userId, { isVisionOrFile, snapshot: rateSnapshot });
       if (!rate.allowed) {
         // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
         if ("degraded" in rate) {
@@ -812,7 +819,7 @@ export async function POST(req: Request) {
 
     // ---- Phase B: Per-Model Rate Limit (BEFORE reserve) — 429, 0 credit ----
     if (userId && supabase && !isAnonymous) {
-      const modelRate = await checkModelRateLimit(supabase, userId, modelToUse);
+      const modelRate = await checkModelRateLimit(supabase, userId, modelToUse, rateSnapshot);
       if (!modelRate.allowed) {
         // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
         if ("degraded" in modelRate) {
@@ -836,7 +843,7 @@ export async function POST(req: Request) {
       return null;
     })();
     if (requestedAgentId && userId && supabase && !isAnonymous) {
-      const agentRate = await checkAgentRateLimit(supabase, userId, requestedAgentId);
+      const agentRate = await checkAgentRateLimit(supabase, userId, requestedAgentId, rateSnapshot);
       if (!agentRate.allowed) {
         // فشل بنية تحتية ⇒ 503 — لا استدعاء لمزود AI
         if ("degraded" in agentRate) {
@@ -2632,6 +2639,18 @@ export async function POST(req: Request) {
       //    (وليس 502 «عطل مؤقت») عشان الواجهة تعرض سبب المشكلة الحقيقي.
       // Provider failure: spec §16 → 502 but we keep 200-family resilience with ok:false
       const code = result.code || "PROVIDER_ERROR";
+      // كوتة الأسبوعية متجاوزة → 429 مع معلومات剩餘 حتى يعرف العميل متى تتجدد
+      if (code === "QUOTA_EXCEEDED") {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "تم استهلاك الكوتا الأسبوعية المجانية لهذا الموديل. جرّب تاني بعد تجديد الكوتا أو اختار موديل تاني.",
+            code,
+            quotaInfo: (result as { quotaInfo?: { resetAt?: string | null; remainingUnits?: number; remainingRequests?: number } }).quotaInfo,
+          },
+          { status: 429 }
+        );
+      }
       return NextResponse.json(
         { ok: false, error: result.error || "حدث خطأ مؤقت. جرب مرة أخرى.", code },
         { status: code === "PAYLOAD_TOO_LARGE" ? 413 : 502 }

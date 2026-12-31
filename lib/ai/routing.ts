@@ -16,6 +16,13 @@ import { AiProviderError } from "./types";
 import OpenAI from "openai";
 import type { AiCapability } from "./health";
 import { getProviderHealth, isConfigured, isUsable, recordProviderResult } from "./health";
+import { isOpenRouterModelQuotaBlocked } from "./openrouter-quota";
+import {
+  refundWeeklyModelQuota,
+  reserveWeeklyModelQuota,
+  settleWeeklyModelQuota,
+  weeklyQuotaIdempotencyKey,
+} from "./weekly-model-quota";
 import {
   MODEL_REGISTRY,
   fallbackCandidatesFor,
@@ -114,6 +121,8 @@ export const AI_PROVIDER_BY_TASK: Readonly<Record<AiTaskType, AiProviderName>> =
    * (شوف TASK_MODEL_PREFERENCE.whiteboard_tutor).
    */
   whiteboard_tutor: "groq",
+  // مراجعة التفريغ بعد ASR: نيمترون عبر FreeAI، مع بدائل داخل المهمة.
+  transcript_review: "freeai",
 };
 
 /**
@@ -165,6 +174,8 @@ const TASK_CAPABILITIES: Readonly<Record<AiTaskType, AiCapability[]>> = {
    * structured_output القاسية، وده بيخلي موديل الاستدلال القوي متاح.
    */
   whiteboard_tutor: ["text"],
+  // خروجي مراجعة التفريغ JSON؛ النص الأصلي وtimestamps بيتحفظوا كما هم.
+  transcript_review: ["text", "structured_output"],
 };
 
 /**
@@ -194,6 +205,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   chat: [
     "openai/gpt-oss-120b",            // Groq — سريع + عربي جيد (قياس حي)
     "openai/gpt-oss-20b",             // Groq — بديل سريع ورخيص
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل بعد Groq
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     // ⛔ nemotron-3.5-lightning-30b-a3b و nemotron-3-ultra-550b-a55b اتشالوا:
     //    موديلات تفكير ⇒ content فاضي على الدردشة السريعة.
     // ⛔ Gemini مش في القائمة الثابتة (كوتة 2026-12-18) — لكن المحصلين
@@ -228,6 +241,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   explain: [
     "gemini-3.1-flash-lite",          // Gemini — سياق 1M + رؤية (1.1s قياس حي)
     "openai/gpt-oss-120b",            // Groq — استدلال (بديل أول)
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل استدلال
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     "nvidia/nemotron-3-ultra-550b-a55b",
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     // 🛟 ملاحظة سياسة (2026-12-18): explain **استثناء مقصود** — Gemini أساسي
@@ -239,11 +254,15 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // ⚠️ `deepseek-v4-flash` اتشال — معطّل (404 فعليًا، اتأكد مرتين).
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "openai/gpt-oss-120b",            // Groq كمان احتياطي
+    "cheaperinference/beam-contributor", // FreeAI — أول بديل برمجي
+    "cheaperinference/glyph-cluster",   // FreeAI — احتياطي أبطأ
     "nvidia/nemotron-3-ultra-550b-a55b",
   ],
   agent: [
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "nvidia/nemotron-3-ultra-550b-a55b",
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
     "openai/gpt-oss-120b",
   ],
   // B4.0.2g-d1: تفضيلات المهام المنتقلة من gemini — مفيش أي موديل Gemini هنا.
@@ -296,6 +315,8 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
   tutor: [
     "nvidia/nemotron-3.5-lightning-30b-a3b",
     "openai/gpt-oss-120b",            // Groq ثانياً حسب المصفوفة
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
     "nvidia/nemotron-3-ultra-550b-a55b",
   ],
   quiz: [
@@ -326,6 +347,12 @@ export const TASK_MODEL_PREFERENCE: Partial<Record<AiTaskType, readonly string[]
     // (~20 طلب) فبتتكفي كطوارئ، والحد بيتفرض من جدول ai_models.
     "gemini-3.1-flash-lite",
   ],
+  // مراجعة التفريغ: نيمترون أولًا، ثم beam وglyph عند الأعطال المؤقتة.
+  transcript_review: [
+    "cheaperinference/nemotron-3.5-lightning-free",
+    "cheaperinference/beam-contributor",
+    "cheaperinference/glyph-cluster",
+  ],
 };
 
 /**
@@ -341,6 +368,7 @@ export const TASK_TIMEOUT_FLOOR_MS: Partial<Record<AiTaskType, number>> = {
   whiteboard_tutor: 60_000,
   exam_generation: 60_000,
   lesson_analysis: 60_000,
+  transcript_review: 60_000,
 };
 
 export function capabilitiesForTask(task: AiTaskType): AiCapability[] {
@@ -442,6 +470,19 @@ export function preferenceForTask(task: AiTaskType): readonly string[] {
   return TASK_MODEL_PREFERENCE[task] ?? [];
 }
 
+/**
+ * OpenRouter يحتاج قفل لكل موديل، مش قفل للمزوّد كله بعد 429.
+ * الحالات الأخرى تفضل سلوك الصحة العام كما هو.
+ */
+function isProviderUsableForCandidate(provider: AiProviderName, modelId?: string): boolean {
+  if (provider !== "openrouter") return isUsable(provider);
+  if (!isConfigured(provider)) return false;
+  const health = getProviderHealth(provider);
+  if (health === "AUTH_ERROR") return false;
+  if (!modelId && health === "RATE_LIMITED") return false;
+  return !isOpenRouterModelQuotaBlocked(modelId);
+}
+
 export function routeCandidates(
   task: AiTaskType,
   now: Date = new Date(),
@@ -460,6 +501,7 @@ export function routeCandidates(
     // ممنوع تكرار نفس (provider, model) أو حتى نفس provider بمرشح أدنى لو
     // المزوّد أصله مش مكتمل التهيئة — NOT_CONFIGURED حالة ثابتة.
     if (!isConfigured(provider)) return;
+    if (provider === "openrouter" && !isProviderUsableForCandidate(provider, modelId)) return;
     if (modelId) {
       let model;
       try {
@@ -484,7 +526,7 @@ export function routeCandidates(
   // ١) مصفوفة تفضيل المهمة — بالترتيب المعلن، والموقوف/غير الصحي بيتخطى ديناميكيًا.
   for (const modelId of preferenceForTask(task)) {
     const preferred = MODEL_REGISTRY.find((model) => model.id === modelId);
-    if (!preferred || !isUsable(preferred.provider)) continue;
+    if (!preferred || !isProviderUsableForCandidate(preferred.provider, preferred.id)) continue;
     if (hasImage && preferred.provider === "gemini") continue;
     pushIfEligible(preferred.provider, preferred.id);
   }
@@ -501,7 +543,10 @@ export function routeCandidates(
   // قابل للاختيار — مزوّد كل موديلاته موقوفة/مستثناة ماينفعش يتخطى البوابة
   // بمرشح عام من غير موديل.
   const primaryHasSelectableModels = MODEL_REGISTRY.some(
-    (m) => m.provider === primaryProvider && isModelSelectable(m, allowPaid)
+    (m) =>
+      m.provider === primaryProvider &&
+      isModelSelectable(m, allowPaid) &&
+      (m.provider !== "openrouter" || !isOpenRouterModelQuotaBlocked(m.id))
   );
   if (primaryModels.length === 0 && primaryHasSelectableModels) {
     pushIfEligible(primaryProvider);
@@ -524,7 +569,9 @@ export function routeCandidates(
     (p) => p !== primaryProvider && p !== "gemini"
   );
   for (const provider of otherProviders) {
-    if (!isUsable(provider)) continue;
+    if (provider === "openrouter") {
+      if (!isConfigured(provider) || getProviderHealth(provider) === "AUTH_ERROR") continue;
+    } else if (!isUsable(provider)) continue;
     const providerModels = fallbackCandidatesFor(provider).filter(
       (m) =>
         isModelSelectable(m, allowPaid) &&
@@ -657,8 +704,12 @@ export class AiRouter {
       );
     }
 
-    // سقف صريح ضد إعادة المحاولة اللانهائية حتى لو اتسعت القائمة مستقبلًا.
-    const MAX_ATTEMPTS = Math.min(candidates.length, 3);
+    // سقف صريح ضد إعادة المحاولة اللانهائية. لما FreeAI يكون مرشح،
+    // بنسمح بمحاولة رابعة حتى يكون glyph فعليًا بديلًا بعد beam.
+    const MAX_ATTEMPTS = Math.min(
+      candidates.length,
+      candidates.some((candidate) => candidate.provider === "freeai") ? 4 : 3,
+    );
 
     // مزوّدات استبعدناها نهائيًا بعد خطأ تهيئة (401/403/503) — لا نلمسها تاني.
     const excludedProviders = new Set<AiProviderName>();
@@ -674,10 +725,20 @@ export class AiRouter {
         continue;
       }
       const health = getProviderHealth(candidate.provider);
+      // OpenRouter: 429 لموديل لا تقفل بقية موديلاته. الموديل بلا اسم
+      // يعتمد على default المزوّد، فلذلك يتخطى عند RATE_LIMITED.
+      const openRouterBlocked =
+        candidate.provider === "openrouter" &&
+        (isOpenRouterModelQuotaBlocked(candidate.model) ||
+          (!candidate.model && health === "RATE_LIMITED"));
       // بنتخطى المزوّد عند الإشارات الصلبة فقط: كوتة خلصت أو مفتاح مرفوض.
       // حالات زي UNAVAILABLE/TIMEOUT بعد عطل واحد ما تمنعش تجربة الموديل
       // التالي لنفس المزوّد — ده أساس الـ fallback داخل المزوّد نفسه.
-      if (health === "RATE_LIMITED" || health === "AUTH_ERROR") {
+      if (
+        openRouterBlocked ||
+        health === "AUTH_ERROR" ||
+        (candidate.provider !== "openrouter" && health === "RATE_LIMITED")
+      ) {
         attempts.push({ provider: candidate.provider, model: candidate.model, ok: false, reason: `${health} cooldown` });
         continue;
       }
@@ -693,6 +754,38 @@ export class AiRouter {
         // كوتة مزوّد مش تستاهل انتظار جوه النداء: الراوتر هيتقل للبديل فورًا.
         retryOnRateLimit: false,
       };
+
+      // Weekly free-provider quota is reserved per actual model attempt, not
+      // once per HTTP request. This lets the next model be tried when a
+      // user's weekly allowance for the current model is exhausted.
+      const quotaUserId = ctx?.userId;
+      const quotaModel = candidate.model ?? input.model;
+      const quota = quotaUserId && quotaModel
+        ? await reserveWeeklyModelQuota({
+            userId: quotaUserId,
+            modelId: quotaModel,
+            idempotencyKey: weeklyQuotaIdempotencyKey(
+              ctx.idempotencyKey,
+              candidate.provider,
+              quotaModel,
+              attemptsMade,
+            ),
+            input: request,
+          })
+        : { allowed: true as const, reservation: null };
+      if (!quota.allowed) {
+        if (quota.degraded) {
+          throw new AiProviderError("Weekly model quota is unavailable", 503, candidate.provider);
+        }
+        attempts.push({
+          provider: candidate.provider,
+          model: candidate.model,
+          ok: false,
+          reason: "WEEKLY_QUOTA_EXCEEDED",
+        });
+        continue;
+      }
+      const quotaReservation = quota.reservation;
       const startedAt = Date.now();
       // 🧾 ترقيم المحاولات: بنلتقط القيمة **قبل** الزيادة، فالأول = 0.
       //
@@ -705,6 +798,7 @@ export class AiRouter {
       attemptsMade++;
       try {
         const response = await provider.completeChat(request);
+        await settleWeeklyModelQuota(quotaReservation, response.usage);
         recordProviderResult(candidate.provider, { ok: true, latencyMs: Date.now() - startedAt });
         attempts.push({ provider: candidate.provider, model: candidate.model ?? response.model, ok: true });
         // 🧾 ★ نقطة القياس الحقيقية — جوّه الـ fallback loop، عند
@@ -741,6 +835,7 @@ export class AiRouter {
           ? { ...response, fallback: { attempts: [...attempts] } }
           : response;
       } catch (error) {
+        await refundWeeklyModelQuota(quotaReservation);
         const status = error instanceof AiProviderError ? error.status : 500;
         const reason =
           error instanceof AiProviderError && error.reasonCode === "EMPTY_RESPONSE"

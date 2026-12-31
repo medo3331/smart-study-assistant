@@ -14,9 +14,12 @@ export interface SpeechSynthesisOptions {
   fallbackVoiceId?: string;
   modelId?: string;
   speed?: number;
-  /** يسمح بـGroq fallback. العربية تحتاج GROQ_TTS_ARABIC_MODEL مهيأ صراحة. */
+  /** يسمح بـGroq fallback (الافتراضي: مسموح). */
   allowGroq?: boolean;
 }
+
+/** موديل Groq العربي المؤكد (نفس /api/voice/speak) — GROQ_TTS_ARABIC_MODEL يقدر يستبدله. */
+export const DEFAULT_GROQ_ARABIC_MODEL = "canopylabs/orpheus-arabic-saudi";
 
 export interface SpeechSynthesisResult {
   bytes: Uint8Array;
@@ -91,12 +94,11 @@ export async function synthesizeGroqSpeech(text: string): Promise<SpeechSynthesi
   const key = process.env.GROQ_API_KEY?.trim();
   if (!key) throw new Error("GROQ_TTS_NOT_CONFIGURED");
   const isArabic = (text.match(ARABIC_RE)?.length ?? 0) > text.length / 3;
-  // لا نضرب على موديل العربية قبل قبول شروطه. لو الإداري مهيأ نموذج عربي
-  // صريح نستخدمه، وإلا نرجع خطأ واضح بدل 400 غير مفهوم للطالب.
+  // العربية ليها موديل مؤكد ومختبر في /api/voice/speak — مش مطلوب إعداد
+  // خارجي عشان الـ fallback ما يموتش بصمت لما المفتاح/البيئة ناقصة.
   const model = isArabic
-    ? process.env.GROQ_TTS_ARABIC_MODEL?.trim()
+    ? process.env.GROQ_TTS_ARABIC_MODEL?.trim() || DEFAULT_GROQ_ARABIC_MODEL
     : "canopylabs/orpheus-v1-english";
-  if (!model) throw new Error("ARABIC_GROQ_TTS_NOT_CONFIGURED");
   const voice = isArabic
     ? process.env.GROQ_TTS_ARABIC_VOICE?.trim() || "fahad"
     : "hannah";

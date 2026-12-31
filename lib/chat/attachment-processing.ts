@@ -11,8 +11,9 @@
  *   · فشل جزئي ≠ فشل كلي: unread_pages يصرّح بالصفحات المتعذرة والباقي ready.
  *   · إعادة المحاولة بسقف MAX_INGEST_ATTEMPTS — الـsweep اليومي (0.5c) يعيد
  *     من الملف الأصلي في Storage ما دام موجودًا (شرط 1).
- *   · النداء الداخلي موقّع HMAC بمفتاح الخدمة الموجود — لا env جديد،
- *     والمقارنة timing-safe، وغياب المفتاح ⇒ الباب مقفول تمامًا.
+ *   · النداء الداخلي موقّع HMAC بسرّ مستقل `ATTACHMENT_TOKEN_SECRET` —
+ *     لا fallback لمفتاح الخدمة أبدًا، والمقارنة timing-safe، وغياب السرّ
+ *     ⇒ الباب مقفول تمامًا (التحقق false والendpoint يرجع 503).
  *   · المقاييس (لقرار Queue لاحقًا): سطر JSON واحد لكل تشغيل — الحالة
  *     والمدة وعدد الوحدات — بلا أي محتوى مستخدم.
  */
@@ -36,13 +37,15 @@ import { FILE_BUCKET, MAX_FILE_BYTES } from "@/lib/files/storage";
 
 /* ───────────────────── التوكن الداخلي (HMAC) ───────────────────── */
 
-/** مفتاح التوقيع: نفس متغيّرات مفتاح الخدمة الموجودة — لا env جديد. */
+/**
+ * سرّ توقيع توكن المعالجة: `ATTACHMENT_TOKEN_SECRET` فقط (بعد trim).
+ * غيابه ⇒ "" (باب مقفول: `verifyAttachmentToken` يرجع false والـendpoint
+ * يرجع 503) — لا fallback لمفتاح الخدمة أبدًا، عشان تدوير مفتاح الخدمة
+ * ما يبطلش التوكنات ولا العكس. التوكنات قصيرة العمر: تدوير السرّ يبطل
+ * القديمة وهو سلوك متوقع ومقبول.
+ */
 export function attachmentProcessSecret(): string {
-  for (const name of ["SUPABASE_SECRET_KEY", "SUPABASE_SERVICE_ROLE_KEY"] as const) {
-    const value = process.env[name]?.trim();
-    if (value) return value;
-  }
-  return "";
+  return process.env.ATTACHMENT_TOKEN_SECRET?.trim() ?? "";
 }
 
 export function signAttachmentToken(attachmentId: string, secret: string, scope = ""): string {
@@ -50,7 +53,7 @@ export function signAttachmentToken(attachmentId: string, secret: string, scope 
   return createHmac("sha256", secret).update(message).digest("hex");
 }
 
-/** مقارنة timing-safe — غياب المفتاح أو التوكن ⇒ false دائمًا (باب مقفول). */
+/** مقارنة timing-safe — غياب السرّ أو التوكن ⇒ false دائمًا (باب مقفول). */
 export function verifyAttachmentToken(attachmentId: string, token: string, secret: string, scope = ""): boolean {
   if (!secret || !attachmentId || !token) return false;
   const expected = Buffer.from(signAttachmentToken(attachmentId, secret, scope), "utf8");

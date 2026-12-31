@@ -19,6 +19,12 @@ export type PlanQuota = {
   todayBreakdown?: Array<{ agent: string; label: string; credits: number; requests: number }>;
   /** ⚡ إجمالي كريدت النهارده من كل المميزات (كل حجوزات الدفتر من بداية اليوم). */
   creditsTodayTotal?: number;
+  /** 🗓️ استهلاك آخر ٧ أيام (UTC، تصاعدي) — كريدت وطلبات لكل يوم. */
+  history7d?: Array<{ day: string; credits: number; requests: number }>;
+  /** توزيع استهلاك آخر ٧ أيام لكل ميزة (أعلى 5). */
+  last7Breakdown?: Array<{ agent: string; label: string; credits: number; requests: number }>;
+  /** 🧾 آخر ٢٠ حركة في دفتر الكريدت (الأحدث أولاً). */
+  recentTransactions?: Array<{ delta: number; reason: string; label: string; createdAt: string }>;
   services: ServiceUsage[];
 };
 

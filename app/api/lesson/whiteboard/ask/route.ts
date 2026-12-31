@@ -15,6 +15,7 @@
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { recordAiUsageTelemetry, scheduleTelemetryRecording } from "@/lib/ai/usage-telemetry";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { routeCandidates } from "@/lib/ai/routing";
 import { filterAccessibleModels } from "@/lib/ai/model-access";
@@ -161,6 +162,25 @@ export async function POST(req: Request) {
         );
       }
     }
+
+    // recording telemetry (fire-and-forget)
+    await scheduleTelemetryRecording(() => recordAiUsageTelemetry({
+      userId: user.id,
+      feature: "whiteboard_ask",
+      operationId: guard.refId,
+      attemptNo: 0,
+      route: "/api/lesson/whiteboard/ask",
+      stageIndex: 0,
+      lessonId: null,
+      creditsReserved: cost,
+      ttsChars: 0,
+      sttSeconds: 0,
+      imageMode: null,
+      cacheHit: false,
+      estimatedCostUsd: cost > 0 ? 0.01 : 0,
+      refund: false,
+      status: "completed",
+    }))
 
     return NextResponse.json({ ok: true, answer });
   } catch (error) {

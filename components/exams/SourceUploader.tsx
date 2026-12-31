@@ -11,6 +11,9 @@
         → مسار الملفات الموجود: upload-ticket → PUT مباشر → complete
         → الملف بيتفهرس (صفحات + knowledge_base) وبيتسجّل كـ material
           في مساحة العمل، وبيترجع بمعرّفه (material.id).
+     📝 لصق نص محاضرة ( NotebookLM )
+        → /api/workspace/paste-source → material بنصها + تصنيف المادة
+          (materials.subject) → نفس معرّف المادة وفتح الدرس.
    الاتنين بيفتحوا درس حقيقي من نفس بوابة /workspace/lesson/[id] —
    البوابة بتدعم النوعين (lectures أولًا ثم materials).
 
@@ -21,7 +24,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
-type SourceKind = "audio" | "file";
+type SourceKind = "audio" | "file" | "text";
 type UploadStage = "uploading" | "transcribing" | "done" | "error";
 
 interface UploadItem {
@@ -102,27 +105,39 @@ const STAGE_LABEL: Record<UploadStage, string> = {
 const KIND_META: Record<SourceKind, { icon: string; label: string; hint: string; accept: string }> = {
   audio: {
     icon: "🎙️",
-    label: "تسجيل أو محاضرة صوتية",
+    label: "تسجيل صوتي",
     hint: "صوت أو فيديو · بيتحوّل لنص وبيتضاف للمستويات على طول (التفريغ محدود: ٥ محاضرات في الساعة)",
     accept: "audio/*,video/*",
   },
   file: {
     icon: "📄",
-    label: "ملف محاضرة — PDF · سلايدات · Word",
-    hint: "الملف بيتفهرس صفحة بصفحة وبيتضاف للمستويات على طول — من غير تفريغ صوتي",
+    label: "ملف محاضرة",
+    hint: "PDF · سلايدات · Word — الملف بيتفهرس صفحة بصفحة وبيتضاف للمستويات على طول — من غير تفريغ صوتي",
     accept: ".pdf,.ppt,.pptx,.doc,.docx,.txt",
+  },
+  text: {
+    icon: "📝",
+    label: "لصق نص",
+    hint: "اكتب أو الصق نص المحاضرة — بيتسجل كمصدر ويتصنف على مادة الرحلة وبيتفتح درس على طول",
+    accept: "",
   },
 };
 
 export function SourceUploader({
   onUploaded,
+  subject,
 }: {
   onUploaded: (source: UploadedSource) => void;
+  /** مادة الرحلة — بتتصنف عليها النصوص الملصوقة (materials.subject). */
+  subject?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<SourceKind>("audio");
   const [items, setItems] = useState<UploadItem[]>([]);
   const [busy, setBusy] = useState(false);
+  const [pasteTitle, setPasteTitle] = useState("");
+  const [pasteContent, setPasteContent] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
 
   const update = useCallback((name: string, patch: Partial<UploadItem>) => {
     setItems((prev) => prev.map((it) => (it.name === name ? { ...it, ...patch } : it)));
@@ -244,9 +259,51 @@ export function SourceUploader({
     [onUploaded, update]
   );
 
+  /* ── مسار 📝 اللصق — نص محاضرة كمصدر مصنّف على مادة الرحلة ── */
+  const pasteSource = useCallback(async () => {
+    const content = pasteContent.trim();
+    if (content.length < 40) {
+      setPasteError("النص قصير أوي — الصق محتوى محاضرة كامل (٤٠ حرف على الأقل).");
+      return;
+    }
+    setPasteError(null);
+    setBusy(true);
+    const name = pasteTitle.trim() || "نص محاضرة";
+    setItems((prev) =>
+      prev.some((it) => it.name === name)
+        ? prev
+        : [...prev, { name, kind: "text" as SourceKind, stage: "transcribing" as UploadStage, percent: 100 }],
+    );
+    try {
+      const res = await fetch("/api/workspace/paste-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: name, content, subject: subject?.trim() || undefined }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | { ok?: boolean; material?: { id: string; title: string }; error?: { message?: string } }
+        | null;
+      if (!res.ok || !data?.ok || !data.material?.id) {
+        update(name, {
+          stage: "error",
+          message: data?.error?.message ?? "تعذر حفظ النص — جرّب تاني.",
+        });
+        return;
+      }
+      update(name, { stage: "done", message: undefined });
+      onUploaded({ id: data.material.id, title: data.material.title || name, kind: "file" });
+      setPasteTitle("");
+      setPasteContent("");
+    } catch {
+      update(name, { stage: "error", message: "حصل خطأ أثناء الحفظ." });
+    } finally {
+      setBusy(false);
+    }
+  }, [pasteContent, pasteTitle, subject, onUploaded, update]);
+
   const onFiles = useCallback(
     async (files: FileList | null) => {
-      if (!files || files.length === 0 || busy) return;
+      if (!files || files.length === 0 || busy || kind === "text") return;
       setBusy(true);
       const list = Array.from(files);
       setItems((prev) => [
@@ -272,11 +329,11 @@ export function SourceUploader({
 
   return (
     <div className="space-y-2">
-      {/* منتقي نوع المصدر — الطالب بيختار: تسجيل ولا ملف محاضرة */}
+      {/* منتقي نوع المصدر — الطالب بيختار: تسجيل ولا ملف ولا نص ملصوق */}
       <div
         role="tablist"
         aria-label="نوع المصدر"
-        className="grid grid-cols-2 gap-1 rounded-2xl border border-rule bg-paper-2 p-1"
+        className="grid grid-cols-3 gap-1 rounded-2xl border border-rule bg-paper-2 p-1"
       >
         {(Object.keys(KIND_META) as SourceKind[]).map((k) => (
           <button
@@ -296,31 +353,67 @@ export function SourceUploader({
         ))}
       </div>
 
-      <label
-        className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition ${
-          busy
-            ? "border-rule opacity-60"
-            : "border-emerald-500/40 hover:border-emerald-500 hover:bg-emerald-500/[0.04]"
-        }`}
-      >
-        <span className="text-2xl" aria-hidden>
-          {meta.icon}
-        </span>
-        <span className="text-sm font-bold text-ink">
-          {busy ? "بيشتغل على ملفاتك…" : "ارفع من جهازك — هيبقى مصدر للرحلة تلقائيًا"}
-        </span>
-        <span className="text-xs text-ink-soft">{meta.hint}</span>
-        <input
-          ref={inputRef}
-          type="file"
-          accept={meta.accept}
-          multiple
-          disabled={busy}
-          className="hidden"
-          onChange={(e) => void onFiles(e.target.files)}
-          aria-label={meta.label}
-        />
-      </label>
+      {kind === "text" ? (
+        /* 📝 نموذج اللصق — NotebookLM style */
+        <div className="space-y-2 rounded-2xl border border-dashed border-emerald-500/40 px-4 py-4">
+          <input
+            type="text"
+            value={pasteTitle}
+            onChange={(e) => setPasteTitle(e.target.value)}
+            maxLength={200}
+            disabled={busy}
+            placeholder="عنوان المحاضرة (اختياري — مثال: المحاضرة 3 — الشبكات)"
+            aria-label="عنوان النص الملصوق"
+            className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm font-semibold outline-none transition focus:border-emerald-500/60"
+          />
+          <textarea
+            value={pasteContent}
+            onChange={(e) => setPasteContent(e.target.value)}
+            disabled={busy}
+            rows={5}
+            placeholder="الصق نص المحاضرة هنا… (٤٠ حرف على الأقل، حتى ٢٠٠ ألف حرف)"
+            aria-label="نص المحاضرة"
+            className="w-full rounded-xl border bg-transparent px-3 py-2 text-sm leading-relaxed outline-none transition focus:border-emerald-500/60"
+          />
+          {pasteError && (
+            <p className="text-xs text-red-600 dark:text-red-400">{pasteError}</p>
+          )}
+          <button
+            type="button"
+            onClick={() => void pasteSource()}
+            disabled={busy || pasteContent.trim().length < 40}
+            className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+          >
+            {busy ? "بيتحفظ…" : "📝 أضف النص كمصدر للرحلة"}
+          </button>
+        </div>
+      ) : (
+        <label
+          className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition ${
+            busy
+              ? "border-rule opacity-60"
+              : "border-emerald-500/40 hover:border-emerald-500 hover:bg-emerald-500/[0.04]"
+          }`}
+        >
+          <span className="text-2xl" aria-hidden>
+            {meta.icon}
+          </span>
+          <span className="text-sm font-bold text-ink">
+            {busy ? "بيشتغل على ملفاتك…" : "ارفع من جهازك — هيبقى مصدر للرحلة تلقائيًا"}
+          </span>
+          <span className="text-xs text-ink-soft">{meta.hint}</span>
+          <input
+            ref={inputRef}
+            type="file"
+            accept={meta.accept}
+            multiple
+            disabled={busy}
+            className="hidden"
+            onChange={(e) => void onFiles(e.target.files)}
+            aria-label={meta.label}
+          />
+        </label>
+      )}
 
       {items.length > 0 && (
         <ul className="space-y-1.5" aria-label="حالة الملفات المرفوعة">

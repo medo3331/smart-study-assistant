@@ -49,7 +49,7 @@ export default async function AdminSettingsPage() {
 
       <AdminCard title="حالة النظام (فحص تهيئة حقيقي)" description="المصدر: providerConfigStatus() في lib/ai/health.ts — بيفحص وجود مفاتيح المزوّدين في بيئة السيرفر. مفيش نص ثابت بيقول 'نشط'." tone="default">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {(["groq", "nvidia", "openrouter", "gemini"] as const).map((p) => {
+          {(["groq", "nvidia", "openrouter", "gemini", "freeai"] as const).map((p) => {
             const st = providerConfigStatus(p);
             return (
               <AdminStatCard

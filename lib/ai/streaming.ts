@@ -2,7 +2,17 @@ import { GoogleGenAI } from "@google/genai";
 import { GEMINI_MODELS, GROQ_MODELS } from "../ai-config";
 import { orderedGroqKeys, reportGroqKeyOutcome } from "./groq";
 import { nvidiaApiKey, NVIDIA_TIMEOUT_MS } from "./nvidia";
-import { openrouterApiKey, OPENROUTER_TIMEOUT_MS } from "./openrouter";
+import { openrouterApiKey, OPENROUTER_TIMEOUT_MS, DEFAULT_OPENROUTER_MODEL } from "./openrouter";
+import {
+  DEFAULT_FREEAI_MODEL,
+  FREEAI_CHAT_URL,
+  freeaiApiKey,
+  resolveFreeAiTimeoutMs,
+} from "./freeai";
+import {
+  isOpenRouterModelQuotaBlocked,
+  recordOpenRouterQuotaResponse,
+} from "./openrouter-quota";
 import type { AiChatMessage, AiChatRequest, AiProviderName, AiTokenUsage } from "./types";
 import { AiProviderError } from "./types";
 
@@ -299,6 +309,8 @@ export function streamingAdapterFor(provider: AiProviderName): AiStreamingProvid
       return new OpenRouterStreamingAdapter();
     case "gemini":
       return new GeminiStreamingAdapter();
+    case "freeai":
+      return new FreeAIStreamingAdapter();
     default:
       return undefined;
   }
@@ -318,7 +330,10 @@ export class OpenRouterStreamingAdapter implements AiStreamingProvider {
       throw new AiProviderError("OpenRouter is not configured", 503, this.name);
     }
     // الموديل بيتحدد من الراوتر من السجل المركزي — القيمة هنا احتياط فقط.
-    const model = input.model ?? "nvidia/nemotron-3.5-lightning:free";
+    const model = input.model ?? DEFAULT_OPENROUTER_MODEL;
+    if (isOpenRouterModelQuotaBlocked(model)) {
+      throw new AiProviderError("OpenRouter model quota cooldown", 429, this.name, "RATE_LIMIT");
+    }
 
     let response: Response;
     try {
@@ -345,6 +360,8 @@ export class OpenRouterStreamingAdapter implements AiStreamingProvider {
       console.error("ai/openrouter-stream: request failed", error);
       throw new AiProviderError("OpenRouter request failed", 502, this.name);
     }
+
+    recordOpenRouterQuotaResponse(model, response);
 
     if (!response.ok || !response.body) {
       const detail = await response.text().catch(() => "");
@@ -473,5 +490,114 @@ export class NvidiaStreamingAdapter implements AiStreamingProvider {
       throw new AiProviderError("NVIDIA returned an empty response", 200, this.name, "EMPTY_RESPONSE");
     }
     yield { type: "end", provider: this.name, model, usage };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* FreeAI — OpenAI-compatible SSE                                      */
+/* ------------------------------------------------------------------ */
+
+type FreeAiStreamPayload = {
+  choices?: Array<{ delta?: { content?: unknown } }>;
+  model?: unknown;
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+  error?: unknown;
+};
+
+export class FreeAIStreamingAdapter implements AiStreamingProvider {
+  readonly name = "freeai" as const;
+
+  async *streamChat(input: AiChatRequest): AsyncGenerator<AiStreamChunk, void, undefined> {
+    const apiKey = freeaiApiKey();
+    if (!apiKey) {
+      console.error("ai/freeai-stream: FREEAI_API_KEY غير معرف");
+      throw new AiProviderError("FreeAI is not configured", 503, this.name);
+    }
+
+    const model = input.model ?? DEFAULT_FREEAI_MODEL;
+    let response: Response;
+    try {
+      response = await fetch(FREEAI_CHAT_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: "text/event-stream",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: input.messages,
+          temperature: input.temperature ?? 0.7,
+          ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
+          stream: true,
+        }),
+        signal: AbortSignal.timeout(resolveFreeAiTimeoutMs(input.timeoutMs, model)),
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new AiProviderError("FreeAI stream timed out", 504, this.name, "TIMEOUT");
+      }
+      console.error("ai/freeai-stream: request failed", error);
+      throw new AiProviderError("FreeAI stream request failed", 502, this.name, "NETWORK");
+    }
+
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => "");
+      console.error("ai/freeai-stream: API error", response.status, detail.slice(0, 300));
+      throw new AiProviderError(
+        "FreeAI stream returned an error",
+        response.status,
+        this.name,
+        response.status === 429 ? "RATE_LIMIT" : "HTTP_STATUS",
+      );
+    }
+
+    let sawContent = false;
+    let reportedModel = model;
+    let usage: AiTokenUsage | undefined;
+    try {
+      for await (const data of sseDataLines(response.body)) {
+        if (data === "[DONE]") break;
+        let payload: FreeAiStreamPayload;
+        try {
+          payload = JSON.parse(data) as FreeAiStreamPayload;
+        } catch {
+          continue; // heartbeat أو سطر تالف — نتجاهله.
+        }
+        if (payload.error) {
+          throw new AiProviderError(
+            "FreeAI stream returned an error payload",
+            502,
+            this.name,
+            "HTTP_STATUS",
+          );
+        }
+
+        const delta = payload.choices?.[0]?.delta?.content;
+        if (typeof delta === "string" && delta.length > 0) {
+          sawContent = true;
+          yield { type: "text", value: delta };
+        }
+        if (typeof payload.model === "string") reportedModel = payload.model;
+        const reported = payload.usage;
+        if (reported) {
+          usage = {
+            promptTokens: typeof reported.prompt_tokens === "number" ? reported.prompt_tokens : undefined,
+            completionTokens:
+              typeof reported.completion_tokens === "number" ? reported.completion_tokens : undefined,
+          };
+        }
+      }
+    } catch (error) {
+      if (error instanceof AiProviderError) throw error;
+      console.error("ai/freeai-stream: stream interrupted", error);
+      throw new AiProviderError("FreeAI stream failed", 502, this.name, "NETWORK");
+    }
+
+    if (!sawContent) {
+      console.error("ai/freeai-stream: stream ended with no content");
+      throw new AiProviderError("FreeAI returned an empty response", 200, this.name, "EMPTY_RESPONSE");
+    }
+    yield { type: "end", provider: this.name, model: reportedModel, usage };
   }
 }

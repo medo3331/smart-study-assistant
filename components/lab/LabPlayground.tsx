@@ -150,7 +150,7 @@ export function LabPlayground({ executionConfigured }: { executionConfigured: bo
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setRunError(data?.error?.message || "تعذّر التشغيل — جرب تاني.");
+        setRunError(data?.error?.message || data?.error || "تعذّر التشغيل — جرب تاني.");
         return;
       }
       if (data?.result) setResult(data.result as ClientRunSummary);

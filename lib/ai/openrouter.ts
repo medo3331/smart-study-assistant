@@ -11,6 +11,11 @@ import type {
 } from "./types";
 import { AiProviderError } from "./types";
 import { withRetry, isRetryableProviderStatus } from "./provider-retry";
+import {
+  isOpenRouterModelQuotaBlocked,
+  markOpenRouterModelRateLimited,
+  recordOpenRouterQuotaResponse,
+} from "./openrouter-quota";
 
 /**
  * OpenRouter عبر واجهته المتوافقة مع OpenAI — مزوّد اختياري بالكامل.
@@ -26,6 +31,7 @@ import { withRetry, isRetryableProviderStatus } from "./provider-retry";
  */
 
 const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-lightning:free";
 
 /** مهلة كل طلب OpenRouter — بعدها TIMEOUT فيسمح بالـ fallback. */
 export const OPENROUTER_TIMEOUT_MS = 30_000;
@@ -148,15 +154,20 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
       console.error("ai/openrouter: OPENROUTER_API_KEY غير معرف");
       throw new AiProviderError("OpenRouter is not configured", 503, this.name);
     }
+    const model = input.model ?? DEFAULT_OPENROUTER_MODEL;
+    if (isOpenRouterModelQuotaBlocked(model)) {
+      throw new AiProviderError("OpenRouter model quota cooldown", 429, this.name, "RATE_LIMIT");
+    }
 
     // 🔁 إعادة المحاولة: 429/5xx مؤقتة ⇒ نعيد المحاولة بتباعد أسي
     //    (1s ⇒ 2s) قبل ما نرمي. من غيرها كان أي تعطّل لحظي بيخسر
     //    الطلب كله وبيطلع «كل المزوّدات فشلوا».
     return withRetry(
-      async (attempt) => this.completeChatOnce(input, apiKey, attempt),
+      async (attempt) => this.completeChatOnce(input, apiKey, attempt, model),
       {
         isRetryable: (error) => {
           const status = (error as { status?: unknown } | null)?.status;
+          if (isOpenRouterModelQuotaBlocked(model)) return false;
           if (!retryOnRateLimit && status === 429) return false;
           return typeof status === "number" && isRetryableProviderStatus(status);
         },
@@ -175,7 +186,8 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
   private async completeChatOnce(
     input: AiChatRequest & { imageDataUrl?: string },
     apiKey: string,
-    attempt = 1
+    attempt = 1,
+    model = input.model ?? DEFAULT_OPENROUTER_MODEL
   ): Promise<AiChatResponse> {
     void attempt;
 
@@ -209,7 +221,7 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
         },
         body: JSON.stringify({
           // الموديل بيتحدد من الراوتر من السجل المركزي؛ default احتياط فقط.
-          model: input.model ?? "nvidia/nemotron-3.5-lightning:free",
+          model,
           messages,
           temperature: input.temperature ?? 0.7,
           // ⚠️ السقف اختياري — من غيره موديلات الاستدلال بتصرف كل
@@ -227,6 +239,8 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
       throw new AiProviderError("OpenRouter request failed", 502, this.name, "NETWORK");
     }
 
+    recordOpenRouterQuotaResponse(model, response);
+
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       console.error("ai/openrouter: API error", response.status, detail.slice(0, 500));
@@ -236,7 +250,15 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
     const rawPayload = await response.json().catch(() => null);
     // ⚠️ **التحقق قبل القراءة**: رد فيه `error` أو من غير `choices` =
     //    رد غير صالح ⇒ فشل مؤقت ⇒ fallback للمزوّد اللي بعده.
-    const payload = validateOpenRouterPayload(rawPayload);
+    let payload: AiChatPayload;
+    try {
+      payload = validateOpenRouterPayload(rawPayload);
+    } catch (error) {
+      if (error instanceof AiProviderError && error.status === 429) {
+        markOpenRouterModelRateLimited(model);
+      }
+      throw error;
+    }
 
     const content = payload.choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
@@ -247,7 +269,7 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
     const usage = payload.usage as { prompt_tokens?: unknown; completion_tokens?: unknown } | undefined;
     return {
       provider: this.name,
-      model: typeof payload.model === "string" ? payload.model : input.model ?? "unknown",
+      model: typeof payload.model === "string" ? payload.model : model,
       content,
       payload,
       usage: {
@@ -264,6 +286,9 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
     // B4.0.2g-e: nemotron-nano-12b-v2-vl:free محذوف من كتالوج OpenRouter
     // (كان مصدر 404 دائم) — البديل المُتحقق منه في الكتالوج الحي.
     const model = "nvidia/nemotron-3.5-super-vl:free";
+    if (isOpenRouterModelQuotaBlocked(model)) {
+      throw new AiProviderError("OpenRouter model quota cooldown", 429, this.name, "RATE_LIMIT");
+    }
     let response: Response;
     try {
       response = await fetch(OPENROUTER_CHAT_URL, {
@@ -295,6 +320,8 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
       }
       throw new AiProviderError("OpenRouter request failed", 502, this.name, "NETWORK");
     }
+    recordOpenRouterQuotaResponse(model, response);
+
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       console.error("ai/openrouter: API error", response.status, detail.slice(0, 500));
@@ -302,7 +329,15 @@ export class OpenRouterProvider implements AiTextProvider, AiMediaProvider {
     }
     const rawPayload = await response.json().catch(() => null);
     // نفس التحقق: `error` أو من غير `choices` ⇒ فشل مؤقت (fallback).
-    const payload = validateOpenRouterPayload(rawPayload);
+    let payload: AiChatPayload;
+    try {
+      payload = validateOpenRouterPayload(rawPayload);
+    } catch (error) {
+      if (error instanceof AiProviderError && error.status === 429) {
+        markOpenRouterModelRateLimited(model);
+      }
+      throw error;
+    }
     const content = (payload as { choices?: Array<{ message?: { content?: unknown } }> }).choices?.[0]?.message?.content;
     if (typeof content !== "string" || !content.trim()) {
       throw new AiProviderError("OpenRouter returned an empty response", 200, this.name, "EMPTY_RESPONSE");

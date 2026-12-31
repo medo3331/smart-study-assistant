@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireUser, checkRateLimit, clampText } from "@/lib/api-guard";
 import { guardAiAccessAndReserve, refundAiCreditIfNeeded } from "@/lib/ai/ai-credit-guard";
+import { recordAiUsageTelemetry, scheduleTelemetryRecording } from "@/lib/ai/usage-telemetry";
 import { getCreditCost } from "@/lib/ai/credit-pricing";
 import { generateEducationalImage, imageProviderFor } from "@/lib/ai/image-generator";
 import { OPENROUTER_IMAGE_MODELS } from "@/lib/ai/openrouter-image";
@@ -105,6 +106,26 @@ export async function POST(req: Request) {
       const path = `whiteboard/ai-images/${user.id}/${randomUUID()}.png`;
       const blob = await imageResultToBlob(image.url);
       await uploadObject(path, blob);
+
+      // recording telemetry (fire-and-forget) — inside try block where guard is in scope
+      const imageMode = body?.style === "educational" ? "groq" : null; // simplified classification
+      await scheduleTelemetryRecording(() => recordAiUsageTelemetry({
+        userId: user.id,
+        feature: "whiteboard_ai_image",
+        operationId: guard.refId,
+        attemptNo: 0,
+        route: "/api/lesson/whiteboard/ai-image",
+        stageIndex: 0,
+        lessonId: null, // WhiteboardLesson type has no 'id' field; telemetry field is nullable
+        creditsReserved: cost,
+        ttsChars: 0,
+        sttSeconds: 0,
+        imageMode: imageMode,
+        cacheHit: false,
+        estimatedCostUsd: cost > 0 ? 0.05 : 0,
+        refund: false,
+        status: "completed",
+      }));
 
       const signedUrl = await readFileUrl(path);
 

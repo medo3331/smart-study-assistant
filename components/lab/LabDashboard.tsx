@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { LabPanel } from "@/components/lab/LabPanel";
 import { LabPlayground } from "@/components/lab/LabPlayground";
+import { CustomExerciseForm } from "@/components/lab/CustomExerciseForm";
 import type { ClientSafeLabExercise } from "@/lib/lab/exercises";
 
 type LoadState = "loading" | "ready" | "error";
@@ -50,7 +51,7 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<ClientSafeLabExercise | null>(null);
-  const [mode, setMode] = useState<"exercises" | "playground">("exercises");
+  const [mode, setMode] = useState<"exercises" | "custom" | "playground">("exercises");
 
   const load = useCallback(async () => {
     setState("loading");
@@ -167,7 +168,7 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
       )}
 
       <div
-        className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+        className="grid grid-cols-3 gap-1 rounded-xl border p-1"
         style={{ background: "var(--card-primary)", borderColor: "var(--rule)" }}
         role="tablist"
         aria-label="أقسام مختبر الكود"
@@ -189,6 +190,20 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
         <button
           type="button"
           role="tab"
+          aria-selected={mode === "custom"}
+          onClick={() => setMode("custom")}
+          className="rounded-lg px-3 py-2 text-xs font-bold transition"
+          style={
+            mode === "custom"
+              ? { background: "var(--accent)", color: "var(--on-accent)" }
+              : { background: "transparent", color: "var(--muted)" }
+          }
+        >
+          ＋ موضوع جديد
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={mode === "playground"}
           onClick={() => setMode("playground")}
           className="rounded-lg px-3 py-2 text-xs font-bold transition"
@@ -202,7 +217,14 @@ export function LabDashboard({ executionConfigured }: { executionConfigured: boo
         </button>
       </div>
 
-      {mode === "playground" ? (
+      {mode === "custom" ? (
+        <CustomExerciseForm
+          onCreated={(exercise) => {
+            setSelected(exercise);
+            setMode("exercises");
+          }}
+        />
+      ) : mode === "playground" ? (
         <LabPlayground executionConfigured={executionConfigured} />
       ) : selected ? (
         <section

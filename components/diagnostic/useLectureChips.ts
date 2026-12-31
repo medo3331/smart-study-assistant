@@ -32,7 +32,7 @@ export function useDiagnosticSources(subject: string): {
   toggleLecture: (id: string) => void;
   toggleMaterial: (id: string) => void;
   /** مصدر مرفوع جديد — بيتضاف للقائمة وبيتختار تلقائيًا. */
-  addUploaded: (source: { id: string; title: string; kind: "audio" | "file" }) => void;
+  addUploaded: (source: { id: string; title: string; kind: "audio" | "file" | "text" }) => void;
 } {
   const [allLectures, setAllLectures] = useState<Array<DiagnosticSourceOption & { subject: string | null }>>([]);
   const [allMaterials, setAllMaterials] = useState<DiagnosticSourceOption[]>([]);
@@ -111,7 +111,7 @@ export function useDiagnosticSources(subject: string): {
     });
   }
 
-  function addUploaded(source: { id: string; title: string; kind: "audio" | "file" }) {
+  function addUploaded(source: { id: string; title: string; kind: "audio" | "file" | "text" }) {
     if (source.kind === "audio") {
       setAllLectures((prev) =>
         prev.some((l) => l.id === source.id) ? prev : [{ id: source.id, title: source.title, subject: null }, ...prev]
