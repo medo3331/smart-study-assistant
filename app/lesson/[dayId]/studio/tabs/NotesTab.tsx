@@ -9,7 +9,7 @@ import AddToNotebookMenu from "../tools/AddToNotebookMenu";
    ========================================================================== */
 
 export default function NotesTab() {
-  const { lesson } = useLessonStudio();
+  const { lesson, setActiveTab } = useLessonStudio();
   const { notebook, openNotebook, undoLastAppend } = useNotebook();
 
   return (
@@ -28,6 +28,14 @@ export default function NotesTab() {
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => openNotebook()} className="btn btn-marker text-xs px-4 py-2.5">
             📝 افتح النوتة
+          </button>
+          {/* 🎨 السبورة جوه نظام النوتة — نفس نظام السبورة الحالي بيتفتح من هنا */}
+          <button
+            onClick={() => setActiveTab("whiteboard")}
+            className="btn btn-quiet text-xs px-4 py-2.5"
+            title="نظام السبورة الكامل — Magic يرسم ويشرح على اللوحة بالصوت، والنوتة تفضل جنبه"
+          >
+            🎨 اشرح على السبورة
           </button>
           <AddToNotebookMenu
             buildDraft={() => ({

@@ -16,6 +16,7 @@ import TutorPanel, { TutorChatHost } from "./tools/TutorPanel";
 import NotebookPanel from "./tools/NotebookPanel";
 import { WhiteboardSection } from "@/components/lesson/whiteboard/WhiteboardSection";
 import StudyToolsDock from "./tools/StudyToolsDock";
+import StudioSideRail from "./StudioSideRail";
 import WelcomeTour from "./WelcomeTour";
 import MiniVideoPlayer from "./video/MiniVideoPlayer";
 import StudyWithMe from "./tools/StudyWithMe";
@@ -280,6 +281,8 @@ export default function StudioShell(props: StudioShellProps) {
 
         {/* ─── الصف الرئيسي: [عمود تنقّل حقيقي | محتوى] — مفيش أي fixed overlay ─── */}
         <div className="flex items-stretch gap-4">
+          {/* 🧰 قائمة جانبية للأدوات (زي جوجل) — Magic · النوتة · السبورة · الأدوات */}
+          <StudioSideRail />
           {/* الموبايل/التابلت (< lg): drawer من اليمين بـ overlay — زي ما هو */}
           {navigatorOpen && (
             <>

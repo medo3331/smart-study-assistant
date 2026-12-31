@@ -43,7 +43,7 @@ const SOURCE_OPTIONS: { kind: SourceChoice; label: string; hint: string }[] = [
 ];
 
 type LectureOption = { id: string; title: string; hasTranscript: boolean };
-type WorkspaceFileOption = { id: string; name: string; fileType?: string; pageCount?: number };
+type WorkspaceFileOption = { id: string; name: string; fileType?: string };
 
 /** لوحة التوليد المفتوحة — المصدر المختار قبل التنفيذ.
  *  voiceRequest: تسجيل صوتي اترفصّل — طلب الطالب (مثلاً «اشرحلي الجزء
@@ -540,13 +540,12 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
     setFilesLoading(true);
     fetch("/api/files")
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
-      .then((data: { files?: { id: string; original_name: string; file_type?: string; page_count?: number }[] }) => {
+      .then((data: { files?: { id: string; original_name: string; file_type?: string }[] }) => {
         setFileOptions(
           (data?.files ?? []).map((f) => ({
             id: f.id,
             name: f.original_name,
             fileType: f.file_type ?? undefined,
-            pageCount: typeof f.page_count === "number" ? f.page_count : undefined,
           })),
         );
       })
@@ -1084,7 +1083,7 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
    *  سبورة موجودة ⇒ بيتضاف شرح من محتواه؛ ولا ⇒ توليد كامل من الملف. */
   const startFileExplain = useCallback(
     (file: WorkspaceFileOption) => {
-      setSplitFile({ id: file.id, name: file.name, fileType: file.fileType, pageCount: file.pageCount });
+      setSplitFile({ id: file.id, name: file.name, fileType: file.fileType });
       setFilePickerOpen(false);
       setExpanded(true);
       if (saveLessonRef.current) {
@@ -1102,18 +1101,17 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
       const fileId = await uploadFileRaw(file);
       if (!fileId) return;
       setFileOptions(null);
-      // نجيب بيانات الملف بعد ما الاتقرا خلص (page_count / file_type).
+      // نجيب اسم الملف بعد ما الاتقرا خلص.
       try {
         const res = await fetch("/api/files");
         const data = (await res.json().catch(() => null)) as
-          | { files?: { id: string; original_name: string; file_type?: string; page_count?: number }[] }
+          | { files?: { id: string; original_name: string; file_type?: string }[] }
           | null;
         const rec = data?.files?.find((f) => f.id === fileId);
         startFileExplain({
           id: fileId,
           name: rec?.original_name ?? file.name,
           fileType: rec?.file_type ?? (file.type === "application/pdf" ? "pdf" : undefined),
-          pageCount: typeof rec?.page_count === "number" ? rec.page_count : undefined,
         });
       } catch {
         startFileExplain({ id: fileId, name: file.name });
@@ -1343,7 +1341,6 @@ export function WhiteboardSection({ dayId, topic }: { dayId: string; topic: stri
               {fileOptions.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
-                  {f.pageCount ? ` (${f.pageCount} صفحة)` : ""}
                 </option>
               ))}
             </select>

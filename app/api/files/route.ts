@@ -27,7 +27,7 @@ export async function GET() {
     const { data, error } = await supabase
       .from("files")
       .select(
-        "id, file_name, original_name, file_size, file_type, page_count, storage_path, created_at",
+        "id, file_name, original_name, file_size, file_type, storage_path, created_at",
       )
       .eq("stage", "ready")
       .order("created_at", { ascending: false })

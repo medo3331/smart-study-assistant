@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import { UnifiedChat } from "@/components/unified-ai/UnifiedChat";
 import { parseExplainSlideIntent } from "@/lib/lesson/unit-explanations";
-import { matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
+import { matchNotebookCommand, matchWhiteboardCommand } from "@/lib/lesson/whiteboard/commands";
 import { retrievalContextLine } from "@/lib/lesson/retrieval";
 import { SOURCE_MODE_LABELS, SOURCE_MODES, type SourceMode } from "@/lib/lesson/source-mode";
 import { useLessonStudio, useSourceMode, useTutorContext } from "../LessonStudioProvider";
@@ -30,6 +30,7 @@ export function TutorChatHost() {
     tutorEcho,
     clearTutorEcho,
     requestWhiteboardLesson,
+    sendTutorPrompt,
     studioSourceMaterial,
     tutorQuizMode,
     setTutorQuizMode,
@@ -53,9 +54,15 @@ export function TutorChatHost() {
         clearTutorSelection();
         return true;
       }
+      // 📝 أوامر النوتة المكتوبة مباشرة في الشات («احفظ الشرح في النوتة») —
+      // نفس مسار sendTutorPrompt الخارجي: بتتظبط محليًا من غير نداء AI.
+      if (matchNotebookCommand(text)) {
+        sendTutorPrompt(text);
+        return true;
+      }
       return false;
     },
-    [tutorSelection, requestWhiteboardLesson, clearTutorSelection]
+    [tutorSelection, requestWhiteboardLesson, clearTutorSelection, sendTutorPrompt]
   );
 
   // 🧩 كشف «اشرح slide N» على رسالة الطالب (client-side قبل الإرسال):
