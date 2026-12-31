@@ -20,13 +20,16 @@ type Variant = "library" | "editor";
 export default function NotesGuide({
   variant,
   defaultOpen = false,
+  onToggle,
 }: {
   variant: Variant;
   defaultOpen?: boolean;
+  /** بيتنادى لما الطالب يفتح/يقفل الدليل — عشان يتسجّل «شاف الجولة». */
+  onToggle?: () => void;
 }) {
   if (variant === "library") {
     return (
-      <details className="notes-help" open={defaultOpen || undefined}>
+      <details className="notes-help" open={defaultOpen || undefined} onToggle={onToggle}>
         <summary>
           <span aria-hidden="true">💡</span>
           <span>إزاي تستخدم النوتة</span>
@@ -75,8 +78,8 @@ export default function NotesGuide({
             جوه النوته: لخّص الصفحة، اعمل أسئلة مراجعة، أو اطلب شرح أبسط.
           </li>
           <li>
-            <strong>١٠. ذاكر وانت بتكتب</strong> — من صفحة الدرس اضغط «📝 نوت
-            جانبية» عشان النوتة تفتح في نص الشاشة جنب الدرس.
+            <strong>١٠. خدي النوتة جنبك</strong> — من صفحة الدرس اضغط «📝 افتح النوتة»
+            عشان النوتة تفتح في لوحة جنب الشرح (نفس اللوحة من كل مداخل النوتة).
           </li>
         </ol>
 
@@ -89,7 +92,7 @@ export default function NotesGuide({
   }
 
   return (
-    <details className="notes-help" open={defaultOpen || undefined}>
+    <details className="notes-help" open={defaultOpen || undefined} onToggle={onToggle}>
       <summary>
         <span aria-hidden="true">⌨️</span>
         <span>الاختصارات ونصايح الرسم</span>
