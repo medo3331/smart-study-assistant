@@ -6,9 +6,10 @@
 // + مشروبات ببخار + كروت تفاعلية (ملف / تحدي / صداقة)
 // ===========================================================================
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Coffee, Loader2, UserPlus, Swords, User as UserIcon, LogIn, LogOut, X } from "lucide-react";
+import { startCafeAmbience } from "@/lib/cafe/sounds";
 
 type Student = {
   user_id: string;
@@ -40,6 +41,12 @@ const CAFE_CSS = `
 .cafe-steam { animation: cafe-steam 2.4s ease-out infinite; }
 .cafe-waiter { animation: cafe-waiter 14s ease-in-out infinite; }
 .cafe-note { animation: cafe-note 2.8s ease-out infinite; }
+@keyframes cafe-snow { 0% { transform: translateY(-10px); opacity: 0; } 10% { opacity: 1; } 100% { transform: translateY(340px) translateX(24px); opacity: 0; } }
+@keyframes cafe-lantern { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(8px) rotate(3deg); } }
+@keyframes cafe-twinkle { 0%,100% { opacity: .2; } 50% { opacity: 1; } }
+.cafe-snow { animation: cafe-snow linear infinite; }
+.cafe-lantern { animation: cafe-lantern 4s ease-in-out infinite; }
+.cafe-twinkle { animation: cafe-twinkle 2s ease-in-out infinite; }
 `;
 
 function timeAgo(iso: string): string {
@@ -67,6 +74,15 @@ export default function WorkstationPage() {
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // C45 — ديكور مواسم + صوت + طلبيات + فعاليات
+  const [decor, setDecor] = useState<"none" | "winter" | "ramadan">("none");
+  const [orders, setOrders] = useState<{ id: string; drink: keyof typeof DRINKS; status: string }[]>([]);
+  const [events, setEvents] = useState<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string }[]>([]);
+  const [soundOn, setSoundOn] = useState(false);
+  const ambienceRef = useRef<ReturnType<typeof startCafeAmbience> | null>(null);
+  const [orderDrink, setOrderDrink] = useState<keyof typeof DRINKS>("qahwa");
+  const [ordering, setOrdering] = useState(false);
+
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/community/workstation");
@@ -79,6 +95,9 @@ export default function WorkstationPage() {
       if (data.success) {
         setStudents(data.students || []);
         setMe(data.me);
+        setDecor(data.decor ?? "none");
+        setOrders(data.orders || []);
+        setEvents(data.events || []);
       }
     } catch {
       // تجاهل
@@ -109,6 +128,45 @@ export default function WorkstationPage() {
     const t = setInterval(beat, 60_000);
     return () => clearInterval(t);
   }, [me]);
+
+  // C45 — المؤثرات الصوتية حسب الديكور (بتبتدي بدوسة زرار المتصفح)
+  useEffect(() => {
+    if (!soundOn || (decor !== "ramadan" && decor !== "winter")) {
+      ambienceRef.current?.stop();
+      ambienceRef.current = null;
+      return;
+    }
+    ambienceRef.current = startCafeAmbience(decor);
+    return () => {
+      ambienceRef.current?.stop();
+      ambienceRef.current = null;
+    };
+  }, [soundOn, decor]);
+
+  // C45 — طلب من الويتر
+  const orderFromWaiter = async () => {
+    if (ordering || !me) return;
+    setOrdering(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/community/workstation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "order", drink: orderDrink }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setNotice(`🧑‍🍳 طلبك اتبعت — الويتر في الطريق (${DRINKS[orderDrink].label})!`);
+        void load();
+      } else {
+        setError(data?.error || "معرفناش نرسل الطلب.");
+      }
+    } catch {
+      setError("مشكلة شبكة — حاول تاني.");
+    } finally {
+      setOrdering(false);
+    }
+  };
 
   const join = async () => {
     if (joining) return;
@@ -202,9 +260,23 @@ export default function WorkstationPage() {
             <p className="text-xs text-ink-soft">قعدة مذاكرة جماعية — شوف أصحابك وبيشربوا إيه دلوقتي.</p>
           </div>
         </div>
-        <Link href="/community" className="shrink-0 text-xs text-ink-soft hover:text-marker">
-          ← المجتمع
-        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          {/* C45 — تأثيرات صوتية */}
+          <button
+            onClick={() => setSoundOn((v) => !v)}
+            className={`rounded-full border px-2.5 py-1 text-xs transition ${
+              soundOn ? "border-marker bg-marker/10" : "border-rule bg-paper text-ink-soft hover:border-marker"
+            }`}
+            aria-pressed={soundOn}
+            title={soundOn ? "إيقاف المؤثرات الصوتية" : "تشغيل المؤثرات الصوتية"}
+            aria-label={soundOn ? "إيقاف الصوت" : "تشغيل الصوت"}
+          >
+            {soundOn ? "🔇" : "🔊"}
+          </button>
+          <Link href="/community" className="text-xs text-ink-soft hover:text-marker">
+            ← المجتمع
+          </Link>
+        </div>
       </header>
 
       {!authed ? (
@@ -277,6 +349,44 @@ export default function WorkstationPage() {
               >
                 <LogOut className="h-3.5 w-3.5" /> خروج
               </button>
+              {/* C45 — طلب من الويتر */}
+              <div className="flex w-full flex-wrap items-center gap-2 border-t border-marker/20 pt-2">
+                <span className="text-xs font-bold text-ink">🧑‍🍳 اطلب من الويتر:</span>
+                <select
+                  value={orderDrink}
+                  onChange={(e) => setOrderDrink(e.target.value as keyof typeof DRINKS)}
+                  className="rounded-lg border border-rule bg-paper px-2 py-1 text-xs text-ink"
+                  aria-label="المشروب"
+                >
+                  {(Object.keys(DRINKS) as (keyof typeof DRINKS)[]).map((d) => (
+                    <option key={d} value={d}>
+                      {DRINKS[d].emoji} {DRINKS[d].label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => void orderFromWaiter()}
+                  disabled={ordering}
+                  className="rounded-lg bg-amber-600 px-3 py-1 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50"
+                >
+                  {ordering ? "..." : "اطلب"}
+                </button>
+                {orders
+                  .filter((o) => o.status === "pending")
+                  .map((o) => (
+                    <span key={o.id} className="text-[11px] font-semibold text-amber-700">
+                      {DRINKS[o.drink]?.emoji} في الطريق...
+                    </span>
+                  ))}
+                {orders
+                  .filter((o) => o.status === "served")
+                  .slice(0, 2)
+                  .map((o) => (
+                    <span key={o.id} className="text-[11px] font-semibold text-emerald-600">
+                      {DRINKS[o.drink]?.emoji} وصلت ✅
+                    </span>
+                  ))}
+              </div>
             </div>
           )}
 
@@ -289,7 +399,77 @@ export default function WorkstationPage() {
             <p className="text-[11px] text-ink-soft">دوس على أي شخصية للاختيارات</p>
           </div>
 
-          <div className="relative overflow-hidden rounded-3xl border-2 border-amber-200 bg-gradient-to-b from-amber-50 via-orange-50 to-amber-100/60 p-4">
+          {/* C45 — فعاليات الكافيه */}
+          {events.length > 0 && (
+            <div className="mb-4 space-y-2">
+              {events.map((ev) => {
+                const now = Date.now();
+                const active = now >= Date.parse(ev.starts_at) && now <= Date.parse(ev.ends_at);
+                return (
+                  <div key={ev.id} className="rounded-2xl border border-purple-200 bg-purple-50 p-3">
+                    <p className="text-sm font-bold text-purple-800">
+                      {active ? "🔴 جاري الآن: " : "📅 "}
+                      {ev.title}
+                    </p>
+                    {ev.description && <p className="mt-0.5 text-xs text-purple-700">{ev.description}</p>}
+                    <p className="mt-1 text-[11px] text-purple-600">
+                      {new Date(ev.starts_at).toLocaleString("ar-EG", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}
+                      {" — "}
+                      {new Date(ev.ends_at).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div
+            className={`relative overflow-hidden rounded-3xl border-2 p-4 ${
+              decor === "ramadan"
+                ? "border-purple-300 bg-gradient-to-b from-purple-900 via-indigo-900 to-purple-800"
+                : decor === "winter"
+                  ? "border-sky-200 bg-gradient-to-b from-sky-50 via-indigo-50 to-sky-100/60"
+                  : "border-amber-200 bg-gradient-to-b from-amber-50 via-orange-50 to-amber-100/60"
+            }`}
+          >
+            {/* C45 — ديكورات المواسم */}
+            {decor === "winter" && (
+              <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
+                {Array.from({ length: 14 }).map((_, i) => (
+                  <span
+                    key={i}
+                    className="cafe-snow absolute top-0 text-lg"
+                    style={{ left: `${(i * 7) % 100}%`, animationDuration: `${4 + (i % 5)}s`, animationDelay: `${i * 0.7}s` }}
+                  >
+                    ❄️
+                  </span>
+                ))}
+              </div>
+            )}
+            {decor === "ramadan" && (
+              <>
+                <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
+                  {Array.from({ length: 10 }).map((_, i) => (
+                    <span
+                      key={i}
+                      className="cafe-twinkle absolute text-xs text-amber-200"
+                      style={{ left: `${(i * 11) % 100}%`, top: `${8 + ((i * 13) % 40)}%`, animationDelay: `${i * 0.4}s` }}
+                    >
+                      ✦
+                    </span>
+                  ))}
+                </div>
+                <span className="cafe-lantern absolute top-2 start-3 z-10 text-2xl" aria-hidden="true">
+                  🏮
+                </span>
+                <span className="absolute top-2 end-3 z-10 text-2xl" aria-hidden="true">
+                  🌙
+                </span>
+                <span className="absolute top-2 start-1/2 z-10 -translate-x-1/2 rounded-full bg-purple-700/80 px-3 py-1 text-[11px] font-bold text-amber-200">
+                  🌙 رمضان كريم
+                </span>
+              </>
+            )}
             {/* الكاونتر والمشروبات */}
             <div className="mb-3 flex items-center justify-between rounded-2xl border border-amber-200 bg-white/60 px-4 py-2.5">
               <p className="text-xs font-bold text-amber-800">🛎️ كاونتر الكافيه</p>
