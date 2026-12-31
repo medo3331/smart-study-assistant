@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine, Brain, Home, MoreHorizontal, ChevronDown } from "lucide-react";
+import { Search, UserPlus, Users, Bell, User as UserIcon, Trophy, Check, X, MessageCircle, Rss, Bookmark, Hash, Crown, Flame, Plus, Sparkles, PenLine, Brain, Home, MoreHorizontal, ChevronDown, Coffee } from "lucide-react";
 import type { SocialProfileSummary, CommunityPostRow, PostReactionsSummary } from "@/lib/community/types";
 import { relationErrorAr } from "@/lib/community/types";
 import PostCard from "@/components/community/PostCard";
@@ -486,6 +486,11 @@ export default function CommunityHubPage() {
           <Link href="/community/study-rooms" className={NAV_LINK_CLS}>
             <Brain className="h-4 w-4" />
             غرف المذاكرة
+          </Link>
+          {/* C43 — ورشة العمل: لوحة الحضور الحيّة */}
+          <Link href="/community/workstation" className={NAV_LINK_CLS}>
+            <Coffee className="h-4 w-4" />
+            ورشة العمل
           </Link>
           <Link href="/community/competitions" className={NAV_LINK_CLS}>
             <Trophy className="h-4 w-4" />
