@@ -230,7 +230,18 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counter
             <div className="cafe-design-zone" key={z.label}>
               <div className="cafe-design-zone-head">{z.label}</div>
               {z.svg}
-              {z.label === "الكاونتر" && counterNote ? <p className="cafe-body">{counterNote}</p> : null}
+              {z.label === "الكاونتر" && counterNote ? (
+                <>
+                  <p className="cafe-body">{counterNote}</p>
+                  <svg className="cafe-waiter" viewBox="0 0 60 60" width="60" height="60" role="img" aria-label="الويتر يخدم المشروب">
+                    <circle cx="30" cy="16" r="9" fill="#8B5A2B" />
+                    <path d="M21 26 L39 26 L39 44 L21 44 Z" fill="#8B5A2B" />
+                    <line x1="30" y1="44" x2="30" y2="54" stroke="#8B5A2B" strokeWidth="3" />
+                    <line x1="22" y1="54" x2="38" y2="54" stroke="#8B5A2B" strokeWidth="3" />
+                    <line x1="30" y1="54" x2="55" y2="54" stroke="#556B2F" strokeWidth="2" strokeDasharray="4 3" />
+                  </svg>
+                </>
+              ) : null}
               <div className="cafe-design-zone-desc">{z.desc}</div>
             </div>
           ))}

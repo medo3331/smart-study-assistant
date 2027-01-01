@@ -649,18 +649,9 @@ export default function WorkstationPage() {
           })()}
           <span className="cafe-bob relative block" style={{ animationDelay: `${i * 0.45}s` }}>
             <span className="absolute -bottom-3 start-1/2 -z-0 -translate-x-1/2 text-3xl" aria-hidden="true"></span>
-            {s.avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={s.avatar_url}
-                alt=""
-                className="relative h-20 w-20 rounded-full border-2 border-white object-cover shadow-md transition group-hover:scale-105"
-              />
-            ) : (
-              <span className="relative flex h-20 w-20 items-center justify-center rounded-full border-2 border-white bg-marker/15 text-2xl font-bold text-marker shadow-md transition group-hover:scale-105">
-                {s.name.slice(0, 1)}
-              </span>
-            )}
+            <span className="relative flex h-20 w-20 items-center justify-center rounded-full border-2 border-white bg-marker/15 text-2xl font-bold text-marker shadow-md transition group-hover:scale-105">
+              {s.name.slice(0, 1)}
+            </span>
             <span className="absolute -bottom-0.5 -end-0.5 h-4 w-4 rounded-full border-2 border-white bg-emerald-500" />
           </span>
           <span className="mt-2 max-w-36 truncate rounded-full bg-white/90 px-2.5 py-1 text-xs font-bold text-ink shadow-sm">
