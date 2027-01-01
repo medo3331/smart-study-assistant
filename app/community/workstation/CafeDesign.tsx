@@ -45,7 +45,9 @@ type CafeDesignProps = {
   myZoneLabel: string;
   status: "studying" | "break";
   counterNote?: string | null;
-  onEgyptianAmbience?: () => void;
+  onPresetRamadan?: () => void;
+  onPresetEgyptian?: () => void;
+  onPresetFocus?: () => void;
   soundOn: boolean;
   onToggleSound: () => void;
   onStartBreak: () => void;
@@ -145,7 +147,7 @@ const ZONES = [
   },
 ];
 
-export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counterNote, soundOn, onToggleSound, onStartBreak, onEgyptianAmbience }: CafeDesignProps) {
+export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counterNote, soundOn, onToggleSound, onStartBreak, onPresetRamadan, onPresetEgyptian, onPresetFocus }: CafeDesignProps) {
   return (
     <>
       <style>{CAFE_DESIGN_CSS}</style>
@@ -165,7 +167,7 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counter
             <h2 className="cafe-section-title">المؤقت</h2>
             <p className="cafe-body">{status === "break" ? "في استراحة" : "مفتوح — بتذاكر"}</p>
           </div>
-          <button className="cafe-btn" onClick={onStartBreak}>{status === "break" ? "ادخل دراسة" : "ابدأ بريك"}</button>
+          <button className="cafe-btn" onClick={onStartBreak}>{status === "studying" ? "ابدأ القعدة" : "قوم اعمل كوباية شاي"}</button>
           <div className="cafe-design-panel">
             <h2 className="cafe-section-title">المنيو</h2>
             <ul className="cafe-menu-list">
@@ -178,7 +180,9 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counter
             <h2 className="cafe-section-title">الصوت</h2>
             <button className="cafe-btn ghost" onClick={onToggleSound}>{soundOn ? "إيقاف الصوت" : "تشغيل الصوت"}</button>
             <p className="cafe-body">{soundOn ? "مفعل" : "متقاطعنيش"}</p>
-            {onEgyptianAmbience ? <button className="cafe-btn ghost" onClick={onEgyptianAmbience}>أجواء مصرية</button> : null}
+            {onPresetRamadan ? <button className="cafe-btn ghost" onClick={onPresetRamadan}>كافيه المعادي</button> : null}
+            {onPresetEgyptian ? <button className="cafe-btn ghost" onClick={onPresetEgyptian}>قهوة وسط البلد</button> : null}
+            {onPresetFocus ? <button className="cafe-btn ghost" onClick={onPresetFocus}>قعدة البيت</button> : null}
           </div>
         </aside>
         <main className="cafe-design-map">

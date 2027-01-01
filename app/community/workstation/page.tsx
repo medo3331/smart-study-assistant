@@ -328,11 +328,16 @@ export default function WorkstationPage() {
         x = r.left - sceneRect.left + r.width / 2;
         y = r.top - sceneRect.top + 54;
       }
-      const idleLines = [
+      const hour = new Date().getHours();
+      const idleLines = hour >= 5 && hour < 12 ? [
+        `صباح الخير يا ${greetName}.. قهوتك مظبوطة ولا زيادة النهاردة؟`,
         `أهلاً ${greetName} نورت الكافيه`,
-        `ذاكر براحتك يا ${greetName}`,
-        `القهوة على النار يا ${greetName}`,
-        `شد حيلك.. إحنا معاك يا ${greetName}`,
+      ] : hour >= 12 && hour < 18 ? [
+        `الجو حر بره، بس هنا التكييف شغال والمذاكرة تمام.`,
+        `أهلاً ${greetName} نورت الكافيه`,
+      ] : [
+        `الساعة عدت نص الليل.. أنت مش لوحدك، كلنا سهرانين في الكافيه.`,
+        `أهلاً ${greetName} نورت الكافيه`,
       ];
       const flip = waiterPrevXRef.current !== null && x < waiterPrevXRef.current - 8;
       waiterPrevXRef.current = x;
@@ -735,6 +740,9 @@ export default function WorkstationPage() {
     <main className="mx-auto w-full max-w-4xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
       <style>{CAFE_CSS}</style>
 
+      <div className="mb-2 rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
+        في {students.length} طالب قاعدين بيذاكروا معاك دلوقتي
+      </div>
       <CafeDesign
         coins={coins}
         connectedCount={students.length}
@@ -744,7 +752,9 @@ export default function WorkstationPage() {
         soundOn={soundOn}
         onToggleSound={() => setSoundOn((v) => !v)}
         onStartBreak={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
-        onEgyptianAmbience={() => setAmbience("egyptian")}
+        onPresetRamadan={() => setAmbience("ramadan")}
+        onPresetEgyptian={() => setAmbience("egyptian")}
+        onPresetFocus={() => setAmbience("none")}
       />
 
       {/* C49 — بانر التاريخ واليوم */}
