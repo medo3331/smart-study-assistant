@@ -760,6 +760,8 @@ export default function WorkstationPage() {
   return (
     <main className="mx-auto w-full max-w-4xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
       <style>{CAFE_CSS}</style>
+      {notice && <p className="mb-2 text-sm font-bold text-emerald-600">{notice}</p>}
+      {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
 
       <div className="mb-2 rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
         في {students.length} طالب قاعدين بيذاكروا معاك دلوقتي
@@ -1031,8 +1033,6 @@ export default function WorkstationPage() {
             </div>
           )}
 
-          {notice && <p className="mb-3 text-sm font-bold text-emerald-600">{notice}</p>}
-          {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
         </>
       )}

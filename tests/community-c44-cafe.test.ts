@@ -37,6 +37,12 @@ describe("C44 — كافيه المذاكرة", () => {
     expect(src).toContain("بارستا");
   });
 
+  it("قائمة الأغاني (track list) في تصميم الكافيه", () => {
+    const src = readFileSync("app/community/workstation/CafeDesign.tsx", "utf8");
+    expect(src).toContain("الأغاني");
+    expect(src).toContain("setTracks");
+  });
+
   it("التنقل مسمّيها كافيه المذاكرة", () => {
     const src = readFileSync("app/community/page.tsx", "utf8");
     expect(src).toContain("كافيه المذاكرة");

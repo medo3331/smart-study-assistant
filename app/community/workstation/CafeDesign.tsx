@@ -7,6 +7,7 @@
 // كل ما في الخريطة مرسوم بـSVG (بلا إيموجي وبلا صور خارجية).
 // ===========================================================================
 
+import { useState } from "react";
 import { MENU } from "@/lib/cafe/menu";
 
 const CAFE_DESIGN_CSS = `
@@ -28,6 +29,7 @@ const CAFE_DESIGN_CSS = `
   .cafe-body { margin: 0; font-size: 16px; color: var(--cafe-ink); }
   .cafe-btn { min-height: 48px; padding: 0 16px; border: 1px solid var(--cafe-olive); background: var(--cafe-olive); color: var(--cafe-cream-2); font-family: 'Cairo', Arial, sans-serif; font-size: 16px; font-weight: 600; border-radius: 8px; cursor: pointer; }
   .cafe-btn.ghost { background: transparent; color: var(--cafe-olive-dark); }
+  .cafe-input { min-height: 48px; padding: 0 12px; border: 1px solid var(--cafe-olive); border-radius: 8px; font-family: 'Cairo', Arial, sans-serif; font-size: 16px; background: var(--cafe-cream-2); color: var(--cafe-ink); }
   .cafe-design-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
   .cafe-design-content { display:flex; gap:14px; align-items:flex-start; }
   .cafe-design-tools { width:300px; flex-shrink:0; display:flex; flex-direction:column; gap:14px; }
@@ -148,6 +150,16 @@ const ZONES = [
 ];
 
 export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counterNote, soundOn, onToggleSound, onStartBreak, onPresetRamadan, onPresetEgyptian, onPresetFocus }: CafeDesignProps) {
+  const [tracks, setTracks] = useState<{ id: string; title: string; url: string }[]>([]);
+  const [newTrackUrl, setNewTrackUrl] = useState("");
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const addTrack = (url: string) => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    if (!trimmed.startsWith("http")) { window.alert("الرابط لازم يبدأ بـ http"); return; }
+    setTracks((prev) => [...prev, { id: `t${Date.now()}`, title: trimmed, url: trimmed }]);
+    setNewTrackUrl("");
+  };
   return (
     <>
       <style>{CAFE_DESIGN_CSS}</style>
@@ -175,6 +187,34 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counter
                 <li key={m.id}>{m.label} · {m.price} جنيه</li>
               ))}
             </ul>
+          </div>
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">الأغاني</h2>
+            <div className="flex gap-1">
+              <input
+                value={newTrackUrl}
+                onChange={(e) => setNewTrackUrl(e.target.value)}
+                placeholder="https://... أغنية"
+                className="cafe-input"
+              />
+              <button className="cafe-btn" onClick={() => addTrack(newTrackUrl)}>إضافة</button>
+            </div>
+            <ul className="cafe-menu-list">
+              {tracks.map((t) => (
+                <li key={t.id} className="flex items-center justify-between gap-2">
+                  <span className="cafe-body">{t.title}</span>
+                  <span className="flex items-center gap-1">
+                    <button className="cafe-btn ghost" onClick={() => setPlayingTrackId(playingTrackId === t.id ? null : t.id)}>
+                      {playingTrackId === t.id ? "إيقاف" : "تشغيل"}
+                    </button>
+                    <button className="cafe-btn ghost" onClick={() => setTracks((prev) => prev.filter((x) => x.id !== t.id))}>
+                      حذف
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {playingTrackId ? <audio src={tracks.find((t) => t.id === playingTrackId)?.url} controls /> : null}
           </div>
           <div className="cafe-design-panel">
             <h2 className="cafe-section-title">الصوت</h2>
