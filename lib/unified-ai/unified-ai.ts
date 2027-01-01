@@ -9,10 +9,10 @@
  *     → real model response → answer
  *
  * Rules enforced:
- *   �¢ No mock / demo / hardcoded answers.
- *   �¢ Provider failure → controlled JSON error (no fake answer).
- *   �¢ Router choice logged server-side only; never shown as picker to user.
- *   �¢ OCR failure → continue with prompt only (resilient), log low confidence.
+ *   ⚠️ No mock / demo / hardcoded answers.
+ *   ⚠️ Provider failure → controlled JSON error (no fake answer).
+ *   ⚠️ Router choice logged server-side only; never shown as picker to user.
+ *   ⚠️ OCR failure → continue with prompt only (resilient), log low confidence.
  */
 import type { UnifiedAIInput, UnifiedAIResult, UnifiedUsageAttempt, UnifiedChatTurn } from "./types";
 import { routerSelectAgent } from "./router";
@@ -159,8 +159,65 @@ function modelFallbackChain(primary: string): Array<{ provider: UnifiedFallbackP
         : ["groq", "nvidia", "openrouter"];
   for (const provider of crossProviders) addProvider(crossChain, provider);
 
-  // نحافظ على خانة cross-provider كما كانت، ونضيف OpenRouter كبديل مجاني.
-  return [...sameProviderChain.slice(0, 2), ...crossChain].slice(0, 3);
+  // سلسلة مختصرة: بديل واحد من نفس المزوّد + بديل عبري واحد (بدل 3 بدائل)
+  // ⇒ أقصى 3 نداءات مزوّد إجمالًا مع الإبقاء على عبور المزوّدات عند انهيار Groq.
+  return [...sameProviderChain.slice(0, 1), ...crossChain].slice(0, 2);
+}
+
+/** مهلة صريحة للمزوّدات اللي لا تدعم AbortSignal جوه adapter الخاص بها. */
+async function withAttemptTimeout<T>(work: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timeout after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * ⚡ بث موحّد لكل المزوّدات اللي ليها adapter في lib/ai/streaming.ts
+ * (Groq / NVIDIA / OpenRouter / Gemini). يُحمَّل عند الطلب فقط لما يكون
+ * onDelta موجود عشان مسار غير البث ما يدفعش تكلفة استيراد مكتبات إضافية.
+ * يرجّع نفس شكل نتيجة completeChat عشان بقية المسار (usage/settlement) ما يتغيرش.
+ */
+async function streamWithAdapter(opts: {
+  provider: "nvidia" | "openrouter" | "gemini";
+  model: string;
+  messages: AiChatRequest["messages"];
+  maxTokens: number;
+  timeoutMs: number;
+  onDelta: (delta: string) => void;
+}): Promise<{ content: string; model: string; usage?: { promptTokens?: number; completionTokens?: number } }> {
+  const { streamingAdapterFor } = await import("@/lib/ai/streaming");
+  const adapter = streamingAdapterFor(opts.provider);
+  if (!adapter) throw new Error(`No streaming adapter for ${opts.provider}`);
+  let content = "";
+  let reportedModel = opts.model;
+  let usage: { promptTokens?: number; completionTokens?: number } | undefined;
+  const run = async () => {
+    for await (const chunk of adapter.streamChat({
+      model: opts.model,
+      messages: opts.messages,
+      maxTokens: opts.maxTokens,
+      timeoutMs: opts.timeoutMs,
+      retryOnRateLimit: false,
+    })) {
+      if (chunk.type === "text") {
+        content += chunk.value;
+        try { opts.onDelta(chunk.value); } catch { /* callback العميل غير حرج */ }
+      } else if (chunk.type === "end") {
+        reportedModel = chunk.model || reportedModel;
+        if (chunk.usage) usage = chunk.usage;
+      }
+    }
+  };
+  await withAttemptTimeout(run(), opts.timeoutMs, opts.provider);
+  return { content, model: reportedModel, usage };
 }
 
 export async function callGroqWithModel(
@@ -470,7 +527,9 @@ async function attemptNvidiaFallback(
   system?: string,
   history?: UnifiedChatTurn[],
   usage?: AiUsageContext,
-  attemptSeq?: { n: number }
+  attemptSeq?: { n: number },
+  timeoutMs: number = 25_000,
+  onDelta?: (delta: string) => void
 ): Promise<{ ok: true; content: string; model: string; finishReason?: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string }> {
   const startedAt = Date.now();
   // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزانية.
@@ -483,17 +542,15 @@ async function attemptNvidiaFallback(
     picked.unshift({ role: list[i].role, content: list[i].content.slice(0, HISTORY_TURN_CAP) });
     used += len;
   }
+  const messages: AiChatRequest["messages"] = [
+    ...(system ? [{ role: "system" as const, content: system }] : []),
+    ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
+    { role: "user" as const, content: prompt },
+  ];
   try {
-    const provider = new NvidiaProvider();
-    const res = await provider.completeChat({
-      model,
-      messages: [
-        ...(system ? [{ role: "system" as const, content: system }] : []),
-        ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
-        { role: "user" as const, content: prompt },
-      ],
-      maxTokens: 2048,
-    });
+    const res = onDelta
+      ? await streamWithAdapter({ provider: "nvidia", model, messages, maxTokens: 2048, timeoutMs, onDelta })
+      : await withAttemptTimeout(new NvidiaProvider().completeChat({ model, messages, maxTokens: 2048 }), timeoutMs, "NVIDIA");
     if (usage) {
       await scheduleUsageRecording(() =>
         recordAiUsage({
@@ -554,7 +611,9 @@ async function attemptGemini(
   system?: string,
   history?: UnifiedChatTurn[],
   usage?: AiUsageContext,
-  attemptSeq?: { n: number }
+  attemptSeq?: { n: number },
+  timeoutMs: number = 25_000,
+  onDelta?: (delta: string) => void
 ): Promise<{ ok: true; content: string; model: string; promptTokens?: number; completionTokens?: number } | { ok: false; error: string }> {
   const startedAt = Date.now();
   // 🤎 نفس ميزانية buildMessages: الأدوار من الآخر (الأحدث أهم) حتى الميزنة.
@@ -567,17 +626,15 @@ async function attemptGemini(
     picked.unshift({ role: list[i].role, content: list[i].content.slice(0, HISTORY_TURN_CAP) });
     used += len;
   }
+  const messages: AiChatRequest["messages"] = [
+    ...(system ? [{ role: "system" as const, content: system }] : []),
+    ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
+    { role: "user", content: prompt },
+  ];
   try {
-    const provider = new GeminiProvider();
-    const res = await provider.completeChat({
-      model,
-      messages: [
-        ...(system ? [{ role: "system" as const, content: system }] : []),
-        ...picked.map((t) => ({ role: t.role as "user" | "assistant", content: t.content })),
-        { role: "user", content: prompt },
-      ],
-      maxTokens: 2048,
-    });
+    const res = onDelta
+      ? await streamWithAdapter({ provider: "gemini", model, messages, maxTokens: 2048, timeoutMs, onDelta })
+      : await withAttemptTimeout(new GeminiProvider().completeChat({ model, messages, maxTokens: 2048 }), timeoutMs, "Gemini");
     if (usage) {
       await scheduleUsageRecording(() =>
         recordAiUsage({
@@ -749,22 +806,21 @@ async function attemptOpenRouterFallback(
     used += length;
   }
 
+  const messages: AiChatRequest["messages"] = [
+    ...(system ? [{ role: "system" as const, content: system }] : []),
+    ...picked.map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content })),
+    { role: "user" as const, content: prompt },
+  ];
   try {
-    const provider = new OpenRouterProvider();
-    const response = await provider.completeChat({
-      model,
-      messages: [
-        ...(system ? [{ role: "system" as const, content: system }] : []),
-        ...picked.map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content })),
-        { role: "user" as const, content: prompt },
-      ],
-      maxTokens: 2048,
-      timeoutMs,
-      retryOnRateLimit: false,
-    });
-    if (onDelta && response.content.trim()) {
-      try { onDelta(response.content); } catch { /* callback غير حرج */ }
-    }
+    const response = onDelta
+      ? await streamWithAdapter({ provider: "openrouter", model, messages, maxTokens: 2048, timeoutMs, onDelta })
+      : await new OpenRouterProvider().completeChat({
+          model,
+          messages,
+          maxTokens: 2048,
+          timeoutMs,
+          retryOnRateLimit: false,
+        });
     if (usage) {
       await scheduleUsageRecording(() =>
         recordAiUsage({
@@ -1180,11 +1236,11 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     // 🔢 عدّاد محاولات مشترك — كل محاولة مزوّد (نجاح أو فشل) بياخد رقم
     //    فريد على نفس idempotencyKey، فنجاح الـfallback مش بيتضيع في القياس.
     const attemptSeq = { n: 0 };
-    // ⏱ مهلة الاستدلال الأساسي: 90s (كانت 25s ثابتة — مع سياق محاضرة 48k
-    //    حرف كان Groq بيفصل 408 قبل ما يخلص ⇒ 504 للطالب). input.timeoutMs
-    //    server-side فقط — العميل لا يرسل شيئًا. معلنة هنا ليبقى الـ fallback
-    //    قادرًا يشيل منها سقف 60s.
-    const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 90_000, 25_000), 120_000);
+    // ⏱ مهلة الاستدلال الأساسي: 30s افتراضيًا (حدود 15–45s)، والبديل ≤ 20s.
+    //    كانت 90s + 60s × 3 بدائل ⇒ انتظار حتى ~3 دقائق عند عطل مزوّد.
+    //    input.timeoutMs server-side فقط — العميل لا يرسل شيئًا.
+    const primaryTimeout = Math.min(Math.max(input.timeoutMs ?? 30_000, 15_000), 45_000);
+    const fallbackTimeout = Math.min(primaryTimeout, 20_000);
     const quotaInput: AiChatRequest = {
       messages: [
         ...(systemWithSegmentsAndContext
@@ -1195,6 +1251,12 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
       ],
     };
     const primaryProvider = MODEL_REGISTRY.find((model) => model.id === modelToUse)?.provider;
+    // ⚡ بث موحّد: لو الأساسي بثّ أي حرف ثم فشل، الـ fallback يرجع رد كامل
+    //    بدون بث عشان ما يتكررش النص في فقاعة الطالب.
+    let streamedDelta = false;
+    const primaryDelta = input.onDelta
+      ? (delta: string) => { if (delta) streamedDelta = true; try { input.onDelta?.(delta); } catch { /* غير حرج */ } }
+      : undefined;
     // 🧭 Dispatch حسب المزوّد الفعلي للـ model الأساسي (groq/nvidia/openrouter/gemini)
     // — قبل كان كل المزوّدات غير-openrouter بتُنفَّذ عبر Groq (model id بتاع زراعي آخر ⇒ 404).
     const primaryExecute = (): ReturnType<typeof callGroqWithModel> | ReturnType<typeof attemptNvidiaFallback> | ReturnType<typeof attemptOpenRouterFallback> | ReturnType<typeof attemptGemini> => {
@@ -1206,17 +1268,17 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           input.history,
           input.usage,
           attemptSeq,
-          input.onDelta,
+          primaryDelta,
           primaryTimeout,
         );
       }
       if (primaryProvider === "nvidia") {
-        return attemptNvidiaFallback(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
+        return attemptNvidiaFallback(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq, primaryTimeout, primaryDelta);
       }
       if (primaryProvider === "gemini") {
-        return attemptGemini(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq);
+        return attemptGemini(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq, primaryTimeout, primaryDelta);
       }
-      return callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, input.onDelta, attemptSeq, input.temperature ?? 0.7);
+      return callGroqWithModel(combinedPrompt, modelToUse, lang, systemWithSegmentsAndContext, input.usage, input.history, primaryTimeout, primaryDelta, attemptSeq, input.temperature ?? 0.7);
     };
     const primary = await withWeeklyQuota({
       provider: primaryProvider ?? "groq",
@@ -1253,6 +1315,7 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
     if (!providerResult && !lastPayloadTooLarge) {
       for (const candidate of chain) {
         console.warn(`[UnifiedAI] fallback → ${candidate.provider}/${candidate.model} (سبب فشل السابق: ${lastFailure})`);
+        const fallbackDelta = streamedDelta ? undefined : primaryDelta;
         const r = await withWeeklyQuota({
           provider: candidate.provider,
           model: candidate.model,
@@ -1260,9 +1323,9 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
           attemptSeq,
           input: quotaInput,
           execute: () => candidate.provider === "groq"
-            ? callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, Math.min(primaryTimeout, 60_000), undefined, attemptSeq)
+            ? callGroqWithModel(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.usage, input.history, fallbackTimeout, fallbackDelta, attemptSeq)
             : candidate.provider === "nvidia"
-              ? attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq)
+              ? attemptNvidiaFallback(combinedPrompt, candidate.model, lang, systemWithSegmentsAndContext, input.history, input.usage, attemptSeq, fallbackTimeout, fallbackDelta)
               : attemptOpenRouterFallback(
                   combinedPrompt,
                   candidate.model,
@@ -1270,8 +1333,8 @@ export async function unifiedAI(input: UnifiedAIInput): Promise<UnifiedAIResult>
                   input.history,
                   input.usage,
                   attemptSeq,
-                  undefined,
-                  Math.min(primaryTimeout, 60_000),
+                  fallbackDelta,
+                  fallbackTimeout,
                 ),
         });
         if (r.ok) {

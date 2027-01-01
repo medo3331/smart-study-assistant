@@ -29,9 +29,11 @@ import type { AgentArtifact } from "@/lib/agent/actions";
 import { AgentArtifacts } from "@/components/unified-ai/AgentArtifacts";
 import { CitationsBlock } from "@/components/unified-ai/CitationsBlock";
 import { extractPlanDraft, stripPlanFence } from "@/lib/agent/plan-draft";
+import { extractWeeklyPlanDraft, stripWeeklyPlanFence } from "@/lib/agent/weekly-plan-draft";
 import { extractAgentActions } from "@/lib/agent/actions";
 import { buildChatWelcomeGreeting } from "@/lib/magic/greeting";
 import { PlanApproveCard } from "./PlanApproveCard";
+import { WeeklyPlanApproveCard } from "./WeeklyPlanApproveCard";
 import { progressStepsForPrompt } from "@/lib/ai/progress";
 import { classifyError, buildSupportErrorMessage } from "@/lib/errors/error-codes";
 // 🎨 chips أساليب الشرح — قيم معروفة مسبقًا تطابق EXPLANATION_STYLES في السيرفر.
@@ -1361,9 +1363,11 @@ export function UnifiedChat({
       <div className="space-y-3 mb-4 min-h-[240px]">
         {messages.map((msg, i) => {
         const planDraft = msg.role === "assistant" ? extractPlanDraft(msg.content) : null;
+        const weeklyPlanDraft = msg.role === "assistant" ? extractWeeklyPlanDraft(msg.content) : null;
         // 🛠️ تنظيف دفاعي: كتل magic-action المحفوظة في التاريخ ما تتنعرضش كنص.
         const agentCleaned = msg.role === "assistant" ? extractAgentActions(msg.content).cleanedMessage : msg.content;
-        const displayContent = planDraft ? stripPlanFence(agentCleaned) : agentCleaned;
+        const withoutExamPlanFence = planDraft ? stripPlanFence(agentCleaned) : agentCleaned;
+        const displayContent = weeklyPlanDraft ? stripWeeklyPlanFence(withoutExamPlanFence) : withoutExamPlanFence;
         return (
           <div key={i} className={`flex ${msg.role === "user" ? "justify-start" : "justify-end"}`}>
             <div className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${msg.role === "user" ? "max-w-[85%] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)]" : "max-w-[96%] border border-[var(--border)] bg-[var(--surface-1)] text-[var(--text)] shadow-sm"}`}>
@@ -1393,6 +1397,7 @@ export function UnifiedChat({
                     );
                   })()}
                   {planDraft && <PlanApproveCard draft={planDraft.draft} />}
+                  {weeklyPlanDraft && <WeeklyPlanApproveCard draft={weeklyPlanDraft.draft} />}
                   {/* 📎 Citations (المرحلة 2) — إجابة موثّقة: كل جملة بدليلها من مصادرك */}
                   {msg.citations && msg.citations.length > 0 && (
                     <CitationsBlock

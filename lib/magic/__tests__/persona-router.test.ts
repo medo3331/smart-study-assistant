@@ -49,6 +49,9 @@ describe("isPlanningRequest — بدل شخصية الكوتش القديمة", 
     expect(isPlanningRequest("اعمل لي جدول مذاكرة")).toBe(true);
     expect(isPlanningRequest("عندي امتحان بعد يومين عن مادة الشبكات")).toBe(true);
     expect(isPlanningRequest("أنظم مذاكرتي")).toBe(true);
+    expect(isPlanningRequest("نظملي مذاكرتي للأسبوع ده")).toBe(true);
+    expect(isPlanningRequest("رتّب لي جدول أسبوعي")).toBe(true);
+    expect(isPlanningRequest("اعمل لي جدول زمني واقعي")).toBe(true);
   });
 
   it("لا يكتشف الرسايل العادية", () => {

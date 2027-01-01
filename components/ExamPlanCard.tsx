@@ -19,6 +19,10 @@ import { DAY_KIND_LABEL } from "@/lib/exam-intent";
 import { DaySourceChips } from "@/components/exams/DaySourceChips";
 import type { ThemeStyles } from "@/app/dashboard/components/types";
 
+// Client واحد للمودول كله؛ إنشاء client جديد داخل الـrender كان بيعيد تشغيل
+// تحميل الخطة مع كل تحديث للحالة.
+const supabase = createClient();
+
 /* ==========================================================================
    كارت خطة الطوارئ
 
@@ -60,8 +64,6 @@ export function ExamPlanCard({ userId, themeStyles, onChanged }: ExamPlanCardPro
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   /** بيمنع setState بعد ما الكومبوننت يتشال. */
   const aliveRef = useRef(true);
-
-  const supabase = createClient();
 
   const load = useCallback(async () => {
     const { data, error } = await fetchActiveExamPlan(supabase, userId);

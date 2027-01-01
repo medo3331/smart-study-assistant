@@ -190,15 +190,13 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    // 🛡️ سلسلة الـ fallback: فشل 20b دائم → 120b → qwen3.8-27b — صف usage لكل محاولة.
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
+    // 🛡️ سلسلة مختصرة (تبسيط المرحلة 1): فشل 20b دائم → 120b — صف usage لكل محاولة.
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_no_response");
     expect(h.recordAiUsage.mock.calls[0][0].model).toBe("openai/gpt-oss-20b");
     expect(h.recordAiUsage.mock.calls[1][0].status).toBe("failed_no_response");
     expect(h.recordAiUsage.mock.calls[1][0].model).toBe("openai/gpt-oss-120b");
-    expect(h.recordAiUsage.mock.calls[2][0].status).toBe("failed_no_response");
-    expect(h.recordAiUsage.mock.calls[2][0].model).toBe("qwen/qwen3.8-27b");
-    expectWriteWasAwaited(3);
+    expectWriteWasAwaited(2);
   });
 
   it("✅ empty content → failed_after_response (NOT completed), still awaited", async () => {
@@ -210,9 +208,9 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_after_response");
-    expectWriteWasAwaited(3);
+    expectWriteWasAwaited(2);
   });
 
   it("✅ network throw → failed_no_response, awaited, and the caller's contract is unchanged", async () => {
@@ -226,9 +224,9 @@ describe("C5 — /api/unified-ai usage coverage", () => {
     const res = await pending;
 
     expect(res.ok).toBe(false);
-    expect(h.recordAiUsage).toHaveBeenCalledTimes(3);
+    expect(h.recordAiUsage).toHaveBeenCalledTimes(2);
     expect(h.recordAiUsage.mock.calls[0][0].status).toBe("failed_no_response");
-    expectWriteWasAwaited(3);
+    expectWriteWasAwaited(2);
   });
 
   it("✅ no usage context → no row (back-compat for other callers)", async () => {

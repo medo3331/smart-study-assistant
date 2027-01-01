@@ -15,8 +15,9 @@
 | فشل `npm run test:ai:router` بسبب `@/` و`server-only` في خطاف الاختبار | ✅ مُصلَح + تحديث توقعات الاختبار القديمة |
 | الحصة الأسبوعية للمزوّدات المجانية | ✅ الجداول والـRPCs موجودة في القاعدة الحية + متغيرات `.env.local` مُكملة |
 | `npm run typecheck` / `npm run test:ai:router` | ✅ ناجحان |
+| المرحلة 1 — تبسيط المسار مع الإبقاء على الائتمان | ✅ مُنجَزة ومُتحقَّق منها (انظر §4.4) |
 
-**النتيجة:** الرد على الطالب لا يتوقف عند فشل حجز ائتمان أو فشل مزوّد أساسي؛ المحاسبة تبقى سجلًا واحدًا ذريًا ومُعادًا، والتوجيه ينفّذ كل موديل عند مزوّده الحقيقي ثم ينتقل لسلسلة بدائل معلومة.
+**النتيجة:** الرد على الطالب لا يتوقف عند فشل حجز ائتمان أو فشل مزوّد أساسي؛ المحاسبة تبقى سجلًا واحدًا ذريًا ومُعادًا، والتوجيه ينفّذ كل موديل عند مزوّده الحقيقي ثم ينتقل لسلسلة بدائل معلومة، وبزمن انتظار أقل بكثير.
 
 ---
 
@@ -98,19 +99,33 @@ ai_credit_ledger_delta_check CHECK (delta <> 0)
 
 | `primaryProvider` | المنفّذ |
 |---|---|
-| `groq` | `callGroqWithModel` (مع `onDelta` و`temperature` ومهلة 25–120 ثانية) |
-| `nvidia` | `attemptNvidiaFallback` |
-| `openrouter` | `attemptOpenRouterFallback` (يدعم `onDelta`) |
-| `gemini` | `attemptGemini` (جديد، بنفس بنية `attemptNvidiaFallback` مع `maxTokens: 2048` وتسجيل `provider: "gemini"`) |
+| `groq` | `callGroqWithModel` (مع `onDelta` و`temperature`) |
+| `nvidia` | `attemptNvidiaFallback` (بث عبر `NvidiaStreamingAdapter` عند `onDelta`) |
+| `openrouter` | `attemptOpenRouterFallback` (بث عبر `OpenRouterStreamingAdapter` عند `onDelta`) |
+| `gemini` | `attemptGemini` (بث عبر `GeminiStreamingAdapter` عند `onDelta`، `maxTokens: 2048` وتسجيل `provider: "gemini"`) |
 
 ويُمرَّر `primaryProvider ?? "groq"` نفسه إلى `withWeeklyQuota` و`usageAttempts` حتى تتطابق محاسبة الاستخدام والتسوية مع المزوّد الحقيقي.
 
-### 4.3 سلسلة البدائل والميزانيات
-- `modelFallbackChain(primary)` تبني حتى 3 مرشحين: موديلان من نفس المزوّد (إن وُجد مفتاح)، ثم عبور للمزوّدات الأخرى (`groq ↔ nvidia ↔ openrouter`) بشرط `enabled && freeEndpoint && text && !vision` ووجود المفتاح.
-- **مهلة الأساسي:** `90_000ms` افتراضيًا (حدود `[25_000, 120_000]`) لتجنّب `408` مع سياق محاضرة طويل؛ مهلة البديل `min(primaryTimeout, 60_000)`.
+### 4.3 سلسلة البدائل والميزانيات (بعد المرحلة 1)
+- `modelFallbackChain(primary)` تبني حتى **بديلين**: واحد من نفس المزوّد + واحد عبري (`groq ↔ nvidia ↔ openrouter`) بشرط `enabled && freeEndpoint && text && !vision` ووجود المفتاح ⇒ أقصى 3 نداءات مزوّد إجمالًا بدل 4، مع الإبقاء على عبور المزوّدات عند انهيار الأساسي.
+- **مهلة الأساسي:** `30_000ms` افتراضيًا (حدود `[15_000, 45_000]`)؛ **مهلة البديل:** `≤ 20_000ms` (`fallbackTimeout = min(primaryTimeout, 20_000)`). مهلات صريحة `withAttemptTimeout` تحمي مساري NVIDIA وGemini لأن محوّلاتهما لا تمرّر `AbortSignal`؛ وكانت سابقًا `90s + 60s × 3` ⇒ انتظار حتى ~3 دقائق عند عطل مزوّد.
 - **استثناء 413 (`PAYLOAD_TOO_LARGE`):** لا تُحرق محاولات بديلة لأن المشكلة في حجم الطلب لا في المزوّد؛ التقليص التكيفي يتم داخل `callGroqWithModel`.
 - **عدّاد محاولات مشترك `attemptSeq`:** كل محاولة (أساسية أو بديلة، ناجحة أو فاشلة) تأخذ `attempt_no` فريدًا على نفس `idempotencyKey`، فلا تُفقد نتيجة البديل في `ai_usage_events`.
-- **البثّ مقابل الإجابة المجزّأة:** `onDelta` متاح في `groq` و`openrouter` للبثّ المباشر (NDJSON)؛ عند انتقال السياق إلى مزوّد لا يدعم البثّ تُعاد الإجابة كاملة مع `hasMore` عند `CONTINUE_MARKER` أو `finish_reason = length` ليواصل الطالب بجزء تالٍ بدل قطع الإجابة.
+- **بثّ موحّد:** عند وجود `onDelta` (مسار NDJSON) تمرّ كل المحاولات عبر `streamWithAdapter` → `streamingAdapterFor(provider)` في `lib/ai/streaming.ts` (تحميل ديناميكي عند الطلب فقط)، فتبدأ الدفعات فور وصولها من Groq/NVIDIA/OpenRouter/Gemini بدل انتظار الرد كامل. حارس `streamedDelta` يمنع البثّ المزدوج لو فشل الأساسي بعد إرسال جزء، فيرجع البديل بإجابة كاملة دون تكرار في الفقاعة.
+- **الإجابة المجزّأة:** عند `CONTINUE_MARKER` أو `finish_reason = length` تُعاد `hasMore` ليواصل الطالب بجزء تالٍ بدل قطع الإجابة.
+
+### 4.4 المرحلة 1 — تقليل زمن الرد مع الإبقاء على دفتر الائتمان
+لا إزالة لأي قيد مالي ولا استبدال لـ `ai_credit_ledger`؛ التحسين كان في عدد جولات القاعدة والمهلات فقط:
+
+| التحسين | الملف | الأثر |
+|---|---|---|
+| لقطة حدود واحدة (`loadRateLimitSnapshot`) تُمرَّر لفحوص guest/ai/model/agent | `app/api/unified-ai/route.ts` + `lib/ai/rate-limit.ts` | قراءة `ai_credit_ledger` مرة واحدة و`has_entitlement` مرة واحدة بدل تكرار الاستعلامات في كل بوابة، مع بقاء fail-closed |
+| حذف جولة `update_ai_ledger_metadata` المنفصلة | `app/api/unified-ai/route.ts` | `reserve_ai_credit` الموسّع يسجّل `model/agent` في metadata أصلًا ⇒ جولة قاعدة أقل لكل طلب |
+| خفض المهلات + `withAttemptTimeout` | `lib/unified-ai/unified-ai.ts` | أساسي 30s وبديل ≤ 20s بدل 90s/60s، وحماية مساري NVIDIA/Gemini من التعليق |
+| تقليص سلسلة البدائل إلى بديلين | `lib/unified-ai/unified-ai.ts` | أقصى 3 محاولات بدل 4 مع الاحتفاظ بالبديل العبري |
+| توحيد البثّ عبر `streamingAdapterFor` | `lib/unified-ai/unified-ai.ts` | أول حرف أسرع على كل المزوّدات، بلا تكرار عند الانتقال للبديل |
+
+**المرحلة 2 الاختيارية (لم تُنفَّذ):** حصة اشتراك للشات عبر `consume_service_quota` لتقليل كتابة الدفتر في الطلبات المتكررة، مع إبقاء `ai_credit_ledger` للميزات المدفوعة.
 - **الرؤية (vision):** عند وجود صورة يُشترط مزوّد بقدرة `image_understanding`؛ لا يسقط النظام أبدًا إلى مزوّد نصي يدّعي فهم الصورة.
 
 ---
@@ -122,6 +137,8 @@ ai_credit_ledger_delta_check CHECK (delta <> 0)
 2. `npm run test:ai:router` — ناجح بعد إصلاح `scripts/lib/ts-resolve-hook.mjs` (دعم `@/*` وstub لـ`server-only`) وتحديث التوقعات القديمة في `scripts/test-ai-router.mjs` (`explain: gemini`، `transcript_review: freeai`، `whiteboard_tutor: groq`، `planning: nvidia`، `rag_embeddings: nvidia/nemotron-3.5-embed-1b`).
 3. طلبات JSON وNDJSON إلى `/api/unified-ai` أعادت `200` بإجابة حقيقية.
 4. فحص القاعدة الحية: `reserve_ai_credit`، `weekly_model_quota_usage`، `weekly_model_quota_reservations`، `reserve_weekly_model_quota` كلها موجودة.
+5. اختبارات المرحلة 1: `lib/ai/__tests__/rate-limit-snapshot.test.ts` (لقطة واحدة + fail-closed)، `lib/unified-ai/__tests__/unified-streaming.test.ts` (بث موحّد + منع التكرار عند fallback)، وتحديث mock `loadRateLimitSnapshot` في `conversation-summary.test.ts` وتوقعات `c5-unified-ai-usage.test.ts` لتطابق السلسلة المختصرة.
+6. `npm run test:all`: **5724 ناجحًا**، و3 إخفاقات سابقة غير مرتبطة بهذا العمل (`tests/chat-message-limits-sql.test.ts`، `tests/magic-chess-online.test.ts`، `lib/plans/__tests__/offers.test.ts`)؛ و`npm run test:ai:core` فيه توقعات قديمة لسياسة التوجيه/السجل لم تُحدَّث (الاختبار المُعتمد للتوجيه هو `npm run test:ai:router`).
 
 ### 5.2 خطوات موصى بها قبل النشر
 - تطبيق `supabase/migrations/20261229120000_fix_owner_usage_delta.sql` رسميًا في بيئات أخرى (القاعدة المحلية مُصلَحة بالفعل).

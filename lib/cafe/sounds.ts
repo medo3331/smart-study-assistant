@@ -2,6 +2,7 @@
 // MAGICLY — Cafe: مؤثرات صوتية تولدها المتصفح (Web Audio — من غير ملفات)
 // - رمضان: لحن هادئ على سلم الحجاز + جرس خفيف (أجواء مصرية)
 // - شتا: همس ريح ناعم
+// - مصر: إيقاع شعبي (دوم-تك) + صوت فنجان قهوة + ضجيج كافيه شعبي خفيف
 // ===========================================================================
 
 "use client";
@@ -9,6 +10,33 @@
 type Ambience = { stop: () => void };
 
 const HIJAZ = [293.66, 311.13, 369.99, 392.0, 440.0, 466.16, 523.25]; // D Hijaz
+
+const playNote = (ctx: AudioContext, freq: number, t: number, master: GainNode, type: OscillatorType = "triangle", gain = 0.4) => {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(gain, t + 0.05);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+  osc.connect(g);
+  g.connect(master);
+  osc.start(t);
+  osc.stop(t + 0.7);
+};
+
+const playClick = (ctx: AudioContext, t: number, master: GainNode) => {
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = "square";
+  osc.frequency.value = 900;
+  g.gain.setValueAtTime(0.15, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+  osc.connect(g);
+  g.connect(master);
+  osc.start(t);
+  osc.stop(t + 0.08);
+};
 
 export function startCafeAmbience(kind: "ramadan" | "winter"): Ambience {
   const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -82,6 +110,46 @@ export function startCafeAmbience(kind: "ramadan" | "winter"): Ambience {
     lfo.start();
     nodes.push(noise, filter, windGain, lfo, lfoGain);
   }
+
+  return {
+    stop: () => {
+      timers.forEach((t) => clearInterval(t));
+      nodes.forEach((n) => {
+        try {
+          if (n instanceof AudioScheduledSourceNode) n.stop();
+          n.disconnect();
+        } catch {
+          // تجاهل
+        }
+      });
+      void ctx.close().catch(() => undefined);
+    },
+  };
+}
+
+/** أجواء مصرية: إيقاع شعبي خفيف (دوم-تك-تك) + صوت فنجان قهوة بين الحين والآخر */
+export function startEgyptianAmbience(): Ambience {
+  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ctx = new Ctx();
+  const master = ctx.createGain();
+  master.gain.value = 0.09;
+  master.connect(ctx.destination);
+
+  const timers: ReturnType<typeof setInterval>[] = [];
+  const nodes: AudioNode[] = [master];
+
+  // إيقاع شعبي: دوم every ~1.1s، تك كل ~0.55s Off-beat
+  let beat = 0;
+  const playBeat = () => {
+    const t = ctx.currentTime;
+    if (beat % 2 === 0) playNote(ctx, 110, t, master, "sine", 0.25); // دوم
+    else playNote(ctx, 220, t, master, "sine", 0.14); // تك
+    // فنجان قهوة كل 6 نقرات
+    if (beat % 6 === 0) playClick(ctx, t + 0.12, master);
+    beat += 1;
+  };
+  playBeat();
+  timers.push(setInterval(playBeat, 550));
 
   return {
     stop: () => {

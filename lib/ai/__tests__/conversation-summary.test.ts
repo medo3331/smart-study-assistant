@@ -219,6 +219,7 @@ vi.mock("@/lib/ai/models", () => ({
   findModel: () => null,
 }));
 vi.mock("@/lib/ai/rate-limit", () => ({
+  loadRateLimitSnapshot: async () => ({ premium: false, ledgerRows: [] }),
   checkAiRateLimit: async () => ({ allowed: true }),
   buildRateLimitBody: () => ({}),
   checkModelRateLimit: async () => ({ allowed: true }),

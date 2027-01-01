@@ -955,20 +955,8 @@ export async function POST(req: Request) {
               });
             }
           }
-          if (interpretReserveResult(res, reserveAmount).ok) {
-            try {
-              if (agentForMeta || modelToUse) {
-                await supabase.rpc("update_ai_ledger_metadata" as unknown as string, {
-                  p_user_id: userId,
-                  p_ref_id: refId,
-                  p_model: modelToUse,
-                  p_agent: agentForMeta,
-                } as unknown as Record<string, unknown>);
-              }
-            } catch {
-              // ignore — metadata enrichment is best-effort
-            }
-          }
+          // ملاحظة: reserve_ai_credit (المسار الموسّع) يسجّل model/agent في
+          // metadata أصلًا؛ حُذفت جولة update_ai_ledger_metadata المنفصلة لتقليل الكمون.
         } else {
           // Anonymous guest: simple reserve for tracking (no model/agent needed, just kind)
           // Reuse same reserve — it will overdraft within Guest window (5/24h already checked above)
@@ -1527,7 +1515,7 @@ export async function POST(req: Request) {
         // 🎯 Magic Agent: لما الرسالة طلب تخطيط مذاكرة، بيطلع خطة قابلة للاعتماد — المسودة في كتلة ```plan
         //    والطالب هو الوحيد اللي بينشئها فعليًا بزر «اعتمد الخطة» (حماية من الإنشاء التلقائي).
         const planToolDirective = isPlanningRequest(prompt)
-          ? `أداة اعتماد الخطة:\nتاريخ اليوم: ${todayISO()}\nلما تكون الخطة كاملة (عرفت المادة وتاريخ الامتحان ووزّعت الأيام) أضف في آخر ردك كتلة واحدة بالشكل ده:\n\`\`\`plan\n{"subject":"اسم المادة","examDate":"YYYY-MM-DD","days":[{"dayNumber":1,"kind":"content","title":"عنوان اليوم","description":"تفاصيل قصيرة"}]}\n\`\`\`\nقواعد صارمة:\n- examDate تاريخ حقيقي بصيغة YYYY-MM-DD وليس أقل من تاريخ اليوم — احسب التواريخ النسبية («بعد يومين») من تاريخ اليوم المذكور فوق.\n- kind محدود: content (محتوى جديد) أو review (مراجعة) أو quiz (اختبار) — اجعل آخر يوم quiz.\n- days من يوم واحد حتى ١٤ يوم كحد أقصى، وكل يوم عنوان واضح ووصف قصير.\n- لا تضيف الكتلة إلا إذا كانت الخطة كاملة — لو ناقصة معلومات اسأل الأول من غير كتلة.\n- الطالب هو اللي هيعتمدها بزر، فلا تدّعي أنها اتعملت في حسابه.`
+          ? `أداة اعتماد الخطة:\nتاريخ اليوم: ${todayISO()}\nلما تكون الخطة كاملة (عرفت المادة وتاريخ الامتحان ووزّعت الأيام) أضف في آخر ردك كتلة واحدة بالشكل ده:\n\`\`\`plan\n{"subject":"اسم المادة","examDate":"YYYY-MM-DD","days":[{"dayNumber":1,"kind":"content","title":"عنوان اليوم","description":"تفاصيل قصيرة"}]}\n\`\`\`\nقواعد صارمة:\n- examDate تاريخ حقيقي بصيغة YYYY-MM-DD وليس أقل من تاريخ اليوم — احسب التواريخ النسبية («بعد يومين») من تاريخ اليوم المذكور فوق.\n- kind محدود: content (محتوى جديد) أو review (مراجعة) أو quiz (اختبار) — اجعل آخر يوم quiz.\n- days من يوم واحد حتى ١٤ يوم كحد أقصى، وكل يوم عنوان واضح ووصف قصير.\n- لا تضيف الكتلة إلا إذا كانت الخطة كاملة — لو ناقصة معلومات اسأل الأول من غير كتلة.\n- الطالب هو اللي هيعتمدها بزر، فلا تدّعي أنها اتعملت في حسابه.\n\nوإذا كان الطلب خطة أسبوعية عامة أو مفيش تاريخ امتحان، استخدم بدلها كتلة weekly_plan مرة واحدة:\n\`\`\`weekly_plan\n{"title":"خطة مذاكرة أسبوعية","subject":"المادة اختيارية","overview":"وصف قصير","startDate":"YYYY-MM-DD","dailyMinutes":90,"days":[{"date":"YYYY-MM-DD","focus":"محور اليوم","tasks":[{"topic":"مهمة واضحة","durationMinutes":45,"startTime":"18:00","priority":"متوسطة"}]}],"tips":[]}\n\`\`\`\nقواعد weekly_plan:\n- startDate تاريخ حقيقي من تاريخ اليوم أو تاريخ طلبه الطالب، ودays من ١ إلى ٧ أيام بتواريخ فريدة ومش قبل startDate.\n- dailyMinutes هو الوقت المتاح فعلًا يوميًا؛ لو الطالب ما حددهش اسأله بدال ما تخمّن.\n- durationMinutes لكل مهمة، ومجموع durations في اليوم ما يتعدّاش dailyMinutes.\n- startTime اختياري بصيغة HH:mm، وpriority من عالية/متوسطة/منخفضة.\n- متجمعش weekly_plan مع plan في نفس الرد، والطالب هو اللي هيعتمدها بزر.`
           : null;
         // 📚 مقتطفات دائمة من ملفات الطالب — لما النية مش بحث ملفات (بحث
         //    ملفات بيسيبها لمصدر الـ workspace الكامل عشان ما يتزاحموش).
@@ -2639,7 +2627,7 @@ export async function POST(req: Request) {
       //    (وليس 502 «عطل مؤقت») عشان الواجهة تعرض سبب المشكلة الحقيقي.
       // Provider failure: spec §16 → 502 but we keep 200-family resilience with ok:false
       const code = result.code || "PROVIDER_ERROR";
-      // كوتة الأسبوعية متجاوزة → 429 مع معلومات剩餘 حتى يعرف العميل متى تتجدد
+      // كوتة الأسبوعية متجاوزة → 429 مع مع بقية المعلومات حتى يعرف العميل متى تتجدد
       if (code === "QUOTA_EXCEEDED") {
         return NextResponse.json(
           {

@@ -3,6 +3,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { PageShell, EmptyState, LoadingSheets, DataNotice, usePenTheme } from "../components/PageShell";
 import { useAuthUser, localDateKey } from "../components/use-page-data";
 import { THEME_STYLES } from "../components/theme-helpers";
@@ -17,6 +18,8 @@ import { awardCoins } from "@/lib/shop/shop-data";
 import { PlannerMagicSuggestions } from "@/components/magic/PlannerMagicSuggestions";
 import { PlannerCalendar } from "./PlannerCalendar";
 import { MagicOrganize } from "./MagicOrganize";
+import { WeeklyStudyPlans } from "./WeeklyStudyPlans";
+import { ExamPlanCard } from "@/components/ExamPlanCard";
 
 /* ==========================================================================
    المخطط — أهدافك + تقويمك
@@ -426,8 +429,16 @@ export default function PlannerPage() {
   return (
     <PageShell
       eyebrow="المخطط"
-      title="أهدافك"
-      lede="الخطة بتتولّد لك، بس الحاجات دي بتكتبها بنفسك — تسليم، مراجعة قبل امتحان، أو أي حاجة ناوي تخلّصها. مرتّبة بالوقت عشان تشوف المتأخر أول ما تفتح."
+      title="مخططك"
+      lede="خطة الامتحان، جدولك الأسبوعي، ومهامك في مكان واحد — مرتّبة بالوقت عشان تشوف المتأخر والنهاردة أول ما تفتح."
+      action={
+        <Link
+          href={`/chat?q=${encodeURIComponent("نظملي مذاكرتي للأسبوع ده واعملي جدول زمني واقعي")}`}
+          className="btn btn-marker text-sm"
+        >
+          🪄 نظّملي أسبوعي
+        </Link>
+      }
       feedbackPage="planner"
       feedbackLabel="المخطط"
     >
@@ -452,6 +463,15 @@ export default function PlannerPage() {
           📅 التقويم
         </button>
       </div>
+
+      {/* الخطط المحفوظة من الشات والاستوديو بتظهر هنا، مش في صفحة تانية.
+          ExamPlanCard بيعيد استخدام نفس مسار الإتمام وإعادة التوزيع الموجود. */}
+      {session.status === "ready" && (
+        <div className="space-y-4">
+          <ExamPlanCard userId={session.user.id} themeStyles={themeStyles} />
+          <WeeklyStudyPlans themeStyles={themeStyles} />
+        </div>
+      )}
 
       {/* 🪄 اكتب كل حاجة — ماجيك يستخرج منها مهام منظمة.
           مشترك في العرضين: اللي بتتضاف بتاريخ بتظهر في القايمة وعلى التقويم. */}
