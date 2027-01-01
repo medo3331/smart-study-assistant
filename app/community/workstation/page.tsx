@@ -12,6 +12,7 @@ import { Coffee, Loader2, UserPlus, Swords, User as UserIcon, LogIn, LogOut, X }
 import { startCafeAmbience, startEgyptianAmbience } from "@/lib/cafe/sounds";
 import { CAFE_JOKES, type CafeJoke, NEWS_TICKER } from "@/lib/cafe/comics";
 import { MENU, MENU_BY_ID, MENU_CATEGORIES, type MenuItem } from "@/lib/cafe/menu";
+import { CafeDesign } from "./CafeDesign";
 
 type Student = {
   user_id: string;
@@ -756,45 +757,15 @@ export default function WorkstationPage() {
     <main className="mx-auto w-full max-w-4xl px-3 py-5 sm:px-5 sm:py-8" dir="rtl">
       <style>{CAFE_CSS}</style>
 
-      <header className="mb-5 flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-100">
-            <Coffee className="h-5 w-5 text-amber-700" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-extrabold text-ink">كافيه المذاكرة ☕</h1>
-            <p className="text-sm text-ink-soft">قعدة مذاكرة جماعية — شوف أصحابك وبيشربوا إيه دلوقتي.</p>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {/* C45 — تأثيرات صوتية */}
-          <button
-            onClick={() => setSoundOn((v) => !v)}
-            className={`rounded-full border px-2.5 py-1 text-xs transition ${
-              soundOn ? "border-marker bg-marker/10" : "border-rule bg-paper text-ink-soft hover:border-marker"
-            }`}
-            aria-pressed={soundOn}
-            title={soundOn ? "إيقاف المؤثرات الصوتية" : "تشغيل المؤثرات الصوتية"}
-            aria-label={soundOn ? "إيقاف الصوت" : "تشغيل الصوت"}
-          >
-            {soundOn ? "🔇" : "🔊"}
-          </button>
-          {/* C49 — الأجواء المصرية بصوت خلفية */}
-          <button
-            onClick={() => setAmbience((a) => (a === "egyptian" ? "none" : "egyptian"))}
-            className={`rounded-full border px-2 py-1 text-xs transition ${
-              ambience === "egyptian" ? "border-marker bg-marker/10 text-marker" : "border-rule bg-paper text-ink-soft hover:border-marker"
-            }`}
-            title={ambience === "egyptian" ? "إيقاف الأجواء المصرية" : "تشغيل الأجواء المصرية (إيقاع شعبي + قهوة)"}
-            aria-label={ambience === "egyptian" ? "إيقاف الأجواء المصرية" : "تشغيل الأجواء المصرية"}
-          >
-            {ambience === "egyptian" ? "🇪🇬🔇" : "🇪🇬 مصر"}
-          </button>
-          <Link href="/community" className="text-xs text-ink-soft hover:text-marker">
-            ← المجتمع
-          </Link>
-        </div>
-      </header>
+      <CafeDesign
+        coins={coins}
+        connectedCount={students.length}
+        myZoneLabel={ZONES[myZone] ? ZONES[myZone].label : "—"}
+        waiting="—"
+        soundOn={soundOn}
+        onToggleSound={() => setSoundOn((v) => !v)}
+        onStartBreak={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
+      />
 
       {/* C49 — بانر التاريخ واليوم */}
       <div className="mb-2 flex items-center justify-between rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
@@ -1052,213 +1023,6 @@ export default function WorkstationPage() {
           {notice && <p className="mb-3 text-sm font-bold text-emerald-600">{notice}</p>}
           {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
 
-          {/* ── scene الكافيه ── */}
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-bold text-ink">🟢 متصلين دلوقتي ({students.length})</h2>
-            <p className="text-xs text-ink-soft">دوس على أي شخصية للاختيارات</p>
-          </div>
-
-          {/* C45 — فعاليات الكافيه */}
-          {events.length > 0 && (
-            <div className="mb-4 space-y-2">
-              {events.map((ev) => {
-                const now = Date.now();
-                const active = now >= Date.parse(ev.starts_at) && now <= Date.parse(ev.ends_at);
-                return (
-                  <div key={ev.id} className="rounded-2xl border border-purple-200 bg-purple-50 p-3">
-                    <p className="text-base font-bold text-purple-900">
-                      {active ? "🔴 جاري الآن: " : "📅 "}
-                      {ev.title}
-                    </p>
-                    {ev.description && <p className="mt-0.5 text-sm text-purple-800">{ev.description}</p>}
-                    <p className="mt-1 text-xs text-purple-700">
-                      {new Date(ev.starts_at).toLocaleString("ar-EG", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}
-                      {" — "}
-                      {new Date(ev.ends_at).toLocaleString("ar-EG", { hour: "2-digit", minute: "2-digit" })}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div
-            ref={sceneRef}
-            className={`relative overflow-hidden rounded-3xl border-2 p-6 min-h-[420px] ${
-              decor === "ramadan"
-                ? "border-purple-300 bg-gradient-to-b from-purple-900 via-indigo-900 to-purple-800"
-                : decor === "winter"
-                  ? "border-sky-200 bg-gradient-to-b from-sky-100 via-indigo-100 to-sky-200"
-                  : "border-amber-200 bg-gradient-to-b from-amber-100 via-orange-100 to-amber-200"
-            }`}
-          >
-            {/* C45 — ديكورات المواسم */}
-            {decor === "winter" && (
-              <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
-                {Array.from({ length: 10 }).map((_, i) => (
-                  <span
-                    key={i}
-                    className="cafe-snow absolute top-0 text-2xl"
-                    style={{ left: `${(i * 7) % 100}%`, animationDuration: `${4 + (i % 5)}s`, animationDelay: `${i * 0.7}s` }}
-                  >
-                    ❄️
-                  </span>
-                ))}
-              </div>
-            )}
-            {decor === "ramadan" && (
-              <>
-                <div className="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
-                  {Array.from({ length: 10 }).map((_, i) => (
-                    <span
-                      key={i}
-                      className="cafe-twinkle absolute text-xs text-amber-200"
-                      style={{ left: `${(i * 11) % 100}%`, top: `${8 + ((i * 13) % 40)}%`, animationDelay: `${i * 0.4}s` }}
-                    >
-                      ✦
-                    </span>
-                  ))}
-                </div>
-                <span className="cafe-lantern absolute top-2 start-3 z-10 text-4xl" aria-hidden="true">
-                  🏮
-                </span>
-                <span className="absolute top-2 end-3 z-10 text-4xl" aria-hidden="true">
-                  🌙
-                </span>
-                <span className="absolute top-2 start-1/2 z-10 -translate-x-1/2 rounded-full bg-purple-700/90 px-4 py-1.5 text-xs font-bold text-amber-200">
-                  🌙 رمضان كريم
-                </span>
-              </>
-            )}
-            {/* C47 — ديكور الكافيه: شبابيك + لمبات معلقة + رفوف + لوحة المنيو */}
-            <div className="pointer-events-none absolute inset-x-0 top-0 z-0 flex items-start justify-between px-6 pt-1" aria-hidden="true">
-              <span className="cafe-sway text-2xl">🪟</span>
-              <span className="cafe-sway text-xl" style={{ animationDelay: ".8s" }}>💡</span>
-              <span className="hidden rounded-lg border border-amber-900/40 bg-amber-950/85 px-3 py-1 text-[11px] font-bold text-amber-100 sm:block">
-                ☕ قهوة · 🍵 شاي · 🥤 نسكافيه · 🍊 عصير · 💧 مية
-              </span>
-              <span className="cafe-sway text-xl" style={{ animationDelay: "1.6s" }}>💡</span>
-              <span className="cafe-sway text-2xl" style={{ animationDelay: "2.2s" }}>🪟</span>
-            </div>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-0 h-16 bg-[repeating-linear-gradient(90deg,rgba(120,72,20,.18)_0_40px,rgba(120,72,20,.08)_40px_80px)]" aria-hidden="true" />
-            <span className="pointer-events-none absolute bottom-3 start-4 z-0 text-2xl" aria-hidden="true">🪴</span>
-            <span className="pointer-events-none absolute bottom-3 end-4 z-0 text-2xl" aria-hidden="true">🪴</span>
-
-            {/* C48 — منطقة الطاقم والموظفين خلف الكاونتر */}
-            <div className="relative mb-3 mt-8 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-white/80 px-5 py-4 shadow-sm">
-              <p className="text-sm font-bold text-amber-900">🧑‍🍳 منطقة الطاقم والموظفين · 🛎️ الكاونتر</p>
-              <div className="flex items-center gap-3 text-xs font-bold text-amber-900" aria-hidden="true">
-                <span className="cafe-bob inline-block text-2xl">👨‍🍳</span>
-                <span>باريستا</span>
-                <span className="text-2xl">🧾</span>
-                <span>كاشير</span>
-                <span className="cafe-bob inline-block text-2xl" style={{ animationDelay: ".7s" }}>🧑‍🍳</span>
-                <span>ويتر</span>
-              </div>
-              <div className="flex items-center gap-4 text-3xl">
-                {(Object.keys(DRINKS) as (keyof typeof DRINKS)[]).map((d, i) => (
-                  <span key={d} className="relative inline-block" title={DRINKS[d].label}>
-                    {DRINKS[d].emoji}
-                    <span className="cafe-steam absolute -top-2 start-1/2 text-sm" style={{ animationDelay: `${i * 0.5}s` }}>
-                      ~
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* البيانو في ركن + ممر الويتر بين الكاونتر والترابيزات */}
-            <div className="mb-1 flex items-center justify-between">
-              <div className="relative text-5xl" title="بيانو الكافيه">
-                🎹
-                <span className="cafe-note absolute -top-3 start-2 text-lg text-amber-600">♪</span>
-                <span className="cafe-note absolute -top-4 start-6 text-base text-amber-500" style={{ animationDelay: "1.2s" }}>
-                  ♫
-                </span>
-              </div>
-              <span className="rounded-full border border-dashed border-amber-700/60 bg-white/70 px-3 py-1 text-[11px] font-bold text-amber-900">
-                🚶‍♂️ ممر الويتر — من الكاونتر للترابيزات
-              </span>
-              <span className="text-2xl" aria-hidden="true">📚</span>
-            </div>
-
-                        {/* C48 — الكافيه متقسم: لاونج 🛋️ (شطرنج وماتش) | ركن مذاكرة 📚 */}
-            {loading ? (
-              <p className="flex items-center gap-2 py-6 text-sm text-ink-soft">
-                <Loader2 className="h-4 w-4 animate-spin" /> جارٍ تحميل الكافيه...
-              </p>
-            ) : (
-              <div className="relative z-10 mt-3 grid gap-3 md:grid-cols-2">
-                {/* اللاونج */}
-                <section className="rounded-2xl border border-teal-200/70 bg-teal-50/60 p-3" aria-label="اللاونج">
-                  <h3 className="text-sm font-extrabold text-teal-900">🛋️ اللاونج — شطرنج وماتش وقعدة حلوة</h3>
-                  <div className="mt-2 flex items-center justify-between rounded-xl bg-teal-950/90 px-3 py-2 text-white" aria-hidden="true">
-                    <span className="text-sm font-bold">📺 ماتش شغال <span className="cafe-ball">⚽</span></span>
-                    <span className="text-xs font-bold text-amber-200">مصر ٢ - ١</span>
-                    <span className="text-sm">♟️ طاولة شطرنج</span>
-                  </div>
-                  {loungeStudents.length === 0 ? (
-                    <p className="py-6 text-center text-xs font-semibold text-teal-800/80">اللاونج فاضي — تعال اقعد العب شطرنج أو اتفرج على الماتش 🎬</p>
-                  ) : (
-                    <div className="flex flex-wrap items-end justify-center gap-x-4 gap-y-5 py-3">
-                      {loungeStudents.map((s, i) => renderSeat(s, i))}
-                    </div>
-                  )}
-                </section>
-
-                {/* ركن المذاكرة */}
-                <section className="rounded-2xl border border-amber-300/70 bg-white/50 p-3" aria-label="ركن المذاكرة">
-                  <h3 className="text-sm font-extrabold text-amber-900">📚 ركن المذاكرة — هدوء وتركيز</h3>
-                  <p className="mt-1 text-[11px] font-semibold text-amber-800/80">كل ١٠ دقائق مذاكرة ليها هدية +٢٥ 🪙 من الكافيه</p>
-                  {studyStudents.length === 0 ? (
-                    <p className="py-6 text-center text-xs font-semibold text-amber-800/80">الركن فاضي دلوقتي — ادخل وذاكر واكسب هدايا الكافيه 🎁</p>
-                  ) : (
-                    <div className="flex flex-wrap items-end justify-center gap-x-4 gap-y-5 py-3">
-                      {studyStudents.map((s, i) => renderSeat(s, i))}
-                    </div>
-                  )}
-                </section>
-              </div>
-            )}
-
-            {/* C48 — شخصيتي ماشية بالاتجاهات بين المناطق */}
-            {walkingTo && (
-              <div
-                className={`pointer-events-none absolute bottom-20 z-30 flex items-center gap-1 ${walkingTo === "lounge" ? "cafe-walk-to-end" : "cafe-walk-to-start"}`}
-                aria-hidden="true"
-              >
-                <span className="rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold text-ink shadow">
-                  رايح {ZONES[walkingTo].label} {ZONES[walkingTo].arrow}
-                </span>
-                <span className="cafe-bob inline-block text-3xl" style={{ transform: walkingTo === "study" ? "scaleX(-1)" : "none" }}>🚶‍♂️</span>
-              </div>
-            )}
-
-            {/* C47 — الويتر بيتحرك في ممره بين الكاونتر والترابيزات وبيكلم كل طالب */}
-            {students.length > 0 && (
-              <div
-                className="cafe-waiter-walk pointer-events-none absolute z-30 flex flex-col items-center"
-                style={{
-                  left: waiter.x === null ? "88%" : waiter.x,
-                  top: waiter.y,
-                  transform: "translate(-50%, -88%)",
-                }}
-                aria-hidden="true"
-              >
-                <span className="cafe-pop mb-0.5 max-w-44 rounded-2xl rounded-b-sm bg-white px-2.5 py-1 text-center text-[11px] font-bold text-ink shadow-md">
-                  {waiter.line}
-                </span>
-                <span className="relative block text-4xl" style={{ transform: waiter.flip ? "scaleX(-1)" : "none" }} title="الويتر بيخدم">
-                  <span className="cafe-bob block">🧑‍🍳</span>
-                  <span className="absolute -end-5 top-2 text-xl">
-                    🍽️{waiter.servingDrink ? (MENU_BY_ID[waiter.servingDrink]?.emoji ?? DRINKS[waiter.servingDrink as keyof typeof DRINKS]?.emoji ?? "") : ""}
-                  </span>
-                </span>
-              </div>
-            )}
-            {/* الأرضية */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 -z-0 h-2 bg-amber-900/30" aria-hidden="true" />
-          </div>
         </>
       )}
     </main>

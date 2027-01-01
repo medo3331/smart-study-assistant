@@ -1,0 +1,154 @@
+"use client";
+
+// ===========================================================================
+// MAGICLY — Community C50: تصميم كافيه المذاكرة (مرحلة 1 — الوضوح والتقسيم)
+// واجهة عربية RTL بخط Cairo، ألوان كريمي/خشبي/أخضر زيتوني،
+// عنوان 32px، عناوين الأقسام 22px، أصغر نص 16px، أيقونات 28px، أزرار 48px.
+// كل ما في الخريطة مرسوم بـSVG (بلا إيموجي وبلا صور خارجية).
+// ===========================================================================
+
+import { MENU } from "@/lib/cafe/menu";
+
+const CAFE_DESIGN_CSS = `
+  :root{
+    --cafe-cream:#F6F0E1;
+    --cafe-cream-2:#FBF7EC;
+    --cafe-wood:#8B5A2B;
+    --cafe-wood-dark:#6B4226;
+    --cafe-olive:#556B2F;
+    --cafe-olive-dark:#3E4F22;
+    --cafe-ink:#1F3A32;
+    --cafe-ink-soft:#4A5D56;
+    --cafe-line:rgba(31,58,50,.18);
+  }
+  .cafe-design-root { font-family: 'Cairo', Arial, sans-serif; }
+  .cafe-page-title { margin: 0; font-size: 32px; font-weight: 700; color: var(--cafe-ink); }
+  .cafe-header-meta { font-size: 18px; font-weight: 600; color: var(--cafe-ink); }
+  .cafe-section-title { margin: 0 0 8px; font-size: 22px; font-weight: 700; color: var(--cafe-olive-dark); }
+  .cafe-body { margin: 0; font-size: 16px; color: var(--cafe-ink); }
+  .cafe-btn { min-height: 48px; padding: 0 16px; border: 1px solid var(--cafe-olive); background: var(--cafe-olive); color: var(--cafe-cream-2); font-family: 'Cairo', Arial, sans-serif; font-size: 16px; font-weight: 600; border-radius: 8px; cursor: pointer; }
+  .cafe-btn.ghost { background: transparent; color: var(--cafe-olive-dark); }
+  .cafe-design-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .cafe-design-content { display:flex; gap:14px; align-items:flex-start; }
+  .cafe-design-tools { width:300px; flex-shrink:0; display:flex; flex-direction:column; gap:14px; }
+  .cafe-design-panel { background:var(--cafe-cream-2); border:1px solid var(--cafe-line); border-radius:12px; padding:14px; }
+  .cafe-menu-list { margin:0; padding:0; list-style:none; }
+  .cafe-design-map { flex:1; display:flex; flex-direction:column; gap:14px; min-width:0; }
+  .cafe-design-zone { background:var(--cafe-cream-2); border:1px solid var(--cafe-line); border-radius:12px; padding:14px; }
+  .cafe-design-zone-head { font-size:22px; font-weight:700; color:var(--cafe-wood-dark); margin-bottom:6px; }
+  .cafe-design-zone-desc { font-size:16px; color:var(--cafe-ink-soft); }
+`;
+
+type CafeDesignProps = {
+  coins: number | null;
+  connectedCount: number;
+  myZoneLabel: string;
+  waiting: string;
+  soundOn: boolean;
+  onToggleSound: () => void;
+  onStartBreak: () => void;
+};
+
+const ZONES = [
+  {
+    label: "أوضة الهدوء",
+    desc: "ممنوع الكلام · مؤقت تركيز",
+    svg: (
+      <svg viewBox="0 0 200 120" role="img" aria-label="أوضة الهدوء">
+        <rect x="10" y="10" width="180" height="100" fill="#FBF7EC" stroke="#8B5A2B" strokeWidth="2" />
+        <line x1="100" y1="10" x2="100" y2="110" stroke="#8B5A2B" strokeWidth="1.5" strokeDasharray="4 4" />
+        <rect x="35" y="55" width="14" height="8" rx="2" fill="#8B5A2B" />
+        <line x1="42" y1="63" x2="42" y2="105" stroke="#8B5A2B" strokeWidth="2" />
+        <line x1="49" y1="63" x2="49" y2="105" stroke="#8B5A2B" strokeWidth="2" />
+      </svg>
+    ),
+  },
+  {
+    label: "أوضة المذاكرة الجماعية",
+    desc: "مؤقت وبريك مشترك",
+    svg: (
+      <svg viewBox="0 0 200 120" role="img" aria-label="أوضة المذاكرة الجماعية">
+        <rect x="10" y="10" width="180" height="100" fill="#FBF7EC" stroke="#556B2F" strokeWidth="2" />
+        <line x1="100" y1="10" x2="100" y2="110" stroke="#556B2F" strokeWidth="1.5" strokeDasharray="4 4" />
+        <rect x="20" y="20" width="60" height="50" fill="#8B5A2B" opacity="0.7" />
+        <rect x="120" y="20" width="60" height="50" fill="#8B5A2B" opacity="0.7" />
+        <rect x="20" y="75" width="160" height="8" fill="#556B2F" />
+      </svg>
+    ),
+  },
+  {
+    label: "اللاونج",
+    desc: "كلام ورغي وشطرنج",
+    svg: (
+      <svg viewBox="0 0 200 120" role="img" aria-label="اللاونج">
+        <rect x="10" y="10" width="180" height="100" fill="#FBF7EC" stroke="#556B2F" strokeWidth="2" />
+        <line x1="100" y1="10" x2="100" y2="110" stroke="#556B2F" strokeWidth="1.5" strokeDasharray="4 4" />
+        <rect x="40" y="45" width="80" height="45" rx="10" fill="#8B5A2B" />
+        <rect x="50" y="30" width="60" height="8" rx="4" fill="#556B2F" />
+        <circle cx="70" cy="75" r="5" fill="#556B2F" />
+      </svg>
+    ),
+  },
+  {
+    label: "الكاونتر",
+    desc: "اطلب مشروبك من هير",
+    svg: (
+      <svg viewBox="0 0 200 120" role="img" aria-label="الكاونتر">
+        <rect x="10" y="10" width="180" height="100" fill="#FBF7EC" stroke="#8B5A2B" strokeWidth="2" />
+        <line x1="100" y1="10" x2="100" y2="110" stroke="#8B5A2B" strokeWidth="1.5" strokeDasharray="4 4" />
+        <rect x="35" y="35" width="70" height="40" rx="8" fill="#8B5A2B" />
+        <circle cx="70" cy="45" r="6" fill="#F6F0E1" />
+        <rect x="60" y="55" width="20" height="30" rx="4" fill="#6B4226" />
+      </svg>
+    ),
+  },
+];
+
+export function CafeDesign({ coins, connectedCount, myZoneLabel, waiting, soundOn, onToggleSound, onStartBreak }: CafeDesignProps) {
+  return (
+    <>
+      <style>{CAFE_DESIGN_CSS}</style>
+      <header className="cafe-design-header">
+        <h1 className="cafe-page-title">كافيه المذاكرة</h1>
+        <div className="cafe-header-meta">
+          رصيدك {coins !== null ? coins : "—"} جنيه كافيه · متصلين {connectedCount}
+        </div>
+      </header>
+      <div className="cafe-design-content">
+        <aside className="cafe-design-tools">
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">مكانك</h2>
+            <p className="cafe-body">{myZoneLabel}</p>
+          </div>
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">المؤقت</h2>
+            <p className="cafe-body">{waiting}</p>
+          </div>
+          <button className="cafe-btn" onClick={onStartBreak}>ابدأ بريك</button>
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">المنيو</h2>
+            <ul className="cafe-menu-list">
+              {MENU.map((m) => (
+                <li key={m.id}>{m.emoji} {m.label} · {m.price} 🪙</li>
+              ))}
+            </ul>
+          </div>
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">الصوت</h2>
+            <button className="cafe-btn ghost" onClick={onToggleSound}>دوشة الكافيه</button>
+            <p className="cafe-body">{soundOn ? "مفعل" : "متقاطعنيش"}</p>
+          </div>
+        </aside>
+        <main className="cafe-design-map">
+          {ZONES.map((z) => (
+            <div className="cafe-design-zone" key={z.label}>
+              <div className="cafe-design-zone-head">{z.label}</div>
+              {z.svg}
+              <div className="cafe-design-zone-desc">{z.desc}</div>
+            </div>
+          ))}
+        </main>
+      </div>
+    </>
+  );
+}
