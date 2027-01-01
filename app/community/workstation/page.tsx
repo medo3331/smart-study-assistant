@@ -133,6 +133,7 @@ export default function WorkstationPage() {
   const [events, setEvents] = useState<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string }[]>([]);
   const [soundOn, setSoundOn] = useState(false);
   const ambienceRef = useRef<ReturnType<typeof startCafeAmbience> | null>(null);
+  const chatterRef = useRef<HTMLAudioElement | null>(null);
   const [ordering, setOrdering] = useState(false);
   const onDark = decor === "ramadan";
 
@@ -384,6 +385,26 @@ export default function WorkstationPage() {
       ambienceRef.current = null;
     };
   }, [soundOn, decor]);
+
+  // دوشة الكافيه — ملف /audio/cafe-chatter.mp3 (loop)
+  useEffect(() => {
+    if (!soundOn) {
+      chatterRef.current?.pause();
+      chatterRef.current = null;
+      return;
+    }
+    if (!chatterRef.current) {
+      const a = new Audio("/audio/cafe-chatter.mp3");
+      a.loop = true;
+      a.volume = 0.6;
+      a.play().catch(() => undefined);
+      chatterRef.current = a;
+    }
+    return () => {
+      chatterRef.current?.pause();
+      chatterRef.current = null;
+    };
+  }, [soundOn]);
 
   // C45 — طلب من الويتر · C48: صنف من القائمة بالعملة الوهمية
   const orderFromWaiter = async (item: MenuItem) => {
