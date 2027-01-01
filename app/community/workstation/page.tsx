@@ -766,43 +766,6 @@ export default function WorkstationPage() {
       <div className="mb-2 rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
         في {students.length} طالب قاعدين بيذاكروا معاك دلوقتي
       </div>
-      <CafeDesign
-        coins={coins}
-        connectedCount={students.length}
-        myZoneLabel={ZONES[myZone] ? ZONES[myZone].label : "—"}
-        status={status}
-        counterNote={counterNote}
-        soundOn={soundOn}
-        onToggleSound={() => setSoundOn((v) => !v)}
-        onStartBreak={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
-        onPresetRamadan={() => setAmbience("ramadan")}
-        onPresetEgyptian={() => setAmbience("egyptian")}
-        onPresetFocus={() => setAmbience("none")}
-      />
-
-      {/* C49 — بانر التاريخ واليوم */}
-      <div className="mb-2 flex items-center justify-between rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
-        <span>
-           {new Date().toLocaleDateString("ar-EG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
-        </span>
-        <span> كافيه المذاكرة — مفتوح طوال اليوم</span>
-      </div>
-      {/* شريط الأخبار المتحرك */}
-      <div className="mb-3 overflow-hidden rounded-lg border border-rule bg-amber-50/60">
-        <div className="cafe-marquee flex px-4 py-1.5 whitespace-nowrap" style={{ animationDelay: "-10s" }}>
-          {NEWS_TICKER.map((n) => (
-            <span key={n.id} className="text-xs font-semibold text-amber-800 mr-8">
-              {n.text}
-            </span>
-          ))}
-          {NEWS_TICKER.map((n) => (
-            <span key={n.id + "-2"} className="text-xs font-semibold text-amber-800 mr-8">
-              {n.text}
-            </span>
-          ))}
-        </div>
-      </div>
-
       {!authed ? (
         <div className="rounded-2xl border border-rule bg-paper-2 p-6 text-center">
           <p className="text-sm text-ink-soft">سجّل دخولك عشان تدخل الكافيه.</p>
