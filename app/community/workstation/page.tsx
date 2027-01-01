@@ -120,6 +120,7 @@ export default function WorkstationPage() {
 
   const [subject, setSubject] = useState("");
   const [status, setStatus] = useState<"studying" | "break">("studying");
+  const [counterNote, setCounterNote] = useState<string | null>(null);
   const [drink, setDrink] = useState<keyof typeof DRINKS>("qahwa");
   const [joining, setJoining] = useState(false);
 
@@ -394,6 +395,7 @@ export default function WorkstationPage() {
       if (res.ok && data?.success) {
         if (typeof data.coins === "number") setCoins(data.coins);
         setNotice(`${item.label} في الطريق — الويتر جايبهولك!`);
+        setCounterNote(item.label);
       } else {
         if (typeof data?.coins === "number") setCoins(data.coins);
         setError(data?.error || "معرفناش نرسل الطلب.");
@@ -737,10 +739,12 @@ export default function WorkstationPage() {
         coins={coins}
         connectedCount={students.length}
         myZoneLabel={ZONES[myZone] ? ZONES[myZone].label : "—"}
-        waiting="—"
+        status={status}
+        counterNote={counterNote}
         soundOn={soundOn}
         onToggleSound={() => setSoundOn((v) => !v)}
         onStartBreak={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
+        onEgyptianAmbience={() => setAmbience("egyptian")}
       />
 
       {/* C49 — بانر التاريخ واليوم */}

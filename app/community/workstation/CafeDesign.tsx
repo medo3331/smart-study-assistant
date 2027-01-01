@@ -43,7 +43,9 @@ type CafeDesignProps = {
   coins: number | null;
   connectedCount: number;
   myZoneLabel: string;
-  waiting: string;
+  status: "studying" | "break";
+  counterNote?: string | null;
+  onEgyptianAmbience?: () => void;
   soundOn: boolean;
   onToggleSound: () => void;
   onStartBreak: () => void;
@@ -143,7 +145,7 @@ const ZONES = [
   },
 ];
 
-export function CafeDesign({ coins, connectedCount, myZoneLabel, waiting, soundOn, onToggleSound, onStartBreak }: CafeDesignProps) {
+export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counterNote, soundOn, onToggleSound, onStartBreak, onEgyptianAmbience }: CafeDesignProps) {
   return (
     <>
       <style>{CAFE_DESIGN_CSS}</style>
@@ -161,9 +163,9 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, waiting, soundO
           </div>
           <div className="cafe-design-panel">
             <h2 className="cafe-section-title">المؤقت</h2>
-            <p className="cafe-body">{waiting}</p>
+            <p className="cafe-body">{status === "break" ? "في استراحة" : "مفتوح — بتذاكر"}</p>
           </div>
-          <button className="cafe-btn" onClick={onStartBreak}>ابدأ بريك</button>
+          <button className="cafe-btn" onClick={onStartBreak}>{status === "break" ? "ادخل دراسة" : "ابدأ بريك"}</button>
           <div className="cafe-design-panel">
             <h2 className="cafe-section-title">المنيو</h2>
             <ul className="cafe-menu-list">
@@ -176,6 +178,7 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, waiting, soundO
             <h2 className="cafe-section-title">الصوت</h2>
             <button className="cafe-btn ghost" onClick={onToggleSound}>{soundOn ? "إيقاف الصوت" : "تشغيل الصوت"}</button>
             <p className="cafe-body">{soundOn ? "مفعل" : "متقاطعنيش"}</p>
+            {onEgyptianAmbience ? <button className="cafe-btn ghost" onClick={onEgyptianAmbience}>أجواء مصرية</button> : null}
           </div>
         </aside>
         <main className="cafe-design-map">
@@ -183,6 +186,7 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, waiting, soundO
             <div className="cafe-design-zone" key={z.label}>
               <div className="cafe-design-zone-head">{z.label}</div>
               {z.svg}
+              {z.label === "الكاونتر" && counterNote ? <p className="cafe-body">{counterNote}</p> : null}
               <div className="cafe-design-zone-desc">{z.desc}</div>
             </div>
           ))}
