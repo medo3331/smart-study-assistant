@@ -105,6 +105,7 @@ const CAFE_CSS = `
 @keyframes cafe-ball { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-8px) rotate(180deg); } }
 .cafe-ball { display: inline-block; animation: cafe-ball 1.6s ease-in-out infinite; }
 @keyframes cafe-marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+.cafe-marquee { animation: cafe-marquee 20s linear infinite; }
 `;
 
 function timeAgo(iso: string): string {
@@ -129,6 +130,7 @@ export default function WorkstationPage() {
   const [students, setStudents] = useState<Student[]>([]);
   const [me, setMe] = useState<{ subject: string; status: string; drink: keyof typeof DRINKS; mood?: keyof typeof MOODS; zone?: Zone; activity?: Activity; joined_at?: string; coins?: number | null } | null>(null);
   const [myId, setMyId] = useState<string | null>(null);
+  const myIdRef = useRef<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [authed, setAuthed] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -200,11 +202,11 @@ export default function WorkstationPage() {
         setPendingOrders(data.pendingOrders || []);
         if (data.me?.mood) setMyMood(data.me.mood);
         // C49 — لو طلب اتمشى واتوفّر، المزاج يتحسن (مباشر لي)
-        if (myId) {
+        if (myIdRef.current) {
           const orders = (data.orders || []) as { id: string; status: string; user_id?: string }[];
           for (const o of orders) {
             const was = prevOrdersRef.current.find((p) => p.id === o.id);
-            if (was && was.status === "pending" && o.status === "served" && o.user_id === myId) {
+            if (was && was.status === "pending" && o.status === "served" && o.user_id === myIdRef.current) {
               setMyMood("happy");
               setMe((prev) => (prev ? { ...prev, mood: "happy" } : prev));
               setNotice("😊 مزاجك تحسن بعد ما شربتك! الكافيه خفيف");
@@ -240,7 +242,11 @@ export default function WorkstationPage() {
     void load();
     void fetch("/api/community/profile")
       .then((r) => r.json())
-      .then((d) => setMyId(d.success ? (d.profile?.user_id ?? null) : null))
+      .then((d) => {
+        const id = d.success ? (d.profile?.user_id ?? null) : null;
+        myIdRef.current = id;
+        setMyId(id);
+      })
       .catch(() => undefined);
     const t = setInterval(() => void load(), 10_000);
     return () => clearInterval(t);
@@ -579,7 +585,7 @@ export default function WorkstationPage() {
           ...prev.filter((c) => c.userId !== userId),
           { id: `me-joke-${Date.now()}`, userId, text: joke.text, emoji: joke.emoji, at: Date.now() },
         ]);
-        setNotice(`😂 النكتةendetت لصاحبك!`);
+        setNotice(`😂 النكتة وصلت لصاحبك!`);
       } else {
         setError(data?.error || "معرفناش نبعت النكتة.");
       }
@@ -622,7 +628,7 @@ export default function WorkstationPage() {
             ) : (
               mood.emoji
             )}
-            {bubbleGreet && "kind" in bubbleGreet && "from_name" in bubbleGreet ? ` من ${bubbleGreet.from_name}` : mood.label}
+            {bubbleGreet ? ("from_name" in bubbleGreet ? ` من ${bubbleGreet.from_name}` : GREETS[bubbleGreet.kind].label) : mood.label}
           </span>
           {/* C49 — فقاعة الكوميكس / النكتة فوق الرأس */}
           {(() => {
@@ -799,7 +805,7 @@ export default function WorkstationPage() {
       </div>
       {/* شريط الأخبار المتحرك */}
       <div className="mb-3 overflow-hidden rounded-lg border border-rule bg-amber-50/60">
-        <div className="flex px-4 py-1.5 whitespace-nowrap animate-[marquee_20s_linear_infinite]" style={{ animationDelay: "-10s" }}>
+        <div className="cafe-marquee flex px-4 py-1.5 whitespace-nowrap" style={{ animationDelay: "-10s" }}>
           {NEWS_TICKER.map((n) => (
             <span key={n.id} className="text-xs font-semibold text-amber-800 mr-8">
               {n.text}
