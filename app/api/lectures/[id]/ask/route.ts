@@ -3,6 +3,7 @@ import { resolveUsageRequestContext } from "@/lib/ai/usage-context";
 import { recordRuntimeError, createTraceId, classifyError } from "@/lib/runtime-errors";
 
 import { createClient } from "@/lib/supabase/server";
+import { recordActivityMemory } from "@/lib/magic/memory";
 import {
   extractSegments,
   isProviderRateLimit,
@@ -70,6 +71,8 @@ export async function POST(
         { status: 401 },
       );
     }
+    const _lectureId = (await ctx.params).id;
+    void recordActivityMemory(supabase, user.id, "viewed_lecture", _lectureId).catch(() => {});
     alertUserId = user.id;
     alertUserEmail = user.email ?? null;
 

@@ -19,7 +19,7 @@
 /* -------------------------------------------------------------------------- */
 
 /** أنواع الذاكرة الدائمة — تُكتب من المستخرج الموثوق فقط. */
-export const DURABLE_MEMORY_KINDS = ["goal", "schedule", "strength", "weak_topic", "common_mistake", "preferred_style", "fact"] as const;
+export const DURABLE_MEMORY_KINDS = ["goal", "schedule", "strength", "weak_topic", "common_mistake", "preferred_style", "fact", "activity", "viewed_lecture", "viewed_file", "completed_task", "game_played"] as const;
 
 export type DurableMemoryKind = (typeof DURABLE_MEMORY_KINDS)[number];
 
@@ -254,6 +254,34 @@ export async function storeDurableMemories(
 }
 
 /* -------------------------------------------------------------------------- */
+/* 📊 Activity Memory — تتبع نشاط الطالب في الموقع (قراءة/لعب/إنجاز)           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * تسجيل نشاط طالب (lecture viewed, file opened, task completed, game played).
+ * non-blocking — فشل الحفظ مايضرّش التدفق principal.
+ * يستخدم upsert (user_id, kind, value) — duplicate يُحدَّث updated_at.
+ */
+export async function recordActivityMemory(
+  supabase: import("@supabase/supabase-js").SupabaseClient,
+  userId: string,
+  kind: "activity" | "viewed_lecture" | "viewed_file" | "completed_task" | "game_played",
+  value: string
+): Promise<void> {
+  if (!userId || !value || !value.trim()) return;
+  const clean = value.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (clean.length < 2 || isSensitiveMemoryValue(clean)) return;
+  try {
+    await supabase.from("ai_memories").upsert(
+      [{ user_id: userId, kind, value: clean, updated_at: new Date().toISOString() }],
+      { onConflict: "user_id,kind,value" }
+    );
+  } catch (e) {
+    console.warn("[activity-memory] save failed (non-blocking):", e);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* نظافة الذاكرة — أسماء الملفات مش مواد                                       */
 /* -------------------------------------------------------------------------- */
 
@@ -279,9 +307,16 @@ export function looksLikeFilename(value: string): boolean {
  *   - مايسألش عن حاجة عارفها (هدف/موعد/تفضيل) — يفترضها ويبني عليها.
  *   - موعد امتحان أو خطة متسجلة = ذكرى نشطة يتابع عليها من نفسه.
  */
+export interface FeedbackSummary {
+  up: number;
+  down: number;
+  recentNotes?: string[];
+}
+
 export function buildMemoryDirective(
   memories: Array<{ kind: string; value: string }>,
-  firstName: string | null
+  firstName: string | null,
+  feedback?: FeedbackSummary | null
 ): string | null {
   const real = (memories || []).filter(
     (m) => m && m.value && !looksLikeFilename(m.value) && !isSensitiveMemoryValue(m.value),
@@ -291,6 +326,23 @@ export function buildMemoryDirective(
   const hasSchedule = real.some((m) => m.kind === "schedule" || m.kind === "goal");
   const hasCurrentContext = real.some((m) => m.kind === "recent_subject" || m.kind === "recent_lesson");
   const nameLine = firstName ? ` الطالب اسمه ${firstName} — ناديه بالاسم أحيانًا بشكل طبيعي (مش في كل رد).` : "";
+
+  // 🔄 تعلّم تلقائي من تقييمات الطالب (👍/👎) — يضبط أسلوب الردود.
+  let feedbackLine = "";
+  if (feedback && (feedback.up + feedback.down) > 0) {
+    const total = feedback.up + feedback.down;
+    const ratio = feedback.up / total;
+    if (ratio >= 0.7) {
+      feedbackLine = "- تقييمات الطالب (👍) إيجابية مؤخرًا: استمر بنفس الأسلوب والعمق currently used.";
+    } else if (ratio <= 0.3) {
+      feedbackLine = "- تقييمات الطالب (👎) سلبية مؤخرًا: بسّط الردود، اختصر، وأضف مثالًا عمليًا. لا تكرر الأسلوب previous.";
+    } else {
+      feedbackLine = "- تقييمات الطالب مختلطة: نوّع الأسلوب (شرح/مثال/اختصار) واختبر أيها يناسب.";
+    }
+    if (feedback.recentNotes && feedback.recentNotes.length > 0) {
+      feedbackLine += ` ملاحظات الطالب: ${feedback.recentNotes.slice(0, 3).join(" | ")}.`;
+    }
+  }
 
   return [
     "أنت فاكر الطالب اللي بتتكلم معاه — دي ذكرياتك المحفوظة عنه (كتلة البيانات «الذاكرة الدائمة»):",
@@ -304,6 +356,7 @@ export function buildMemoryDirective(
       : "",
     "- لو رجع بعد فترة ورحّب، رحّب بذكر آخر موضوع بينكم في سطر واحد خفيف، وبعدها كمّل عادي.",
     "- الذكريات بتاعة الطالب بس — ماستخدمهاش في ردود لمستخدم تاني، وماتعملش منها تنبؤات عشوائية مش مضمونة.",
+    feedbackLine,
     nameLine,
   ]
     .filter(Boolean)

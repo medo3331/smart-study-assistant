@@ -142,7 +142,7 @@ import {
 import { retrieveApprovedKnowledgeBlock } from "@/lib/ai/knowledge/kb-server";
 import { detectDomain, getDomainProfile } from "@/lib/ai/teaching-domains";
 import { isPlanningRequest, selectPersona } from "@/lib/magic/persona-router";
-import { buildMemoryDirective } from "@/lib/magic/memory";
+import { buildMemoryDirective, recordActivityMemory } from "@/lib/magic/memory";
 import { extractLearningMemoryFromTurnMetered, storeDurableLearningMemories } from "@/lib/ai/learning-memory";
 import { buildStyleDirective } from "@/lib/magic/magic-styles";
 import { buildKnowYouDirective } from "@/lib/magic/know-you";
@@ -1651,6 +1651,11 @@ export async function POST(req: Request) {
         void rememberSessionContext(supabase, userId, studentContext, prompt).catch((e) => {
           console.warn("[unified-ai] memory save failed (non-blocking):", e);
         });
+        // 📊 Activity memory — تسجيل فتح مصدر (محاضرة/ملف) في الشات.
+        if (userId && activeSourceHint?.activeSourceId && activeSourceHint?.activeSourceFamily) {
+          const kind = activeSourceHint.activeSourceFamily === "lecture" ? "viewed_lecture" : "viewed_file";
+          void recordActivityMemory(supabase, userId, kind, String(activeSourceHint.activeSourceId)).catch(() => {});
+        }
         // 📝 طلب امتحان صريح — الكشف من التاريخ كله (الشات مش form): الوكيل
         //    بينفّذ الاختبار داخل الشات عبر magic-action quiz. التوجيه يدخل
         //    Zone 1 عبر extras — نفس شرط المسار القديم (مسجّل + لا تكملة).
@@ -1675,10 +1680,31 @@ export async function POST(req: Request) {
         magiclySystemExtras.knowYou = knowYou || null;
         magiclySystemExtras.mentor = mentorDirective;
         magiclySystemExtras.selfImprove = selfImproveDirective;
+        // 🔄 تعلّم تلقائي — جلب تقييمات الطالب (👍/👎) آخر 30 يوم لضبط الأسلوب.
+        let feedbackSummary: { up: number; down: number; recentNotes: string[] } = { up: 0, down: 0, recentNotes: [] };
+        if (userId) {
+          try {
+            const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+            const { data: fbRows } = await supabase
+              .from("magic_message_feedback")
+              .select("rating, note")
+              .eq("user_id", userId)
+              .gte("created_at", thirtyDaysAgo)
+              .limit(100);
+            for (const r of fbRows ?? []) {
+              if (r.rating === "up") feedbackSummary.up++;
+              else if (r.rating === "down") feedbackSummary.down++;
+              if (r.note) feedbackSummary.recentNotes.push(String(r.note).slice(0, 120));
+            }
+          } catch (e) {
+            console.warn("[unified-ai] feedback summary load failed (non-blocking):", e);
+          }
+        }
         // 🧠 ذاكرة حيّة — ماجيك يرجّع بالحقائق طبيعي ومايسألش عن المعروف.
         magiclySystemExtras.memoryDirective = buildMemoryDirective(
           studentContext.memories ?? [],
           studentContext.firstName ?? null,
+          feedbackSummary,
         );
         magiclySystemExtras.planToolDirective = planToolDirective;
         magiclySystemExtras.agentTools = true;

@@ -236,5 +236,5 @@ export function buildMagicGreeting(input: MagicGreetingInput): MagicGreeting {
 export function buildChatWelcomeGreeting(displayName: string | null, hour: number): string {
   const name = (displayName || "").trim();
   const who = name ? ` يا ${name}` : "";
-  return `${timeGreeting(hour)}${who}! أنا Magic ⚡ — مرشدك الأكاديمي في Magicly.\n\nأقدر أشرحلك أي جزء في محاضراتك، أعملك خطة مذاكرة لو عندك امتحان، أو أساعدك في أي حاجة في المنصة. عايز نبدأ بإيه؟`;
+  return `${timeGreeting(hour)}${who}! أنا Magic ⚡ — صاحبك ومساعدك الأكاديمي في Magicly.\n\nأقدر أشرحلك أي جزء في محاضراتك، أعملك خطة مذاكرة لو عندك امتحان، أو أساعدك في أي حاجة في المنصة. عايز نبدأ بإيه؟\n\n**٥ أدوار — شخصية واحدة:**\n- 📚 Magic Tutor — شرح وفهم وتدريب\n- 📅 Magic Planner — خطة أسبوعية ومهام\n- 💬 Magic Friend — دردشة وفضفضة\n- 📊 Magic Coach — مستوى وتقدم وأولويات\n- ⚡ Magic Assistant — فتح الأدوات وتنفيذ`;
 }

@@ -9,7 +9,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Globe, Mic, SlidersHorizontal } from "lucide-react";
+import { Send, Paperclip, ImagePlus, X, LoaderCircle, Sparkles, Crown, ShoppingBag, Clock, MessageCircle, Square, Pencil, Trash2, FileText, Mic, SlidersHorizontal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ChatHeader, type ChatStudyMode } from "@/components/unified-ai/ChatHeader";
@@ -17,8 +17,6 @@ import { WeeklyQuotaBar, refreshWeeklyQuotaBar } from "@/components/unified-ai/W
 import { MessageContent } from "@/components/unified-ai/MessageContent";
 import { ChatSlides, type ChatSlide } from "@/components/unified-ai/ChatSlides";
 import { collectSlideNumbers } from "@/lib/lesson/slide-mentions";
-import { FeatureGuide } from "@/components/FeatureGuide";
-import { guides } from "@/lib/guides";
 import { useLanguage } from "@/lib/i18n/LanguageProvider";
 import { useTtsConfirm } from "@/hooks/useTtsConfirm";
 import { notifyCreditsChanged } from "@/lib/upsell/use-plan-quota";
@@ -197,7 +195,7 @@ export function UnifiedChat({
       const saved = window.localStorage.getItem("chat-sidebar-open");
       if (saved !== null) return saved === "1";
     } catch { /* ignore */ }
-    return window.innerWidth >= 768;
+    return false;
   });
   const setSidebarOpen = (v: boolean | ((prev: boolean) => boolean)) => {
     setSidebarOpenState((prev) => {
@@ -674,7 +672,7 @@ export function UnifiedChat({
         accumulated += `\n\n${data.answer}`;
         setMessages((m) => [...m, {
           role: "assistant",
-          content: data.answer as string,
+          content: `📄 **الجزء ${part}/${MAX_PARTS}**\\n\\n${data.answer as string}`,
           ...(typeof data.creditsUsed === "number" ? { creditsUsed: data.creditsUsed } : {}),
         }]);
         if (!data.hasMore) break;
@@ -1353,12 +1351,6 @@ export function UnifiedChat({
         {/* منطقة الرسائل — هي اللي بتسكرول */}
         <div className="min-h-0 overflow-y-auto">
         <div className={`mx-auto px-4 py-5 ${compact ? "max-w-none px-3 py-3" : "max-w-3xl md:max-w-4xl xl:max-w-5xl"}`} dir="rtl">
-      {/* 📌 دليل الاستخدام — أول حاجة في العمود، قبل المحادثة نفسها.
-          هنا بالذات محتاجه: أربع أوضاع (`Explain` / `Quiz` / `Summarize` /
-          `Review`) مكتوبة بالإنجليزي ومن غير شرح، فالمستخدم الجديد
-          مش هيعرف يختار. */}
-      <FeatureGuide {...guides.chat} storageKey="guide:chat" />
-
       {/* Chat messages */}
       <div className="space-y-3 mb-4 min-h-[240px]">
         {messages.map((msg, i) => {
@@ -1412,18 +1404,13 @@ export function UnifiedChat({
               {msg.attachmentName && (
                 <span className="inline-block mt-2 text-[10px] opacity-80 bg-[var(--tag-bg)] rounded px-2 py-0.5">📎 {msg.attachmentName}</span>
               )}
-              {(msg.sourceTitle || (typeof msg.creditsUsed === "number" && msg.creditsUsed > 0) || (msg.persona && msg.persona !== "magic")) && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-soft">
-                  {msg.persona && msg.persona !== "magic" && isMagicPersonaId(msg.persona) && (
-                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">
-                      🤖 Magic Agent
-                    </span>
-                  )}
+              {(msg.sourceTitle || (typeof msg.creditsUsed === "number" && msg.creditsUsed > 0)) && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] text-ink-soft opacity-80">
                   {msg.sourceTitle && (
-                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">📖 المصدر: {msg.sourceTitle}</span>
+                    <span>📖 {msg.sourceTitle}</span>
                   )}
                   {typeof msg.creditsUsed === "number" && msg.creditsUsed > 0 && (
-                    <span className="rounded-full bg-[var(--panel-tint)] px-2 py-0.5">⚡ {msg.creditsUsed} credit</span>
+                    <span>· ⚡ {msg.creditsUsed}</span>
                   )}
                 </div>
               )}
@@ -1613,16 +1600,6 @@ export function UnifiedChat({
       })()}
       {toolsOpen && (
         <>
-      {/* 🤖 Magic Agent — شخصية موحّدة واحدة، مفيش اختيار شخصيات. */}
-      <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="الشخصية">
-        <span
-          className="text-[11px] font-bold px-2.5 py-1 rounded-full border border-transparent bg-[var(--accent)] text-[var(--on-marker)]"
-          aria-current="true"
-        >
-          🤖 Magic Agent
-        </span>
-      </div>
-
       {/* 🎨 أساليب الشرح — شرح تفاعلي بأكثر من طريقة (زي المدرس الشطور) */}
       <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="أسلوب الشرح">
         {STYLE_CHIPS.map((c) => (
@@ -1640,6 +1617,20 @@ export function UnifiedChat({
             {c.label}
           </button>
         ))}
+      </div>
+
+      {/* 🌐 بحث في الإنترنت — مفتاح داخل الأدوات */}
+      <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="بحث في الإنترنت">
+        <button
+          type="button"
+          onClick={() => setWebSearchOn((v) => !v)}
+          aria-pressed={webSearchOn}
+          className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition ${
+            webSearchOn ? "bg-[var(--accent)] text-[var(--on-marker)] border-transparent" : "border-rule bg-paper text-ink-soft hover:bg-paper-3"
+          }`}
+        >
+          🌐 بحث في الإنترنت
+        </button>
       </div>
 
       {/* ⚡ أزرار سريعة (Lesson Studio P2) — الضغطة بتبعت نفس مسار الإرسال */}
@@ -1783,18 +1774,6 @@ export function UnifiedChat({
       <div className="flex items-end gap-2 bg-paper border border-rule rounded-2xl px-3 py-2 shadow-sm">
         <button
           type="button"
-          onClick={() => setWebSearchOn((v) => !v)}
-          aria-pressed={webSearchOn}
-          title="بحث في الإنترنت"
-          aria-label="بحث في الإنترنت"
-          className={`p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl transition ${
-            webSearchOn ? "bg-[var(--accent)]/15 text-[var(--accent)]" : "hover:bg-paper-3 text-ink-soft"
-          }`}
-        >
-          <Globe size={20} />
-        </button>
-        <button
-          type="button"
           onClick={() => fileInputRef.current?.click()}
           aria-label="إرفاق ملف"
           className="p-2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl hover:bg-paper-3 text-ink-soft transition"
@@ -1885,20 +1864,9 @@ export function UnifiedChat({
         </button>
       </div>
 
-      <div className="flex items-center justify-between mt-3 px-1">
-         <p className="text-[11px] text-ink-soft">
-          {`⚡ كريدتس النهارده: ${chatUsage?.daily.creditsConsumed ?? 0} — الطلب = ${CREDIT_COSTS["unified-ai"]} · الشرائح = ${CREDIT_COSTS["generate-slides"]} · الشرح الطويل يكمّل تلقائيًا على أجزاء (حتى ${MAX_CONTINUATION_PARTS})`}
-          {chatUsage && (
-            <>{" · "}💬 رسايل النهارده: {chatUsage.daily.messages} · متاح في النافذة: {chatUsage.rolling.remaining}/{chatUsage.rolling.limit} (5 ساعات)</>
-          )}
-          {/* 💾 مساحة ملفات مساحة العمل — حسب الباقة (server-authoritative). */}
-          {chatUsage?.storage && chatUsage.storage.capBytes > 0 && (
-            <>{" · "}💾 مساحة الملفات: {(chatUsage.storage.usedBytes / (1024 * 1024 * 1024)).toFixed(1)} من {(chatUsage.storage.capBytes / (1024 * 1024 * 1024)).toFixed(0)} جيجا</>
-          )}
-        </p>
-        <div className="flex items-center gap-1 text-[11px] text-ink-soft">
-          <Sparkles size={12} /> <span>Magicly</span>
-        </div>
+      <div className="flex items-center justify-between mt-2 px-1 text-[10px] text-ink-soft">
+         <span>⚡ كريدتس النهارده: {chatUsage?.daily.creditsConsumed ?? 0} · 💬 {chatUsage?.daily.messages ?? 0} · نافذة: {chatUsage?.rolling.remaining ?? "—"}/{chatUsage?.rolling.limit ?? "—"}</span>
+        <span className="flex items-center gap-1"><Sparkles size={11} /> Magicly</span>
       </div>
 
       {rateLimitInfo && (

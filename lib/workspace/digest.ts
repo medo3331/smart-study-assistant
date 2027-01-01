@@ -10,7 +10,7 @@ export async function getWorkspaceDigest(
   userId: string
 ): Promise<string | null> {
   // 3 parallel lightweight queries (indexed on user_id)
-  const [materialsRes, lecturesRes, chatsRes] = await Promise.all([
+  const [materialsRes, lecturesRes, chatsRes, subjectsRes] = await Promise.all([
     supabase
       .from("materials")
       .select("id, title, file_type, created_at")
@@ -29,6 +29,12 @@ export async function getWorkspaceDigest(
       .eq("user_id", userId)
       .order("updated_at", { ascending: false })
       .limit(3),
+    supabase
+      .from("study_configs")
+      .select("subject")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(10),
   ]);
 
   const materials = materialsRes.data ?? [];
@@ -65,6 +71,16 @@ export async function getWorkspaceDigest(
     lines.push(`- المحاضرات: ${lecturesCount.count ?? lectures.length} | آخرها: ${titles.join(" · ")}`);
   } else {
     lines.push(`- المحاضرات: 0`);
+  }
+
+  const subjects = (subjectsRes.data ?? [])
+    .map((r: { subject: string | null }) => (r.subject ?? "").trim())
+    .filter(Boolean);
+  const uniqueSubjects = Array.from(new Set(subjects));
+  if (uniqueSubjects.length > 0) {
+    lines.push(`- المواد المسجلة: ${uniqueSubjects.map((s) => `"${truncate(s, 40)}"`).join(" · ")}`);
+  } else {
+    lines.push(`- المواد المسجلة: 0`);
   }
 
   lines.push(`- المحادثات: ${chatsCount.count ?? chats.length}${chats[0]?.title ? ` | آخرها: "${truncate(chats[0].title, 60)}"` : ""}`);

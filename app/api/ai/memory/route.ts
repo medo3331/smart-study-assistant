@@ -10,7 +10,10 @@ import {
  * 🔒 أنواع الذاكرة المسموحة — نفس قائمة CHECK في Phase 2 migration.
  * أي نوع خارج القائمة يُرفض قبل أي كتابة.
  */
-const MEMORY_KINDS = new Set<string>(LEARNING_MEMORY_KINDS);
+const MEMORY_KINDS = new Set<string>([
+  ...LEARNING_MEMORY_KINDS,
+  "activity", "viewed_lecture", "viewed_file", "completed_task", "game_played",
+]);
 
 /** تنظيف موحّد للقيمة الجديدة قبل الحفظ. */
 function normalizeMemoryValue(value: string): string {
