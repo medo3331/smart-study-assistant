@@ -120,7 +120,7 @@ export default function WorkstationPage() {
 
   const [subject, setSubject] = useState("");
   const [status, setStatus] = useState<"studying" | "break">("studying");
-  const [focusDeadline, setFocusDeadline] = useState<number | null>(null);
+  const [focusDeadline, setFocusDeadline] = useState<number | null>(() => Date.now() + 25 * 60 * 1000);
   // مؤقت 25 دقيقة للجولة — عند نفاذ المهلة يُظهر رسالة ويُعيد الحالة إلى الاستراحة
   useEffect(() => {
     if (status !== "studying" || focusDeadline === null) return;
