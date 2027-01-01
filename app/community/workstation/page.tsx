@@ -120,6 +120,24 @@ export default function WorkstationPage() {
 
   const [subject, setSubject] = useState("");
   const [status, setStatus] = useState<"studying" | "break">("studying");
+  const [focusDeadline, setFocusDeadline] = useState<number | null>(null);
+  // مؤقت 25 دقيقة للجولة — عند نفاذ المهلة يُظهر رسالة ويُعيد الحالة إلى الاستراحة
+  useEffect(() => {
+    if (status !== "studying" || focusDeadline === null) return;
+    if (Date.now() >= focusDeadline) {
+      setNotice("عاش يا بطل! كده خلصت 25 دقيقة تركيز.");
+      setStatus("break");
+      return;
+    }
+    const iv = setInterval(() => {
+      if (Date.now() >= focusDeadline) {
+        clearInterval(iv);
+        setNotice("عاش يا بطل! كده خلصت 25 دقيقة تركيز.");
+        setStatus("break");
+      }
+    }, 1000);
+    return () => clearInterval(iv);
+  }, [status, focusDeadline]);
   const [counterNote, setCounterNote] = useState<string | null>(null);
   const [drink, setDrink] = useState<keyof typeof DRINKS>("qahwa");
   const [joining, setJoining] = useState(false);
@@ -796,7 +814,14 @@ export default function WorkstationPage() {
                     </button>
                   ))}
                   <button
-                    onClick={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
+                    onClick={() => {
+                      if (status === "studying") {
+                        setStatus("break");
+                      } else {
+                        setStatus("studying");
+                        setFocusDeadline(Date.now() + 25 * 60 * 1000);
+                      }
+                    }}
                     className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
                       status === "studying" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-amber-300 bg-amber-50 text-amber-700"
                     }`}

@@ -9,6 +9,8 @@
 
 import { useState } from "react";
 import { MENU } from "@/lib/cafe/menu";
+import { useQuranAudio } from "@/hooks/useQuranAudio";
+import { useReciters } from "@/hooks/useReciters";
 
 const CAFE_DESIGN_CSS = `
   :root{
@@ -40,6 +42,12 @@ const CAFE_DESIGN_CSS = `
   .cafe-design-zone-head { font-size:22px; font-weight:700; color:var(--cafe-wood-dark); margin-bottom:6px; }
   .cafe-design-zone-desc { font-size:16px; color:var(--cafe-ink-soft); }
 `;
+const QURAN_QUICK_SURAHS = [
+  { id: 1, name: "الفاتحة" },
+  { id: 2, name: "البقرة" },
+  { id: 3, name: "آل عمران" },
+];
+
 
 type CafeDesignProps = {
   coins: number | null;
@@ -147,12 +155,28 @@ const ZONES = [
       </svg>
     ),
   },
+  {
+    label: "القرأن",
+    desc: "استمع للقرآن",
+    svg: (
+      <svg viewBox="0 0 200 120" role="img" aria-label="القرأن">
+        <rect x="10" y="10" width="180" height="100" fill="#FBF7EC" stroke="#556B2F" strokeWidth="2" />
+        <line x1="100" y1="10" x2="100" y2="110" stroke="#556B2F" strokeWidth="1.5" strokeDasharray="4 4" />
+        <rect x="30" y="30" width="140" height="60" rx="6" fill="#FBF7EC" stroke="#556B2F" strokeWidth="1.5" />
+        <text x="100" y="48" textAnchor="middle" fontSize="14" fill="#1F3A32">القرآن</text>
+        <text x="100" y="64" textAnchor="middle" fontSize="12" fill="#4A5D56">السور · التلاوة</text>
+      </svg>
+    ),
+  },
 ];
 
 export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counterNote, soundOn, onToggleSound, onStartBreak, onPresetRamadan, onPresetEgyptian, onPresetFocus }: CafeDesignProps) {
   const [tracks, setTracks] = useState<{ id: string; title: string; url: string }[]>([]);
   const [newTrackUrl, setNewTrackUrl] = useState("");
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const quranAudio = useQuranAudio();
+  const { reciters } = useReciters();
+  const firstReciter = reciters[0] ?? null;
   const addTrack = (url: string) => {
     const trimmed = url.trim();
     if (!trimmed) return;
@@ -215,6 +239,18 @@ export function CafeDesign({ coins, connectedCount, myZoneLabel, status, counter
               ))}
             </ul>
             {playingTrackId ? <audio src={tracks.find((t) => t.id === playingTrackId)?.url} controls /> : null}
+          </div>
+          <div className="cafe-design-panel">
+            <h2 className="cafe-section-title">القرأن</h2>
+            <p className="cafe-body">استمع للقرآن — القارئ: {firstReciter ? firstReciter.name : "الافتراضي"}</p>
+            <div className="flex gap-1">
+              {QURAN_QUICK_SURAHS.map((s) => (
+                <button key={s.id} className="cafe-btn ghost" onClick={() => { if (firstReciter) void quranAudio.play(firstReciter, s.id); }}>
+                  {s.name}
+                </button>
+              ))}
+            </div>
+            <p className="cafe-body">الحالة: {quranAudio.state}</p>
           </div>
           <div className="cafe-design-panel">
             <h2 className="cafe-section-title">الصوت</h2>
