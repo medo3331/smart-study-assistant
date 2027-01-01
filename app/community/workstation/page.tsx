@@ -31,41 +31,41 @@ type Student = {
 };
 
 const DRINKS = {
-  qahwa: { emoji: "☕", label: "قهوة" },
-  shay: { emoji: "🍵", label: "شاي" },
-  nescafe: { emoji: "🥤", label: "نسكافيه" },
-  orange: { emoji: "🍊", label: "عصير" },
-  water: { emoji: "💧", label: "مية" },
+  qahwa: { label: "قهوة" },
+  shay: { label: "شاي" },
+  nescafe: { label: "نسكافيه" },
+  orange: { label: "عصير" },
+  water: { label: "مية" },
 } as const;
 
 // C47 — مزاج الطالب الظاهر فوق رأسه في الكافيه
 const MOODS = {
-  happy: { emoji: "😊", label: "مبسوط" },
-  frown: { emoji: "😤", label: "عابس" },
-  tense: { emoji: "😬", label: "متوتر" },
-  sleepy: { emoji: "😴", label: "نعسان" },
-  stuck: { emoji: "🤯", label: "المادة تقيلة" },
-  focused: { emoji: "🧠", label: "مركّز" },
+  happy: { label: "مبسوط" },
+  frown: { label: "عابس" },
+  tense: { label: "متوتر" },
+  sleepy: { label: "نعسان" },
+  stuck: { label: "المادة تقيلة" },
+  focused: { label: "مركّز" },
 } as const;
 
 const GREETS = {
-  wave: { emoji: "👋", label: "ابعت تحية" },
-  encourage: { emoji: "💪", label: "شجّع صاحبك" },
-  coffee: { emoji: "☕", label: "عزّمه على مشروبه" },
+  wave: { label: "ابعت تحية" },
+  encourage: { label: "شجّع صاحبك" },
+  coffee: { label: "عزّمه على مشروبه" },
 } as const;
 
 // C48 — مناطق الكافيه: ركن مذاكرة / لاونج (شطرنج وماتش ودردشة)
 const ZONES = {
-  study: { emoji: "📚", label: "ركن المذاكرة", arrow: "⬅️" },
-  lounge: { emoji: "🛋️", label: "اللاونج", arrow: "➡️" },
+  study: { label: "ركن المذاكرة" },
+  lounge: { label: "اللاونج" },
 } as const;
 type Zone = keyof typeof ZONES;
 
 const ACTIVITIES = {
-  study: { emoji: "📖", label: "بيذاكر" },
-  chess: { emoji: "♟️", label: "بيلعب شطرنج" },
-  match: { emoji: "⚽", label: "بيتفرج على الماتش" },
-  chat: { emoji: "💬", label: "بيدردش" },
+  study: { label: "بيذاكر" },
+  chess: { label: "بيلعب شطرنج" },
+  match: { label: "بيتفرج على الماتش" },
+  chat: { label: "بيدردش" },
 } as const;
 type Activity = keyof typeof ACTIVITIES;
 
@@ -73,38 +73,19 @@ type GreetKind = keyof typeof GREETS;
 type Greeting = { id: string; kind: GreetKind; from_name: string; from_user: string; created_at: string };
 
 // C49 — نظام الكوميكس والنكت والضحك بين الشخصيات
-type ComicBubble = { id: string; userId: string; text: string; emoji: string; at: number };
-const COMEDY_EMOJIS = ["😂", "🤣", "😆", "😹", "💀", "🤪", "🤡"];
+type ComicBubble = { id: string; userId: string; text: string; at: number };
 const randomJoke = (): CafeJoke => CAFE_JOKES[Math.floor(Math.random() * CAFE_JOKES.length)];
 
 const CAFE_CSS = `
 @keyframes cafe-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes cafe-steam { 0% { opacity: .0; transform: translateY(0) scale(.8); } 30% { opacity: .8; } 100% { opacity: 0; transform: translateY(-10px) scale(1.2); } }
 @keyframes cafe-waiter { 0% { transform: translateX(0); } 50% { transform: translateX(120px); } 100% { transform: translateX(0); } }
-@keyframes cafe-note { 0% { opacity: 0; transform: translateY(4px) rotate(-8deg); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px) rotate(10deg); } }
 .cafe-bob { animation: cafe-bob 3.2s ease-in-out infinite; }
 .cafe-steam { animation: cafe-steam 2.4s ease-out infinite; }
 .cafe-waiter { animation: cafe-waiter 14s ease-in-out infinite; }
-.cafe-note { animation: cafe-note 2.8s ease-out infinite; }
-@keyframes cafe-snow { 0% { transform: translateY(-10px); opacity: 0; } 10% { opacity: 1; } 100% { transform: translateY(340px) translateX(24px); opacity: 0; } }
-@keyframes cafe-lantern { 0%,100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(8px) rotate(3deg); } }
-@keyframes cafe-twinkle { 0%,100% { opacity: .2; } 50% { opacity: 1; } }
-.cafe-snow { animation: cafe-snow linear infinite; }
-.cafe-lantern { animation: cafe-lantern 4s ease-in-out infinite; }
-.cafe-twinkle { animation: cafe-twinkle 2s ease-in-out infinite; }
-@keyframes cafe-wave-hand { 0%,100% { transform: rotate(0deg); } 25% { transform: rotate(18deg); } 75% { transform: rotate(-12deg); } }
-.cafe-wave-hand { display: inline-block; animation: cafe-wave-hand 1s ease-in-out infinite; transform-origin: bottom center; }
 .cafe-waiter-walk { transition: left 1.6s ease-in-out, top 1.6s ease-in-out; }
 @keyframes cafe-pop { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.15); } 100% { transform: scale(1); opacity: 1; } }
 .cafe-pop { animation: cafe-pop .45s ease-out both; }
-@keyframes cafe-sway { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
-.cafe-sway { animation: cafe-sway 5s ease-in-out infinite; transform-origin: top center; }
-@keyframes cafe-cross-to-end { from { left: 3%; } to { left: 88%; } }
-@keyframes cafe-cross-to-start { from { left: 88%; } to { left: 3%; } }
-.cafe-walk-to-end { animation: cafe-cross-to-end 2.2s ease-in-out forwards; }
-.cafe-walk-to-start { animation: cafe-cross-to-start 2.2s ease-in-out forwards; }
-@keyframes cafe-ball { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-8px) rotate(180deg); } }
-.cafe-ball { display: inline-block; animation: cafe-ball 1.6s ease-in-out infinite; }
 @keyframes cafe-marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
 .cafe-marquee { animation: cafe-marquee 20s linear infinite; }
 `;
@@ -183,7 +164,7 @@ export default function WorkstationPage() {
   const waiterServedRef = useRef<Set<string>>(new Set());
   const waiterPrevXRef = useRef<number | null>(null);
   const prevOrdersRef = useRef<{ id: string; status: string }[]>([]);
-  const [waiter, setWaiter] = useState<{ x: number | null; y: number; targetId: string | null; servingDrink: string | null; flip: boolean; line: string }>({ x: null, y: 120, targetId: null, servingDrink: null, flip: false, line: "أهلاً بيكم في الكافيه ☕" });
+  const [waiter, setWaiter] = useState<{ x: number | null; y: number; targetId: string | null; servingDrink: string | null; flip: boolean; line: string }>({ x: null, y: 120, targetId: null, servingDrink: null, flip: false, line: "أهلاً بيكم في الكافيه " });
 
   const load = useCallback(async () => {
     try {
@@ -210,7 +191,7 @@ export default function WorkstationPage() {
             if (was && was.status === "pending" && o.status === "served" && o.user_id === myIdRef.current) {
               setMyMood("happy");
               setMe((prev) => (prev ? { ...prev, mood: "happy" } : prev));
-              setNotice("😊 مزاجك تحسن بعد ما شربتك! الكافيه خفيف");
+              setNotice("مزاجك تحسن بعد ما شربتك! الكافيه خفيف");
             }
           }
         }
@@ -223,11 +204,11 @@ export default function WorkstationPage() {
           if (!seenGreetingsRef.current.has(g.id)) {
             seenGreetingsRef.current.add(g.id);
             if ((g.kind as string) === "joke") {
-              setMyComicBubble({ id: g.id, userId: g.from_user, text: g.from_name + " بيقول نكتة", emoji: "😂", at: Date.now() });
-              setNotice(`😂 ${g.from_name} بيقولك نكتة في الكافيه!`);
+              setMyComicBubble({ id: g.id, userId: g.from_user, text: g.from_name + " بيقول نكتة", at: Date.now() });
+              setNotice(` ${g.from_name} بيقولك نكتة في الكافيه!`);
             } else {
               setMyGreetBubble({ kind: g.kind, from_name: g.from_name });
-              setNotice(`${GREETS[g.kind]?.emoji ?? "👋"} ${g.from_name} ${g.kind === "encourage" ? "بيشجعك" : g.kind === "coffee" ? "عزمك على مشروب ☕" : "بيقولك أهلاً"}`);
+              setNotice(`${g.from_name} ${g.kind === "encourage" ? "بيشجعك" : g.kind === "coffee" ? "عزمك على مشروب" : "بيقولك أهلاً"}`);
             }
           }
         }
@@ -281,7 +262,7 @@ export default function WorkstationPage() {
       const joke = randomJoke();
       setComics((prev) => [
         ...prev.filter((c) => c.userId !== target.user_id),
-        { id: `joke-${Date.now()}`, userId: target.user_id, text: joke.text, emoji: joke.emoji, at: Date.now() },
+        { id: `joke-${Date.now()}`, userId: target.user_id, text: joke.text, at: Date.now() },
       ]);
       lastJokeRef.current = Date.now();
     }, 45_000);
@@ -315,7 +296,7 @@ export default function WorkstationPage() {
     };
   }, [ambience]);
 
-  // C47 — حركة الويتر: الكاونتر ← صاحب الطلب المعلّق ← باقي الترابيزات بالدور
+  // C47 — حركة الويتر: الكاونتر  صاحب الطلب المعلّق  باقي الترابيزات بالدور
   useEffect(() => {
     if (students.length === 0) return;
     const step = () => {
@@ -347,10 +328,10 @@ export default function WorkstationPage() {
         y = r.top - sceneRect.top + 54;
       }
       const idleLines = [
-        `أهلاً ${greetName} 👋 نورت الكافيه`,
-        `ذاكر براحتك يا ${greetName} 📚`,
-        `القهوة على النار يا ${greetName} ☕`,
-        `شد حيلك.. إحنا معاك يا ${greetName} 💪`,
+        `أهلاً ${greetName} نورت الكافيه`,
+        `ذاكر براحتك يا ${greetName}`,
+        `القهوة على النار يا ${greetName}`,
+        `شد حيلك.. إحنا معاك يا ${greetName}`,
       ];
       const flip = waiterPrevXRef.current !== null && x < waiterPrevXRef.current - 8;
       waiterPrevXRef.current = x;
@@ -362,7 +343,7 @@ export default function WorkstationPage() {
         servingDrink,
         flip,
         line: servingDrink
-          ? `اتفضل يا ${greetName}! ${servingItem?.emoji ?? "☕"} ${servingItem?.label ?? "طلبك"} وصل`
+          ? `اتفضل يا ${greetName}! ${servingItem?.label ?? "طلبك"} وصل`
           : idleLines[waiterCounterRef.current % idleLines.length],
       });
     };
@@ -412,7 +393,7 @@ export default function WorkstationPage() {
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
         if (typeof data.coins === "number") setCoins(data.coins);
-        setNotice(`🧑‍🍳 ${item.emoji} ${item.label} في الطريق — الويتر جايبهولك!`);
+        setNotice(`${item.label} في الطريق — الويتر جايبهولك!`);
       } else {
         if (typeof data?.coins === "number") setCoins(data.coins);
         setError(data?.error || "معرفناش نرسل الطلب.");
@@ -433,7 +414,7 @@ export default function WorkstationPage() {
     setMyActivity(act);
     setMe({ ...me, zone, activity: act });
     setWalkingTo(zone);
-    setNotice(zone === "lounge" ? "🚶‍♂️ رايح اللاونج ➡️ — شطرنج وماتش مستنيينك" : "🚶‍♂️ راجع ركن المذاكرة ⬅️ — هدوء وتركيز");
+    setNotice(zone === "lounge" ? "رايح اللاونج — شطرنج وماتش مستنيينك" : "راجع ركن المذاكرة — هدوء وتركيف");
     setTimeout(() => setWalkingTo(null), 2400);
     try {
       await fetch("/api/community/workstation", {
@@ -460,7 +441,7 @@ export default function WorkstationPage() {
       if (!res.ok || !data?.success) {
         setError(data?.error || "معرفناش ندخلك الكافيه.");
       } else {
-        setNotice("دخلت الكافيه ☕ بصحتك — بص على أصحابك اللي بيذاكروا معاك!");
+        setNotice("دخلت الكافيه  بصحتك — بص على أصحابك اللي بيذاكروا معاك!");
         setSubject("");
         void load();
       }
@@ -477,7 +458,7 @@ export default function WorkstationPage() {
     try {
       await fetch("/api/community/workstation", { method: "DELETE" });
       setMe(null);
-      setNotice("خرجت من الكافيه — نورتنا تاني anytime ☕");
+      setNotice("خرجت من الكافيه — نورتنا تاني anytime ");
       void load();
     } finally {
       setBusy(false);
@@ -496,7 +477,7 @@ export default function WorkstationPage() {
         body: JSON.stringify({ action: "request", target: userId }),
       });
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) setNotice("اتبعث طلب الصداقة ✅");
+      if (res.ok && data?.success) setNotice("اتبعث طلب الصداقة ");
       else setError(data?.error || "معرفناش نبعت الطلب.");
     } catch {
       setError("مشكلة شبكة — حاول تاني.");
@@ -514,7 +495,7 @@ export default function WorkstationPage() {
     try {
       const res = await fetch(`/api/community/workstation/${userId}/challenge`, { method: "POST" });
       const data = await res.json().catch(() => null);
-      if (res.ok && data?.success) setNotice("اتبعث التحدي ⚔️ — استعد للكويز!");
+      if (res.ok && data?.success) setNotice("اتبعث التحدي  — استعد للكويز!");
       else setError(data?.error || "معرفناش نبعت التحدي.");
     } catch {
       setError("مشكلة شبكة — حاول تاني.");
@@ -556,7 +537,7 @@ export default function WorkstationPage() {
       if (res.ok && data?.success) {
         setSentGreets((prev) => ({ ...prev, [userId]: { kind, at: Date.now() } }));
         setTimeout(() => setSentGreets((prev) => { const next = { ...prev }; delete next[userId]; return next; }), 8_000);
-        setNotice(kind === "coffee" ? "☕ العزومة اتبعتت — الويتر في الطريق لصاحبك!" : `${GREETS[kind].emoji} التحية وصلت!`);
+        setNotice(kind === "coffee" ? "العزومة اتبعتت — الويتر في الطريق لصاحبك!" : "التحية وصلت!");
       } else {
         setError(data?.error || "معرفناش نبعت التحية.");
       }
@@ -584,9 +565,9 @@ export default function WorkstationPage() {
       if (res.ok && data?.success) {
         setComics((prev) => [
           ...prev.filter((c) => c.userId !== userId),
-          { id: `me-joke-${Date.now()}`, userId, text: joke.text, emoji: joke.emoji, at: Date.now() },
+          { id: `me-joke-${Date.now()}`, userId, text: joke.text, at: Date.now() },
         ]);
-        setNotice(`😂 النكتة وصلت لصاحبك!`);
+        setNotice(` النكتة وصلت لصاحبك!`);
       } else {
         setError(data?.error || "معرفناش نبعت النكتة.");
       }
@@ -624,12 +605,7 @@ export default function WorkstationPage() {
           aria-label={`خيارات ${s.name} — ${mood.label} — ${studyDuration(s.joined_at, nowTick)}`}
         >
           <span className="cafe-pop relative z-10 -mb-1 flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[11px] font-bold text-ink shadow" title={`مزاج ${s.name}: ${mood.label}`}>
-            {bubbleGreet ? (
-              <span className="cafe-wave-hand text-sm">{GREETS[bubbleGreet.kind].emoji}</span>
-            ) : (
-              mood.emoji
-            )}
-            {bubbleGreet ? ("from_name" in bubbleGreet ? ` من ${bubbleGreet.from_name}` : GREETS[bubbleGreet.kind].label) : mood.label}
+                        {bubbleGreet ? ("from_name" in bubbleGreet ? ` من ${bubbleGreet.from_name}` : GREETS[bubbleGreet.kind].label) : mood.label}
           </span>
           {/* C49 — فقاعة الكوميكس / النكتة فوق الرأس */}
           {(() => {
@@ -638,13 +614,13 @@ export default function WorkstationPage() {
             const c = mine || comic;
             if (!c) return null;
             return (
-              <span className="cafe-pop relative z-10 -mb-1 mt-1 flex items-center gap-1 rounded-full bg-yellow-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow animate-bounce" title={`نكتة من ${c.emoji}`}>
-                {c.emoji} {c.text}
+              <span className="cafe-pop relative z-10 -mb-1 mt-1 flex items-center gap-1 rounded-full bg-yellow-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow animate-bounce" title={`فقاعة: ${c.text}`}>
+                {c.text}
               </span>
             );
           })()}
           <span className="cafe-bob relative block" style={{ animationDelay: `${i * 0.45}s` }}>
-            <span className="absolute -bottom-3 start-1/2 -z-0 -translate-x-1/2 text-3xl" aria-hidden="true">🪑</span>
+            <span className="absolute -bottom-3 start-1/2 -z-0 -translate-x-1/2 text-3xl" aria-hidden="true"></span>
             {s.avatar_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -664,24 +640,24 @@ export default function WorkstationPage() {
             {isMe ? " (أنت)" : ""}
           </span>
           <span className={`mt-1 max-w-36 truncate text-[11px] ${onDark ? "text-purple-100" : "text-amber-900"}`}>
-            {s.faculty || s.university || "📚"} · {s.subject}
+            {s.faculty || s.university || ""} · {s.subject}
           </span>
           <span className={`text-[11px] font-semibold ${onDark ? "text-purple-200" : "text-amber-900/90"}`} title={`دخل الكافيه ${timeAgo(s.joined_at)}`}>
-            {activity ? `${activity.emoji} ${activity.label}` : s.status === "break" ? "☕ في استراحة" : "🧠 بيذاكر"} · ⏱ {studyDuration(s.joined_at, nowTick)}
+            {activity ? activity.label : s.status === "break" ? "في استراحة" : "بيذاكر"} · ⏱ {studyDuration(s.joined_at, nowTick)}
           </span>
           <span className={`text-[11px] ${onDark ? "text-purple-200" : "text-amber-900/80"}`}>
-            {drinkItem?.emoji ?? DRINKS[s.drink]?.emoji ?? "☕"} {drinkItem?.label ?? DRINKS[s.drink]?.label ?? "مشروب"}
+            {drinkItem?.label ?? DRINKS[s.drink]?.label ?? "مشروب"}
             {hasPending ? " · ⏳ طلب في الطريق" : ""}
           </span>
           {/* الترابيزة: في اللاونج شطرنج/كورة، وفي المذاكرة كتاب مفتوح */}
           <span className="relative mt-1 block h-7 w-32" aria-hidden="true">
             <span className="absolute -top-3 start-3 text-xl">
-              {drinkItem?.emoji ?? DRINKS[s.drink]?.emoji ?? "☕"}
+              
               <span className="cafe-steam absolute -top-2 start-1/2 text-sm" style={{ animationDelay: `${i * 0.6}s` }}>
                 ~
               </span>
             </span>
-            <span className="absolute -top-1 end-3 text-lg">{s.zone === "lounge" ? activity?.emoji ?? "💬" : "📖"}</span>
+            
             <span className="absolute bottom-0 block h-3 w-full rounded-md bg-gradient-to-b from-amber-700 to-amber-900 shadow" />
             <span className="absolute bottom-0 start-1/2 block h-4 w-2 -translate-x-1/2 translate-y-full bg-amber-950" />
           </span>
@@ -721,7 +697,7 @@ export default function WorkstationPage() {
                       disabled={greetingBusy}
                       className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-ink transition hover:bg-paper disabled:opacity-50"
                     >
-                      <span className="cafe-wave-hand">{GREETS[k].emoji}</span> {GREETS[k].label}
+                      {GREETS[k].label}
                     </button>
                   ))}
                   <button
@@ -729,7 +705,7 @@ export default function WorkstationPage() {
                     disabled={greetingBusy}
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-ink transition hover:bg-paper disabled:opacity-50"
                   >
-                    😂 حك نكتة
+                     حك نكتة
                   </button>
                 </>
               )}
@@ -770,9 +746,9 @@ export default function WorkstationPage() {
       {/* C49 — بانر التاريخ واليوم */}
       <div className="mb-2 flex items-center justify-between rounded-xl border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink-soft">
         <span>
-          🗓️ {new Date().toLocaleDateString("ar-EG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
+           {new Date().toLocaleDateString("ar-EG", { weekday: "long", year: "numeric", month: "long", day: "numeric" })}
         </span>
-        <span>☕ كافيه المذاكرة — مفتوح طوال اليوم</span>
+        <span> كافيه المذاكرة — مفتوح طوال اليوم</span>
       </div>
       {/* شريط الأخبار المتحرك */}
       <div className="mb-3 overflow-hidden rounded-lg border border-rule bg-amber-50/60">
@@ -802,7 +778,7 @@ export default function WorkstationPage() {
           {/* انضمام / خروج */}
           {!me ? (
             <div className="mb-5 rounded-2xl border border-rule bg-paper-2 p-4">
-              <p className="mb-3 text-sm font-bold text-ink">🎒 عايز تقعد في الكافيه؟</p>
+              <p className="mb-3 text-sm font-bold text-ink"> عايز تقعد في الكافيه؟</p>
               <div className="space-y-2.5">
                 <input
                   value={subject}
@@ -825,7 +801,7 @@ export default function WorkstationPage() {
                       }`}
                       aria-pressed={drink === d}
                     >
-                      {DRINKS[d].emoji} {DRINKS[d].label}
+                      {DRINKS[d].label}
                     </button>
                   ))}
                   <button
@@ -835,7 +811,7 @@ export default function WorkstationPage() {
                     }`}
                     aria-pressed={status === "break"}
                   >
-                    {status === "studying" ? "🧠 بيذاكر" : "☕ في استراحة"}
+                    {status === "studying" ? "بيذاكر" : "في استراحة"}
                   </button>
                 </div>
                 {/* C48 — هتقعد في أنهي منطقة؟ */}
@@ -850,7 +826,7 @@ export default function WorkstationPage() {
                       }`}
                       aria-pressed={myZone === z}
                     >
-                      {ZONES[z].emoji} {ZONES[z].label}
+                      {ZONES[z].label}
                     </button>
                   ))}
                   {myZone === "lounge" &&
@@ -863,7 +839,7 @@ export default function WorkstationPage() {
                         }`}
                         aria-pressed={myActivity === a}
                       >
-                        {ACTIVITIES[a].emoji} {ACTIVITIES[a].label}
+                        {ACTIVITIES[a].label}
                       </button>
                     ))}
                 </div>
@@ -880,7 +856,7 @@ export default function WorkstationPage() {
                       aria-pressed={myMood === m}
                       title={MOODS[m].label}
                     >
-                      {MOODS[m].emoji} {MOODS[m].label}
+                      {MOODS[m].label}
                     </button>
                   ))}
                 </div>
@@ -897,14 +873,14 @@ export default function WorkstationPage() {
           ) : (
             <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl border border-marker/30 bg-marker/5 p-4">
               <p className="flex-1 text-sm font-bold text-ink">
-                أنت في الكافيه — {ZONES[myZone].emoji} {ZONES[myZone].label} · {DRINKS[me.drink]?.emoji} {DRINKS[me.drink]?.label} · {me.status === "break" ? "☕ استراحة" : "🧠 بتذاكر"}: {me.subject}
+                أنت في الكافيه — {ZONES[myZone].label} · {DRINKS[me.drink]?.label} · {me.status === "break" ? "في استراحة" : "بتذاكر"}: {me.subject}
               </p>
               {/* C48 — المحفظة الوهمية وهدية المذاكرة */}
               <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-extrabold text-amber-800" title="عملة الكافيه الوهمية">
-                🪙 {coins !== null ? coins : "—"} جنيه كافيه
+                 {coins !== null ? coins : "—"} جنيه كافيه
               </span>
               <span className="text-xs font-semibold text-emerald-700">
-                🎁 هدية +٢٥ 🪙 بعد {minsToGift} دقائق مذاكرة
+                 هدية +٢٥  بعد {minsToGift} دقائق مذاكرة
               </span>
               <button
                 onClick={() => void leave()}
@@ -926,7 +902,7 @@ export default function WorkstationPage() {
                     }`}
                     aria-pressed={myZone === z}
                   >
-                    {z === "lounge" ? "➡️" : "⬅️"} {ZONES[z].emoji} {ZONES[z].label}
+                    {ZONES[z].label}
                   </button>
                 ))}
                 {myZone === "lounge" &&
@@ -939,7 +915,7 @@ export default function WorkstationPage() {
                       }`}
                       aria-pressed={myActivity === a}
                     >
-                      {ACTIVITIES[a].emoji} {ACTIVITIES[a].label}
+                      {ACTIVITIES[a].label}
                     </button>
                   ))}
               </div>
@@ -956,18 +932,18 @@ export default function WorkstationPage() {
                     aria-pressed={myMood === m}
                     title={MOODS[m].label}
                   >
-                    {MOODS[m].emoji} {MOODS[m].label}
+                    {MOODS[m].label}
                   </button>
                 ))}
               </div>
-              {/* C48 — قائمة الكافيه: مصرية 🇪🇬 + أجنبية 🌍 + أكل 🍰 بالعملة الوهمية */}
+              {/* C48 — قائمة الكافيه: مصرية  + أجنبية  + أكل  بالعملة الوهمية */}
               <div className="flex w-full flex-wrap items-center gap-2 border-t border-marker/20 pt-2">
                 <button
                   onClick={() => setMenuPanelOpen((v) => !v)}
                   className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
                   aria-expanded={menuPanelOpen}
                 >
-                  📋 قائمة الكافيه {menuPanelOpen ? "▴" : "▾"}
+                   قائمة الكافيه {menuPanelOpen ? "▴" : "▾"}
                 </button>
                 {orders
                   .filter((o) => o.status === "pending")
@@ -975,7 +951,7 @@ export default function WorkstationPage() {
                     const item = MENU_BY_ID[o.menu_item ?? o.drink];
                     return (
                       <span key={o.id} className="text-xs font-semibold text-amber-800">
-                        {item?.emoji ?? DRINKS[o.drink]?.emoji} {item?.label ?? "طلبك"} في الطريق...
+                        {item?.label ?? "طلبك"} في الطريق...
                       </span>
                     );
                   })}
@@ -986,7 +962,7 @@ export default function WorkstationPage() {
                     const item = MENU_BY_ID[o.menu_item ?? o.drink];
                     return (
                       <span key={o.id} className="text-xs font-semibold text-emerald-700">
-                        {item?.emoji ?? DRINKS[o.drink]?.emoji} {item?.label ?? "طلبك"} وصلت ✅
+                        {item?.label ?? "طلبك"} وصلت 
                       </span>
                     );
                   })}
@@ -995,7 +971,7 @@ export default function WorkstationPage() {
                 <div className="w-full space-y-3 rounded-xl border border-rule bg-paper p-3">
                   {MENU_CATEGORIES.map((cat) => (
                     <div key={cat.id}>
-                      <p className="mb-1.5 text-xs font-extrabold text-ink">{cat.emoji} {cat.label}</p>
+                      <p className="mb-1.5 text-xs font-extrabold text-ink">{cat.label}</p>
                       <div className="flex flex-wrap gap-1.5">
                         {MENU.filter((m) => m.category === cat.id).map((item) => {
                           const afford = coins === null || coins >= item.price;
@@ -1005,16 +981,16 @@ export default function WorkstationPage() {
                               onClick={() => void orderFromWaiter(item)}
                               disabled={ordering || !afford}
                               className="rounded-full border border-rule bg-paper-2 px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-amber-500 disabled:opacity-40"
-                              title={afford ? `اطلب ${item.label} بـ${item.price} 🪙` : `محتاج ${item.price} 🪙 — معاك ${coins ?? 0}`}
+                              title={afford ? `اطلب ${item.label} بـ${item.price} ` : `محتاج ${item.price}  — معاك ${coins ?? 0}`}
                             >
-                              {item.emoji} {item.label} · {item.price} 🪙
+                              {item.label} · {item.price} 
                             </button>
                           );
                         })}
                       </div>
                     </div>
                   ))}
-                  <p className="text-[11px] font-semibold text-ink-soft">رصيدك الحالي: {coins !== null ? `${coins} 🪙` : "—"} · الهدية +٢٥ 🪙 كل ١٠ دقائق مذاكرة 🎁</p>
+                  <p className="text-[11px] font-semibold text-ink-soft">رصيدك الحالي: {coins !== null ? `${coins} ` : "—"} · الهدية +٢٥  كل ١٠ دقائق مذاكرة </p>
                 </div>
               )}
             </div>

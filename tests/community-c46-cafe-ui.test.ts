@@ -1,32 +1,29 @@
 // ===========================================================================
-// MAGICLY — Community C46: تكبير الكافيه + تباين الألوان
+// MAGICLY — Community C46: تبين التصميم الجديد للكافيه
 // ===========================================================================
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 describe("C46 — وضوح الكافيه", () => {
-  const src = readFileSync("app/community/workstation/page.tsx", "utf8");
+  const src = readFileSync("app/community/workstation/CafeDesign.tsx", "utf8");
+  const page = readFileSync("app/community/workstation/page.tsx", "utf8");
 
-  it("خطوط وشخصيات أكبر", () => {
-    expect(src).toContain("text-2xl font-extrabold text-ink");
-    expect(src).toContain("h-20 w-20");
-    expect(src).toContain("text-5xl");
-    expect(src).toContain("text-4xl");
-    expect(src).toContain("text-3xl");
-    expect(src).toContain("min-h-[420px]");
+  it("أنظمة الخطوط: عنوان 32px، عناوين أقسام 22px، نص ≥16px", () => {
+    expect(src).toContain("font-size: 32px");
+    expect(src).toContain("font-size: 22px");
+    expect(src).toContain("font-size: 16px");
     expect(src).not.toContain("text-[9px]");
   });
 
-  it("تباين أقوى + ألوان أغمق", () => {
-    expect(src).toContain("from-amber-100 via-orange-100 to-amber-200");
-    expect(src).toContain("from-sky-100 via-indigo-100 to-sky-200");
-    expect(src).toContain("bg-white/90");
-    expect(src).toContain("text-amber-900");
+  it("أزرار ارتفاعها 48px", () => {
+    expect(src).toContain("min-height: 48px");
   });
 
-  it("نصوص فاتحة على scene رمضان الغامق", () => {
-    expect(src).toContain("const onDark = decor === \"ramadan\"");
-    expect(src).toContain("text-purple-100");
-    expect(src).toContain("text-purple-200");
+  it("بلا إيموجي في الصفحة", () => {
+    expect(page).not.toMatch(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+
+  it("كل ما في الخريطة مرسوم بـSVG", () => {
+    expect(src).toContain("<svg");
   });
 });

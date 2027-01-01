@@ -64,14 +64,11 @@ describe("C45 — الطلبيات والديكور والفعاليات", () =>
     expect(src).toContain("HIJAZ");
   });
 
-  it("صفحة الكافيه: ديكورات + صوت + طلبات + فعاليات", () => {
+  it("صفحة الكافيه: تصميم CafeDesign + صوت + طلبات + فعاليات", () => {
     const src = readFileSync("app/community/workstation/page.tsx", "utf8");
-    expect(src).toContain("cafe-snow");
-    expect(src).toContain("cafe-lantern");
-    expect(src).toContain("رمضان كريم");
+    expect(src).toContain("CafeDesign");
     expect(src).toContain("startCafeAmbience");
     expect(src).toContain("orderFromWaiter");
-    expect(src).toContain("events.map");
     expect(src).toContain("soundOn");
   });
 });
