@@ -1020,7 +1020,14 @@ export default function WorkstationPage() {
         counterNote={counterNote}
         soundOn={soundOn}
         onToggleSound={() => setSoundOn((v) => !v)}
-        onStartBreak={() => setStatus((s) => (s === "studying" ? "break" : "studying"))}
+        onStartBreak={() => {
+          if (status === "studying") {
+            setStatus("break");
+          } else {
+            const tea = MENU.find((m) => m.id === "shay");
+            if (tea) void orderFromWaiter(tea);
+          }
+        }}
         onPresetRamadan={() => setAmbience("ramadan")}
         onPresetEgyptian={() => setAmbience("egyptian")}
         onPresetFocus={() => setAmbience("none")}
