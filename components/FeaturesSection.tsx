@@ -36,6 +36,7 @@ import {
   ScanText,
   Target,
   Users,
+  type LucideIcon,
 } from 'lucide-react';
 import { useLanguage } from '@/lib/i18n/LanguageProvider';
 import type { Dictionary } from '@/lib/i18n/dictionaries';
@@ -53,19 +54,20 @@ const FEATURES: {
   titleKey: keyof Dictionary;
   descKey: keyof Dictionary;
   id: FeatureKey;
+  href: string;
 }[] = [
-  { id: 1, icon: FileSearch, titleKey: 'feature1_title', descKey: 'feature1_desc' },
-  { id: 2, icon: CalendarRange, titleKey: 'feature2_title', descKey: 'feature2_desc' },
-  { id: 3, icon: Layers, titleKey: 'feature3_title', descKey: 'feature3_desc' },
-  { id: 4, icon: ListChecks, titleKey: 'feature4_title', descKey: 'feature4_desc' },
-  { id: 5, icon: AlarmClock, titleKey: 'feature5_title', descKey: 'feature5_desc' },
-  { id: 6, icon: ScanText, titleKey: 'feature6_title', descKey: 'feature6_desc' },
-  { id: 7, icon: Mic, titleKey: 'feature7_title', descKey: 'feature7_desc' },
-  { id: 8, icon: Presentation, titleKey: 'feature8_title', descKey: 'feature8_desc' },
-  { id: 9, icon: Target, titleKey: 'feature9_title', descKey: 'feature9_desc' },
-  { id: 10, icon: Route, titleKey: 'feature10_title', descKey: 'feature10_desc' },
-  { id: 11, icon: Users, titleKey: 'feature11_title', descKey: 'feature11_desc' },
-  { id: 12, icon: ChartNoAxesColumn, titleKey: 'feature12_title', descKey: 'feature12_desc' },
+  { id: 1, icon: FileSearch, titleKey: 'feature1_title', descKey: 'feature1_desc', href: '/files' },
+  { id: 2, icon: CalendarRange, titleKey: 'feature2_title', descKey: 'feature2_desc', href: '/plans' },
+  { id: 3, icon: Layers, titleKey: 'feature3_title', descKey: 'feature3_desc', href: '/lessons' },
+  { id: 4, icon: ListChecks, titleKey: 'feature4_title', descKey: 'feature4_desc', href: '/exams' },
+  { id: 5, icon: AlarmClock, titleKey: 'feature5_title', descKey: 'feature5_desc', href: '/final-survival' },
+  { id: 6, icon: ScanText, titleKey: 'feature6_title', descKey: 'feature6_desc', href: '/lecture-transcription' },
+  { id: 7, icon: Mic, titleKey: 'feature7_title', descKey: 'feature7_desc', href: '/chat' },
+  { id: 8, icon: Presentation, titleKey: 'feature8_title', descKey: 'feature8_desc', href: '/ai-studio' },
+  { id: 9, icon: Target, titleKey: 'feature9_title', descKey: 'feature9_desc', href: '/study-day' },
+  { id: 10, icon: Route, titleKey: 'feature10_title', descKey: 'feature10_desc', href: '/dashboard' },
+  { id: 11, icon: Users, titleKey: 'feature11_title', descKey: 'feature11_desc', href: '/community' },
+  { id: 12, icon: ChartNoAxesColumn, titleKey: 'feature12_title', descKey: 'feature12_desc', href: '/assessment' },
 ];
 
 /* الشبكة بتوزّع التأخير على ولادها. التتابع قصير عن قصد (٠.٠٥) —
@@ -147,36 +149,31 @@ export function FeaturesSection({ limit, moreHref, asPage = false }: FeaturesSec
         <motion.ul
           className="features"
           variants={grid}
-          initial="hidden"
-          whileInView="show"
+          initial={asPage ? 'show' : 'hidden'}
+          animate={asPage ? 'show' : undefined}
+          whileInView={asPage ? undefined : 'show'}
           viewport={{ once: true, amount: 0.15 }}
         >
-          {items.map(({ id, icon: Icon, titleKey, descKey }) => (
+          {items.map(({ id, icon: Icon, titleKey, descKey, href }) => (
             <motion.li key={id} className="f-card-wrap" variants={cardIn}>
-              {/* الكارت مش عنصر تفاعلي — مفيش لينك ولا onClick. فمفيش
-                  tabIndex عليه عن قصد: اتناشر محطة توقّف في الكيبورد
-                  ما بتعملش أي حاجة لما توصلها هي إعاقة مش وصولية. */}
-              <motion.div
-                className="f-card"
-                variants={cardLift}
-                initial="rest"
-                animate="rest"
-                whileHover="lift"
-              >
-                {/* الهالة: تدرّج شعاعي بلون القلم، شفافيته صفر وهو ساكن.
-                    منفصل عن الكارت عشان يتحرك بالـ opacity لوحده من غير
-                    ما يأثر على قراءة النص فوقه. */}
-                <span className="f-card-glow" aria-hidden="true" />
+              <Link href={href} className="block h-full no-underline text-inherit">
+                <motion.div
+                  className="f-card"
+                  variants={cardLift}
+                  initial="rest"
+                  animate="rest"
+                  whileHover="lift"
+                >
+                  <span className="f-card-glow" aria-hidden="true" />
 
-                <motion.span className="f-card-icon" variants={iconLift} aria-hidden="true">
-                  {/* strokeWidth 1.6: الافتراضي (2) تقيل جنب خطوط الورق
-                      الرفيعة وبيخلي الأيقونة تسحب العين من العنوان. */}
-                  <Icon size={22} strokeWidth={1.6} />
-                </motion.span>
+                  <motion.span className="f-card-icon" variants={iconLift} aria-hidden="true">
+                    <Icon size={22} strokeWidth={1.6} />
+                  </motion.span>
 
-                <h3 className="f-card-title">{t[titleKey]}</h3>
-                <p className="f-card-desc">{t[descKey]}</p>
-              </motion.div>
+                  <h3 className="f-card-title">{t[titleKey]}</h3>
+                  <p className="f-card-desc">{t[descKey]}</p>
+                </motion.div>
+              </Link>
             </motion.li>
           ))}
         </motion.ul>
