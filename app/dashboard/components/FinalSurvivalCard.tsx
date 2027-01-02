@@ -15,6 +15,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { AnimatedGamePath, type GamePathNode } from "@/app/final-survival/components/AnimatedGamePath";
+import { EmergencyFocusMode } from "@/app/final-survival/components/EmergencyFocusMode";
 
 interface JourneyLevel {
   lectureId: string;
@@ -157,8 +159,37 @@ export function FinalSurvivalCard() {
 
   // أقرب امتحان = الرحلة المفتوحة حاليًا — والباقي في لوحة الإنقاذ.
   const active = [...journeys].sort((a, b) => a.daysLeft - b.daysLeft)[0];
-  const shownLevels = active.levels.slice(0, 12);
+  const shownLevels = active.levels.slice(0, 6);
   const restLevels = Math.max(0, active.levels.length - shownLevels.length);
+  const urgency: "critical" | "pressure" | "normal" =
+    active.daysLeft <= 3 ? "critical" : active.daysLeft <= 7 ? "pressure" : "normal";
+
+  const pathNodes: GamePathNode[] = [
+    ...shownLevels.map((level) => ({
+      id: level.lectureId,
+      label: level.title ?? `محاضرة ${level.number}`,
+      sublabel:
+        level.status === "done"
+          ? `مكتمل · ${level.stars > 0 ? "★".repeat(level.stars) : "✓"}`
+          : level.status === "current"
+          ? "محطتك الحالية — افتحها وارفع المحاضرة"
+          : "مقفول لحد ما تخلّص اللي قبله",
+      status: level.status,
+      href: level.status === "locked" ? undefined : `/workspace/lesson/${level.lectureId}`,
+    })),
+    {
+      id: "final-boss",
+      label: "👑 Final Boss",
+      sublabel:
+        active.boss === "unlocked"
+          ? "فتح! ادخل امتحان المحاكاة النهائي"
+          : active.boss === "defeated"
+          ? "مبروك! هزمت البوس وجاهز للامتحان 🎉"
+          : "بيفتح بعد ما تخلّص كل محطات الزنقة",
+      status: "boss",
+      href: active.boss === "unlocked" ? `/final-survival/journey/${active.planId}` : undefined,
+    },
+  ];
 
   return (
     <section
@@ -180,8 +211,13 @@ export function FinalSurvivalCard() {
             <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 mono text-[10px] font-bold text-red-600 dark:text-red-400">
               {active.subject}
             </span>
+            <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 mono text-[10px] font-bold text-amber-600 dark:text-amber-300">
+              مسار إنقاذ منفصل عن خطتك العادية
+            </span>
           </div>
-          <p className="mt-0.5 text-xs leading-relaxed text-ink-soft">{active.mood.message}</p>
+          <p className="mt-1 text-xs font-bold leading-relaxed text-ink">
+            🚨 رسالة الفاينل: {active.mood.message} — ركّز في محطة واحدة بس دلوقتي!
+          </p>
         </div>
         <div className="shrink-0 text-center">
           <p className={`font-display font-extrabold text-2xl leading-none ltr-num ${active.daysLeft <= 2 ? "text-red-500" : "text-ink"}`}>
@@ -209,37 +245,34 @@ export function FinalSurvivalCard() {
         </span>
       </div>
 
-      {/* 🪜 السلم التدريجي — دروس المادة المفتوحة: ✓ مكتمل / ▶ الحالي / 🔒 مقفول */}
-      {active.levels.length > 0 && (
-        <div>
+      {/* 🗺️ خريطة المسار المتحركة ظاهرة مباشرة في الداشبورد */}
+      <div className="rounded-2xl border border-rule/70 bg-paper/60 p-3">
+        <div className="mb-1 flex items-center justify-between gap-2">
           <p className="mono text-[10px] font-bold text-ink-soft">
-            سلم الدروس — {active.currentLevel ? `المستوى ${AR(active.currentLevel.number)} هو خطوتك الجاية` : "كل المستويات خلصت — البوس مستنيك 👑"}
+            خريطة محطات الزنقة — {active.currentLevel ? `المحطة ${AR(active.currentLevel.number)} هي خطوتك الجاية` : "كل المحطات خلصت — البوس مستنيك 👑"}
           </p>
-          <div className="mt-2 flex items-center gap-2 overflow-x-auto pb-1" role="list" aria-label={`سلم دروس ${active.subject}`}>
-            {shownLevels.map((level) => (
-              <div key={level.lectureId} role="listitem">
-                <LadderOrb level={level} />
-              </div>
-            ))}
-            {restLevels > 0 && (
-              <Link
-                href={`/final-survival/journey/${active.planId}`}
-                className="mono shrink-0 text-[10px] font-bold text-ink-soft transition hover:text-ink"
-              >
-                +{AR(restLevels)} في الخريطة
-              </Link>
-            )}
-          </div>
+          {restLevels > 0 && (
+            <Link
+              href={`/final-survival/journey/${active.planId}`}
+              className="mono shrink-0 text-[10px] font-bold text-amber-500 hover:underline"
+            >
+              +{AR(restLevels)} محطات في الخريطة الكاملة
+            </Link>
+          )}
         </div>
-      )}
+        <AnimatedGamePath nodes={pathNodes} urgency={urgency} />
+      </div>
 
-      {/* CTA — الدخول للخريطة أو للدرس الحالي مباشرة */}
+      {/* CTA — زرار الطوارئ + الدخول للخريطة */}
       <div className="flex flex-wrap items-center gap-2">
-        {active.currentLevel?.title && (
-          <span className="min-w-0 truncate text-xs text-ink-soft">
-            الجاي: <span className="font-bold text-ink">«{active.currentLevel.title}»</span>
-          </span>
-        )}
+        <EmergencyFocusMode
+          currentTaskTitle={active.currentLevel?.title ?? undefined}
+          currentTaskHref={
+            active.levels.find((l) => l.status === "current")
+              ? `/workspace/lesson/${active.levels.find((l) => l.status === "current")!.lectureId}`
+              : `/final-survival/journey/${active.planId}`
+          }
+        />
         <Link
           href={`/final-survival/journey/${active.planId}`}
           className="ms-auto inline-block rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-[0_0_14px_rgba(220,38,38,0.3)] transition hover:bg-red-500"

@@ -26,6 +26,7 @@ import {
   type ExamDifficulty,
   type ExamQuestionType,
 } from "@/lib/ai/exam-review";
+import { QuickExamPresets, type ExamLanguagePref } from "./QuickExamPresets";
 
 export type ExamGeneratorInitial = {
   subject: string;
@@ -218,6 +219,7 @@ export function ExamGenerator({
     initial.types && initial.types.length > 0 ? initial.types : ["mcq", "true_false"]
   );
   const [difficulty, setDifficulty] = useState(initial.difficulty ?? "medium");
+  const [language, setLanguage] = useState<ExamLanguagePref>("auto");
   const [count, setCount] = useState(
     typeof initial.count === "number" &&
       initial.count >= EXAM_MIN_COUNT &&
@@ -798,6 +800,18 @@ export function ExamGenerator({
       {/*3️⃣ شكل الامتحان */}
       <section className="rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-5 space-y-5" aria-label="شكل الامتحان">
         <h3 className="text-sm font-extrabold text-amber-300">3️⃣ شكل الامتحان — كله قرارك</h3>
+
+        <QuickExamPresets
+          count={count}
+          difficulty={difficulty}
+          language={language}
+          onSelectSize={(nextCount, nextTypes) => {
+            setCount(nextCount);
+            setTypes(nextTypes);
+          }}
+          onSelectDifficulty={setDifficulty}
+          onSelectLanguage={setLanguage}
+        />
 
         {/* الأنواع */}
         <div className="space-y-2">

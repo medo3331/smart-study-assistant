@@ -13,6 +13,7 @@ import Testimonials from '@/components/landing/Testimonials';
 
 import { SiteFooter } from '@/components/SiteFooter';
 import { JsonLd } from '@/components/JsonLd';
+import { NewFeaturesBanner } from '@/components/announcements/NewFeaturesBanner';
 import { softwareApplicationLd, howItWorksVideoLd } from '@/lib/seo';
 
 export default function LandingPage() {
@@ -37,6 +38,11 @@ export default function LandingPage() {
           {/* البطل — مكوّن مستقل: الحركة بتخليه client-side بالكامل،
               وفصله بيخلي باقي الصفحة تفضل مقروءة. */}
           <Hero />
+
+          {/* بانر التحديثات والمميزات الجديدة */}
+          <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+            <NewFeaturesBanner />
+          </div>
 
           {/* تجربة تفاعلية مجانية لرحلة الطالب داخل الموقع */}
           <StudentJourneyDemo />

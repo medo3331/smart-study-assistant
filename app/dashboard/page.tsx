@@ -64,6 +64,7 @@ import { unlockStudyDay } from "./actions/unlock-day";
 import { CurrentStepCard } from "./components/CurrentStepCard";
 import { ExamCountdownCard } from "./components/ExamCountdownCard";
 import { FinalSurvivalCard } from "./components/FinalSurvivalCard";
+import { NewFeaturesBanner } from "@/components/announcements/NewFeaturesBanner";
 import { AssistantGreetingBanner } from "./components/AssistantGreetingBanner";
 import { HubCard } from "./components/HubCard";
 import WorkspaceQuickCard from "@/components/workspace/WorkspaceQuickCard";
@@ -1776,6 +1777,7 @@ export default function DashboardPage() {
 
           {/* 🎮 رحلة زنقة الفاينل — متاحة دائمًا داخل قسم قابل للطي */}
           <DashboardSection id="final-survival" title="زنقة الفاينل" hint="رحلتك نحو الامتحان" defaultOpen={false}>
+            <NewFeaturesBanner dismissible />
             <FinalSurvivalCard />
           </DashboardSection>
 

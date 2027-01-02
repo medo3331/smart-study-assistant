@@ -37,6 +37,7 @@ import { DaySourceChips } from "@/components/exams/DaySourceChips";
 import { buildJourneyPhases } from "@/lib/journey";
 import { magicMood } from "@/lib/magic/mood";
 import { DAY_KIND_LABEL } from "@/lib/exam-intent";
+import { RescueOnboarding } from "./components/RescueOnboarding";
 
 export const metadata: Metadata = {
   title: "زنقة الفاينل — Magicly",
@@ -276,6 +277,7 @@ export default async function FinalSurvivalPage() {
         </>
       }
     >
+      <RescueOnboarding hasExistingPlans={overview.subjects.length > 0} />
       {/* 🎭 مزاج ماجيك — بيتذاكر معاك: مبسوط لما تخلّص، وقلق لما تتأخر */}
       {overview.subjects.length > 0 && (
         <section
