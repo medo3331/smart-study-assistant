@@ -452,6 +452,41 @@ export function FloatingAssistant() {
       const data = await res.json().catch(() => null);
       // 🔎 السبب الحقيقي من السيرفر — لا ترجمة إلى «اشترك/خلصت الحصة المجانية».
       if (!res.ok) {
+        // 🎁 زائر غير مسجّل (401): تجربة مجانية من 3 محاولات ثم توجيه للتسجيل
+        if (res.status === 401) {
+          const GUEST_LIMIT = 3;
+          const STORAGE_KEY = "magicly_landing_chat_used";
+          let used = 0;
+          try {
+            used = Number(window.localStorage.getItem(STORAGE_KEY) || "0");
+            if (!Number.isFinite(used) || used < 0) used = 0;
+          } catch {}
+          if (used >= GUEST_LIMIT) {
+            setMessages((m) => [
+              ...m,
+              {
+                role: "assistant",
+                content: "استخدمت محاولاتك المجانية (3/3) 🚀 هحوّلك دلوقتي لصفحة التسجيل عشان تكمل معايا وتستخدم كل المميزات.",
+              },
+            ]);
+            setTimeout(() => router.push("/welcome?next=/assessment"), 900);
+            return;
+          }
+          const nextUsed = used + 1;
+          try {
+            window.localStorage.setItem(STORAGE_KEY, String(nextUsed));
+          } catch {}
+          const remaining = GUEST_LIMIT - nextUsed;
+          const reply =
+            remaining > 0
+              ? `أهلاً بيك! أنا ماجيك ✨ دي تجربة سريعة: فهمت سؤالك «${text.slice(0, 60)}» — في النسخة الكاملة بقدر أجاوبك من جوه ملفاتك وأبنيلك خطة مذاكرة.\n\nمتبقي لك ${remaining} من ${GUEST_LIMIT} محاولات مجانية قبل التسجيل.`
+              : `أهلاً بيك! دي كانت آخر محاولة مجانية (${GUEST_LIMIT}/${GUEST_LIMIT}) 🚀 سجّل حسابك مجاناً عشان تكمل المحادثة معايا وترفع ملفاتك وتبني خطة مذاكرتك.`;
+          setMessages((m) => [...m, { role: "assistant", content: reply }]);
+          if (remaining === 0) {
+            setTimeout(() => router.push("/welcome?next=/assessment"), 1400);
+          }
+          return;
+        }
         const info = mapChatError(res.status, data);
         setMessages((m) => [...m, { role: "assistant", content: info.message }]);
         return;

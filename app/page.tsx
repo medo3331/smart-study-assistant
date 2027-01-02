@@ -2,6 +2,7 @@
 
 import { useLanguage } from '../lib/i18n/LanguageProvider';
 import Hero from '@/components/landing/Hero';
+import StudentJourneyDemo from '@/components/landing/StudentJourneyDemo';
 import Roles from '@/components/landing/Roles';
 import Capabilities from '@/components/landing/Capabilities';
 import HowItWorksVideo from '@/components/landing/HowItWorksVideo';
@@ -36,6 +37,9 @@ export default function LandingPage() {
           {/* البطل — مكوّن مستقل: الحركة بتخليه client-side بالكامل،
               وفصله بيخلي باقي الصفحة تفضل مقروءة. */}
           <Hero />
+
+          {/* تجربة تفاعلية مجانية لرحلة الطالب داخل الموقع */}
+          <StudentJourneyDemo />
 
           {/* Roles section */}
           <Roles />
