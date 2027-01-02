@@ -239,6 +239,12 @@ export function FloatingAssistant() {
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<QuickMsg[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
   // 🏅 الإحصائيات بتتجاب من التحميل الأول (مش مع الفتح) — عشان اسم الطالب
   //    يكون جاهز للترحيب الصوتي.
   // ── 🧭 خطوات «ابدأ صح» — الخطوات اللي بضغطة بتتحفظ محليًا، واللي بالداتا بتتحسب ──
@@ -452,39 +458,57 @@ export function FloatingAssistant() {
       const data = await res.json().catch(() => null);
       // 🔎 السبب الحقيقي من السيرفر — لا ترجمة إلى «اشترك/خلصت الحصة المجانية».
       if (!res.ok) {
-        // 🎁 زائر غير مسجّل (401): تجربة مجانية من 3 محاولات ثم توجيه للتسجيل
+        // 🎁 زائر غير مسجّل (401): تجربة مجانية محمية من السيرفر (3 محاولات) ثم توجيه للتسجيل
         if (res.status === 401) {
           const GUEST_LIMIT = 3;
           const STORAGE_KEY = "magicly_landing_chat_used";
-          let used = 0;
+          const scheduleRedirect = (delayMs: number) => {
+            if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+            redirectTimerRef.current = setTimeout(() => router.push("/welcome?next=/assessment"), delayMs);
+          };
           try {
-            used = Number(window.localStorage.getItem(STORAGE_KEY) || "0");
-            if (!Number.isFinite(used) || used < 0) used = 0;
-          } catch {}
-          if (used >= GUEST_LIMIT) {
-            setMessages((m) => [
-              ...m,
-              {
-                role: "assistant",
-                content: "استخدمت محاولاتك المجانية (3/3) 🚀 هحوّلك دلوقتي لصفحة التسجيل عشان تكمل معايا وتستخدم كل المميزات.",
-              },
-            ]);
-            setTimeout(() => router.push("/welcome?next=/assessment"), 900);
-            return;
+            const demoRes = await fetch("/api/demo/chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ prompt: text }),
+            });
+            const demoData = await demoRes.json().catch(() => null);
+            if (demoRes.status === 429) {
+              try {
+                window.localStorage.setItem(STORAGE_KEY, String(GUEST_LIMIT));
+              } catch {}
+              setMessages((m) => [
+                ...m,
+                {
+                  role: "assistant",
+                  content: "استخدمت محاولاتك المجانية (3/3) 🚀 هحوّلك دلوقتي لصفحة التسجيل عشان تكمل معايا وتستخدم كل المميزات.",
+                },
+              ]);
+              scheduleRedirect(900);
+              return;
+            }
+            if (demoRes.ok && typeof demoData?.answer === "string") {
+              const nextUsed = typeof demoData.used === "number" ? demoData.used : GUEST_LIMIT;
+              const remaining = typeof demoData.remaining === "number" ? demoData.remaining : 0;
+              try {
+                window.localStorage.setItem(STORAGE_KEY, String(nextUsed));
+              } catch {}
+              const reply =
+                remaining > 0
+                  ? `${demoData.answer}\n\nمتبقي لك ${remaining} من ${GUEST_LIMIT} محاولات مجانية قبل التسجيل.`
+                  : `${demoData.answer}\n\nدي كانت آخر محاولة مجانية (${GUEST_LIMIT}/${GUEST_LIMIT}) 🚀 سجّل حسابك مجاناً عشان تكمل المحادثة معايا.`;
+              setMessages((m) => [...m, { role: "assistant", content: reply }]);
+              if (remaining === 0) scheduleRedirect(1400);
+              return;
+            }
+          } catch {
+            // fallback to local message below
           }
-          const nextUsed = used + 1;
-          try {
-            window.localStorage.setItem(STORAGE_KEY, String(nextUsed));
-          } catch {}
-          const remaining = GUEST_LIMIT - nextUsed;
-          const reply =
-            remaining > 0
-              ? `أهلاً بيك! أنا ماجيك ✨ دي تجربة سريعة: فهمت سؤالك «${text.slice(0, 60)}» — في النسخة الكاملة بقدر أجاوبك من جوه ملفاتك وأبنيلك خطة مذاكرة.\n\nمتبقي لك ${remaining} من ${GUEST_LIMIT} محاولات مجانية قبل التسجيل.`
-              : `أهلاً بيك! دي كانت آخر محاولة مجانية (${GUEST_LIMIT}/${GUEST_LIMIT}) 🚀 سجّل حسابك مجاناً عشان تكمل المحادثة معايا وترفع ملفاتك وتبني خطة مذاكرتك.`;
-          setMessages((m) => [...m, { role: "assistant", content: reply }]);
-          if (remaining === 0) {
-            setTimeout(() => router.push("/welcome?next=/assessment"), 1400);
-          }
+          setMessages((m) => [
+            ...m,
+            { role: "assistant", content: "سجّل حسابك مجاناً عشان تكمل المحادثة مع ماجيك وتستخدم كل المميزات." },
+          ]);
+          scheduleRedirect(1200);
           return;
         }
         const info = mapChatError(res.status, data);
