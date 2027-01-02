@@ -48,6 +48,21 @@ function buildDemoReply(prompt: string): string {
   ].join('\n');
 }
 
+export async function GET(req: NextRequest) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const ipEntry = ipCounts.get(ip);
+  const ipUsed = ipEntry && ipEntry.resetAt > now ? ipEntry.count : 0;
+  const cookieVal = Number(req.cookies.get(COOKIE_NAME)?.value || '0');
+  const cookieUsed = Number.isFinite(cookieVal) && cookieVal > 0 ? Math.floor(cookieVal) : 0;
+  const used = Math.min(DEMO_CHAT_LIMIT, Math.max(ipUsed, cookieUsed));
+  return NextResponse.json({
+    used,
+    limit: DEMO_CHAT_LIMIT,
+    remaining: Math.max(0, DEMO_CHAT_LIMIT - used),
+  });
+}
+
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
   const now = Date.now();

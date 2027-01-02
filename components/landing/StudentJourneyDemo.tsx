@@ -116,6 +116,23 @@ export default function StudentJourneyDemo() {
         if (clamped >= FREE_CHAT_LIMIT) setShowGate(true);
       }
     } catch {}
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/demo/chat', { method: 'GET' });
+        const data = await res.json().catch(() => null);
+        if (cancelled || !res.ok || typeof data?.used !== 'number') return;
+        const clamped = Math.min(Math.max(0, data.used), FREE_CHAT_LIMIT);
+        setUsedCount(clamped);
+        try {
+          window.localStorage.setItem(STORAGE_KEY, String(clamped));
+        } catch {}
+        if (clamped >= FREE_CHAT_LIMIT) setShowGate(true);
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const isLoggedIn = Boolean(userName);
