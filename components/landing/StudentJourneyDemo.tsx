@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { trackEvent } from '@/lib/growth/track';
+import { createClient } from '@/lib/supabase/client';
+import { useLanguage } from '@/lib/i18n/LanguageProvider';
 import styles from './StudentJourneyDemo.module.css';
 
 type StepId = 'upload' | 'chat' | 'plan' | 'exam';
@@ -15,72 +17,95 @@ interface DemoMessage {
 }
 
 const SIGNUP_HREF = '/welcome?next=/assessment';
+const CHAT_HREF = '/chat';
 const FREE_CHAT_LIMIT = 3;
 const STORAGE_KEY = 'magicly_landing_chat_used';
 
-const STEPS: { id: StepId; num: number; title: string; hint: string }[] = [
-  { id: 'upload', num: 1, title: 'ارفع ملفاتك', hint: 'PDF أو صور أو ملاحظات' },
-  { id: 'chat', num: 2, title: 'اسأل الذكاء الاصطناعي', hint: 'جرّب رسالة مجانية الآن' },
-  { id: 'plan', num: 3, title: 'خطة مذاكرة', hint: 'مقسّمة حسب وقتك' },
-  { id: 'exam', num: 4, title: 'اختبار سريع', hint: 'تقييم فوري لمستواك' },
-];
-
-const QUICK_PROMPTS = [
-  'لخّصلي قانون أوم في 3 نقط',
-  'اعملّي خطة مذاكرة ليلة الامتحان',
-  'اسألني سؤال اختياري في الفيزياء',
-];
-
-function buildDemoReply(prompt: string): string {
-  const normalized = prompt.trim();
-  if (normalized.includes('أوم') || normalized.includes('اوم')) {
-    return [
-      'ملخص قانون أوم في 3 نقط:',
-      '• الصيغة الأساسية: V = I × R (الجهد = التيار × المقاومة).',
-      '• لو المقاومة ثابتة: كل ما يزيد الجهد يزيد التيار بنفس النسبة.',
-      '• مثال سريع: مقاومة 5Ω وتيار 2A ⇒ فرق الجهد = 10V.',
-    ].join('\n');
-  }
-  if (normalized.includes('خطة') || normalized.includes('امتحان')) {
-    return [
-      'خطة ليلة الامتحان (3 ساعات):',
-      '• الساعة 1: مراجعة الملخصات والقوانين الأساسية فقط.',
-      '• الساعة 2: حل 10 أسئلة متنوعة وتصحيح الأخطاء فوراً.',
-      '• الساعة 3: اختبار تجريبي سريع 20 دقيقة + نوم مبكر لتثبيت الحفظ.',
-    ].join('\n');
-  }
-  if (normalized.includes('سؤال') || normalized.includes('فيزياء')) {
-    return [
-      'سؤال سريع: وحدة قياس المقاومة الكهربائية هي:',
-      'أ) الفولت (V)',
-      'ب) الأمبير (A)',
-      'ج) الأوم (Ω)',
-      'د) الواط (W)',
-      '',
-      'اكتب إجابتك أو سجّل حساب مجاني عشان أصحح لك وأطلعلك أسئلة أكتر!',
-    ].join('\n');
-  }
-  return [
-    `فهمت سؤالك: «${normalized.slice(0, 70)}»`,
-    'في النسخة الكاملة بقدر أجاوبك من جوه ملفاتك (PDF/محاضرات) خطوة بخطوة، وألخّص لك الدرس، وأعملك اختبار فوري على نفس الجزء.',
-  ].join('\n');
-}
-
 export default function StudentJourneyDemo() {
   const router = useRouter();
+  const { t } = useLanguage();
+  const isRtl = t.dir === 'rtl';
+
   const [activeStep, setActiveStep] = useState<StepId>('chat');
   const [input, setInput] = useState('');
   const [usedCount, setUsedCount] = useState(0);
   const [showGate, setShowGate] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
+  const [userName, setUserName] = useState<string | null>(null);
+
+  const steps: { id: StepId; num: number; title: string; hint: string }[] = isRtl
+    ? [
+        { id: 'upload', num: 1, title: 'ارفع ملفاتك', hint: 'PDF أو صور أو ملاحظات' },
+        { id: 'chat', num: 2, title: 'اسأل الذكاء الاصطناعي', hint: 'جرّب 3 رسائل مجانية' },
+        { id: 'plan', num: 3, title: 'خطة مذاكرة', hint: 'مقسّمة حسب وقتك' },
+        { id: 'exam', num: 4, title: 'اختبار سريع', hint: 'تقييم فوري لمستواك' },
+      ]
+    : [
+        { id: 'upload', num: 1, title: 'Upload files', hint: 'PDF, images, or notes' },
+        { id: 'chat', num: 2, title: 'Ask AI', hint: 'Try 3 free messages' },
+        { id: 'plan', num: 3, title: 'Study plan', hint: 'Tailored to your time' },
+        { id: 'exam', num: 4, title: 'Quick quiz', hint: 'Instant feedback' },
+      ];
+
+  const quickPrompts = isRtl
+    ? [
+        'لخّصلي قانون أوم في 3 نقط',
+        'اعملّي خطة مذاكرة ليلة الامتحان',
+        'اسألني سؤال اختياري في الفيزياء',
+      ]
+    : [
+        "Summarize Ohm's law in 3 bullets",
+        'Build an exam-night study plan',
+        'Ask me a physics MCQ',
+      ];
+
   const [messages, setMessages] = useState<DemoMessage[]>([
     {
       id: 'welcome',
       role: 'ai',
-      text: `أهلاً بيك في ماجيكلي! دي تجربة سريعة: عندك ${FREE_CHAT_LIMIT} محاولات مجانية قبل التسجيل — ابعتلي أي سؤال أو اختار من الاقتراحات تحت.`,
-      meta: `Magicly AI · تجربة مجانية (${FREE_CHAT_LIMIT} محاولات)`,
+      text: isRtl
+        ? `أهلاً بيك في ماجيكلي! دي تجربة سريعة: عندك ${FREE_CHAT_LIMIT} محاولات مجانية قبل التسجيل — ابعتلي أي سؤال أو اختار من الاقتراحات تحت.`
+        : `Welcome to Magicly! Quick trial: you have ${FREE_CHAT_LIMIT} free messages before signing up — ask anything or pick a prompt below.`,
+      meta: isRtl
+        ? `Magicly AI · تجربة مجانية (${FREE_CHAT_LIMIT} محاولات)`
+        : `Magicly AI · Free trial (${FREE_CHAT_LIMIT} tries)`,
     },
   ]);
+
+  // Detect logged-in student (greet by name & route to /chat)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const supabase = createClient();
+        const { data } = await supabase.auth.getUser();
+        const user = data.user;
+        if (cancelled || !user || user.is_anonymous) return;
+        const metaName =
+          typeof user.user_metadata?.full_name === 'string'
+            ? user.user_metadata.full_name.trim()
+            : '';
+        const displayName = metaName || user.email?.split('@')[0] || (isRtl ? 'صاحبي' : 'friend');
+        setUserName(displayName);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === 'welcome'
+              ? {
+                  ...m,
+                  text: isRtl
+                    ? `أهلاً بيك تاني يا ${displayName}! إنت مسجّل بالفعل — تقدر تدخل الشات الكامل مباشرة عشان أكمل معاك من جوه ملفاتك ومحادثاتك.`
+                    : `Welcome back, ${displayName}! You're already signed in — jump straight into full chat with your files and history.`,
+                  meta: isRtl ? 'Magicly AI · حساب مفعّل' : 'Magicly AI · Signed in',
+                }
+              : m,
+          ),
+        );
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isRtl]);
 
   useEffect(() => {
     try {
@@ -93,17 +118,23 @@ export default function StudentJourneyDemo() {
     } catch {}
   }, []);
 
+  const isLoggedIn = Boolean(userName);
   const remaining = Math.max(0, FREE_CHAT_LIMIT - usedCount);
-  const exhausted = remaining === 0;
+  const exhausted = !isLoggedIn && remaining === 0;
 
-  const goToSignup = (where: string) => {
+  const goToNext = (where: string) => {
     trackEvent('landing_cta', { where });
-    router.push(SIGNUP_HREF);
+    router.push(isLoggedIn ? CHAT_HREF : SIGNUP_HREF);
   };
 
-  const handleSend = (rawText?: string) => {
+  const handleSend = async (rawText?: string) => {
     const text = (rawText ?? input).trim();
-    if (!text) return;
+    if (!text || isTyping) return;
+
+    if (isLoggedIn) {
+      goToNext('journey_demo_signed_in_chat');
+      return;
+    }
 
     if (exhausted) {
       setShowGate(true);
@@ -111,51 +142,92 @@ export default function StudentJourneyDemo() {
       return;
     }
 
-    const nextUsed = usedCount + 1;
     setInput('');
-    setUsedCount(nextUsed);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, String(nextUsed));
-    } catch {}
-
-    setMessages((prev) => [
-      ...prev,
-      { id: `u-${Date.now()}`, role: 'user', text },
-    ]);
+    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', text }]);
     setIsTyping(true);
 
-    window.setTimeout(() => {
+    try {
+      const res = await fetch('/api/demo/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: text }),
+      });
+      const data = await res.json().catch(() => null);
       setIsTyping(false);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'ai',
-          text: buildDemoReply(text),
-          meta: 'Magicly AI · استجابة تجريبية',
-        },
-      ]);
-      if (nextUsed >= FREE_CHAT_LIMIT) {
+
+      if (res.status === 429) {
+        setUsedCount(FREE_CHAT_LIMIT);
+        try {
+          window.localStorage.setItem(STORAGE_KEY, String(FREE_CHAT_LIMIT));
+        } catch {}
         setShowGate(true);
+        return;
       }
-    }, 650);
+
+      if (res.ok && typeof data?.answer === 'string') {
+        const nextUsed = typeof data.used === 'number' ? data.used : usedCount + 1;
+        setUsedCount(Math.min(nextUsed, FREE_CHAT_LIMIT));
+        try {
+          window.localStorage.setItem(STORAGE_KEY, String(nextUsed));
+        } catch {}
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'ai',
+            text: data.answer,
+            meta: isRtl ? 'Magicly AI · استجابة تجريبية' : 'Magicly AI · Demo reply',
+          },
+        ]);
+        if (nextUsed >= FREE_CHAT_LIMIT) setShowGate(true);
+        return;
+      }
+    } catch {}
+
+    setIsTyping(false);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `a-${Date.now()}`,
+        role: 'ai',
+        text: isRtl
+          ? 'حصلت مشكلة مؤقتة — جرّب تاني أو سجّل حسابك مجاناً.'
+          : 'Temporary issue — try again or sign up for free.',
+      },
+    ]);
   };
 
   return (
-    <section id="demo" dir="rtl" className={styles.section}>
+    <section id="demo" dir={t.dir} className={styles.section}>
       <div className={styles.header}>
-        <span className={styles.eyebrow}>✨ تجربة تفاعلية مجانية</span>
+        <span className={styles.eyebrow}>
+          {isRtl ? '✨ تجربة تفاعلية مجانية' : '✨ Free interactive demo'}
+        </span>
         <h2 className={styles.title}>
-          جرّب <span className={styles.highlight}>رحلة الطالب</span> قبل ما تسجّل
+          {isRtl ? (
+            <>
+              جرّب <span className={styles.highlight}>رحلة الطالب</span> قبل ما تسجّل
+            </>
+          ) : (
+            <>
+              Try the <span className={styles.highlight}>student journey</span> before signing up
+            </>
+          )}
         </h2>
         <p className={styles.subtitle}>
-          استكشف خطوات المذاكرة جوه ماجيكلي وابعت رسالة تجريبية للمساعد الذكي مباشرة من هنا.
+          {isRtl
+            ? 'استكشف خطوات المذاكرة جوه ماجيكلي وابعت رسالة تجريبية للمساعد الذكي مباشرة من هنا.'
+            : 'Explore the study flow inside Magicly and send a demo message to the AI assistant right here.'}
         </p>
       </div>
 
       {/* شريط خطوات رحلة الطالب */}
-      <div className={styles.stepsBar} role="tablist" aria-label="خطوات رحلة الطالب">
-        {STEPS.map((step) => {
+      <div
+        className={styles.stepsBar}
+        role="tablist"
+        aria-label={isRtl ? 'خطوات رحلة الطالب' : 'Student journey steps'}
+      >
+        {steps.map((step) => {
           const isActive = activeStep === step.id;
           return (
             <button
@@ -182,16 +254,28 @@ export default function StudentJourneyDemo() {
           <div className={styles.panelTopRight}>
             <span className={styles.statusDot} aria-hidden="true" />
             <span>
-              {activeStep === 'upload' && 'الخطوة 1: استيراد ملفاتك الدراسية'}
-              {activeStep === 'chat' && 'الخطوة 2: المساعد الذكي (تجربة حيّة)'}
-              {activeStep === 'plan' && 'الخطوة 3: خطة مذاكرة ذكية'}
-              {activeStep === 'exam' && 'الخطوة 4: اختبارات وتقييم فوري'}
+              {activeStep === 'upload' &&
+                (isRtl ? 'الخطوة 1: استيراد ملفاتك الدراسية' : 'Step 1: Import your study files')}
+              {activeStep === 'chat' &&
+                (isRtl ? 'الخطوة 2: المساعد الذكي (تجربة حيّة)' : 'Step 2: AI Assistant (Live Demo)')}
+              {activeStep === 'plan' &&
+                (isRtl ? 'الخطوة 3: خطة مذاكرة ذكية' : 'Step 3: Smart study plan')}
+              {activeStep === 'exam' &&
+                (isRtl ? 'الخطوة 4: اختبارات وتقييم فوري' : 'Step 4: Instant quizzes & feedback')}
             </span>
           </div>
           <span className={styles.quotaBadge}>
-            {exhausted
-              ? 'انتهت المحاولات المجانية'
-              : `متبقي ${remaining} من ${FREE_CHAT_LIMIT} محاولات`}
+            {isLoggedIn
+              ? isRtl
+                ? `مرحباً ${userName}`
+                : `Hi ${userName}`
+              : exhausted
+                ? isRtl
+                  ? 'انتهت المحاولات المجانية'
+                  : 'Free tries used'
+                : isRtl
+                  ? `متبقي ${remaining} من ${FREE_CHAT_LIMIT} محاولات`
+                  : `${remaining} of ${FREE_CHAT_LIMIT} free tries left`}
           </span>
         </div>
 
@@ -209,7 +293,7 @@ export default function StudentJourneyDemo() {
                   </div>
                 ))}
                 {isTyping && (
-                  <div className={styles.typing} aria-label="جاري الكتابة">
+                  <div className={styles.typing} aria-label={isRtl ? 'جاري الكتابة' : 'Typing'}>
                     <span className={styles.typingDot} />
                     <span className={styles.typingDot} />
                     <span className={styles.typingDot} />
@@ -217,14 +301,14 @@ export default function StudentJourneyDemo() {
                 )}
               </div>
 
-              {!exhausted && (
+              {!exhausted && !isLoggedIn && (
                 <div className={styles.quickPrompts}>
-                  {QUICK_PROMPTS.map((q) => (
+                  {quickPrompts.map((q) => (
                     <button
                       key={q}
                       type="button"
                       className={styles.promptChip}
-                      onClick={() => handleSend(q)}
+                      onClick={() => void handleSend(q)}
                     >
                       {q}
                     </button>
@@ -232,84 +316,128 @@ export default function StudentJourneyDemo() {
                 </div>
               )}
 
-              {showGate && (
+              {(showGate || isLoggedIn) && (
                 <div className={styles.gate}>
                   <div className={styles.gateText}>
-                    <span className={styles.gateTitle}>استخدمت محاولاتك المجانية ({FREE_CHAT_LIMIT}/{FREE_CHAT_LIMIT}) 🚀</span>
+                    <span className={styles.gateTitle}>
+                      {isLoggedIn
+                        ? isRtl
+                          ? `كمّل مذاكرتك في الشات الكامل يا ${userName} 🚀`
+                          : `Continue studying in full chat, ${userName} 🚀`
+                        : isRtl
+                          ? `استخدمت محاولاتك المجانية (${FREE_CHAT_LIMIT}/${FREE_CHAT_LIMIT}) 🚀`
+                          : `You used your free tries (${FREE_CHAT_LIMIT}/${FREE_CHAT_LIMIT}) 🚀`}
+                    </span>
                     <span className={styles.gateDesc}>
-                      سجّل حسابك في ثواني عشان تبعت رسائل أكتر، ترفع ملفاتك، وتبني خطة مذاكرتك.
+                      {isLoggedIn
+                        ? isRtl
+                          ? 'ملفاتك ومحادثاتك السابقة محفوظة وجاهزة.'
+                          : 'Your files and previous conversations are saved and ready.'
+                        : isRtl
+                          ? 'سجّل حسابك في ثواني عشان تبعت رسائل أكتر، ترفع ملفاتك، وتبني خطة مذاكرتك.'
+                          : 'Sign up in seconds to send more messages, upload files, and build your study plan.'}
                     </span>
                   </div>
                   <button
                     type="button"
                     className={styles.ctaBtn}
-                    onClick={() => goToSignup('journey_demo_signup')}
+                    onClick={() => goToNext(isLoggedIn ? 'journey_demo_to_chat' : 'journey_demo_signup')}
                   >
-                    سجّل وكمّل مجاناً
+                    {isLoggedIn
+                      ? isRtl
+                        ? 'افتح الشات الكامل'
+                        : 'Open full chat'
+                      : isRtl
+                        ? 'سجّل وكمّل مجاناً'
+                        : 'Sign up & continue'}
                   </button>
                 </div>
               )}
 
-              <form
-                className={styles.composer}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (exhausted) {
-                    goToSignup('journey_demo_second_send');
-                    return;
-                  }
-                  handleSend();
-                }}
-              >
-                <input
-                  type="text"
-                  className={styles.input}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder={
-                    exhausted
-                      ? 'سجّل مجاناً عشان تكمل المحادثة...'
-                      : 'اكتب سؤالك هنا (مثلاً: لخّصلي الفصل الأول)...'
-                  }
-                  aria-label="اكتب سؤالك للتجربة"
-                />
-                <button type="submit" className={styles.sendBtn}>
-                  {exhausted ? 'سجّل للمتابعة' : 'إرسال'}
-                </button>
-              </form>
+              {!isLoggedIn && (
+                <form
+                  className={styles.composer}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (exhausted) {
+                      goToNext('journey_demo_second_send');
+                      return;
+                    }
+                    void handleSend();
+                  }}
+                >
+                  <input
+                    type="text"
+                    className={styles.input}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder={
+                      exhausted
+                        ? isRtl
+                          ? 'سجّل مجاناً عشان تكمل المحادثة...'
+                          : 'Sign up for free to continue...'
+                        : isRtl
+                          ? 'اكتب سؤالك هنا (مثلاً: لخّصلي الفصل الأول)...'
+                          : 'Ask a question (e.g. summarize chapter 1)...'
+                    }
+                    aria-label={isRtl ? 'اكتب سؤالك للتجربة' : 'Type your demo question'}
+                  />
+                  <button type="submit" className={styles.sendBtn}>
+                    {exhausted
+                      ? isRtl
+                        ? 'سجّل للمتابعة'
+                        : 'Sign up'
+                      : isRtl
+                        ? 'إرسال'
+                        : 'Send'}
+                  </button>
+                </form>
+              )}
             </>
           )}
 
           {activeStep === 'upload' && (
             <div className={styles.previewBox}>
               <div>
-                <h3 className={styles.previewTitle}>ارفع أي مذكرة أو محاضرة في ثانية</h3>
+                <h3 className={styles.previewTitle}>
+                  {isRtl ? 'ارفع أي مذكرة أو محاضرة في ثانية' : 'Upload any note or lecture in a second'}
+                </h3>
                 <p className={styles.previewDesc}>
-                  ماجيكلي بيقرأ ملفات PDF والصور والملاحظات، ويحوّلها لملخصات مركّزة وأسئلة تقدر تذاكر منها على طول.
+                  {isRtl
+                    ? 'ماجيكلي بيقرأ ملفات PDF والصور والملاحظات، ويحوّلها لملخصات مركّزة وأسئلة تقدر تذاكر منها على طول.'
+                    : 'Magicly reads PDFs, images, and notes, turning them into focused summaries and practice questions.'}
                 </p>
               </div>
               <div className={styles.previewGrid}>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>📄 تلخيص ذكي</span>
-                  <span className={styles.previewItemText}>استخراج أهم النقط والقوانين من كل صفحة.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '📄 تلخيص ذكي' : '📄 Smart summary'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'استخراج أهم النقط والقوانين من كل صفحة.' : 'Extract key points and formulas from every page.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>🔍 شرح أي صفحة</span>
-                  <span className={styles.previewItemText}>اضغط على أي جزء صعب يتشرحلك ببساطة.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '🔍 شرح أي صفحة' : '🔍 Explain any page'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'اضغط على أي جزء صعب يتشرحلك ببساطة.' : 'Click any tough section for a simple explanation.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>🗂️ مكتبة منظمة</span>
-                  <span className={styles.previewItemText}>كل ملفاتك وموادك في مكان واحد سهل الوصول.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '🗂️ مكتبة منظمة' : '🗂️ Organized library'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'كل ملفاتك وموادك في مكان واحد سهل الوصول.' : 'All your files and subjects in one easy place.'}
+                  </span>
                 </div>
               </div>
               <div className={styles.previewFooter}>
-                <span className={styles.previewNote}>لرفع ملفاتك الحقيقية، سجّل حسابك مجاناً.</span>
+                <span className={styles.previewNote}>
+                  {isRtl ? 'لرفع ملفاتك الحقيقية، سجّل حسابك مجاناً.' : 'Sign up for free to upload your real files.'}
+                </span>
                 <button
                   type="button"
                   className={styles.ctaBtn}
-                  onClick={() => goToSignup('journey_demo_upload')}
+                  onClick={() => goToNext('journey_demo_upload')}
                 >
-                  ارفع ملفك الأول
+                  {isRtl ? 'ارفع ملفك الأول' : 'Upload your first file'}
                 </button>
               </div>
             </div>
@@ -318,33 +446,45 @@ export default function StudentJourneyDemo() {
           {activeStep === 'plan' && (
             <div className={styles.previewBox}>
               <div>
-                <h3 className={styles.previewTitle}>خطة مذاكرة متفصّلة على وقتك وهدفك</h3>
+                <h3 className={styles.previewTitle}>
+                  {isRtl ? 'خطة مذاكرة متفصّلة على وقتك وهدفك' : 'A study plan built around your time and goal'}
+                </h3>
                 <p className={styles.previewDesc}>
-                  بدل التشتت، قولي معاد امتحانك وموادك وماجيكلي بيقسملك المذاكرة لأيام ومهام واضحة.
+                  {isRtl
+                    ? 'بدل التشتت، قولي معاد امتحانك وموادك وماجيكلي بيقسملك المذاكرة لأيام ومهام واضحة.'
+                    : 'Share your exam date and subjects, and Magicly breaks everything into clear daily tasks.'}
                 </p>
               </div>
               <div className={styles.previewGrid}>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>اليوم 1</span>
-                  <span className={styles.previewItemText}>مراجعة الفصل الأول + 10 أسئلة تطبيق.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? 'اليوم 1' : 'Day 1'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'مراجعة الفصل الأول + 10 أسئلة تطبيق.' : 'Review chapter 1 + 10 practice questions.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>اليوم 2</span>
-                  <span className={styles.previewItemText}>تلخيص القوانين + حل امتحان سابق.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? 'اليوم 2' : 'Day 2'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'تلخيص القوانين + حل امتحان سابق.' : 'Formula recap + solve a past exam.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>اليوم 3</span>
-                  <span className={styles.previewItemText}>اختبار شامل + التركيز على نقط الضعف.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? 'اليوم 3' : 'Day 3'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'اختبار شامل + التركيز على نقط الضعف.' : 'Full mock exam + focus on weak spots.'}
+                  </span>
                 </div>
               </div>
               <div className={styles.previewFooter}>
-                <span className={styles.previewNote}>ابني خطتك المخصصة في أقل من دقيقة.</span>
+                <span className={styles.previewNote}>
+                  {isRtl ? 'ابني خطتك المخصصة في أقل من دقيقة.' : 'Build your custom plan in under a minute.'}
+                </span>
                 <button
                   type="button"
                   className={styles.ctaBtn}
-                  onClick={() => goToSignup('journey_demo_plan')}
+                  onClick={() => goToNext('journey_demo_plan')}
                 >
-                  ابدأ خطتك الآن
+                  {isRtl ? 'ابدأ خطتك الآن' : 'Start your plan'}
                 </button>
               </div>
             </div>
@@ -353,33 +493,45 @@ export default function StudentJourneyDemo() {
           {activeStep === 'exam' && (
             <div className={styles.previewBox}>
               <div>
-                <h3 className={styles.previewTitle}>اختبر نفسك واعرف نقط ضعفك قبل الامتحان</h3>
+                <h3 className={styles.previewTitle}>
+                  {isRtl ? 'اختبر نفسك واعرف نقط ضعفك قبل الامتحان' : 'Test yourself and spot weak areas before the exam'}
+                </h3>
                 <p className={styles.previewDesc}>
-                  توليد أسئلة اختيارية ومقالية من نفس منهجك مع تصحيح فوري وشرح سبب كل إجابة.
+                  {isRtl
+                    ? 'توليد أسئلة اختيارية ومقالية من نفس منهجك مع تصحيح فوري وشرح سبب كل إجابة.'
+                    : 'Generate MCQs and short answers from your syllabus with instant grading and explanations.'}
                 </p>
               </div>
               <div className={styles.previewGrid}>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>⏱️ محاكاة الامتحان</span>
-                  <span className={styles.previewItemText}>مؤقت زمني عشان تتعود على ضغط الوقت.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '⏱️ محاكاة الامتحان' : '⏱️ Exam mode'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'مؤقت زمني عشان تتعود على ضغط الوقت.' : 'Built-in timer so you practice under pressure.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>✅ تصحيح فوري</span>
-                  <span className={styles.previewItemText}>شرح واضح ليه الإجابة صح أو غلط.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '✅ تصحيح فوري' : '✅ Instant grading'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'شرح واضح ليه الإجابة صح أو غلط.' : 'Clear feedback on why each answer is right or wrong.'}
+                  </span>
                 </div>
                 <div className={styles.previewItem}>
-                  <span className={styles.previewItemTitle}>📊 متابعة التقدم</span>
-                  <span className={styles.previewItemText}>تعرف إنت اتحسنت قد إيه في كل مادة.</span>
+                  <span className={styles.previewItemTitle}>{isRtl ? '📊 متابعة التقدم' : '📊 Progress tracking'}</span>
+                  <span className={styles.previewItemText}>
+                    {isRtl ? 'تعرف إنت اتحسنت قد إيه في كل مادة.' : 'See how much you improved across every subject.'}
+                  </span>
                 </div>
               </div>
               <div className={styles.previewFooter}>
-                <span className={styles.previewNote}>ابدأ أول اختبار تجريبي مجاناً بعد التسجيل.</span>
+                <span className={styles.previewNote}>
+                  {isRtl ? 'ابدأ أول اختبار تجريبي مجاناً بعد التسجيل.' : 'Start your first mock exam after signing up.'}
+                </span>
                 <button
                   type="button"
                   className={styles.ctaBtn}
-                  onClick={() => goToSignup('journey_demo_exam')}
+                  onClick={() => goToNext('journey_demo_exam')}
                 >
-                  ابدأ اختبارك المجاني
+                  {isRtl ? 'ابدأ اختبارك المجاني' : 'Start free quiz'}
                 </button>
               </div>
             </div>
