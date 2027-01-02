@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { WheelPicker, type WheelOption } from "./WheelPicker";
 import { AnimatedGamePath, type GamePathNode } from "./AnimatedGamePath";
+import { createClient } from "@/lib/supabase/client";
+import { saveExamPlan, type DraftDay } from "@/lib/exam-plans";
 
 const QUICK_SUBJECTS = [
   "رياضيات",
@@ -132,10 +134,35 @@ export function RescueOnboarding({
           topics: `عدد المحاضرات المتراكمة: ${lectureCount} محاضرات — الهدف: ${targetGrade} — المستوى الحالي: ${readiness}`,
         }),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "معرفناش نجهز الخطة دلوقتي، جرّب تاني.");
+      const payload = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+        data?: { subject: string; daysCount: number; days: DraftDay[] };
+      } | null;
+
+      if (!res.ok || !payload?.data?.days?.length) {
+        throw new Error(payload?.error || "معرفناش نجهز الخطة دلوقتي، جرّب تاني.");
       }
+
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) {
+        throw new Error("لازم تسجّل دخول الأول عشان نحفظ الخطة.");
+      }
+
+      const saved = await saveExamPlan(supabase, user.id, {
+        subject: subject.trim(),
+        examDate: addDaysISO(daysLeft),
+        sourceText: `خطة إنقاذ: ${lectureCount} محاضرات — الهدف: ${targetGrade} — المستوى: ${readiness}`,
+        days: payload.data.days,
+      });
+
+      if (saved.error) {
+        throw new Error("اتعملت الخطة لكن معرفناش نحفظها في قاعدة البيانات، جرّب تاني.");
+      }
+
       setOpen(false);
       router.refresh();
     } catch (err) {
