@@ -128,10 +128,8 @@ export function RescueOnboarding({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           subject: subject.trim(),
-          examDate: addDaysISO(daysLeft),
-          lectureCount,
-          targetGrade,
-          readiness,
+          daysCount: daysLeft,
+          topics: `عدد المحاضرات المتراكمة: ${lectureCount} محاضرات — الهدف: ${targetGrade} — المستوى الحالي: ${readiness}`,
         }),
       });
       if (!res.ok) {
