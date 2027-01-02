@@ -579,6 +579,63 @@ export function ExamGenerator({
           </span>
         </div>
 
+        {/* 🚀 أزرار سريعة واضحة لرفع ملف / اختيار محاضرة / كتابة موضوع */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => setSourceTab("documents")}
+            className={`flex items-center gap-2.5 rounded-2xl border-2 px-4 py-3 text-right transition ${
+              sourceTab === "documents"
+                ? "border-amber-400 bg-amber-400/15 shadow-sm"
+                : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-amber-400/50"
+            }`}
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-amber-400/15 text-lg">
+              <Upload className="size-4 text-amber-300" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-extrabold text-white">ارفع ملف أو مستند</span>
+              <span className="block text-[10px] text-slate-400">PDF · Word · PPTX</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSourceTab("recordings")}
+            className={`flex items-center gap-2.5 rounded-2xl border-2 px-4 py-3 text-right transition ${
+              sourceTab === "recordings"
+                ? "border-emerald-400 bg-emerald-400/15 shadow-sm"
+                : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-emerald-400/50"
+            }`}
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-emerald-400/15 text-lg">
+              🎙️
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-extrabold text-white">محاضرة مسجّلة</span>
+              <span className="block text-[10px] text-slate-400">{visibleLectures.length} محاضرة متاحة</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSourceTab("topic")}
+            className={`flex items-center gap-2.5 rounded-2xl border-2 px-4 py-3 text-right transition ${
+              sourceTab === "topic"
+                ? "border-sky-400 bg-sky-400/15 shadow-sm"
+                : "border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-sky-400/50"
+            }`}
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sky-400/15 text-lg">
+              ✍️
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-extrabold text-white">اكتب موضوع أو نص</span>
+              <span className="block text-[10px] text-slate-400">بدون أي ملف</span>
+            </span>
+          </button>
+        </div>
+
         {/* 🔀 التبويبات — عشان الطالب يعرف بوضوح: الصوتيات في مكان،
             والمستندات (PDF/PPTX) في مكان تاني. */}
         <div className="flex gap-2" role="tablist" aria-label="نوع مصدر الامتحان">
